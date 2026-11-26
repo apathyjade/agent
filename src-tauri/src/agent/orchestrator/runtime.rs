@@ -54,6 +54,8 @@ pub struct ExecutionRuntime {
     allowed_tools: Option<Vec<String>>,
     /// 运行级工具总开关。
     tools_enabled: bool,
+    /// 会话工作区根目录（内置工具的基准目录）；`None` 时用注册表默认根目录。
+    workspace: Option<std::path::PathBuf>,
     /// agent 任务的可选系统提示词（缺省时回落到内置文案）。
     system_prompt: Option<String>,
     /// agent 任务未单独指定时的默认迭代上限。
@@ -82,6 +84,7 @@ impl ExecutionRuntime {
             app_handle: None,
             allowed_tools: None,
             tools_enabled: true,
+            workspace: None,
             system_prompt: None,
             max_iterations: None,
             resolver: None,
@@ -118,6 +121,12 @@ impl ExecutionRuntime {
     /// `allowed_tools = None` 表示不设白名单；`Some(vec![])` 表示一个工具都不允许。
     /// 当 `tools_enabled` 为 `false` 时，任何 `ToolCall` 步骤以及任何请求工具的
     /// `AgentTask` 都会在执行前被拒绝。
+    /// 绑定会话工作区：本次运行的文件工具与 shell 以它为根目录。
+    pub fn with_workspace(mut self, workspace: Option<std::path::PathBuf>) -> Self {
+        self.workspace = workspace;
+        self
+    }
+
     pub fn with_tool_policy(
         mut self,
         allowed_tools: Option<Vec<String>>,

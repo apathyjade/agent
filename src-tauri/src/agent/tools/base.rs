@@ -24,4 +24,21 @@ pub struct ToolInfo {
     pub open_world: bool,
     /// 来源：`builtin` 或 `mcp:<server>`。
     pub source: String,
+    /// 管理页分组（见 [`category_of`]）。
+    pub category: String,
+    /// 出厂时是否默认启用。
+    pub default_enabled: bool,
+}
+
+/// 管理页分组。注册名是稳定契约，分类不交给各工具自己声明。
+pub fn category_of(name: &str) -> &'static str {
+    match name {
+        "read" | "write" | "edit" | "search" | "list" | "delete" | "move" => "file",
+        "shell" => "exec",
+        "toolchain_status" => "exec",
+        "fetch" => "net",
+        "now" => "time",
+        _ if name.contains("__") => "mcp",
+        _ => "other",
+    }
 }

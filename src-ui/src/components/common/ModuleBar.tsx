@@ -1,4 +1,4 @@
-import { Kanban, BrainCircuit, PlugZap, Workflow, Settings, Sun, Moon, Server, BookOpen, Users, Target } from 'lucide-react';
+import { Kanban, BrainCircuit, PlugZap, Workflow, Settings, Sun, Moon, Server, BookOpen, Users, Target, Wrench } from 'lucide-react';
 import { Tooltip } from 'antd';
 import { Col } from '@jelper/component';
 import { useStore } from '../../store';
@@ -22,6 +22,11 @@ export function ModuleBar() {
 
   const handleMcpClick = () => {
     setCurrentView('mcp-manager');
+    setSidebarOpen(false);
+  };
+
+  const handleToolsClick = () => {
+    setCurrentView('tool-manager');
     setSidebarOpen(false);
   };
 
@@ -87,6 +92,12 @@ export function ModuleBar() {
               <button onClick={handleMcpClick} className={btnClass(currentView === 'mcp-manager')}>
                 {activeIndicator(currentView === 'mcp-manager')}
                 <PlugZap size={18} />
+              </button>
+            </Tooltip>
+            <Tooltip title="工具管理" placement="right">
+              <button onClick={handleToolsClick} className={btnClass(currentView === 'tool-manager')}>
+                {activeIndicator(currentView === 'tool-manager')}
+                <Wrench size={18} />
               </button>
             </Tooltip>
             <Tooltip title="记忆系统" placement="right">

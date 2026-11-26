@@ -47,9 +47,9 @@ pub fn extract_json(input: &str) -> String {
         return block;
     }
 
-    // 寻找裸 JSON 对象 —— 第一个 '{' 与最后一个 '}'
-    if let Some(start) = trimmed.find('{') {
-        if let Some(end) = trimmed.rfind('}') {
+    // 寻找裸 JSON —— 第一个 '{' / '[' 到最后一个 '}' / ']'
+    if let Some(start) = trimmed.find(['{', '[']) {
+        if let Some(end) = trimmed.rfind(['}', ']']) {
             if end > start {
                 return trimmed[start..=end].to_string();
             }

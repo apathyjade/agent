@@ -74,6 +74,8 @@ pub struct ToolLoop {
     providers: Arc<Mutex<ProviderRegistry>>,
     tools: Arc<Mutex<ToolRegistry>>,
     max_iterations: usize,
+    /// 本轮工作区根目录；`None` 时文件工具与 shell 使用进程 CWD。
+    workspace: Option<std::path::PathBuf>,
 }
 
 impl ToolLoop {
@@ -86,12 +88,19 @@ impl ToolLoop {
             providers,
             tools,
             max_iterations: 10,
+            workspace: None,
         }
     }
 
     /// 设置最大迭代轮数（至少 1 轮）。
     pub fn with_max_iterations(mut self, max_iterations: usize) -> Self {
         self.max_iterations = max_iterations;
+        self
+    }
+
+    /// 绑定工作区根目录：内置文件工具与 shell 以它为相对路径基准。
+    pub fn with_workspace(mut self, workspace: Option<std::path::PathBuf>) -> Self {
+        self.workspace = workspace;
         self
     }
 
@@ -116,7 +125,7 @@ impl ToolLoop {
         let tools = {
             let registry = self.tools.lock().await;
             if tools_enabled {
-                registry.tool_runtime(allowed_tools.as_deref())
+                registry.tool_runtime_in(allowed_tools.as_deref(), self.workspace.as_deref())
             } else {
                 ToolRuntime::empty()
             }
@@ -155,7 +164,7 @@ impl ToolLoop {
         let tools = {
             let registry = self.tools.lock().await;
             if tools_enabled {
-                registry.tool_runtime(allowed_tools.as_deref())
+                registry.tool_runtime_in(allowed_tools.as_deref(), self.workspace.as_deref())
             } else {
                 ToolRuntime::empty()
             }
@@ -247,7 +256,7 @@ impl ToolLoop {
         };
         let tools = {
             let registry = self.tools.lock().await;
-            registry.tool_runtime(allowed_tools.as_deref())
+            registry.tool_runtime_in(allowed_tools.as_deref(), self.workspace.as_deref())
         };
         let max_turns = self.max_iterations.max(1);
 

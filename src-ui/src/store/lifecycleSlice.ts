@@ -10,7 +10,7 @@ export interface LifecycleSlice {
   unarchiveSession: (id: string) => Promise<void>;
 }
 
-export const createLifecycleSlice: StateCreator<any, [], [], LifecycleSlice> = (set, _get) => ({
+export const createLifecycleSlice: StateCreator<any, [], [], LifecycleSlice> = (set, get) => ({
   lifecycleConfig: {
     auto_title_enabled: true,
     title_model: null,
@@ -42,12 +42,17 @@ export const createLifecycleSlice: StateCreator<any, [], [], LifecycleSlice> = (
   archiveSession: async (id) => {
     try {
       await api.archiveSession(id);
+      const isCurrent = get().currentSession?.id === id;
       // Update local state: mark as archived instead of removing
       set((state: any) => ({
         sessions: state.sessions.map((s: any) =>
           s.id === id ? { ...s, archived: true } : s
         ),
       }));
+      if (isCurrent) {
+        // 删除/归档当前会话后切换到会话初始页
+        get().newChat();
+      }
     } catch (err) {
       console.error('Failed to archive session:', err);
     }

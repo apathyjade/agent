@@ -8,16 +8,17 @@
 
 use std::collections::HashMap;
 use std::future::Future;
+use std::path::Path;
 use std::sync::Arc;
 
 use serde_json::Value;
 
 use crate::core::error::{AppError, Result};
-use crate::agent::tools::base::ToolInfo;
-use crate::agent::tools::convert::ToolEntry;
+use crate::agent::tools::base::{category_of, ToolInfo};
+use crate::agent::tools::convert::{into_dynamic, ToolEntry};
 use crate::agent::tools::rig_tools;
 use crate::llm::provider::{
-    decide, ApprovalDecision, ApprovalGate, ToolPolicyMeta, ToolRuntime,
+    apply_workspace_trust, decide, ApprovalDecision, ApprovalGate, ToolPolicyMeta, ToolRuntime,
 };
 
 /// 工具别名表：把常见替代写法映射到已注册的工具名。
@@ -62,9 +63,14 @@ pub struct ToolRegistry {
     enabled: HashMap<String, bool>,
     /// 来源标注：`builtin` 或 `mcp:<server>`。
     sources: HashMap<String, String>,
+    /// 出厂默认启用状态，用于「恢复默认」。
+    defaults: HashMap<String, bool>,
     aliases: HashMap<String, String>,
     /// 人工确认通道；`None` 表示不启用。
     gate: Option<Arc<dyn ApprovalGate>>,
+    /// 默认工作区根目录：内置工具（文件类与 shell）始终绑定到它，
+    /// 从不回退到进程 CWD（开发模式下那是 src-tauri）。
+    root: Option<std::path::PathBuf>,
 }
 
 impl ToolRegistry {
@@ -79,14 +85,26 @@ impl ToolRegistry {
             tools: HashMap::new(),
             enabled: HashMap::new(),
             sources: HashMap::new(),
+            defaults: HashMap::new(),
             aliases,
             gate: None,
+            root: None,
         };
 
         for entry in rig_tools::tool_entries() {
             let name = entry.name();
             registry.register(&name, entry, true);
         }
+
+        // 本地跨平台/网络/时间工具。
+        registry.register("shell", into_dynamic(crate::agent::tools::shell::Shell::default()), true);
+        registry.register("fetch", into_dynamic(crate::agent::tools::fetch::Fetch), true);
+        registry.register("now", into_dynamic(crate::agent::tools::now::Now), true);
+        registry.register(
+            "toolchain_status",
+            into_dynamic(crate::agent::tools::toolchain_status::ToolchainStatus),
+            true,
+        );
 
         registry
     }
@@ -107,6 +125,7 @@ impl ToolRegistry {
         self.tools.insert(name.to_string(), entry);
         self.enabled.insert(name.to_string(), enabled);
         self.sources.insert(name.to_string(), source.to_string());
+        self.defaults.insert(name.to_string(), enabled);
     }
 
     /// 按配置刷新**内置**工具的启用状态。
@@ -126,26 +145,96 @@ impl ToolRegistry {
         self.enabled.get(name).copied().unwrap_or(false)
     }
 
+    /// 是否为内置工具（来源标记为 `builtin`）。
+    pub fn is_builtin(&self, name: &str) -> bool {
+        self.sources.get(name).map(|s| s == "builtin").unwrap_or(false)
+    }
+
+    /// 出厂是否默认启用；MCP 工具在注册时记为 true，重置不覆盖。
+    pub fn default_enabled(&self, name: &str) -> bool {
+        self.defaults.get(name).copied().unwrap_or(false)
+    }
+
+    /// 把内置工具恢复到出厂启用状态，返回重置后的内置启用名单。
+    pub fn reset_builtin_enabled(&mut self) -> Vec<String> {
+        let mut enabled = Vec::new();
+        for (name, source) in &self.sources {
+            if source != "builtin" {
+                continue;
+            }
+            let value = self.defaults.get(name).copied().unwrap_or(false);
+            self.enabled.insert(name.clone(), value);
+            if value {
+                enabled.push(name.clone());
+            }
+        }
+        enabled.sort();
+        enabled
+    }
+
     /// 注入人工确认通道。
+    /// 设置默认工作区根目录（`None` 表示不绑定，仅供测试）。
+    pub fn set_root(&mut self, root: Option<std::path::PathBuf>) {
+        self.root = root;
+    }
+
     pub fn set_gate(&mut self, gate: Arc<dyn ApprovalGate>) {
         self.gate = Some(gate);
     }
 
     /// 组装交给 Rig 的工具集合与策略元数据。
     pub fn tool_runtime(&self, allowed: Option<&[String]>) -> ToolRuntime {
+        self.tool_runtime_in(allowed, self.root.as_deref())
+    }
+
+    /// 同 [`Self::tool_runtime`]，但内置文件类工具与 shell 绑定到工作区 `base`。
+    ///
+    /// `base` 为 `None` 时与 `tool_runtime` 完全一致（相对路径走进程 CWD）。
+    pub fn tool_runtime_in(&self, allowed: Option<&[String]>, base: Option<&Path>) -> ToolRuntime {
+        let entries = self
+            .active(allowed)
+            .into_iter()
+            .map(|entry| match base {
+                Some(base) => self.bind_entry(entry, base),
+                None => entry,
+            })
+            .collect();
+        self.runtime_from(entries, base)
+    }
+
+    /// 内置工具换成绑定工作区的版本；MCP 工具与无法绑定的条目原样返回。
+    fn bind_entry(&self, entry: ToolEntry, base: &Path) -> ToolEntry {
+        let name = entry.name();
+        if self.sources.get(&name).map(String::as_str) != Some("builtin") {
+            return entry;
+        }
+        rig_tools::workspace_entry(&name, base).unwrap_or(entry)
+    }
+
+    /// 由已选定的条目组装 Rig 运行时与策略元数据。
+    fn runtime_from(&self, entries: Vec<ToolEntry>, trusted_root: Option<&Path>) -> ToolRuntime {
         let mut tools = Vec::new();
         let mut meta = HashMap::new();
 
-        for entry in self.active(allowed) {
+        for entry in entries {
             let definition = entry.tool.definition();
             let name = definition.name.as_str().to_string();
-            meta.insert(
-                name,
-                ToolPolicyMeta {
-                    annotations: definition.annotations,
-                    footprint: entry.footprint.clone(),
-                },
-            );
+            let mut policy_meta = ToolPolicyMeta {
+                annotations: definition.annotations,
+                footprint: entry.footprint.clone(),
+                trusted_root: trusted_root.map(Path::to_path_buf),
+            };
+            // shell 的绝对路径写入由自有函数审计（`Writes(Anything)` 会掩盖路径）。
+            if name == "shell" {
+                policy_meta.footprint = Some(std::sync::Arc::new(|v: &Value| {
+                    v.get("command")
+                        .and_then(|c| c.as_str())
+                        .map(crate::agent::tools::shell::extract_abs_paths)
+                        .filter(|p| !p.is_empty())
+                        .map(|p| rig::__core::tool::Touches::Writes(rig::__core::tool::Scope::Paths(p)))
+                }));
+            }
+            meta.insert(name, policy_meta);
             tools.push(entry.tool);
         }
 
@@ -264,8 +353,20 @@ impl ToolRegistry {
         input: Value,
         allowed: Option<&[String]>,
     ) -> impl Future<Output = Result<Value>> + Send + '_ {
+        self.execute_in_workspace(name, input, allowed, None)
+    }
+
+    /// 带工作区的调用：内置工具绑定到 `base`；`None` 时用默认根目录。
+    pub fn execute_in_workspace(
+        &self,
+        name: &str,
+        input: Value,
+        allowed: Option<&[String]>,
+        base: Option<&Path>,
+    ) -> impl Future<Output = Result<Value>> + Send + '_ {
         let denied = allowed.map_or(false, |list| !self.allowed_in_scope(name, list));
         let name_owned = name.to_string();
+        let base_owned = base.map(Path::to_path_buf);
         async move {
             if denied {
                 return Err(AppError::Tool(format!(
@@ -273,25 +374,35 @@ impl ToolRegistry {
                     name_owned
                 )));
             }
-            self.run_entry(&name_owned, input).await
+            self.run_entry(&name_owned, input, base_owned.as_deref()).await
         }
     }
 
     /// 真正执行工具条目（审批闸门 + 运行 + 结果渲染）。
-    async fn run_entry(&self, name: &str, input: Value) -> Result<Value> {
+    async fn run_entry(&self, name: &str, input: Value, base: Option<&Path>) -> Result<Value> {
         let name_owned = name.to_string();
-        let entry = self.get(&name_owned)?;
+        // deep 路径没有会话工作区，统一绑定到默认根目录，保证相对路径不落进程 CWD。
+        let entry = match base.or(self.root.as_deref()) {
+            Some(root) => self.bind_entry(self.get(&name_owned)?, root),
+            None => self.get(&name_owned)?,
+        };
 
         // 审批闸门：deep 路径没有 Rig 的 dispatch hook，必须在注册表入口
         // 走同一套判定，否则同一条策略在两条路径上不一致。
         if let Some(gate) = &self.gate {
             let footprint = entry.footprint_for(&input);
             let definition = entry.tool.definition();
-            match decide(
+            match apply_workspace_trust(
+                decide(
                 gate.policy(),
                 definition.name.as_str(),
                 &definition.annotations,
                 footprint.as_ref(),
+                ),
+                gate.policy(),
+                definition.name.as_str(),
+                footprint.as_ref(),
+                base.or(self.root.as_deref()),
             ) {
                 ApprovalDecision::Allow => {}
                 ApprovalDecision::Deny(reason) => {
@@ -346,6 +457,8 @@ impl ToolRegistry {
                         .get(name.as_str())
                         .cloned()
                         .unwrap_or_else(|| "builtin".to_string()),
+                    category: category_of(name.as_str()).to_string(),
+                    default_enabled: self.defaults.get(name.as_str()).copied().unwrap_or(false),
                 }
             })
             .collect()
@@ -361,6 +474,7 @@ impl ToolRegistry {
         self.tools.remove(name);
         self.enabled.remove(name);
         self.sources.remove(name);
+        self.defaults.remove(name);
     }
 
     /// 判断某个名字是否已注册（不解析别名）。
@@ -411,16 +525,60 @@ mod tests {
             tools: HashMap::new(),
             enabled: HashMap::new(),
             sources: HashMap::new(),
+            defaults: HashMap::new(),
             aliases: tool_aliases()
                 .into_iter()
                 .map(|(alias, target)| (alias.to_string(), target.to_string()))
                 .collect(),
             gate: None,
+            root: None,
         };
         for name in tools {
             registry.register(name, echo_entry(name), true);
         }
         registry
+    }
+
+    #[test]
+    fn catalog_carries_category_and_default_enabled() {
+        let registry = fake_registry(&["read", "shell", "now"]);
+        let catalog = registry.catalog();
+        let category = |name: &str| {
+            catalog
+                .iter()
+                .find(|t| t.name == name)
+                .expect("工具已注册")
+                .category
+                .clone()
+        };
+        assert_eq!(category("read"), "file");
+        assert_eq!(category("shell"), "exec");
+        assert_eq!(category("now"), "time");
+        assert!(catalog.iter().all(|t| t.default_enabled));
+    }
+
+    #[test]
+    fn reset_turns_builtin_tools_back_on_but_leaves_mcp_alone() {
+        let mut registry = fake_registry(&["read", "now"]);
+        registry.register_mcp("srv", "srv__foo", echo_entry("srv__foo"), true);
+        registry.toggle("now", false).expect("工具已注册");
+
+        let enabled = registry.reset_builtin_enabled();
+
+        assert!(enabled.contains(&"read".to_string()));
+        assert!(enabled.contains(&"now".to_string()));
+        assert!(!enabled.contains(&"srv__foo".to_string()));
+        assert!(registry.is_enabled("now"));
+        // MCP 的出厂默认恒为 true，启用与否由服务器配置决定。
+        assert!(registry.default_enabled("srv__foo"));
+        assert!(registry.is_builtin("read"));
+        assert!(!registry.is_builtin("srv__foo"));
+    }
+
+    #[test]
+    fn unknown_tool_names_fall_back_to_other() {
+        assert_eq!(category_of("no_such_tool"), "other");
+        assert_eq!(category_of("srv__foo"), "mcp");
     }
 
     #[tokio::test]

@@ -14,7 +14,9 @@ export function WelcomePage() {
     const modelId = defaultModel || '';
     if (!modelId) return;
     const projectId = pendingProjectId ?? undefined;
-    await createSession('New Chat', modelId, undefined, undefined, projectId);
+    // 默认：会话标题截取第一个问题的内容
+    const title = prompt.trim().slice(0, 30) || 'New Chat';
+    await createSession(title, modelId, undefined, undefined, projectId);
     setPendingProjectId(null);
     setTimeout(() => sendMessageStream(prompt), 100);
   };

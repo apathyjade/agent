@@ -199,6 +199,10 @@ export const createSessionSlice: StateCreator<any, [], [], SessionSlice> = (set,
         planDraftContent: isCurrent ? null : state.planDraftContent,
         loading: false,
       }));
+      if (isCurrent) {
+        // 删除当前会话后切换到会话初始页
+        get().newChat();
+      }
     } catch (err) {
       set({ error: String(err), loading: false });
     }
@@ -603,17 +607,25 @@ export const createSessionSlice: StateCreator<any, [], [], SessionSlice> = (set,
       content: `[${entry.step}] ${entry.message}`,
       created_at: entry.timestamp,
     };
-    set((state: any) => ({
+    set((state: SessionSlice) => ({
       executionLogs: [...state.executionLogs, entry].slice(-200),
       messages: [...state.messages, logMsg],
     }));
   },
 
   updateSessionWorkspace: async (id, workspacePath) => {
-    const state = get() as any;
-    const session = state.sessions.find((s: any) => s.id === id);
+    const state: SessionSlice = get();
+    const session = state.sessions.find((s) => s.id === id);
     if (!session) return;
-    const config = session.config ? (() => { try { return JSON.parse(session.config); } catch { return {} as Record<string, unknown>; } })() : {} as Record<string, unknown>;
+    let config: Record<string, unknown> = {};
+    const rawConfig = session.config;
+    if (rawConfig) {
+      try {
+        config = JSON.parse(rawConfig);
+      } catch {
+        config = {};
+      }
+    }
     if (workspacePath) {
       config.workspace_path = workspacePath;
     } else {

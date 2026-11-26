@@ -6,6 +6,10 @@
 pub mod approval;
 pub mod base;
 pub mod convert;
+pub mod fetch;
+pub mod now;
 pub mod policy;
 pub mod registry;
 pub mod rig_tools;
+pub mod shell;
+pub mod toolchain_status;

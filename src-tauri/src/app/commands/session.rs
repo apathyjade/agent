@@ -752,6 +752,8 @@ pub(crate) struct PreparedTurn {
     pub path: PathSelection,
     pub tools_enabled: bool,
     pub allowed_tools: Option<Vec<String>>,
+    /// 本轮工作区根目录（文件工具与 shell 的相对路径基准）；`None` 为进程 CWD。
+    pub workspace: Option<std::path::PathBuf>,
     pub model_id: String,
     pub max_iterations: Option<usize>,
     /// 生效的会话系统提示词（会话值或内置默认值）。
@@ -1116,6 +1118,8 @@ pub(crate) async fn prepare_turn(
 
     let max_iterations = policy.first().and_then(|item| item.intent.config.max_iterations);
 
+    let workspace = resolve_workspace(state, &inputs.session).await;
+
     Ok(PreparedTurn {
         session: inputs.session,
         messages: inputs.messages,
@@ -1123,6 +1127,7 @@ pub(crate) async fn prepare_turn(
         path,
         tools_enabled: tools_enabled.unwrap_or(true),
         allowed_tools,
+        workspace,
         model_id,
         max_iterations,
         session_system_prompt,
@@ -1449,6 +1454,54 @@ fn report_skipped_models(state: &AppState, skipped_models: &[String]) {
     }
 }
 
+/// 本轮工作区根目录，优先级：会话所属项目的 `projects.path` → 全局 `default_workspace` → 兜底目录。
+///
+/// 目录不存在时记录告警并返回 `None`（退回进程 CWD），不让整轮失败。
+pub(crate) async fn resolve_workspace(
+    state: &AppState,
+    session: &DbSession,
+) -> Option<std::path::PathBuf> {
+    // 1) 会话所属项目的路径：项目即项目空间。
+    if let Some(project_id) = session.project_id.as_deref() {
+        let project = state.db.lock().await.get_project(project_id).ok().flatten();
+        if let Some(project) = project {
+            let path = std::path::PathBuf::from(project.path.trim());
+            if path.is_dir() {
+                return Some(path);
+            }
+            log::warn!(
+                "project '{}' path '{}' is not a directory; trying other workspace sources",
+                project_id,
+                project.path
+            );
+        }
+    }
+
+    // 2) 无项目的会话：全局 default_workspace；3) 兜底目录。
+    let candidate = state
+        .db
+        .lock()
+        .await
+        .get_setting("default_workspace")
+        .ok()
+        .flatten()
+    ;
+
+    let Some(candidate) = candidate.filter(|p| !p.trim().is_empty()) else {
+        return Some(crate::app::config::fallback_workspace_dir());
+    };
+    let path = std::path::PathBuf::from(candidate.trim());
+    if path.is_dir() {
+        Some(path)
+    } else {
+        log::warn!(
+            "workspace '{}' is not a directory; using fallback workspace",
+            path.display()
+        );
+        Some(crate::app::config::fallback_workspace_dir())
+    }
+}
+
 /// 会话配置里的工具白名单；`config` 缺失或结构不对时返回 `None`（不限制）。
 pub(crate) fn session_enabled_tools(session: &DbSession) -> Option<Vec<String>> {
     session.config.as_ref().and_then(|c| {
@@ -1689,7 +1742,8 @@ async fn execute_fast_non_streaming(
     state: &AppState,
     turn: &PreparedTurn,
 ) -> Result<crate::llm::provider::TurnOutcome> {
-    let mut agent = ToolLoop::new(state.providers.clone(), state.tools.clone());
+    let mut agent = ToolLoop::new(state.providers.clone(), state.tools.clone())
+        .with_workspace(turn.workspace.clone());
     if let Some(max_iter) = turn.max_iterations {
         agent = agent.with_max_iterations(max_iter);
     }
@@ -1750,7 +1804,8 @@ async fn execute_fast_streaming(
     app_handle: &tauri::AppHandle,
     turn: &PreparedTurn,
 ) -> Result<String> {
-    let mut agent = ToolLoop::new(state.providers.clone(), state.tools.clone());
+    let mut agent = ToolLoop::new(state.providers.clone(), state.tools.clone())
+        .with_workspace(turn.workspace.clone());
     if let Some(max_iter) = turn.max_iterations {
         agent = agent.with_max_iterations(max_iter);
     }
@@ -1770,6 +1825,19 @@ async fn execute_fast_streaming(
     let mut tool_starts: std::collections::HashMap<String, (String, std::time::Instant)> =
         std::collections::HashMap::new();
     let model_started = std::time::Instant::now();
+
+    // 记录完整提示词：模型调用的完整输入（messages）。
+    log_turn(
+        state,
+        Some(&turn.turn_id),
+        "question",
+        "info",
+        "完整提示词",
+        format!("{} 条消息", turn.fast_messages.len()),
+        Some(serde_json::json!({
+            "messages": turn.fast_messages.clone(),
+        })),
+    );
 
     // 阶段：thinking —— 模型正在生成首轮回复。
     emit_phase(app_handle, "thinking");
@@ -1878,6 +1946,7 @@ async fn execute_fast_streaming(
             "model_id": turn.model_id,
             "messages": turn.fast_messages.len(),
             "output_chars": full_content.chars().count(),
+            "answer": full_content.clone(),
             "elapsed_ms": elapsed_ms,
         })),
     );
@@ -2093,7 +2162,8 @@ async fn run_deep_turn(
     .with_app_handle(app_handle.clone())
     .with_tool_policy(turn.allowed_tools.clone(), turn.tools_enabled)
     .with_system_prompt(Some(turn.agent_task_system_prompt()))
-    .with_max_iterations(turn.max_iterations);
+    .with_max_iterations(turn.max_iterations)
+    .with_workspace(turn.workspace.clone());
 
     let (event_tx, event_rx) = tokio::sync::mpsc::channel::<PlanProgressEvent>(32);
     let forwarder = spawn_progress_forwarder(app_handle, event_rx, forward_progress);
@@ -2223,7 +2293,8 @@ async fn execute_planned_turn(
     // 步骤级白名单是权威来源；运行级只保留工具总开关。
     .with_tool_policy(None, turn.tools_enabled)
     .with_system_prompt(Some(turn.agent_task_system_prompt()))
-    .with_max_iterations(turn.max_iterations);
+    .with_max_iterations(turn.max_iterations)
+    .with_workspace(turn.workspace.clone());
 
     let (event_tx, event_rx) = tokio::sync::mpsc::channel::<PlanProgressEvent>(32);
     let forwarder = spawn_progress_forwarder(app_handle, event_rx, true);

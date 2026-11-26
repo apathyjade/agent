@@ -692,16 +692,10 @@ pub fn parse_scope_reply(reply: &str, resources: &[CatalogTool]) -> Option<Scope
 }
 
 /// 从可能带 markdown 围栏或前后说明的回复里取出第一个 JSON 值。
+/// 复用 `crate::llm::util::extract_json`，避免同名实现语义分叉。
 fn extract_json(reply: &str) -> Option<serde_json::Value> {
-    if let Ok(value) = serde_json::from_str::<serde_json::Value>(reply.trim()) {
-        return Some(value);
-    }
-    let start = reply.find(['[', '{'])?;
-    let end = reply.rfind([']', '}'])?;
-    if end <= start {
-        return None;
-    }
-    serde_json::from_str(&reply[start..=end]).ok()
+    let candidate = crate::llm::util::extract_json(reply);
+    serde_json::from_str(&candidate).ok()
 }
 
 #[cfg(test)]

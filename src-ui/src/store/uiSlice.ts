@@ -6,7 +6,7 @@ export interface Toast {
   message: string;
 }
 
-export type AppView = 'chat' | 'skill-manager' | 'mcp-manager' | 'workflows' | 'runtime-manager' | 'memory-manager' | 'persona-manager' | 'intent-manager' | 'settings';
+export type AppView = 'chat' | 'skill-manager' | 'mcp-manager' | 'tool-manager' | 'workflows' | 'runtime-manager' | 'memory-manager' | 'persona-manager' | 'intent-manager' | 'settings';
 
 export interface UISlice {
   loading: boolean;
@@ -18,6 +18,7 @@ export interface UISlice {
   darkMode: boolean;
   toasts: Toast[];
   currentView: AppView;
+  activeProjectId: string | null;
   sidebarOpen: boolean;
   lastSessionMessages: Array<Record<string, unknown>> | null;
 
@@ -31,6 +32,7 @@ export interface UISlice {
   appendStreamingContent: (content: string) => void;
   setLoading: (loading: boolean) => void;
   setCurrentView: (view: AppView) => void;
+  setActiveProjectId: (id: string | null) => void;
   setSidebarOpen: (open: boolean) => void;
   setSessionMessages: (messages: Array<Record<string, unknown>> | null) => void;
 }
@@ -45,6 +47,7 @@ export const createUISlice: StateCreator<UISlice, [], [], UISlice> = (set, get) 
   darkMode: localStorage.getItem('darkMode') === 'true',
   toasts: [],
   currentView: 'chat',
+  activeProjectId: null,
   sidebarOpen: true,
   lastSessionMessages: null,
 
@@ -95,6 +98,7 @@ export const createUISlice: StateCreator<UISlice, [], [], UISlice> = (set, get) 
     set((state) => ({ streamingContent: state.streamingContent + content })),
   setLoading: (loading) => set({ loading }),
   setCurrentView: (view) => set({ currentView: view }),
+  setActiveProjectId: (id) => set({ activeProjectId: id }),
   setSidebarOpen: (open) => set({ sidebarOpen: open }),
   setSessionMessages: (messages) => set({ lastSessionMessages: messages }),
 });

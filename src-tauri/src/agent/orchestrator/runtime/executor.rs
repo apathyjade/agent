@@ -234,7 +234,12 @@ impl ExecutionRuntime {
                 let tools = self.tools.lock().await;
                 // 调用期二次校验：即使计划里混进了越界工具名，也在注册表入口拒绝。
                 tools
-                    .execute_with_policy(tool, input.clone(), self.allowed_tools.as_deref())
+                    .execute_in_workspace(
+                        tool,
+                        input.clone(),
+                        self.allowed_tools.as_deref(),
+                        self.workspace.as_deref(),
+                    )
                     .await
             };
 
@@ -397,7 +402,8 @@ impl ExecutionRuntime {
 
             let messages = self.agent_task_messages_with(&final_instruction, system_prompt_appendix);
 
-            let agent = ToolLoop::new(self.providers.clone(), self.tools.clone());
+            let agent = ToolLoop::new(self.providers.clone(), self.tools.clone())
+                .with_workspace(self.workspace.clone());
             let agent = if let Some(max_iter) = max_iterations {
                 agent.with_max_iterations(max_iter)
             } else {

@@ -18,6 +18,16 @@ pub async fn update_settings(
     let db = state.db.lock().await;
     for (key, value) in settings {
         db.set_setting(&key, &value)?;
+        // 默认工作区变更后立即生效：内置工具的根目录随之切换。
+        if key == "default_workspace" {
+            let root = std::path::PathBuf::from(value.trim());
+            let root = if root.is_dir() {
+                root
+            } else {
+                crate::app::config::fallback_workspace_dir()
+            };
+            state.tools.lock().await.set_root(Some(root));
+        }
     }
     Ok(())
 }

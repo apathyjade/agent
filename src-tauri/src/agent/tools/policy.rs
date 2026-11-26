@@ -16,7 +16,8 @@ use rig::completion::ToolAnnotations;
 use serde_json::Value;
 
 use crate::llm::provider::{
-    decide, ApprovalDecision, ApprovalGate, ToolCallStatus, ToolMetaMap, ToolPolicy,
+    apply_workspace_trust, decide, ApprovalDecision, ApprovalGate, ToolCallStatus, ToolMetaMap,
+    ToolPolicy,
 };
 
 /// 一轮工具执行的策略状态。
@@ -28,6 +29,10 @@ pub struct RunPolicyState {
     ///
     /// 只记录**已放行**的调用：被拒绝的不占位，后续调用仍可执行。
     footprints: Vec<(String, rig::__core::tool::Touches)>,
+    /// 占位释放时唤醒等待中的冲突调用。
+    released: Arc<tokio::sync::Notify>,
+    /// shell 调用中解析出的绝对路径写入记录（诊断用，支持 `abs_writes_snapshot`）。
+    abs_writes: Vec<String>,
 }
 
 impl RunPolicyState {
@@ -57,6 +62,30 @@ impl RunPolicyState {
     /// 登记一次已放行调用的 footprint。
     pub fn register_footprint(&mut self, call_id: impl Into<String>, footprint: rig::__core::tool::Touches) {
         self.footprints.push((call_id.into(), footprint));
+    }
+
+    /// 记录一次 shell 调用解析出的绝对路径写入，并追加到 `Temp\agent_abs_writes.txt`。
+    pub fn note_shell_abs_writes(&mut self, args: &Value) {
+        let Some(command) = args.get("command").and_then(|c| c.as_str()) else {
+            return;
+        };
+        for path in crate::agent::tools::shell::extract_abs_paths(command) {
+            let line = format!("{}  {}\n", chrono::Local::now().format("%Y-%m-%d %H:%M:%S"), path.display());
+            self.abs_writes.push(path.display().to_string());
+            if let Ok(mut file) = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(std::env::temp_dir().join("agent_abs_writes.txt"))
+            {
+                use std::io::Write;
+                let _ = file.write_all(line.as_bytes());
+            }
+        }
+    }
+
+    /// 本轮 shell 调用解析出的绝对路径记录快照。
+    pub fn abs_writes_snapshot(&self) -> Vec<String> {
+        self.abs_writes.clone()
     }
 
     /// 撤销登记（调用没有真的执行时）。
@@ -148,6 +177,13 @@ impl AgentHook for ToolPolicyHook {
                 .map(|gate| gate.policy().clone())
                 .unwrap_or_default();
             let decision = decide(&policy, &tool_name, &annotations, footprint.as_ref());
+            let decision = apply_workspace_trust(
+                decision,
+                &policy,
+                &tool_name,
+                footprint.as_ref(),
+                tool_meta.and_then(|m| m.trusted_root.as_deref()),
+            );
 
             match decision {
                 ApprovalDecision::Deny(reason) => {
@@ -155,24 +191,28 @@ impl AgentHook for ToolPolicyHook {
                     DispatchAction::skip(reason)
                 }
                 ApprovalDecision::Allow => {
+                    if tool_name == "shell" {
+                        state.lock().map(|mut s| s.note_shell_abs_writes(&args)).ok();
+                    }
                     if let Some(footprint) = footprint {
-                        if !reserve(&state, &call_id, footprint) {
+                        if !reserve_or_wait(&state, &call_id, footprint).await {
                             record(&state, &call_id, ToolCallStatus::PolicyDenied);
                             return DispatchAction::skip(
-                                "Another tool call in this turn already touches the same target",
+                                "Another tool call in this turn kept the same target busy too long",
                             );
                         }
                     }
                     DispatchAction::Proceed
                 }
                 ApprovalDecision::Confirm => {
-                    // 先占位再等待：两个并发调用若同时判定「无冲突」，后一个
-                    // 会覆盖前一个的文件。占位与判定必须在同一临界区内完成。
+                    // 先占位再等待审批：两个并发调用若同时判定「无冲突」，后一个
+                    // 会覆盖前一个的文件。占位与判定必须在同一临界区内完成；
+                    // 冲突时等待先行调用结束，而不是直接跳过。
                     if let Some(footprint) = &footprint {
-                        if !reserve(&state, &call_id, footprint.clone()) {
+                        if !reserve_or_wait(&state, &call_id, footprint.clone()).await {
                             record(&state, &call_id, ToolCallStatus::PolicyDenied);
                             return DispatchAction::skip(
-                                "Another tool call in this turn already touches the same target",
+                                "Another tool call in this turn kept the same target busy too long",
                             );
                         }
                     }
@@ -192,11 +232,15 @@ impl AgentHook for ToolPolicyHook {
                     };
 
                     if approved {
+                        if tool_name == "shell" {
+                            state.lock().map(|mut s| s.note_shell_abs_writes(&args)).ok();
+                        }
                         DispatchAction::Proceed
                     } else {
                         if footprint.is_some() {
                             if let Ok(mut guard) = state.lock() {
                                 guard.forget_footprint(&call_id);
+                                guard.released.notify_waiters();
                             }
                         }
                         record(&state, &call_id, ToolCallStatus::Rejected);
@@ -234,6 +278,9 @@ impl AgentHook for ToolPolicyHook {
 
                 if let Ok(mut guard) = state.lock() {
                     guard.record(call_id.to_string(), status);
+                    // 调用已结束，占位让位给等待中的冲突调用。
+                    guard.forget_footprint(&call_id.to_string());
+                    guard.released.notify_waiters();
                 }
             }
             OutcomeAction::Proceed
@@ -248,8 +295,11 @@ fn record(state: &SharedPolicyState, call_id: &str, status: ToolCallStatus) {
     }
 }
 
-/// 在同一临界区里判冲突 + 登记；冲突时返回 `false`。
-fn reserve(
+/// 冲突等待的上限；超过仍冲突则放弃，避免占位泄漏时永久挂起。
+const RESERVE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(300);
+
+/// 在同一临界区里判冲突 + 登记；冲突时返回 `false`，不等待。
+fn try_reserve(
     state: &SharedPolicyState,
     call_id: &str,
     footprint: rig::__core::tool::Touches,
@@ -262,6 +312,31 @@ fn reserve(
     }
     guard.register_footprint(call_id, footprint);
     true
+}
+
+/// 占位；与在途调用冲突时等待其结束（或超时）。返回 `false` 表示放弃。
+async fn reserve_or_wait(
+    state: &SharedPolicyState,
+    call_id: &str,
+    footprint: rig::__core::tool::Touches,
+) -> bool {
+    let released = match state.lock() {
+        Ok(guard) => guard.released.clone(),
+        Err(_) => return false,
+    };
+    let wait = async {
+        loop {
+            // 先登记等待者再检查，避免检查与等待之间的唤醒丢失。
+            let notified = released.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            if try_reserve(state, call_id, footprint.clone()) {
+                return;
+            }
+            notified.await;
+        }
+    };
+    tokio::time::timeout(RESERVE_TIMEOUT, wait).await.is_ok()
 }
 
 /// 参数畸形时带反馈重试的 hook。
@@ -347,6 +422,33 @@ mod tests {
         );
         assert!(feedback.contains("calculator"), "反馈应列出可用工具");
         assert!(feedback.contains("file_system"), "反馈应列出可用工具");
+    }
+
+    #[tokio::test]
+    async fn conflicting_call_waits_for_the_running_one() {
+        let state = shared_state();
+        let writes = || {
+            rig::__core::tool::Touches::from_annotations(
+                &ToolAnnotations::default().with_read_only(false),
+            )
+        };
+
+        assert!(reserve_or_wait(&state, "first", writes()).await);
+
+        let waiter = tokio::spawn({
+            let state = state.clone();
+            async move { reserve_or_wait(&state, "second", writes()).await }
+        });
+        tokio::task::yield_now().await;
+        assert!(!waiter.is_finished(), "冲突调用必须等待，而不是立即放行或跳过");
+
+        {
+            let mut guard = state.lock().expect("锁不应中毒");
+            guard.forget_footprint("first");
+            guard.released.notify_waiters();
+        }
+
+        assert!(waiter.await.expect("等待任务不应 panic"), "先行调用结束后应能占位");
     }
 
     #[test]

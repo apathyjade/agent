@@ -79,6 +79,10 @@ export interface ToolInfo {
   destructive: boolean;
   open_world: boolean;
   source: string;
+  /** 工具分类：file / exec / net / time / mcp / other */
+  category: string;
+  /** 是否为默认启用状态 */
+  default_enabled: boolean;
 }
 
 /** 一次工具审批请求。 */

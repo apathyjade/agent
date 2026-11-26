@@ -422,3 +422,92 @@ export async function deleteProject(id: string): Promise<void> {
 export async function getProjectSessions(projectId: string): Promise<Session[]> {
   return invoke('get_project_sessions', { projectId });
 }
+
+export async function listProjectFiles(
+  projectId: string,
+): Promise<Array<{ name: string; path: string; is_dir: boolean; size: number }>> {
+  return invoke('list_project_files', { projectId });
+}
+
+/** 项目工作区相对 HEAD 的单个文件改动条目。 */
+export type ProjectFileChange = {
+  path: string;
+  status: string;
+  staged: boolean;
+  additions: number;
+  deletions: number;
+};
+
+export async function getProjectChanges(projectId: string): Promise<ProjectFileChange[]> {
+  return invoke('get_project_changes', { projectId });
+}
+
+/** 取单个文件的 unified patch 文本；非 git 仓库返回 "(not a git repository)"。 */
+export async function getProjectDiff(projectId: string, path: string): Promise<string> {
+  return invoke('get_project_diff', { projectId, path });
+}
+
+/** 单个文件改动前后的完整内容对，供 diff 阅读器渲染。 */
+export type ProjectFilePair = {
+  path: string;
+  old_content: string;
+  new_content: string;
+  binary: boolean;
+  truncated: boolean;
+  old_missing: boolean;
+  new_missing: boolean;
+};
+
+export async function getProjectFilePair(
+  projectId: string,
+  path: string,
+): Promise<ProjectFilePair> {
+  return invoke('get_project_file_pair', { projectId, path });
+}
+
+/** 项目文件树节点，path 为相对项目根的路径。 */
+export type ProjectTreeNode = {
+  name: string;
+  path: string;
+  is_dir: boolean;
+  size: number;
+  children: ProjectTreeNode[];
+};
+
+/** 文件搜索命中项。 */
+export type ProjectFileMatch = {
+  path: string;
+  name: string;
+  is_dir: boolean;
+};
+
+/** 单个文件的读取结果。 */
+export type ProjectFileContent = {
+  path: string;
+  content: string;
+  truncated: boolean;
+  binary: boolean;
+  size: number;
+};
+
+export async function getProjectTree(
+  projectId: string,
+  maxDepth?: number,
+): Promise<ProjectTreeNode[]> {
+  return invoke('get_project_tree', { projectId, maxDepth: maxDepth ?? null });
+}
+
+export async function searchProjectFiles(
+  projectId: string,
+  query: string,
+  limit?: number,
+): Promise<ProjectFileMatch[]> {
+  return invoke('search_project_files', { projectId, query, limit: limit ?? null });
+}
+
+export async function readProjectFile(
+  projectId: string,
+  path: string,
+): Promise<ProjectFileContent> {
+  return invoke('read_project_file', { projectId, path });
+}

@@ -25,6 +25,9 @@ pub struct AppConfig {
     pub models: Vec<ModelConfig>,
     /// 全局启用的工具名，与 `ToolRegistry` 中的注册名一致。
     pub enabled_tools: Vec<String>,
+    /// 配置 schema 版本，用于一次性迁移；缺字段视为 0（旧配置）。
+    #[serde(default)]
+    pub schema_version: u32,
     /// 已配置的 MCP server，启动时按 `startup` 策略决定是否自动连接。
     #[serde(default)]
     pub mcp_servers: Vec<McpServerConfig>,
@@ -227,7 +230,10 @@ impl Default for AppConfig {
                 "shell".to_string(),
                 "delete".to_string(),
                 "move".to_string(),
+                "fetch".to_string(),
+                "now".to_string(),
             ],
+            schema_version: 1,
             mcp_servers: vec![],
             workflow_vars: std::collections::HashMap::new(),
             workflow_secrets: std::collections::HashMap::new(),
@@ -238,6 +244,19 @@ impl Default for AppConfig {
             intent: IntentAppConfig::default(),
         }
     }
+}
+
+/// 没有任何工作区设置时的兜底根目录：`<config_dir>/agent/workspace`，按需创建。
+///
+/// 绝不回退到进程 CWD（开发模式下那是 src-tauri），文件类工具与 shell 都以它为根。
+pub fn fallback_workspace_dir() -> PathBuf {
+    let mut path = dirs::config_dir().unwrap_or_else(|| PathBuf::from("."));
+    path.push("agent");
+    path.push("workspace");
+    if let Err(error) = std::fs::create_dir_all(&path) {
+        log::warn!("failed to create fallback workspace {}: {error}", path.display());
+    }
+    path
 }
 
 impl AppConfig {
@@ -286,6 +305,15 @@ impl AppConfig {
                     log::warn!("config: failed to persist migrated tool names: {error}");
                 }
             }
+            if config.migrate_builtin_tools_v1() {
+                log::info!(
+                    "config: migrated builtin tools to schema v1: {:?}",
+                    config.enabled_tools
+                );
+                if let Err(error) = config.save() {
+                    log::warn!("config: failed to persist builtin tool migration: {error}");
+                }
+            }
             Ok(config)
         } else {
             let config = Self::default();
@@ -329,6 +357,20 @@ impl AppConfig {
             }
         }
         self.enabled_tools = migrated;
+        true
+    }
+
+    /// v0 → v1：把本版新增的内置工具加入启用列表；只跑一次。
+    fn migrate_builtin_tools_v1(&mut self) -> bool {
+        if self.schema_version >= 1 {
+            return false;
+        }
+        for name in ["fetch", "now"] {
+            if !self.enabled_tools.iter().any(|item| item == name) {
+                self.enabled_tools.push(name.to_string());
+            }
+        }
+        self.schema_version = 1;
         true
     }
 
@@ -568,5 +610,24 @@ mod tests {
         assert!(intent.migrate_legacy_timeouts());
         assert_eq!(intent.llm_timeout_ms, 20000);
         assert_eq!(intent.routing_budget_ms, 9000);
+    }
+
+    #[test]
+    fn v0_config_gains_fetch_and_now_once() {
+        let mut config = AppConfig {
+            enabled_tools: vec!["read".to_string()],
+            ..AppConfig::default()
+        };
+        config.schema_version = 0;
+
+        assert!(config.migrate_builtin_tools_v1());
+        assert!(config.enabled_tools.contains(&"fetch".to_string()));
+        assert!(config.enabled_tools.contains(&"now".to_string()));
+        assert_eq!(config.schema_version, 1);
+
+        // 只跑一次：用户后来关掉不会被再次打开。
+        config.enabled_tools.retain(|name| name != "now");
+        assert!(!config.migrate_builtin_tools_v1());
+        assert!(!config.enabled_tools.contains(&"now".to_string()));
     }
 }

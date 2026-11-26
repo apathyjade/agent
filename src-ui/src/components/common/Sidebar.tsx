@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
-import { Plus, Trash2, MessageSquare, Archive, RotateCcw, Kanban, ChevronDown, ChevronRight, MoreHorizontal } from 'lucide-react';
+import { Plus, Trash2, MessageSquare, Kanban, X } from 'lucide-react';
 import { Popconfirm, Dropdown } from 'antd';
 import { Col } from '@jelper/component';
 import { useStore } from '../../store';
@@ -14,27 +14,16 @@ export function Sidebar() {
     deleteSession,
     updateSessionTitle,
     archiveSession,
-    unarchiveSession,
+    activeProjectId,
+    setActiveProjectId,
   } = useStore();
 
   // ── Local state ──
   const [projects, setProjects] = useState<Project[]>([]);
-  const [expandedProjectIds, setExpandedProjectIds] = useState<Set<string>>(new Set());
-  const [activeProjectId, _setActiveProjectId] = useState<string | null>(null);
-  const setActiveProjectId = useCallback((id: string | null) => {
-    _setActiveProjectId(id);
-    if (id) {
-      // Only expand the active project, collapse all others
-      setExpandedProjectIds(new Set([id]));
-    }
-  }, []);
 
   // Session editing
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingTitle, setEditingTitle] = useState('');
-
-  // Delete confirmation
-  const [activePopconfirmId, setActivePopconfirmId] = useState<string | null>(null);
 
   // Archive filter
   const [showArchived, setShowArchived] = useState(false);
@@ -52,8 +41,7 @@ export function Sidebar() {
             new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime()
           );
           const latest = sorted[0];
-          _setActiveProjectId(latest.id);
-          setExpandedProjectIds(new Set([latest.id]));
+          setActiveProjectId(latest.id);
           const store = useStore.getState();
           const recent = store.sessions
             .filter((s: Session) => s.project_id === latest.id && !s.archived)
@@ -173,34 +161,16 @@ export function Sidebar() {
     }
   };
 
-  const toggleProjectExpand = (projectId: string) => {
-    setExpandedProjectIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(projectId)) {
-        next.delete(projectId);
-      } else {
-        next.add(projectId);
-      }
-      return next;
-    });
-  };
 
   // ── Render helpers ──
 
   const renderSessionItem = (sess: Session) => (
     <div
       key={sess.id}
-      className={`flex items-center gap-2 px-3 py-2 rounded-lg mb-1 cursor-pointer group transition-all ml-5 ${
-        currentSession?.id === sess.id
-          ? 'bg-purple-50 dark:bg-purple-900/30 text-purple-700 dark:text-purple-300'
-          : 'hover:bg-purple-50/50 dark:hover:bg-gray-700/50 text-gray-700 dark:text-gray-300'
-      }`}
+      className={`sess${currentSession?.id === sess.id ? ' active' : ''}`}
+      onClick={() => selectSession(sess.id)}
+      onDoubleClick={() => handleStartEdit(sess)}
     >
-      {sess.mode === 'autonomous' || (sess as any).mode === 'autonomous' ? (
-        <span className="w-2 h-2 rounded-full bg-purple-500 flex-shrink-0" title="自主模式" />
-      ) : (
-        <MessageSquare size={14} className="flex-shrink-0 text-gray-400 dark:text-gray-500" />
-      )}
       {editingId === sess.id ? (
         <input
           type="text"
@@ -208,122 +178,69 @@ export function Sidebar() {
           onChange={(e) => setEditingTitle(e.target.value)}
           onBlur={handleSaveEdit}
           onKeyDown={(e) => e.key === 'Enter' && handleSaveEdit()}
-          className="flex-1 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-600 rounded px-2 py-1 text-sm focus:outline-none focus:ring-2 focus:ring-purple-500 dark:text-gray-100"
           autoFocus
         />
       ) : (
-        <span
-          className="flex-1 truncate text-sm"
-          onClick={() => selectSession(sess.id)}
-          onDoubleClick={() => handleStartEdit(sess)}
-        >
-          {sess.title}
-        </span>
+        <span className="title">{sess.title}</span>
       )}
-      <div
-        className={`flex items-center gap-1 flex-shrink-0 transition-opacity ${
-          activePopconfirmId === sess.id || currentSession?.id === sess.id
-            ? 'opacity-100'
-            : 'opacity-0 group-hover:opacity-100'
-        }`}
-        onClick={(e) => e.stopPropagation()}
-      >
+      <div className="actions" onClick={(e) => e.stopPropagation()}>
         <Popconfirm
-          title="确认删除此会话？"
-          onConfirm={() => deleteSession(sess.id)}
-          onOpenChange={(visible) => setActivePopconfirmId(visible ? sess.id : null)}
+          title={showArchived ? '确认删除此会话？' : '确认归档此会话？'}
+          onConfirm={() => (showArchived ? deleteSession(sess.id) : archiveSession(sess.id))}
           okText="确认"
           cancelText="取消"
           placement="right"
           okButtonProps={{ danger: true, size: 'small' }}
           cancelButtonProps={{ size: 'small' }}
         >
-          <button
-            className="p-1 rounded hover:bg-gray-200 dark:hover:bg-gray-700 text-gray-400 dark:text-gray-500 hover:text-red-500 dark:hover:text-red-400 transition-colors"
-            title="删除"
-          >
-            <Trash2 size={14} />
+          <button title="删除">
+            <X size={14} />
           </button>
         </Popconfirm>
-        <button
-          onClick={(e) => {
-            e.stopPropagation();
-            if (showArchived) {
-              unarchiveSession(sess.id);
-            } else {
-              archiveSession(sess.id);
-            }
-          }}
-          className="p-1 rounded hover:bg-gray-200 dark:hover:bg-gray-700 text-gray-400 hover:text-amber-500 dark:hover:text-amber-400 transition-colors"
-          title={showArchived ? '恢复' : '归档'}
-        >
-          {showArchived ? <RotateCcw size={14} /> : <Archive size={14} />}
-        </button>
       </div>
     </div>
   );
 
   const renderProject = (project: Project) => {
-    const isExpanded = expandedProjectIds.has(project.id);
     const projectSessions = sessionsByProject.get(project.id) ?? [];
 
     return (
-      <div key={project.id} className="mb-1">
-        {/* Project header */}
-        <div
-          className={`flex items-center gap-2 px-3 py-2 rounded-lg cursor-pointer group transition-all ${
-            activeProjectId === project.id
-              ? 'bg-purple-50/80 dark:bg-purple-900/20 ring-1 ring-purple-200 dark:ring-purple-800'
-              : 'hover:bg-purple-50/50 dark:hover:bg-gray-700/50'
-          }`}
-          onClick={() => { setActiveProjectId(project.id); toggleProjectExpand(project.id); }}
+      <div key={project.id} className="mb-2">
+        {/* Project header — actions via right-click dropdown menu */}
+        <Dropdown
+          menu={{
+            items: [
+              {
+                key: 'new-session',
+                icon: <MessageSquare size={14} />,
+                label: '新建会话',
+                onClick: (e) => { e.domEvent.stopPropagation(); handleCreateSession(project.id); },
+              },
+              { type: 'divider' },
+              {
+                key: 'delete',
+                icon: <Trash2 size={14} />,
+                label: '删除项目',
+                danger: true,
+                onClick: (e) => { e.domEvent.stopPropagation(); handleDeleteProject(project.id); },
+              },
+            ],
+            style: { minWidth: 140 },
+          }}
+          trigger={['contextMenu']}
+          placement="rightTop"
         >
-          <button className="p-0.5 rounded hover:bg-gray-200 dark:hover:bg-gray-700 text-gray-400 dark:text-gray-500 transition-colors flex-shrink-0">
-            {isExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-          </button>
-          <Kanban size={16} className={`flex-shrink-0 ${isExpanded ? 'text-purple-500' : 'text-purple-400'}`} />
-          <div className="flex-1 min-w-0">
-            <span className="text-sm font-medium text-gray-800 dark:text-gray-200 truncate block">
-              {project.name}
-            </span>
-            <span className="text-[10px] text-gray-400 dark:text-gray-500 truncate block">
-              {project.path}
-            </span>
-          </div>
-          <Dropdown
-            menu={{
-              items: [
-                {
-                  key: 'new-session',
-                  icon: <MessageSquare size={14} />,
-                  label: '新建会话',
-                  onClick: (e) => { e.domEvent.stopPropagation(); handleCreateSession(project.id); },
-                },
-                { type: 'divider' },
-                {
-                  key: 'delete',
-                  icon: <Trash2 size={14} />,
-                  label: '删除项目',
-                  danger: true,
-                  onClick: (e) => { e.domEvent.stopPropagation(); handleDeleteProject(project.id); },
-                },
-              ],
-              style: { minWidth: 140 },
-            }}
-            trigger={['click']}
-            placement="bottomRight"
+          <div
+            className={`project${activeProjectId === project.id ? ' active' : ''}`}
+            onClick={() => setActiveProjectId(project.id)}
           >
-            <button
-              onClick={(e) => e.stopPropagation()}
-              className="p-1 rounded hover:bg-gray-200 dark:hover:bg-gray-700 text-gray-400 dark:text-gray-500 hover:text-gray-600 dark:hover:text-gray-300 transition-all flex-shrink-0"
-            >
-              <MoreHorizontal size={16} />
-            </button>
-          </Dropdown>
-        </div>
+            <span className="title">{project.name}</span>
+            <span className="path">{project.path}</span>
+          </div>
+        </Dropdown>
 
         {/* Sessions nested under project */}
-        {isExpanded && projectSessions.map(renderSessionItem)}
+        <div className="sessions">{projectSessions.map(renderSessionItem)}</div>
       </div>
     );
   };

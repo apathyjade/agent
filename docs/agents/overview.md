@@ -234,9 +234,11 @@ schemars = "1.2"    # JSON Schema derive（匹配 Rig 内部版本）
 | `edit` | ✅ | 多处精确替换，返回 diff |
 | `search` | ✅ | 正则搜索，遵循 `.gitignore` |
 | `list` | ✅ | 列目录，支持深度与 glob |
-| `shell` | ✅ | `sh -c` 执行命令（Windows 需 Git Bash/WSL） |
+| `shell` | ✅ | 跨平台执行命令：Windows 优先 PowerShell（pwsh → powershell → cmd），Unix 用 `sh -c`；无需 Git Bash/WSL。每次需确认 |
 | `delete` | ✅ | 删除文件（拒绝目录） |
 | `move` | ✅ | 移动/重命名文件 |
+| `fetch` | ✅ | HTTP GET（仅 http/https，30s 超时，5MB 上限）；HTML 转文本，其他类型原样返回；只读，自动放行 |
+| `now` | ✅ | 当前时间（UTC、本地、偏移、unix 毫秒）；只读 |
 
 > 以上全部来自官方 `rig-tools` crate，项目不再维护本地文件/执行工具。
 > 工具的实际启用状态来自 `AppConfig.enabled_tools`，`list_tools` 直接返回注册表里的状态。

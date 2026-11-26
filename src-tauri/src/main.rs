@@ -55,6 +55,13 @@ pub fn main() {
                 commands::create_project,
                 commands::delete_project,
                 commands::get_project_sessions,
+                commands::get_project_changes,
+                commands::get_project_diff,
+                commands::get_project_file_pair,
+                commands::list_project_files,
+                commands::get_project_tree,
+                commands::search_project_files,
+                commands::read_project_file,
                 commands::get_session_summaries,
                 commands::force_generate_summary,
                 commands::get_lifecycle_config,
@@ -69,6 +76,7 @@ pub fn main() {
                 commands::get_settings,
                 commands::list_tools,
                 commands::toggle_tool,
+                commands::reset_tools,
                 commands::respond_tool_approval,
                 commands::get_skills_env,
                 commands::list_skill_agents,
@@ -233,6 +241,15 @@ async fn bootstrap(app_handle: tauri::AppHandle) {
     {
         if let Err(e) = state.memory.seed_defaults().await {
             log::error!("Failed to seed memories: {}", e);
+        }
+        // 全局搜索守卫标记：写入临时文件供调试与 UI 展示（不影响程序行为）。
+        let _global_marker =
+            features::workspace::search::detect_global_marker(std::path::Path::new("/"));
+        if let Err(e) = std::fs::write(
+            &std::env::temp_dir().join("agent_global_guard.txt"),
+            format!("{:?}\n", _global_marker),
+        ) {
+            log::warn!("global guard marker write failed: {e}");
         }
     }
     {

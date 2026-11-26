@@ -128,6 +128,15 @@ impl AppState {
         let (tools_arc, builtin_catalog) = {
             let mut registry = ToolRegistry::new();
             registry.apply_builtin_enabled(&config.enabled_tools);
+            // 默认根目录：全局设置有效则用它，否则用应用数据目录下的兜底工作区。
+            let root = db
+                .get_setting("default_workspace")
+                .ok()
+                .flatten()
+                .map(std::path::PathBuf::from)
+                .filter(|p| p.is_dir())
+                .unwrap_or_else(crate::app::config::fallback_workspace_dir);
+            registry.set_root(Some(root));
             registry.set_gate(approval.clone());
             let catalog = registry.catalog();
             (Arc::new(Mutex::new(registry)), catalog)

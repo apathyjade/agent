@@ -7,8 +7,10 @@ import { ModuleBar } from './components/common/ModuleBar';
 import { Sidebar } from './components/common/Sidebar';
 import { ChatArea } from './components/session/ChatArea';
 import { WelcomePage } from './components/common/WelcomePage';
+import { ProjectDetailPanel } from './components/management/ProjectDetailPanel';
 import { SkillManagerPage } from './components/management/SkillManagerPage';
 import { McpManagerPage } from './components/management/McpManagerPage';
+import { ToolManagerPage } from './components/management/ToolManagerPage';
 import { MemoryManagerPage } from './components/management/MemoryManagerPage';
 import { PersonaManagerPage } from './components/management/PersonaManagerPage';
 import { IntentManagerPage } from './components/management/IntentManagerPage';
@@ -30,6 +32,7 @@ function App() {
   const darkMode = useStore((state) => state.darkMode);
   const currentSession = useStore((state) => state.currentSession);
   const currentView = useStore((state) => state.currentView);
+  const activeProjectId = useStore((state) => state.activeProjectId);
   const sidebarOpen = useStore((state) => state.sidebarOpen);
 
   let appWindow: ReturnType<typeof getCurrentWindow> | null = null;
@@ -188,6 +191,9 @@ function App() {
     if (currentView === 'mcp-manager') {
       return <McpManagerPage />;
     }
+    if (currentView === 'tool-manager') {
+      return <ToolManagerPage />;
+    }
     if (currentView === 'memory-manager') {
       return <MemoryManagerPage />;
     }
@@ -206,7 +212,14 @@ function App() {
     if (currentView === 'workflows') {
       return <WorkflowManagerPage />;
     }
-    return currentSession ? <ChatArea /> : <WelcomePage />;
+    const main = currentSession ? <ChatArea /> : <WelcomePage />;
+    if (!activeProjectId) return main;
+    return (
+      <div className="flex h-full">
+        <div className="flex-1 min-w-0 h-full">{main}</div>
+        <ProjectDetailPanel />
+      </div>
+    );
   };
 
   return (
@@ -225,6 +238,7 @@ function App() {
           <span className="text-[11px] text-gray-400 dark:text-gray-500">
             {currentView === 'skill-manager' ? '技能管理' :
              currentView === 'mcp-manager' ? 'MCP 连接' :
+             currentView === 'tool-manager' ? '工具管理' :
              currentView === 'memory-manager' ? '记忆系统' :
              currentView === 'persona-manager' ? '虚拟人管理' :
              currentView === 'intent-manager' ? '意图管理' :

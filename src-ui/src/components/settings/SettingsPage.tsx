@@ -18,8 +18,10 @@ function getDefaultWorkspacePath(): string {
   return '~/Code';
 }
 
+type TabId = 'providers' | 'prompts' | 'runtime' | 'conversation';
+
 export function SettingsPage() {
-  const [activeTab, setActiveTab] = useState<'providers' | 'prompts' | 'runtime' | 'conversation'>('providers');
+  const [activeTab, setActiveTab] = useState<TabId>('providers');
   const {
     providers, fetchProviders, setupProvider, updateProviderConfig, removeProvider,
     systemPrompts, fetchSystemPrompts, deleteSystemPrompt, setDefaultSystemPrompt,
@@ -81,10 +83,8 @@ export function SettingsPage() {
     setDefaultWorkspace(resolved);
     setSavedWorkspace(resolved);
     localStorage.setItem('agent_default_workspace', resolved);
-    // Persist the OS default if no setting exists yet
-    if (!val) {
-      await api.updateSettings('default_workspace', resolved);
-    }
+    // 不把占位默认值（如 %USERPROFILE%\Code，并非真实目录）写回设置；
+    // 未设置时后端使用应用数据目录下的兜底工作区。
   };
 
   useEffect(() => {
@@ -194,7 +194,7 @@ export function SettingsPage() {
 
   type TabGroup = {
     label: string;
-    items: { id: string; icon: React.ReactNode; label: string }[];
+    items: { id: TabId; icon: React.ReactNode; label: string }[];
   };
 
   const tabGroups: TabGroup[] = [
@@ -784,7 +784,7 @@ export function SettingsPage() {
                   {group.items.map((tab) => (
                     <button
                       key={tab.id}
-                      onClick={() => setActiveTab(tab.id as any)}
+                      onClick={() => setActiveTab(tab.id)}
                       className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm font-medium transition-all text-left ${
                         activeTab === tab.id
                           ? 'bg-purple-100 dark:bg-purple-900/30 text-purple-700 dark:text-purple-300 shadow-sm'

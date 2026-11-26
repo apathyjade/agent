@@ -80,6 +80,10 @@ export async function toggleTool(name: string, enabled: boolean): Promise<void> 
   return invoke('toggle_tool', { name, enabled });
 }
 
+export async function resetTools(): Promise<ToolInfo[]> {
+  return invoke('reset_tools');
+}
+
 // ── System Prompt Commands ──
 
 export async function createSystemPrompt(name: string, content: string, isDefault: boolean): Promise<SystemPrompt> {

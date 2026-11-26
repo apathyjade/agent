@@ -40,5 +40,6 @@ src-ui/playwright-report/
 
 # Log files
 *.log
+log/
 # Playwright CLI
 .playwright-cli/

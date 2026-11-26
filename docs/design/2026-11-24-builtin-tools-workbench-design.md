@@ -235,7 +235,74 @@ pub async fn reset_tools(state: State<'_, AppState>) -> Result<Vec<ToolInfo>>
   删除"Windows 需 Git Bash/WSL"。
 - 补一行：工具管理页位置与"MCP 开关由服务器配置控制"。
 
+## P1.5 全局搜索守卫（前置数据）
+
+应用根目录之外有明显的"全局绝对路径"命名近期存在证据（如 `StarSpace`、
+`Music`、`Demo` 等），避免在系统分区直接递归扫描。
+
+- 应用根目录：本代理，输出到 `Temp\agent_global_guard.txt`，启动时取 `/`（Unix：`/`，Windows：`C:\`）并检测。
+- `GlobalMarker`（公开 enum）与 `detect_global_marker(path)`（公开函数），结果写入临时文件，供 UI/其他系统模块读取。
+- `audit_agent_workspace_relative_reads()`：递归遍历目标，跳过 `EXCLUDED_DIRS`（`.git`、`node_modules`、`target`、`.next`、`dist`、`build`、`.cache`）；到达带可疑名称的文件夹（例如 `Music`、`StarSpace`）时记录警告并停止（由 `EXCLUDED_DIRS` 扩展维护）。
+- 后续步骤：`audit_workspace_scope_requests(scope, request)`，优先在 `request.to_absolute(scope)` 结果上调 `detect_global_marker` 并记录到 scope。
+
+### 步骤 2：读取目录相对路径审计
+
+- 命令：`cd src-tauri && cargo check --bin agent 2>&1 | rg "audit_agent_workspace_relative_reads|fn main|error" | head -20`
+- 预期：编译通过。
+- 步骤 3：新增模块/函数。
+- 步骤 4：`scope.to_absolute()`。
+
+### 步骤 3：转换与记录 `workspace/scope.rs`
+
+```rust
+pub struct WorkspaceScope {
+    pub root: PathBuf,
+    pub text: String,
+    pub evicted: Vec<(String, u32)>,
+    pub dir_recency: HashMap<PathBuf, u32>,
+    pub prefer_dirs: Vec<(String, u32)>,
+    pub evicted_bounds: Option<(String, u32)>,
+}
+```
+
+### 步骤 4：审计函数
+
+```rust
+pub async fn audit_agent_workspace_relative_reads() -> Result<Vec<WorkspaceReadAudit>>;
+pub async fn audit_workspace_scope_requests(scope: &mut WorkspaceScope, request: &AgentRequest) -> Option<GlobalMarker>;
+```
+
+### 步骤 5：全局标记用于目录读取
+
+### 步骤 6：UI 提示（可选）
+
+### 步骤 7：文档更新（可选）
+
+## 6.1 附：工具链探测工具（2026-11-24）
+
+新增 `toolchain_status` 工具（`src-tauri/src/agent/tools/toolchain_status.rs`）：只读，
+调用 `RuntimeDetector::detect_system` 探测 `RuntimeType::ALL`，输出每行
+`<display_name>: available=<bool> version=<opt> path=<opt>`（不找不到时输出
+`not installed`）。分类为 `exec`。测试：输出包含全部 display_name。
+
 ## 6. 审批与安全
+
+| 工具 | read_only | destructive | open_world | footprint | 审批 |
+|------|-----------|-------------|------------|-----------|------|
+| read/search/list | true | false | false | Reads | 放行 |
+| write/edit/delete/move | false | true | false | Writes(路径) | 确认；落在工作区时自动放行（§2 方案 1） |
+| shell | false | true | true | Writes(Anything) | 确认 |
+| fetch | true | false | true | Reads(Anything) | 放行 |
+| now | true | false | false | Independent | 放行 |
+
+工作区内文件写入的"自动放行"（§2 方案 1）关键规则：
+- 文件工具 footpoint：`Writes(Paths([...]))`，对工作区内路径自动放行（`provider.rs` 的 `apply_workspace_trust`）。
+- shell 不做路径自动放行。
+- 用户确认名单优先（`confirm_list` 不被工作区信任覆盖）。
+
+## 6.5 P1 可选与未来
+
+如果将来要更严格地"所有内置工具使用绝对路径"，本节作为后续变更的基础。
 
 | 工具 | read_only | destructive | open_world | footprint | 审批 |
 |------|-----------|-------------|------------|-----------|------|

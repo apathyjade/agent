@@ -12,6 +12,18 @@ pub struct GitFileStatus {
     pub staged: bool,
 }
 
+/// 相对 HEAD 的一个改动文件。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GitFileChange {
+    pub path: String,
+    /// 取值："added"、"modified"、"deleted"、"renamed"、"untracked"、"typechange"
+    pub status: String,
+    /// 是否存在已暂存的改动
+    pub staged: bool,
+    pub additions: u32,
+    pub deletions: u32,
+}
+
 /// 一条提交记录。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CommitInfo {
@@ -131,6 +143,159 @@ impl GitIntegration {
         }).map_err(|e| crate::core::error::AppError::Workspace(format!("Git diff print error: {}", e)))?;
 
         Ok(result)
+    }
+
+    /// 列出相对 HEAD（无 HEAD 时相对索引）有改动的文件及增删行数。
+    ///
+    /// 状态和暂存标记沿用 `status()` 的结果；仅 `WT_NEW` 的未跟踪文件
+    /// 记为 `untracked`。
+    pub fn changes(&self) -> Result<Vec<GitFileChange>> {
+        let repo = match &self.repo {
+            Some(r) => r,
+            None => return Ok(Vec::new()),
+        };
+
+        let stats = self.head_stats()?;
+        let mut results = Vec::new();
+        for entry in self.status()? {
+            // 未跟踪判断需要原始状态位，`status()` 已把 WT_NEW 归入 added
+            let untracked = repo
+                .status_file(Path::new(&entry.path))
+                .map(|flags| flags.contains(git2::Status::WT_NEW))
+                .unwrap_or(false);
+            let status = if untracked {
+                "untracked".to_string()
+            } else {
+                entry.status
+            };
+            let (additions, deletions) = stats
+                .iter()
+                .find(|(p, _, _)| *p == entry.path)
+                .map(|(_, a, d)| (*a, *d))
+                .unwrap_or((0, 0));
+            results.push(GitFileChange {
+                path: entry.path,
+                status,
+                staged: entry.staged,
+                additions,
+                deletions,
+            });
+        }
+
+        Ok(results)
+    }
+
+    /// 以 HEAD tree 为基准输出工作区 diff，可按路径过滤。
+    ///
+    /// 覆盖已暂存与未暂存改动，未跟踪文件按整文件新增输出；空仓库退化为
+    /// 「索引 vs 工作区」。前缀约定与 `diff()` 一致。
+    pub fn diff_vs_head(&self, path: Option<&str>) -> Result<String> {
+        let repo = match &self.repo {
+            Some(r) => r,
+            None => return Ok("(not a git repository)".to_string()),
+        };
+
+        let mut opts = git2::DiffOptions::new();
+        opts.include_untracked(true);
+        opts.show_untracked_content(true);
+        if let Some(p) = path {
+            opts.pathspec(p);
+        }
+
+        let mut result = String::new();
+        let head_tree = repo.head().ok().and_then(|h| h.peel_to_tree().ok());
+        // HEAD → 索引：已暂存改动
+        if let Some(tree) = &head_tree {
+            let diff = repo
+                .diff_tree_to_index(Some(tree), None, Some(&mut opts))
+                .map_err(|e| crate::core::error::AppError::Workspace(format!("Git diff error: {}", e)))?;
+            Self::append_patch(&diff, &mut result)?;
+        }
+        // 索引 → 工作区：未暂存改动与未跟踪文件
+        let diff = repo
+            .diff_index_to_workdir(None, Some(&mut opts))
+            .map_err(|e| crate::core::error::AppError::Workspace(format!("Git diff error: {}", e)))?;
+        Self::append_patch(&diff, &mut result)?;
+
+        Ok(result)
+    }
+
+    /// 按既有前缀约定把补丁追加到输出。
+    fn append_patch(diff: &git2::Diff, result: &mut String) -> Result<()> {
+        diff.print(git2::DiffFormat::Patch, |_delta, _hunk, line| {
+            let prefix = match line.origin() {
+                '+' => "+",
+                '-' => "-",
+                _ => " ",
+            };
+            if let Ok(content) = std::str::from_utf8(line.content()) {
+                let content = content.trim_end_matches('\n');
+                result.push_str(&format!("{}{}\n", prefix, content));
+            }
+            true
+        }).map_err(|e| crate::core::error::AppError::Workspace(format!("Git diff print error: {}", e)))?;
+        Ok(())
+    }
+
+    /// 统计每个路径相对 HEAD 的增删行数；返回 (路径, 新增, 删除)。
+    fn head_stats(&self) -> Result<Vec<(String, u32, u32)>> {
+        let repo = match &self.repo {
+            Some(r) => r,
+            None => return Ok(Vec::new()),
+        };
+
+        let mut opts = git2::DiffOptions::new();
+        opts.include_untracked(true);
+        opts.show_untracked_content(true);
+        opts.context_lines(0);
+
+        let mut stats: Vec<(String, u32, u32)> = Vec::new();
+        let head_tree = repo.head().ok().and_then(|h| h.peel_to_tree().ok());
+        if let Some(tree) = &head_tree {
+            let diff = repo
+                .diff_tree_to_index(Some(tree), None, Some(&mut opts))
+                .map_err(|e| crate::core::error::AppError::Workspace(format!("Git diff error: {}", e)))?;
+            Self::accumulate_stats(&diff, &mut stats)?;
+        }
+        let diff = repo
+            .diff_index_to_workdir(None, Some(&mut opts))
+            .map_err(|e| crate::core::error::AppError::Workspace(format!("Git diff error: {}", e)))?;
+        Self::accumulate_stats(&diff, &mut stats)?;
+
+        Ok(stats)
+    }
+
+    /// 逐行累计 +/- 行数。
+    fn accumulate_stats(
+        diff: &git2::Diff,
+        stats: &mut Vec<(String, u32, u32)>,
+    ) -> Result<()> {
+        diff.print(git2::DiffFormat::Patch, |delta, _hunk, line| {
+            let path = delta
+                .new_file()
+                .path()
+                .or_else(|| delta.old_file().path())
+                .map(|p| p.to_string_lossy().to_string())
+                .unwrap_or_default();
+            // 行回调中按需创建条目，避免多处借用
+            if !stats.iter().any(|(p, _, _)| *p == path) {
+                stats.push((path.clone(), 0, 0));
+            }
+            let content = std::str::from_utf8(line.content()).unwrap_or("");
+            // 跳过 "+++ b/x" / "--- a/x" 文件头
+            let is_header = content.starts_with("+++ ") || content.starts_with("--- ");
+            if let Some(entry) = stats.iter_mut().find(|(p, _, _)| *p == path) {
+                if !is_header {
+                    match line.origin() {
+                        '+' => entry.1 += 1,
+                        '-' => entry.2 += 1,
+                        _ => {}
+                    }
+                }
+            }
+            true
+        }).map_err(|e| crate::core::error::AppError::Workspace(format!("Git diff stats error: {}", e)))?;
+        Ok(())
     }
 
     /// 按时间倒序返回最近 `n` 条提交。
@@ -320,5 +485,71 @@ mod tests {
         assert!(git.status().unwrap().is_empty());
         assert_eq!(git.log(5).unwrap().len(), 0);
         assert!(git.diff(None).unwrap().contains("not a git repository"));
+        assert!(git.changes().unwrap().is_empty());
+        assert!(git.diff_vs_head(None).unwrap().contains("not a git repository"));
+    }
+
+    #[test]
+    fn test_changes_reports_modified_untracked_and_staged() {
+        let dir = init_test_repo();
+
+        // 追加一个已暂存的新文件
+        let repo = git2::Repository::open(dir.path()).unwrap();
+        fs::write(dir.path().join("staged.rs"), "let a = 1;\nlet b = 2;\n").unwrap();
+        let mut index = repo.index().unwrap();
+        index.add_path(Path::new("staged.rs")).unwrap();
+        index.write().unwrap();
+
+        let git = GitIntegration::open(dir.path()).unwrap();
+        let changes = git.changes().unwrap();
+
+        // 已修改：README.md 新增 1 行
+        let readme = changes.iter().find(|c| c.path == "README.md").unwrap();
+        assert_eq!(readme.status, "modified");
+        assert_eq!((readme.additions, readme.deletions), (1, 0));
+
+        // 未跟踪：new.rs 整文件计为新增
+        let new_file = changes.iter().find(|c| c.path == "new.rs").unwrap();
+        assert_eq!(new_file.status, "untracked");
+        assert_eq!((new_file.additions, new_file.deletions), (1, 0));
+
+        // 已暂存：staged.rs 两行
+        let staged = changes.iter().find(|c| c.path == "staged.rs").unwrap();
+        assert_eq!(staged.status, "added");
+        assert!(staged.staged);
+        assert_eq!((staged.additions, staged.deletions), (2, 0));
+    }
+
+    #[test]
+    fn test_diff_vs_head_contains_added_lines() {
+        let dir = init_test_repo();
+        let git = GitIntegration::open(dir.path()).unwrap();
+
+        let output = git.diff_vs_head(None).unwrap();
+        assert!(output.contains("+Modified content"), "modified line should be added: {output}");
+        // 未跟踪文件按整文件新增输出
+        assert!(output.contains("+fn main() {}"), "untracked file content should be added: {output}");
+
+        let single = git.diff_vs_head(Some("README.md")).unwrap();
+        assert!(single.contains("+Modified content"));
+    }
+
+    #[test]
+    fn test_diff_vs_head_empty_repo() {
+        let dir = TempDir::new().unwrap();
+        let repo = git2::Repository::init(dir.path()).unwrap();
+        {
+            let mut config = repo.config().unwrap();
+            config.set_str("user.name", "test").unwrap();
+            config.set_str("user.email", "test@test.com").unwrap();
+        }
+
+        fs::write(dir.path().join("a.txt"), "hello\n").unwrap();
+
+        let git = GitIntegration::open(dir.path()).unwrap();
+        // 无 HEAD 不应报错，未跟踪文件仍可见
+        let output = git.diff_vs_head(None).unwrap();
+        assert!(output.contains("+hello"), "empty repo diff: {output}");
+        assert!(git.changes().unwrap().iter().any(|c| c.path == "a.txt"));
     }
 }

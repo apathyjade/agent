@@ -6,7 +6,7 @@ use futures::stream::BoxStream;
 use rig::agent::StreamingResult;
 use rig::completion::{Message, ToolAnnotations};
 use rig::tool::DynamicTool;
-use rig::__core::tool::Touches;
+use rig::__core::tool::{Scope, Touches};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use crate::core::error::{AppError, Result};
@@ -28,6 +28,55 @@ pub struct ToolPolicyMeta {
     pub annotations: ToolAnnotations,
     /// 按参数计算的调用级范围。
     pub footprint: Option<FootprintFn>,
+    /// 工作区根目录：写入目标全部位于其内时可免确认（见 [`apply_workspace_trust`]）。
+    pub trusted_root: Option<std::path::PathBuf>,
+}
+
+/// 解析路径中的符号链接：目标不存在时回退到最近存在的祖先目录拼接剩余部分。
+fn resolve_symlinks(path: &std::path::Path) -> std::path::PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| {
+        // 逐级回退，找到最近存在的祖先。
+        let mut ancestors: Vec<_> = path.ancestors().filter(|a| a.exists()).collect();
+        ancestors.reverse();
+        match ancestors.last() {
+            Some(base) => {
+                let base = std::fs::canonicalize(base).unwrap_or_else(|_| base.to_path_buf());
+                let rest = path.strip_prefix(&base).unwrap_or(path);
+                base.join(rest)
+            }
+            None => path.to_path_buf(),
+        }
+    })
+}
+
+/// 工作区信任：写入目标全部位于 `root` 之内，且工具未被列入确认名单时，
+/// 把"需要确认"放宽为"放行"。shell 等无法按路径界定的调用（`Writes(Anything)`）不受影响。
+///
+/// 符号链接经 [`resolve_symlinks`] 展开后再做前缀判定，避免工作区内指向外部的
+/// 软链在形式上满足"在内"时被放行。
+pub fn apply_workspace_trust(
+    decision: ApprovalDecision,
+    policy: &ToolPolicy,
+    tool_name: &str,
+    footprint: Option<&Touches>,
+    root: Option<&std::path::Path>,
+) -> ApprovalDecision {
+    let (ApprovalDecision::Confirm, Some(root)) = (&decision, root) else {
+        return decision;
+    };
+    if policy.confirm_list.iter().any(|name| name == tool_name) {
+        return decision;
+    }
+    let root = resolve_symlinks(root);
+    match footprint {
+        Some(Touches::Writes(Scope::Paths(paths)))
+            if !paths.is_empty()
+                && paths.iter().all(|path| resolve_symlinks(path).starts_with(&root)) =>
+        {
+            ApprovalDecision::Allow
+        }
+        _ => decision,
+    }
 }
 
 /// 注册名 → 策略元数据。
@@ -368,6 +417,49 @@ impl ProviderRegistry {
 mod tests {
     use super::*;
     use rig::__core::tool::{Scope, Touches};
+
+    #[test]
+    fn workspace_trust_allows_only_writes_inside_the_root() {
+        let root = std::path::Path::new("/ws");
+        let policy = ToolPolicy::default();
+        let inside = Touches::Writes(Scope::Paths(vec![std::path::PathBuf::from("/ws/a.md")]));
+        let outside = Touches::Writes(Scope::Paths(vec![std::path::PathBuf::from("/etc/x")]));
+        let anything = Touches::Writes(Scope::Anything);
+
+        let trust = |fp: &Touches, p: &ToolPolicy| {
+            apply_workspace_trust(ApprovalDecision::Confirm, p, "write", Some(fp), Some(root))
+        };
+        assert_eq!(trust(&inside, &policy), ApprovalDecision::Allow);
+        assert_eq!(trust(&outside, &policy), ApprovalDecision::Confirm);
+        assert_eq!(trust(&anything, &policy), ApprovalDecision::Confirm);
+
+        // 用户把工具列入确认名单时，工作区信任不得绕过它。
+        let listed = ToolPolicy {
+            confirm_list: vec!["write".to_string()],
+            ..ToolPolicy::default()
+        };
+        assert_eq!(trust(&inside, &listed), ApprovalDecision::Confirm);
+    }
+    #[cfg(windows)]
+    #[test]
+    fn workspace_trust_rejects_symlink_escape() {
+        use std::os::windows::fs::symlink_dir;
+
+        let outside = std::env::temp_dir().join(format!("ws-out-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&outside).expect("创建目录");
+        let link = outside.join("link");
+        // 权限不足时跳过该测试。
+        if symlink_dir(&outside, &link).is_err() {
+            return;
+        }
+
+        let root = std::path::Path::new("/ws");
+        let fp = Touches::Writes(Scope::Paths(vec![link.join("note.md")]));
+        let trust = apply_workspace_trust(ApprovalDecision::Confirm, &ToolPolicy::default(), "write", Some(&fp), Some(root));
+        assert_eq!(trust, ApprovalDecision::Confirm, "符号链接逃逸应仍需确认");
+
+        let _ = std::fs::remove_dir_all(&outside);
+    }
     use std::path::PathBuf;
 
     fn annotations(destructive: bool, read_only: bool) -> ToolAnnotations {

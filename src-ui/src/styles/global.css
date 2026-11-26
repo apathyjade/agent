@@ -300,3 +300,116 @@ html, body {
 .dark * {
   scrollbar-color: rgba(255, 255, 255, 0.15) transparent;
 }
+
+/* ── 会话/项目列表样式（与 mockup-session-list.html 一致） ── */
+.project {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  cursor: pointer;
+  transition: background .15s;
+  border-radius: 10px;
+  background: #faf5ff;
+}
+.project.active {
+  box-shadow: 0 1px 2px rgba(0, 0, 0, .04);
+}
+.project .title {
+  font-size: 13px;
+  font-weight: 500;
+  color: #3730a3;
+  flex: 0 0 60%;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.project .path {
+  font-size: 10px;
+  color: #a5b4fc;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.project svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  color: #7c3aed;
+}
+.sessions {
+  padding: 2px 0 12px;
+}
+.sess {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  margin: 2px 0;
+  border-radius: 12px;
+  cursor: pointer;
+  transition: background .15s;
+  background: transparent;
+  color: #6b7280;
+  font-size: 13px;
+}
+.sess:hover {
+  background: #f8fafc;
+  color: #374151;
+}
+.sess.active {
+  background: #f5f3ff;
+  color: #6b21a8;
+  font-weight: 500;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, .04);
+}
+.sess .dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+  background: #a855f7;
+}
+.sess svg {
+  width: 13px;
+  height: 13px;
+  flex: none;
+  color: #9ca3af;
+}
+.sess .title {
+  flex: 0 0 60%;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sess .actions {
+  display: flex;
+  gap: 2px;
+  flex: none;
+  margin-left: auto;
+  opacity: 0;
+  transition: opacity .15s;
+}
+.sess:hover .actions,
+.sess.active .actions {
+  opacity: 1;
+}
+.actions button {
+  width: 24px;
+  height: 24px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: #9ca3af;
+  cursor: pointer;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.actions button:hover {
+  background: #e5e7eb;
+  color: #52525b;
+}
