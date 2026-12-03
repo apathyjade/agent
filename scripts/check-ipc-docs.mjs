@@ -8,7 +8,7 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 
-const ROOT = join(process.cwd(), 'src-tauri', 'src', 'app', 'commands');
+const ROOT = join(process.cwd(), 'crates', 'desktop', 'src', 'app', 'commands');
 
 function walk(dir, out = []) {
   for (const entry of readdirSync(dir)) {
@@ -24,7 +24,7 @@ let documented = 0;
 const missing = [];
 
 for (const file of walk(ROOT)) {
-  const rel = relative(join(process.cwd(), 'src-tauri'), file);
+  const rel = relative(join(process.cwd(), 'crates', 'desktop'), file);
   const lines = readFileSync(file, 'utf8').split(/\r?\n/);
 
   for (let i = 0; i < lines.length; i++) {

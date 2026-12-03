@@ -43,15 +43,15 @@ jobs:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-            src-tauri/target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('src-tauri/Cargo.lock') }}
+            target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('Cargo.lock') }}
 
       - name: Check Rust formatting
-        working-directory: ./src-tauri
+        working-directory: ./crates/desktop
         run: cargo fmt --check
 
       - name: Clippy
-        working-directory: ./src-tauri
+        working-directory: ./crates/desktop
         run: cargo clippy -- -D warnings
 
       - name: Install Node.js
@@ -101,11 +101,11 @@ jobs:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-            src-tauri/target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('src-tauri/Cargo.lock') }}
+            target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('Cargo.lock') }}
 
       - name: Run Rust tests
-        working-directory: ./src-tauri
+        working-directory: ./crates/desktop
         run: cargo test
 
       - name: Install Node.js
@@ -125,5 +125,5 @@ jobs:
 
       - name: Build Tauri (Linux)
         if: matrix.os == 'ubuntu-latest'
-        working-directory: ./src-tauri
+        working-directory: ./crates/desktop
         run: cargo build

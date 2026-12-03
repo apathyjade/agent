@@ -16,7 +16,7 @@
 
 ```
 agent/
-├── src-tauri/                        # Tauri Rust 后端
+├── crates/desktop/                   # Tauri Rust 后端
 │   ├── src/
 │   │   ├── main.rs                  # 二进制入口
 │   │   ├── lib.rs                   # 入口：模块声明 + invoke_handler（组合根）
@@ -104,7 +104,7 @@ agent/
 
 ## 代码注释约定
 
-Rust 后端（`src-tauri/`）的注释统一使用**简体中文**：
+Rust 后端（`crates/desktop/`）的注释统一使用**简体中文**：
 
 | 注释类型 | 语言 | 说明 |
 |---|---|---|

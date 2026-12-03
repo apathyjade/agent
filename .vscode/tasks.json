@@ -44,9 +44,9 @@
       "label": "rust: build",
       "type": "shell",
       "command": "cargo",
-      "args": ["build", "--manifest-path", "${workspaceFolder}/src-tauri/Cargo.toml"],
+      "args": ["build", "--manifest-path", "${workspaceFolder}/crates/desktop/Cargo.toml"],
       "options": {
-        "cwd": "${workspaceFolder}/src-tauri"
+        "cwd": "${workspaceFolder}/crates/desktop"
       },
       "group": {
         "kind": "build",
@@ -58,9 +58,9 @@
       "label": "rust: check",
       "type": "shell",
       "command": "cargo",
-      "args": ["check", "--manifest-path", "${workspaceFolder}/src-tauri/Cargo.toml", "--all-targets"],
+      "args": ["check", "--manifest-path", "${workspaceFolder}/crates/desktop/Cargo.toml", "--all-targets"],
       "options": {
-        "cwd": "${workspaceFolder}/src-tauri"
+        "cwd": "${workspaceFolder}/crates/desktop"
       },
       "problemMatcher": ["$rustc"]
     },
@@ -68,9 +68,9 @@
       "label": "rust: test",
       "type": "shell",
       "command": "cargo",
-      "args": ["test", "--manifest-path", "${workspaceFolder}/src-tauri/Cargo.toml"],
+      "args": ["test", "--manifest-path", "${workspaceFolder}/crates/desktop/Cargo.toml"],
       "options": {
-        "cwd": "${workspaceFolder}/src-tauri"
+        "cwd": "${workspaceFolder}/crates/desktop"
       },
       "group": "test",
       "problemMatcher": ["$rustc"]
@@ -82,7 +82,7 @@
       "command": "cargo",
       "args": ["tauri", "dev"],
       "options": {
-        "cwd": "${workspaceFolder}/src-tauri"
+        "cwd": "${workspaceFolder}/crates/desktop"
       },
       "presentation": {
         "reveal": "always",

@@ -1,6 +1,5 @@
 ﻿# Rust
 /target
-Cargo.lock
 
 # Node
 src-ui/node_modules
@@ -21,12 +20,10 @@ src-ui/dist
 .DS_Store
 Thumbs.db
 
-# Tauri
-src-tauri/target
-
 # Agent tools & temp
 .omo/
 .opencode/
+.superpowers/
 openspec/
 src-ui/capture_errors.mjs
 src-ui/*.png

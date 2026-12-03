@@ -1,0 +1,21 @@
+[workspace]
+resolver = "2"
+members = ["crates/*"]
+
+# 依赖包关闭 debuginfo：cc-rs 在 debug 构建下会给 C 源文件加 -Z7，本机 MSVC 14.44
+# 在「被 Rust 进程以 CreateProcess 方式启动 + -Z7」时会报 D8050
+# （cannot execute c1.dll: failed to get command line into debug records），
+# 导致 aws-lc-sys / stacker / libsqlite3-sys 等 C 依赖无法从零编译。
+# 该设置不影响 workspace 自身 crate 的调试信息。
+[profile.dev.package."*"]
+debug = false
+
+[profile.test.package."*"]
+debug = false
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.77.2"
+license = "MIT"
+publish = false

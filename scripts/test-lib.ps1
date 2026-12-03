@@ -9,12 +9,12 @@
 
 $ErrorActionPreference = 'Stop'
 
-cargo test --manifest-path src-tauri/Cargo.toml --lib --no-run
+cargo test --manifest-path crates/desktop/Cargo.toml --lib --no-run
 if ($LASTEXITCODE -ne 0) {
     exit $LASTEXITCODE
 }
 
-$exe = Get-ChildItem 'src-tauri/target/debug/deps/agent_lib-*.exe' |
+$exe = Get-ChildItem 'crates/desktop/target/debug/deps/agent_lib-*.exe' |
     Sort-Object LastWriteTime -Descending |
     Select-Object -First 1
 if (-not $exe) {
@@ -30,7 +30,7 @@ if (-not $mt) {
     exit 1
 }
 
-& $mt.FullName -nologo -manifest 'src-tauri/tests.manifest' -outputresource:"$($exe.FullName);#1"
+& $mt.FullName -nologo -manifest 'crates/desktop/tests.manifest' -outputresource:"$($exe.FullName);#1"
 if ($LASTEXITCODE -ne 0) {
     exit $LASTEXITCODE
 }

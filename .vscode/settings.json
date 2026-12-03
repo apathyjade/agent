@@ -1,5 +1,5 @@
 {
-  "rust-analyzer.linkedProjects": ["src-tauri/Cargo.toml"],
+  "rust-analyzer.linkedProjects": ["crates/desktop/Cargo.toml"],
   "rust-analyzer.check.command": "clippy",
   "rust-analyzer.cargo.allTargets": true,
   "[rust]": {

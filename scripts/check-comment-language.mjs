@@ -1,4 +1,4 @@
-// 检查 src-tauri 下是否残留英文代码注释。
+// 检查 crates/desktop 下是否残留英文代码注释。
 // 用法：node scripts/check-comment-language.mjs
 //
 // 规则（见 AGENTS.md「输出语言」）：
@@ -12,7 +12,7 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 
-const ROOT = join(process.cwd(), 'src-tauri', 'src');
+const ROOT = join(process.cwd(), 'crates', 'desktop', 'src');
 const CJK = /[\u4e00-\u9fff]/;
 
 // 注释里允许出现的英文片段（术语、代码标识、路径、链接等）
@@ -84,7 +84,7 @@ const files = walk(ROOT);
 const offenders = [];
 
 for (const file of files) {
-  const rel = relative(join(process.cwd(), 'src-tauri'), file);
+  const rel = relative(join(process.cwd(), 'crates', 'desktop'), file);
   const lines = readFileSync(file, 'utf8').split(/\r?\n/);
 
   // 标记处于原始字符串（r#"..."#）内部的行 —— 那是提示词模板文本，不是注释

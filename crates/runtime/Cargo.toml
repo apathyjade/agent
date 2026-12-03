@@ -1,0 +1,26 @@
+[package]
+name = "agent-runtime"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+agent-core = { path = "../core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_yaml = "0.9"
+async-trait = "0.1"
+chrono = { version = "0.4", features = ["serde"] }
+futures = "0.3"
+semver = { version = "1", features = ["serde"] }
+sha2 = "0.10"
+tokio = { version = "1", features = ["full"] }
+log = "0.4"
+reqwest = { version = "0.12", features = ["json", "stream", "blocking"] }
+regex = "1"
+dirs = "5"
+zip = "2"
+tar = "0.4"
+flate2 = "1"

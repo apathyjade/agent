@@ -5,7 +5,7 @@
 #   cargo make <task>           # 执行任务，例如 cargo make ci
 #   cargo make --list-all-steps # 查看任务与分类
 #
-# 注意：仓库根目录不是 Cargo 包（真实包在 src-tauri/），
+# 注意：真实包在 crates/desktop/，
 # 因此必须关闭 workspace 自动探测，任务内用 cwd 切换到子目录。
 
 [config]
@@ -13,7 +13,7 @@ default_to_workspace = false
 skip_core_tasks = true
 
 [env]
-RUST_DIR = "src-tauri"
+RUST_DIR = "crates/desktop"
 CARGO_TERM_COLOR = "always"
 
 # ─────────────────────────── Rust ───────────────────────────

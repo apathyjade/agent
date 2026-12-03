@@ -1,6 +1,6 @@
 param(
     [Parameter(Mandatory = $true)][string[]]$Map,
-    [string[]]$Roots = @('src-tauri/src', 'src-tauri/tests')
+    [string[]]$Roots = @('crates/desktop/src', 'crates/desktop/tests')
 )
 $ErrorActionPreference = 'Stop'
 $utf8 = New-Object System.Text.UTF8Encoding($false)

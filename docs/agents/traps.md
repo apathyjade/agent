@@ -18,9 +18,9 @@
 
 ## 项目配置
 
-- **CSP 限制**：`connect-src` 白名单在 `src-tauri/tauri.conf.json` 中——新增 provider 或修改 base URL 需同步添加
-- **`beforeDevCommand` 的 cwd 是前端目录**：该命令在 `dirs.frontend`（仓库根目录）下执行，而非 `src-tauri/`。路径必须写成 `cd src-ui && ...`，写成 `cd ../src-ui` 会报"系统找不到指定的路径"
-- **双 Cargo.lock**：`src-tauri/Cargo.lock` 已提交，而根目录 `.gitignore` 有 `Cargo.lock` 条目。在根目录执行 `cargo build` 会生成过时的 `Cargo.lock`。始终在 `src-tauri/` 目录下工作
+- **CSP 限制**：`connect-src` 白名单在 `crates/desktop/tauri.conf.json` 中——新增 provider 或修改 base URL 需同步添加
+- **`beforeDevCommand` 的 cwd 由配置显式给出**：现在写成 `{ "script": "npm run dev", "cwd": "../../src-ui" }`，不再依赖 `dirs.frontend` 推断。改回字符串形式会退回「在 `crates/desktop` 下执行」的旧行为，vite 起不来且报错指向 npm
+- **双 Cargo.lock**：`crates/desktop/Cargo.lock` 已提交，而根目录 `.gitignore` 有 `Cargo.lock` 条目。在仓库根执行 `cargo` 命令会生成过时的根 `Cargo.lock`。workspace 建立后统一只保留根锁（见构建文档）
 
 ## 消息流
 
@@ -37,7 +37,7 @@
 
 - **静态注册**：内置工具硬编码在 `ToolRegistry::new()` 中；MCP 工具在连接时批量注册、断开时注销。技能不参与工具注册
 - **技能只服务外部代理**：技能管理页不做本应用的工具注册，只调用外部 `skills` CLI 安装/移除 SKILL.md 指令包；清单来自 `skills list --json`，前端不自己解析目录
-- **测试覆盖**：测试文件在 `src-tauri/tests/` 下（calculator、toolchain\*、project_detector、llm）
+- **测试覆盖**：测试文件在 `crates/desktop/tests/` 下（calculator、toolchain\*、project_detector、llm）
 
 ## 运行时管理
 
@@ -52,3 +52,16 @@
 - **向量索引重建**：应用启动时 `MemoryManager` 从 SQLite 批量重建内存向量索引，首次 `retrieve_relevant()` 调用触发
 - **上下文注入**：每次发送消息时自动检索相关记忆，注入为 `<remembered_context>` system message
 - **API key 获取**：`MemoryManager` 从 config 中第一个 OpenAI 模型的 api_key 获取；其次尝试 `OPENAI_API_KEY` 环境变量
+
+## 构建环境
+
+- **C 依赖 D8050（MSVC 14.44）**：cc-rs 在 debug 构建下会给 C 源文件加 `-Z7`；本机 MSVC 14.44.35207 在「cl.exe 由 Rust 进程通过 `CreateProcess` 启动 + `-Z7`」时报
+  `cl : Command line error D8050 : cannot execute '...c1.dll': failed to get command line into debug records`，
+  `aws-lc-sys` / `stacker` / `libsqlite3-sys` / `bzip2-sys` 从零编译都会失败（同样的命令行由 cmd.exe 启动则正常）。
+  规避方式已写入根 `Cargo.toml`：`[profile.dev.package."*"] debug = false`（`test` 同理），依赖不带 debuginfo，workspace 自身 crate 不受影响。
+  升级/降级 MSVC 后可尝试删除该配置验证问题是否消失。
+- **AI shell 内启动桌面应用时 WebView2 初始化失败**：在 opencode/agent 的沙箱 shell 里直接运行 `target/debug/agent.exe`，
+  WebView2 创建环境可能报 `0x80070005`（拒绝访问）/ `0x800700AA`（资源在使用中）/ `0x8000FFFF`（灾难性故障），
+  而同一二进制在用户普通终端里正常。定位手段：把 `WEBVIEW2_USER_DATA_FOLDER` 指到仓库内目录
+  （如 `target\_probe\udf`）即可启动，说明是 shell 沙箱对用户数据目录的写限制，不是应用缺陷。
+  结论：**WebView2 相关冒烟验证必须在普通终端执行**，不要在 agent shell 里下判断。

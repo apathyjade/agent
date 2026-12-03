@@ -57,18 +57,18 @@
 
 ## 构建
 
-**真实项目在 `src-tauri/` 中 — 根目录的 `Cargo.toml`/`src/`/`tauri.conf.json` 均已删除。**
+**真实 crate 在 `crates/desktop/` 中 — 根目录不是 Cargo 包（只有一个 workspace 清单）。**
 
 ```bash
 # 开发（推荐：一条命令，自动拉起 Vite + Tauri 窗口）
 cargo make tauri-dev
 
-# 等价手动方式：beforeDevCommand 会在仓库根目录执行 cd src-ui && npm run dev
-cd src-tauri && cargo tauri dev
+# 等价手动方式：beforeDevCommand 的 cwd 由 tauri.conf.json 显式指定为 ../../src-ui
+cd crates/desktop && cargo tauri dev
 
 # 生产构建（cargo make tauri-build 等价，含前端构建）
 cd src-ui && npm run build    # 执行 tsc && vite build
-cd src-tauri && cargo tauri build
+cd crates/desktop && cargo tauri build
 ```
 
 **构建任务统一入口**：`cargo make --list-all-steps` 查看全部任务（`check`/`test`/`ci`/`rust-verify`/`ui-verify` 等）。
@@ -85,7 +85,7 @@ cd src-tauri && cargo tauri build
 
 | 场景 | 命令或位置 |
 |------|-----------|
-| 构建检查 | `cd src-tauri && cargo check` |
+| 构建检查 | `cd crates/desktop && cargo check` |
 | 前端类型检查 | `cd src-ui && npx tsc --noEmit` |
 | 添加 IPC 命令 | `app/commands/` 下新建文件，在 `lib.rs` 注册 handler |
 | 添加工具 | `agent/tools/` 下实现 `AgentTool` trait，`ToolRegistry::new()` 注册 |
@@ -93,7 +93,7 @@ cd src-tauri && cargo tauri build
 | 添加运行时 | `runtime/toolchain/registry.rs` 注册，实现 detector + installer |
 | 添加记忆种子 | `features/memory/seeds.rs` 的 `default_seed_memories()` 中添加 |
 | 添加意图 | 界面上新建领域/意图；内置模板改 `features/intent_management/seeds.rs` |
-| 修改 CSP 白名单 | 编辑 `src-tauri/tauri.conf.json` 的 `connect-src` |
+| 修改 CSP 白名单 | 编辑 `crates/desktop/tauri.conf.json` 的 `connect-src` |
 
 ### 工作流命令
 

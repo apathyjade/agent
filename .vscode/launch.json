@@ -1,9 +1,9 @@
 {
   // VS Code debugging for the Tauri app.
   //
-  // The Rust backend is a Cargo project (src-tauri/Cargo.toml); a debug build
+  // The Rust backend is a Cargo project (crates/desktop/Cargo.toml); a debug build
   // compiles `tauri` without the `custom-protocol` feature, so the binary loads
-  // the Vite dev server at http://localhost:1420 (see src-tauri/tauri.conf.json).
+  // the Vite dev server at http://localhost:1420 (see crates/desktop/tauri.conf.json).
   "version": "0.2.0",
   "configurations": [
     {
@@ -16,7 +16,7 @@
         "args": [
           "build",
           "--manifest-path",
-          "${workspaceFolder}/src-tauri/Cargo.toml",
+          "${workspaceFolder}/crates/desktop/Cargo.toml",
           "--bin",
           "agent"
         ],
@@ -25,7 +25,7 @@
           "kind": "bin"
         }
       },
-      "cwd": "${workspaceFolder}/src-tauri",
+      "cwd": "${workspaceFolder}/crates/desktop",
       "env": {
         "RUST_BACKTRACE": "1",
         "RUST_LOG": "debug"
@@ -43,7 +43,7 @@
         "args": [
           "build",
           "--manifest-path",
-          "${workspaceFolder}/src-tauri/Cargo.toml",
+          "${workspaceFolder}/crates/desktop/Cargo.toml",
           "--bin",
           "agent"
         ],
@@ -52,7 +52,7 @@
           "kind": "bin"
         }
       },
-      "cwd": "${workspaceFolder}/src-tauri",
+      "cwd": "${workspaceFolder}/crates/desktop",
       "env": {
         "RUST_BACKTRACE": "1",
         "RUST_LOG": "debug"
@@ -74,9 +74,9 @@
       "name": "Tauri: Debug (MSVC, Windows)",
       "type": "cppvsdbg",
       "request": "launch",
-      "program": "${workspaceFolder}/src-tauri/target/debug/agent.exe",
+      "program": "${workspaceFolder}/crates/desktop/target/debug/agent.exe",
       "args": [],
-      "cwd": "${workspaceFolder}/src-tauri",
+      "cwd": "${workspaceFolder}/crates/desktop",
       "environment": [
         { "name": "RUST_BACKTRACE", "value": "1" },
         { "name": "RUST_LOG", "value": "debug" }

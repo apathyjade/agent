@@ -27,7 +27,7 @@ A cross-platform AI agent client built with Rust and Tauri 2.x, supporting multi
 
 ```
 agent/
-├── src-tauri/              # Tauri Rust 后端
+├── crates/desktop/         # Tauri Rust 后端
 │   ├── src/
 │   │   ├── agent/          # Agent 执行循环
 │   │   ├── api/            # LLM API 客户端
@@ -84,8 +84,8 @@ cargo tauri ios dev
 | `Tauri: Debug (MSVC, Windows)` | Windows 下改用 MSVC 调试器（需 C/C++ 扩展） |
 | `UI: Chrome (Vite)` / `UI: Edge (Vite)` | 调试 React 前端 |
 
-Rust 断点直接打在 `src-tauri/src/**/*.rs`；前端断点打在 `src-ui/src/**/*.ts(x)`。
-调试构建会加载 `http://localhost:1420`（见 `src-tauri/tauri.conf.json` 的 `devUrl`）。
+Rust 断点直接打在 `crates/desktop/src/**/*.rs`；前端断点打在 `src-ui/src/**/*.ts(x)`。
+调试构建会加载 `http://localhost:1420`（见 `crates/desktop/tauri.conf.json` 的 `devUrl`）。
 
 ### Production Build
 
