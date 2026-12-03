@@ -429,6 +429,17 @@ impl TurnLogBook {
             .map(|(id, _)| id.clone())
     }
 
+    /// 是否有进行中的回合。
+    ///
+    /// 服务端据此在 `initialize` 里报告 `busy`：有回合时不得静默终止旧 daemon。
+    pub fn has_active_turns(&self) -> bool {
+        !self
+            .buffers
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .is_empty()
+    }
+
     /// 按计划查找关联回合。
     pub fn turn_for_plan(&self, plan_id: &str) -> Option<String> {
         let buffers = self

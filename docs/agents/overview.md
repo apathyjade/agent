@@ -25,8 +25,8 @@
 | `crates/agent` | `agent-engine` | Agent 引擎、工具系统、orchestrator |
 | `crates/features` | `agent-features` | 业务能力（记忆、意图管理等） |
 | `crates/api` | `agent-api` | tauri-free 装配根（`AppState`/`Paths`）与命令实现 |
-| `crates/client` | `agent-client` | 传输无关的 JSON-RPC 客户端 |
-| `crates/server` | `agent-server` | 常驻 daemon 二进制（stdio / JSON-RPC） |
+| `crates/client` | `agent-client` | 传输无关的 JSON-RPC 客户端（stdio / 命名管道） |
+| `crates/server` | `agent-server` | 常驻 daemon 二进制（`--stdio` / `--pipe <NAME>`） |
 | `crates/desktop` | `agent` | Tauri 桌面端，`#[tauri::command]` 薄包装 |
 
 ### 历史目录树（拆分前）

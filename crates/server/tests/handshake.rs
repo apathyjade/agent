@@ -49,3 +49,24 @@ async fn unknown_method_is_method_not_found() {
 
     assert_eq!(err.code(), -32601);
 }
+
+/// 客户端握手助手直接返回强类型结果，便于调用方判断兼容性。
+#[tokio::test]
+async fn initialize_helper_returns_compatible_result() {
+    let dir = tempfile::tempdir().unwrap();
+    let client = spawn_server(dir.path());
+
+    let result = tokio::time::timeout(
+        Duration::from_secs(120),
+        client.initialize("test", Some(0)),
+    )
+    .await
+    .expect("initialize should answer")
+    .unwrap();
+
+    assert!(result.is_compatible());
+    assert_eq!(result.protocol_version, agent_protocol::PROTOCOL_VERSION);
+    assert!(!result.server_version.is_empty());
+    assert!(!result.busy);
+    assert_eq!(result.last_seq, 0);
+}

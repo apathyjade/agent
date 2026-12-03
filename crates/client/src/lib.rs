@@ -5,6 +5,7 @@
 //! 广播给所有订阅者。
 
 pub mod client;
+pub mod pipe;
 pub mod stdio;
 pub mod transport;
 

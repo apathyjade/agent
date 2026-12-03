@@ -3,6 +3,7 @@
 //! 本 crate 不依赖任何项目内 crate，也不依赖 tauri。
 
 pub mod events;
+pub mod initialize;
 pub mod jsonrpc;
 pub mod methods;
 

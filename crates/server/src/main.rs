@@ -1,31 +1,33 @@
-//! `agent-server` 入口：stdio 上的 NDJSON + JSON-RPC。
+//! `agent-server` 入口：NDJSON + JSON-RPC 上的常驻 agent。
 //!
-//! stdout 是协议通道，日志与诊断一律走 stderr；任何 `println!` 都会破坏帧流。
-//! 每条请求都单独 `spawn`，因此一个耗时回合不会阻塞同一连接上的其他请求。
+//! 两种传输后端：`--stdio` 给测试与编辑器嵌入用，`--pipe` 给常驻 daemon 用。
+//! stdout 只在 stdio 模式下是协议通道，日志与诊断一律走 stderr。
+//!
+//! 退出码：`2` 参数错误或传输不可用，`3` 同名管道已被占用。抢占管道名发生在
+//! 打开数据库之前，因此第二个实例不会碰同一个 SQLite 文件。
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 
 use clap::Parser;
-use tokio::io::{AsyncBufReadExt, BufReader};
-use tokio::task::JoinSet;
+use tokio::io::BufReader;
 
 use agent_api::config::default_config_dir;
 use agent_api::state::{AppState, Paths};
 use agent_core::db::repository::Database;
-use agent_protocol::jsonrpc::{self, Message};
 
+use agent_server::connection;
 use agent_server::dispatch::Server;
-use agent_server::sink::{ProtocolEventSink, StdoutLineWriter};
+use agent_server::sink::{BroadcastWriter, ProtocolEventSink, StdoutLineWriter, HISTORY_CAPACITY};
 
 #[derive(Parser)]
 #[command(name = "agent-server", about = "Standalone agent daemon speaking JSON-RPC")]
 struct Args {
-    /// 使用 stdin/stdout 通信（当前唯一实现）。
-    #[arg(long, default_value_t = true)]
+    /// 使用 stdin/stdout 通信。
+    #[arg(long, conflicts_with = "pipe")]
     stdio: bool,
-    /// 命名管道名称；本阶段尚未实现。
+    /// 监听命名管道 `<NAME>`。
     #[arg(long, value_name = "NAME")]
     pipe: Option<String>,
     /// 数据根目录；实际数据在 `<DIR>/agent`。
@@ -45,10 +47,6 @@ fn main() -> ExitCode {
         .init();
 
     let args = Args::parse();
-    if args.pipe.is_some() {
-        eprintln!("error: --pipe is not implemented in this phase");
-        return ExitCode::from(2);
-    }
 
     let runtime = match tokio::runtime::Runtime::new() {
         Ok(runtime) => runtime,
@@ -59,7 +57,7 @@ fn main() -> ExitCode {
     };
 
     match runtime.block_on(run(args)) {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(code) => code,
         Err(error) => {
             eprintln!("error: {error}");
             ExitCode::FAILURE
@@ -67,47 +65,64 @@ fn main() -> ExitCode {
     }
 }
 
-async fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
+async fn run(args: Args) -> Result<ExitCode, Box<dyn std::error::Error>> {
     let paths = resolve_paths(&args);
+    if args.stdio {
+        return run_stdio(paths).await;
+    }
+    match args.pipe {
+        Some(name) => run_pipe(name, paths).await,
+        None => {
+            eprintln!("error: pick a transport: --stdio or --pipe <NAME>");
+            Ok(ExitCode::from(2))
+        }
+    }
+}
+
+/// stdio 后端：一条连接，出口就是 stdout。
+async fn run_stdio(paths: Paths) -> Result<ExitCode, Box<dyn std::error::Error>> {
     let out = StdoutLineWriter::shared();
-    let sink = Arc::new(ProtocolEventSink::new(out.clone()));
-    let state = Arc::new(AppState::new(sink, paths)?);
-    let server = Arc::new(Server::new(state, out.clone()));
+    let sink = Arc::new(ProtocolEventSink::new(out.clone(), HISTORY_CAPACITY));
+    let state = Arc::new(AppState::new(sink.clone(), paths)?);
+    let server = Arc::new(Server::new(state, sink));
 
     log::info!("agent-server listening on stdio");
 
-    let mut reader = BufReader::new(tokio::io::stdin());
-    let mut line = String::new();
-    // 请求各自并发执行；EOF 时等它们全部落地再退出，避免丢掉最后一条响应。
-    let mut tasks = JoinSet::new();
-    loop {
-        line.clear();
-        if reader.read_line(&mut line).await? == 0 {
-            break;
-        }
-        let frame = line.trim_end_matches(['\r', '\n']);
-        if frame.is_empty() {
-            continue;
-        }
-
-        match jsonrpc::decode(frame) {
-            Ok(message) => {
-                let server = server.clone();
-                let out = out.clone();
-                tasks.spawn(async move {
-                    if let Some(response) = server.handle(message).await {
-                        out.write_line(jsonrpc::encode(&response));
-                    }
-                });
-            }
-            // 解析失败的帧没有可用的 id；按 JSON-RPC 惯例用 0 占位。
-            Err(error) => out.write_line(jsonrpc::encode(&Message::Error { id: 0, error })),
-        }
-    }
-
-    while tasks.join_next().await.is_some() {}
+    let reader = BufReader::new(tokio::io::stdin());
+    connection::serve_stream(server, reader, out).await?;
     log::info!("agent-server stdin closed, exiting");
-    Ok(())
+    Ok(ExitCode::SUCCESS)
+}
+
+/// 命名管道后端：先抢管道名，再开库；抢不到直接以 3 退出。
+#[cfg(windows)]
+async fn run_pipe(name: String, paths: Paths) -> Result<ExitCode, Box<dyn std::error::Error>> {
+    use agent_server::pipe;
+
+    let listener = match pipe::listen(name.clone()) {
+        Ok(listener) => listener,
+        Err(error) if pipe::is_already_serving(&error) => {
+            eprintln!("another agent-server is already serving {name}");
+            return Ok(ExitCode::from(3));
+        }
+        Err(error) => return Err(error.into()),
+    };
+
+    let hub = BroadcastWriter::new();
+    let out: Arc<dyn agent_server::sink::LineWriter> = hub.clone();
+    let sink = Arc::new(ProtocolEventSink::new(out, HISTORY_CAPACITY));
+    let state = Arc::new(AppState::new(sink.clone(), paths)?);
+    let server = Arc::new(Server::new(state, sink));
+
+    log::info!("agent-server listening on {name}");
+    listener.serve(server, hub).await?;
+    Ok(ExitCode::SUCCESS)
+}
+
+#[cfg(not(windows))]
+async fn run_pipe(_name: String, _paths: Paths) -> Result<ExitCode, Box<dyn std::error::Error>> {
+    eprintln!("error: pipe transport is only supported on windows");
+    Ok(ExitCode::from(2))
 }
 
 /// 把 CLI 参数翻译成装配根需要的三个目录。

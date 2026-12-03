@@ -273,9 +273,26 @@ pub trait EventSink: Send + Sync {
 - 单例载体：管道命名本身（`\\.\pipe\agent-<user>` 已存在即连）
 - 服务端崩溃后，客户端重连并按 `since_seq` 补事件
 
+**管道名规则**：`\\.\pipe\agent-<user>`，`<user>` 取 `USERNAME`（缺失时取 `USER`），
+全部转小写，非 `[a-z0-9]` 的连续字符折叠成一个 `-`，空结果回落成 `default`。
+实现见 `agent_protocol::initialize::{pipe_name_for, default_pipe_name}`。
+
+**单例选举**：服务端首个管道实例用 `FILE_FLAG_FIRST_PIPE_INSTANCE` 创建。同名管道已被
+占用时 `CreateNamedPipe` 返回 `ERROR_ACCESS_DENIED`，进程打印
+`another agent-server is already serving <name>` 并以退出码 **3** 退出。抢占发生在
+打开数据库之前，因此第二个实例不会碰同一个 SQLite 文件。参数错误或传输不可用
+（例如非 Windows 上 `--pipe`）以退出码 **2** 退出。
+
+**事件补发**：服务端为事件保留 **2000** 条环形历史（`server::sink::HISTORY_CAPACITY`），
+序号 `seq` 全局单调递增、从 1 开始。客户端重连时在 `initialize` 里带上 `since_seq`，
+服务端返回该序号之后的全部帧；若该序号已被淘汰，`last_seq` 会暴露缺口，客户端据此
+判断丢帧而不是静默接续。
+
 **必须有 `initialize` 握手。** 否则用户升级应用后，新客户端会连上**旧版本残留的 daemon**，然后以不兼容的协议交互 —— 这是个必现的、只在升级后出现的故障。
 
-`initialize` 返回 `{ protocol_version, server_version }`。不匹配时的策略：
+`initialize` 返回 `{ protocol_version, server_version, busy, last_seq }`。`busy` 表示
+是否有进行中的回合（`TurnLogBook::has_active_turns`），决定升级时能否安全终止旧
+daemon；`last_seq` 是当前事件流末尾序号。不匹配时的策略：
 
 | 情况 | 处理 |
 |---|---|
@@ -356,10 +373,7 @@ agent-server --data-dir <…> --config-dir <…> --resource-dir <…> --pipe \\.
 
 ## 11. 留给实现者的决定
 
-- 方法名的最终拼写（`session.create_session` 还是 `session.create`）
 - 每个命令归到哪个 method 的分派表
 - `agent-server` 各方法分批实现的顺序
-- 管道名与单例文件的具体命名规则
-- 事件环形缓冲的保留条数
 - 是否现在就预留 `agent serve --tcp` 的传输后端（当前判断：不做，等真有需求）
 - `src-ui/` 是否也收进 `crates/desktop/`（当前判断：不收）

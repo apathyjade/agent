@@ -10,7 +10,9 @@ use std::sync::Arc;
 
 use tokio::sync::{broadcast, mpsc, oneshot, Mutex};
 
+use agent_protocol::initialize::{InitializeParams, InitializeResult};
 use agent_protocol::jsonrpc::{self, codes, EventFrame, Message, Request, RpcError};
+use agent_protocol::methods;
 
 use crate::transport::{Transport, TransportRead, TransportWrite};
 
@@ -26,6 +28,9 @@ pub enum ClientError {
     /// 连接已关闭（EOF、进程退出或写端失效）。
     #[error("connection closed")]
     Closed,
+    /// 载荷与协议类型不匹配（编解码失败）。
+    #[error("protocol error: {0}")]
+    Protocol(String),
 }
 
 impl ClientError {
@@ -33,7 +38,7 @@ impl ClientError {
     pub fn code(&self) -> i64 {
         match self {
             ClientError::Rpc(e) => e.code,
-            ClientError::Io(_) | ClientError::Closed => codes::INTERNAL,
+            ClientError::Io(_) | ClientError::Closed | ClientError::Protocol(_) => codes::INTERNAL,
         }
     }
 }
@@ -77,6 +82,25 @@ impl Client {
             next_id: AtomicU64::new(1),
             closed,
         }
+    }
+
+    /// 握手：提交客户端版本与最后已收事件序号，返回服务端状态。
+    ///
+    /// 调用方应先检查 [`InitializeResult::is_compatible`]，再决定是否继续交互。
+    pub async fn initialize(
+        &self,
+        client_version: &str,
+        since_seq: Option<u64>,
+    ) -> Result<InitializeResult, ClientError> {
+        let params = InitializeParams {
+            client_version: client_version.to_string(),
+            since_seq,
+        };
+        let params = serde_json::to_value(params)
+            .map_err(|error| ClientError::Protocol(format!("encode initialize params: {error}")))?;
+        let result = self.request(methods::INITIALIZE, params).await?;
+        serde_json::from_value(result)
+            .map_err(|error| ClientError::Protocol(format!("decode initialize result: {error}")))
     }
 
     /// 订阅服务端推送的事件。
