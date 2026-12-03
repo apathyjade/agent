@@ -24,7 +24,7 @@ pub async fn update_settings(
             let root = if root.is_dir() {
                 root
             } else {
-                crate::app::config::fallback_workspace_dir()
+                crate::app::config::fallback_workspace_dir(&state.paths)
             };
             state.tools.lock().await.set_root(Some(root));
         }

@@ -61,6 +61,14 @@
   ```
 - Consumes: `agent_core` / `agent_runtime` / `agent_llm` / `agent_engine` / `agent_features` / `agent_protocol`。
 
+> **执行偏差（已发生）**：删除 `AppState::app_handle` 后，`desktop` 的
+> `session.rs` / `execution.rs` / `orchestrate.rs` / `toolchain.rs` 立刻无法编译，
+> 而原计划把这些改动放在 Task 5。为保证 Task 1 本身可验证，已把「命令层去
+> `AppHandle`」并入 Task 1：新增 `crates/desktop/src/app/ui.rs` 的 `Ui`
+> （`events` + `resource_dir` 视图，提供两参数 `emit`），替换上述四个文件里的
+> `AppHandle` 参数与 `state.app_handle` 引用。Task 5 剩余内容只剩把这些实现
+> 体搬进 `agent-api`。
+
 - [ ] **Step 1: 写失败的结构红线测试**
 
 在 `crates/protocol/tests/boundaries.rs:31` 的数组加入 `"api"`：
@@ -243,6 +251,12 @@ git commit -m "feat(protocol): add jsonrpc envelopes and ndjson framing"
   impl ClientError { pub fn code(&self) -> i64 }
   ```
 - Consumes: `agent-protocol`。
+
+> **执行偏差（已发生）**：原计划的单个 `Transport` trait 同时提供
+> `send_line` / `recv_line`，但客户端要让读写并发，同一对象无法同时被两个
+> 任务可变借用。实际拆成 `TransportRead` / `TransportWrite` 两个 trait，
+> `Transport` 只保留 `fn split(self) -> (Read, Write)`；`Client` 内部写任务
+> 独占写半边、读任务独占读半边。
 
 - [ ] **Step 1: 写失败测试 `crates/client/tests/loopback.rs`**
 
@@ -618,3 +632,21 @@ git commit -m "chore: wire agent-server into build tasks and update docs"
 - 命名管道传输、单例选举、`since_seq` 补发、`initialize` 版本不匹配处理（B2）
 - `desktop` 的 `rpc` 代理、事件泵、前端 `api/*.ts` 切换、`AgentMode` 翻成 `Remote`（B3）
 - 其余 160+ 命令的服务端实现（B3，按域增量）
+
+---
+
+## 执行记录（2026-12-03）
+
+| 任务 | 状态 | commit |
+|---|---|---|
+| 1 `agent-api` 装配根 | 完成（并入原 Task 5 的命令层去 Tauri 化） | `4f9f735` |
+| 2 protocol JSON-RPC + NDJSON | 完成 | `966fbd9` |
+| 3 client 传输抽象 | 完成（`Transport` 拆为 `TransportRead` / `TransportWrite`） | `228ab06` |
+| 4 server 骨架 + `initialize` | 完成 | `a3765c9` |
+| 5 命令层去 Tauri 化 | 已并入 Task 1 | — |
+| 6 session 命令迁入 `api` + busy 守卫 | 完成 | `89fff21` |
+| 7 server `session.*` + 事件下发 | 完成（流式用例 `#[ignore]`，需模型凭据） | `a47ca81` |
+| 8 Makefile / 红线 / 文档 | 完成 | 见本次提交 |
+
+验证：`cargo test --workspace --all-targets` 全绿（0 failed）；新增
+`agent-api` busy 测试与 `agent-server` 握手/会话往返测试均通过。

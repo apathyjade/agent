@@ -9,6 +9,7 @@ pub mod commands;
 pub mod config;
 pub mod events;
 pub mod state;
+pub mod ui;
 
 use agent_core::error::Result;
 use cli::{Cli, Command, toolchain};

@@ -400,9 +400,7 @@ fn not_found_session(id: &str) -> AppError {
 ///
 /// 这两个字符串会落库，也会经 IPC 回传前端，**取值不可更改**。`session.rs`
 /// 里的路由逻辑同样使用它们，避免各处重复字面量。
-pub(crate) const MODE_PINNED: &str = "pinned";
-/// 无领域绑定：会话退化为普通聊天，拆解时没有候选。
-pub(crate) const MODE_NONE: &str = "none";
+pub(crate) use agent_api::session::{MODE_NONE, MODE_PINNED};
 
 /// 前端请求的绑定模式。`None` 表示「清空领域绑定」，而不是保留先验。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

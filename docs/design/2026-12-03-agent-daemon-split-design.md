@@ -134,9 +134,13 @@ agent/                            ← git 仓库根
 | `llm` | `core` |
 | `agent` | `core`, `llm`, `protocol` |
 | `features` | `core`, `runtime`, `llm`, `agent` |
+| `api` | `core`, `runtime`, `llm`, `agent`, `features`, `protocol` |
 | `client` | `protocol` |
-| `server` | `core`, `runtime`, `llm`, `agent`, `features`, `protocol` |
-| `desktop` | `protocol`, `client`, `tauri`, tauri 插件 |
+| `server` | `api`, `protocol` |
+| `desktop` | `api`, `protocol`, `client`, `tauri`, tauri 插件 |
+
+`api` 是 tauri-free 的装配根与命令实现层：`desktop` 的 `#[tauri::command]` 与
+`server` 的方法分派都只是它上面的薄包装，避免同一份命令实现写两遍。
 
 ### 6.4 依赖红线（可自动检查）
 
@@ -302,10 +306,12 @@ pub trait EventSink: Send + Sync {
 `server` 没有 Tauri 的路径解析器。现在 `app/commands/session.rs:1396-1401` 的人设解析会用 `state.app_handle.path().resource_dir()`。改由启动参数注入：
 
 ```
-agent-server --data-dir <…> --resource-dir <…> --pipe \\.\pipe\agent-<user>
+agent-server --data-dir <…> --config-dir <…> --resource-dir <…> --pipe \\.\pipe\agent-<user>
 ```
 
-`data-dir` 决定 `agent.db` 位置，`resource-dir` 替代 `resource_dir()`。spawner（`desktop` 或测试）负责算出来传进去。
+三者收敛成 `agent_api::state::Paths { data_dir, config_dir, resource_dir }` 注入
+`AppState`：`data-dir` 决定 `agent.db` 位置，`config-dir` 决定 `config.json` 与兜底
+工作区，`resource-dir` 替代 `resource_dir()`。spawner（`desktop` 或测试）负责算出来传进去。
 
 ### 8.8 前端改造面
 

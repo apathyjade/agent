@@ -23,6 +23,7 @@ dependencies = [
 name = "agent"
 version = "0.1.0"
 dependencies = [
+ "agent-api",
  "agent-core",
  "agent-engine",
  "agent-features",
@@ -68,6 +69,41 @@ dependencies = [
  "urlencoding",
  "uuid",
  "zip",
+]
+
+[[package]]
+name = "agent-api"
+version = "0.1.0"
+dependencies = [
+ "agent-core",
+ "agent-engine",
+ "agent-features",
+ "agent-llm",
+ "agent-protocol",
+ "agent-runtime",
+ "async-trait",
+ "chrono",
+ "dirs 5.0.1",
+ "log",
+ "rig",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 1.0.69",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
+name = "agent-client"
+version = "0.1.0"
+dependencies = [
+ "agent-protocol",
+ "async-trait",
+ "log",
+ "serde_json",
+ "thiserror 1.0.69",
+ "tokio",
 ]
 
 [[package]]
@@ -189,6 +225,22 @@ dependencies = [
  "tar",
  "tokio",
  "zip",
+]
+
+[[package]]
+name = "agent-server"
+version = "0.1.0"
+dependencies = [
+ "agent-api",
+ "agent-client",
+ "agent-core",
+ "agent-protocol",
+ "clap",
+ "env_logger",
+ "log",
+ "serde_json",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]

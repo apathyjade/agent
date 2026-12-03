@@ -6,9 +6,10 @@
 //! 所有命令都通过 `runtime_type: String` 接收运行时类型（`node`、`python`
 //! 等），解析失败返回 `InvalidInput`，不会 panic。
 
-use tauri::{Emitter, State};
+use tauri::State;
 
 use crate::app::state::AppState;
+use crate::app::ui::Ui;
 use agent_core::error::{AppError, Result};
 use agent_runtime::toolchain::manager_detector::{self, VersionManager};
 use agent_runtime::toolchain::registry::RuntimeVersion;
@@ -58,7 +59,6 @@ pub async fn refresh_runtime(
 /// 内置下载安装。过程中通过 `install_progress` 事件推送进度。
 #[tauri::command]
 pub async fn install_runtime(
-    app_handle: tauri::AppHandle,
     state: State<'_, AppState>,
     runtime_type: String,
     version: Option<String>,
@@ -66,7 +66,7 @@ pub async fn install_runtime(
     let rt: RuntimeType = runtime_type.parse()?;
     let manager = current_active_manager(&state, &rt).await;
 
-    let app_handle_clone = app_handle.clone();
+    let app_handle_clone = Ui::from_state(&state);
     let on_progress = move |progress: InstallProgress| {
         let _ = app_handle_clone.emit("install_progress", &progress);
     };
@@ -424,7 +424,6 @@ pub struct BatchInstallResult {
 /// `runtime_type` 解析失败仍会让整个调用返回 `Err`（属于调用方参数错误）。
 #[tauri::command]
 pub async fn batch_install_runtimes(
-    app_handle: tauri::AppHandle,
     state: State<'_, AppState>,
     installs: Vec<BatchInstallItem>,
 ) -> Result<Vec<BatchInstallResult>> {
@@ -433,7 +432,7 @@ pub async fn batch_install_runtimes(
         let rt = item.runtime_type.parse()?;
         let manager = current_active_manager(&state, &rt).await;
 
-        let app_clone = app_handle.clone();
+        let app_clone = Ui::from_state(&state);
         let on_progress = move |progress: InstallProgress| {
             let _ = app_clone.emit("install_progress", &progress);
         };

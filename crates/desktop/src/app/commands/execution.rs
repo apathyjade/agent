@@ -7,12 +7,13 @@
 //! 这些命令的错误类型是 `Result<_, String>`：前端只需要一句可展示的文案，
 //! 不需要结构化的错误分支。
 
-use tauri::{Emitter, State};
+use tauri::State;
 use tokio::sync::mpsc;
 
 use agent_engine::orchestrator::plan_types::*;
 use agent_engine::orchestrator::runtime::ExecutionRuntime;
 use crate::app::state::AppState;
+use crate::app::ui::Ui;
 
 /// 在后台执行一份计划 JSON，立即返回。
 ///
@@ -64,7 +65,8 @@ pub async fn execute_plan(
     let sid = session_id.clone();
     let cf = handle.cancel_flag.clone();
     let pf = handle.pause_flag.clone();
-    let app_handle = state.app_handle.clone();
+    let ui = Ui::from_state(&state);
+    let app_handle = ui.clone();
     let turn_logs = state.turn_logs.clone();
     let db = state.db.clone();
 
@@ -105,7 +107,7 @@ pub async fn execute_plan(
     });
 
     // 把 runtime 的进度事件原样转发给前端。
-    let app_handle_clone = state.app_handle.clone();
+    let app_handle_clone = ui.clone();
     tokio::spawn(async move {
         while let Some(event) = event_rx.recv().await {
             let _ = app_handle_clone.emit("plan_progress", event);

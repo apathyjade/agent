@@ -87,6 +87,10 @@ pub enum AppError {
     /// 会把排查者引向 `features/skills/`，而实际问题在 MCP 管理器。
     #[error("MCP error: {0}")]
     Mcp(String),
+
+    /// 目标会话已有一个进行中的回合（并发发送被拒绝）。
+    #[error("Busy: {0}")]
+    Busy(String),
 }
 
 impl Serialize for AppError {
@@ -138,6 +142,15 @@ impl AppError {
             AppError::Critic(_) => false,
             AppError::Workspace(_) => false,
             AppError::Mcp(_) => false,
+            AppError::Busy(_) => false,
+        }
+    }
+
+    /// 稳定的错误码，供 IPC / JSON-RPC 层映射。
+    pub fn code(&self) -> i64 {
+        match self {
+            AppError::Busy(_) => 1001,
+            _ => -32603,
         }
     }
 }

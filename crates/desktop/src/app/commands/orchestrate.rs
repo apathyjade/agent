@@ -3,13 +3,14 @@
 //! 与 `send_message` 的 fast/deep 路径不同，这里直接把目标交给
 //! `OrchestratorAgent`（planner + 多 worker + critic），走完整的编排流程。
 
-use tauri::{Emitter, AppHandle, State};
+use tauri::State;
 use tokio::sync::mpsc;
 
 use agent_core::error::Result;
 use agent_engine::orchestrator::agent::OrchestrationEvent;
 use agent_engine::orchestrator::event_bridge::spawn_event_bridge;
 use crate::app::state::AppState;
+use crate::app::ui::Ui;
 
 /// 用自然语言目标驱动 `OrchestratorAgent`，返回最终文本。
 ///
@@ -18,11 +19,11 @@ use crate::app::state::AppState;
 /// 收尾逻辑。`_session_id` 目前不参与编排，仅保留给调用方标识来源。
 #[tauri::command]
 pub async fn orchestrate_message(
-    app_handle: AppHandle,
     state: State<'_, AppState>,
     goal: String,
     _session_id: String,
 ) -> Result<String> {
+    let ui = Ui::from_state(&state);
     // 建立事件通道并桥接到前端。
     let (tx, rx) = mpsc::channel::<OrchestrationEvent>(64);
     spawn_event_bridge(state.events.clone(), rx);
@@ -33,8 +34,8 @@ pub async fn orchestrate_message(
     let result = state.orchestrator.process_goal(&goal, None).await?;
 
     // 发出结束事件。
-    let _ = app_handle.emit("orchestrator_done", &result);
-    let _ = app_handle.emit("stream_chunk", crate::app::commands::StreamChunk {
+    let _ = ui.emit("orchestrator_done", &result);
+    let _ = ui.emit("stream_chunk", crate::app::commands::StreamChunk {
         content: result.clone(),
         done: true,
         tool_calls: None,

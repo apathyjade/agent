@@ -5,8 +5,8 @@
 #   cargo make <task>           # 执行任务，例如 cargo make ci
 #   cargo make --list-all-steps # 查看任务与分类
 #
-# 注意：真实包在 crates/desktop/，
-# 因此必须关闭 workspace 自动探测，任务内用 cwd 切换到子目录。
+# 注意：workspace 根在仓库根，桌面端真实包在 crates/desktop/。
+# 桌面相关任务用 cwd 切换进去；server 任务直接跑在 workspace 根。
 
 [config]
 default_to_workspace = false
@@ -38,6 +38,18 @@ category = "rust"
 command = "cargo"
 args = ["check"]
 cwd = "${RUST_DIR}"
+
+[tasks.server-build]
+description = "构建 agent-server（不链接 tauri）"
+category = "rust"
+command = "cargo"
+args = ["build", "-p", "agent-server"]
+
+[tasks.server-test]
+description = "跑 agent-server 集成测试"
+category = "rust"
+command = "cargo"
+args = ["test", "-p", "agent-server"]
 
 [tasks.rust-clippy]
 description = "Clippy 静态检查，警告视为错误（与 CI 一致）"

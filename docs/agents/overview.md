@@ -14,6 +14,25 @@
 
 ## 目录结构
 
+### Workspace crates
+
+| crate | 包名 | 职责 |
+|-------|------|------|
+| `crates/protocol` | `agent-protocol` | JSON-RPC 信封、NDJSON 帧、方法名常量 |
+| `crates/core` | `agent-core` | `AppError`、`EventSink`、IPC 类型、SQLite 存储 |
+| `crates/runtime` | `agent-runtime` | 本地工具链与项目环境 |
+| `crates/llm` | `agent-llm` | 模型接入、provider 注册、意图路由 |
+| `crates/agent` | `agent-engine` | Agent 引擎、工具系统、orchestrator |
+| `crates/features` | `agent-features` | 业务能力（记忆、意图管理等） |
+| `crates/api` | `agent-api` | tauri-free 装配根（`AppState`/`Paths`）与命令实现 |
+| `crates/client` | `agent-client` | 传输无关的 JSON-RPC 客户端 |
+| `crates/server` | `agent-server` | 常驻 daemon 二进制（stdio / JSON-RPC） |
+| `crates/desktop` | `agent` | Tauri 桌面端，`#[tauri::command]` 薄包装 |
+
+### 历史目录树（拆分前）
+
+> 下列树描述的是拆分前的单 crate 布局，仅作沿革参考；实际代码已按上表迁到 `crates/*`。
+
 ```
 agent/
 ├── crates/desktop/                   # Tauri Rust 后端

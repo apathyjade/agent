@@ -21,6 +21,7 @@ path = "src/main.rs"
 tauri-build = { version = "2.6.2", features = [] }
 
 [dependencies]
+agent-api = { path = "../api" }
 agent-protocol = { path = "../protocol" }
 agent-core = { path = "../core" }
 agent-runtime = { path = "../runtime" }

@@ -210,7 +210,18 @@ pub fn main() {
 /// 应用只会不停报 `state not managed`。
 fn setup(app: &mut tauri::App) -> std::result::Result<(), Box<dyn std::error::Error>> {
     let app_handle = app.handle();
-    let state = AppState::new(app_handle)?;
+    let events = agent_lib::app::events::TauriEventSink::shared(app_handle.clone());
+    let db_file = agent_core::db::repository::Database::default_db_path();
+    let paths = agent_api::state::Paths {
+        // `<data_dir>/agent/agent.db` 的父目录，即 `<data_dir>/agent`。
+        data_dir: db_file
+            .parent()
+            .map(std::path::Path::to_path_buf)
+            .unwrap_or_else(|| std::path::PathBuf::from(".")),
+        config_dir: agent_api::config::default_config_dir(),
+        resource_dir: app.path().resource_dir()?,
+    };
+    let state = AppState::new(events, paths)?;
     app.manage(state);
 
     let app_handle_clone = app_handle.clone();

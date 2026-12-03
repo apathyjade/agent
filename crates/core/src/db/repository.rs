@@ -29,7 +29,14 @@ impl Database {
     /// 副作用：创建父目录、建表、执行迁移。`migrate_tables` 的每一步都可重复执行，
     /// 因此重复调用是安全的。
     pub fn new() -> Result<Self> {
-        let db_path = Self::db_path();
+        Self::open_at(Self::default_db_path())
+    }
+
+    /// 打开指定路径的数据库文件，并保证表结构与迁移就绪。
+    ///
+    /// 与 [`Database::new`] 的唯一区别是路径由调用方注入，供 daemon 的
+    /// `--data-dir` 与隔离测试使用。
+    pub fn open_at(db_path: PathBuf) -> Result<Self> {
         if let Some(parent) = db_path.parent() {
             std::fs::create_dir_all(parent)?;
         }
@@ -43,7 +50,7 @@ impl Database {
 
     /// 数据库文件的固定位置：`<系统数据目录>/agent/agent.db`。
     /// 取不到系统数据目录时退化为当前目录，便于受限环境下启动。
-    fn db_path() -> PathBuf {
+    pub fn default_db_path() -> PathBuf {
         let mut path = dirs::data_dir().unwrap_or_else(|| PathBuf::from("."));
         path.push("agent");
         path.push("agent.db");
