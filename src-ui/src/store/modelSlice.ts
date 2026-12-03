@@ -23,7 +23,8 @@ export const createModelSlice: StateCreator<any, [], [], ModelSlice> = (set, get
   fetchModels: async () => {
     try {
       const models = await api.getModels();
-      const defaultModel = models.find(m => m.is_default)?.id ?? models.find(m => m.enabled)?.id ?? null;
+      const defaultModel =
+        models.find((m) => m.is_default)?.id ?? models.find((m) => m.enabled)?.id ?? null;
       set({ models, defaultModel });
     } catch (err) {
       set({ error: String(err) });

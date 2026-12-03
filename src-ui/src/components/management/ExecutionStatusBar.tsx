@@ -4,15 +4,35 @@ import type { ExecStatus } from '../../types';
 function getStatusInfo(status: ExecStatus) {
   switch (status.type) {
     case 'running':
-      return { label: '执行中', dot: 'bg-green-500 animate-pulse', bg: 'bg-purple-50 dark:bg-purple-900/20 border-purple-200 dark:border-purple-800' };
+      return {
+        label: '执行中',
+        dot: 'bg-green-500 animate-pulse',
+        bg: 'bg-purple-50 dark:bg-purple-900/20 border-purple-200 dark:border-purple-800',
+      };
     case 'paused':
-      return { label: '已暂停', dot: 'bg-yellow-500', bg: 'bg-yellow-50 dark:bg-yellow-900/20 border-yellow-200 dark:border-yellow-800' };
+      return {
+        label: '已暂停',
+        dot: 'bg-yellow-500',
+        bg: 'bg-yellow-50 dark:bg-yellow-900/20 border-yellow-200 dark:border-yellow-800',
+      };
     case 'completed':
-      return { label: '执行完成', dot: 'bg-blue-500', bg: 'bg-blue-50 dark:bg-blue-900/20 border-blue-200 dark:border-blue-800' };
+      return {
+        label: '执行完成',
+        dot: 'bg-blue-500',
+        bg: 'bg-blue-50 dark:bg-blue-900/20 border-blue-200 dark:border-blue-800',
+      };
     case 'failed':
-      return { label: '执行失败', dot: 'bg-red-500', bg: 'bg-red-50 dark:bg-red-900/20 border-red-200 dark:border-red-800' };
+      return {
+        label: '执行失败',
+        dot: 'bg-red-500',
+        bg: 'bg-red-50 dark:bg-red-900/20 border-red-200 dark:border-red-800',
+      };
     case 'cancelled':
-      return { label: '已取消', dot: 'bg-gray-500', bg: 'bg-gray-50 dark:bg-gray-800 border-gray-200 dark:border-gray-700' };
+      return {
+        label: '已取消',
+        dot: 'bg-gray-500',
+        bg: 'bg-gray-50 dark:bg-gray-800 border-gray-200 dark:border-gray-700',
+      };
     default:
       return { label: '', dot: '', bg: '' };
   }
@@ -46,21 +66,20 @@ export function ExecutionStatusBar() {
     <div className={`flex items-center gap-2 px-3 py-1.5 border-b text-sm ${info.bg}`}>
       <span className="flex items-center gap-1 flex-shrink-0">
         <span className={`w-2 h-2 rounded-full ${info.dot}`} />
-        <span className="font-medium text-purple-700 dark:text-purple-300">
-          {info.label}
-        </span>
+        <span className="font-medium text-purple-700 dark:text-purple-300">{info.label}</span>
       </span>
 
       {/* Step info */}
       <span className="text-gray-500 dark:text-gray-400 text-xs ml-1">
         {isRunning && currentStepLabel && (
-          <span className="truncate max-w-[200px] inline-block align-bottom" title={currentStepLabel}>
+          <span
+            className="truncate max-w-[200px] inline-block align-bottom"
+            title={currentStepLabel}
+          >
             {completedSteps}/{totalSteps} · {currentStepLabel}
           </span>
         )}
-        {!isRunning && (
-          <span>{totalSteps} 步计划</span>
-        )}
+        {!isRunning && <span>{totalSteps} 步计划</span>}
       </span>
 
       {/* Progress bar (running only) */}

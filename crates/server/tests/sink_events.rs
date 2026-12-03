@@ -40,7 +40,10 @@ fn since_returns_only_newer_frames() {
 
     let frames = sink.since(1);
     assert_eq!(
-        frames.iter().map(|f: &EventFrame| f.seq).collect::<Vec<_>>(),
+        frames
+            .iter()
+            .map(|f: &EventFrame| f.seq)
+            .collect::<Vec<_>>(),
         vec![2, 3]
     );
     assert_eq!(sink.last_seq(), 3);
@@ -54,10 +57,7 @@ fn history_evicts_oldest_beyond_capacity() {
     }
 
     assert_eq!(
-        sink.since(0)
-            .iter()
-            .map(|f| f.seq)
-            .collect::<Vec<_>>(),
+        sink.since(0).iter().map(|f| f.seq).collect::<Vec<_>>(),
         vec![3, 4]
     );
     assert_eq!(sink.last_seq(), 4);

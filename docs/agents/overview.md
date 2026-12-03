@@ -27,7 +27,7 @@
 | `crates/api` | `agent-api` | tauri-free 装配根（`AppState`/`Paths`）与命令实现 |
 | `crates/client` | `agent-client` | 传输无关的 JSON-RPC 客户端（stdio / 命名管道） |
 | `crates/server` | `agent-server` | 常驻 daemon 二进制（`--stdio` / `--pipe <NAME>`） |
-| `crates/desktop` | `agent` | Tauri 桌面端，`#[tauri::command]` 薄包装 |
+| `crates/desktop` | `agent` | Tauri 瘦客户端：连接 daemon、`rpc` 转发、窗口控制；带子命令时走 CLI（`agent toolchain …`） |
 
 ### 历史目录树（拆分前）
 
@@ -234,8 +234,19 @@ schemars = "1.2"    # JSON Schema derive（匹配 Rig 内部版本）
 
 ## IPC 通信
 
-约 100 个 IPC 命令，通过 Tauri `invoke()` 调用。Rust 端 `snake_case` 命名，前端 `invoke()` 使用驼峰参数。
-流式传输通过 Tauri 事件 `stream_chunk` 实现，前端通过 `listen('stream_chunk', callback)` 接收。
+界面默认运行在 **Remote** 模式（`crates/desktop/src/app/remote.rs`）：`desktop` 启动时连接
+（必要时拉起）常驻 `agent-server`，前端通过 `invoke('rpc', { method, params })` 调一个通用代理，
+由 `desktop` 转发为 JSON-RPC 2.0 请求；`window.*` 由 `desktop` 本地处理。
+
+- 方法命名 `<domain>.<command>`（如 `session.create_session`），参数为 `snake_case`，
+  前端 `api/*.ts` 负责把驼峰参数映射为 snake_case。
+- 命令实现在 tauri-free 的 `crates/api`（`agent-api`），协议包装在 `crates/server`；
+  `desktop` 只注册 `rpc` 与 `set_window_position` 两个命令（B4 起不再有业务命令薄包装）。
+- 前端 `listen()` 用法不变：daemon 事件经 `ProtocolEventSink` 广播，`desktop` 订阅后原样
+  `app.emit(topic, payload)`；流式仍走 `stream_chunk`。
+- 同一二进制兼任 CLI：`agent <子命令>`（如 `agent toolchain status`）只跑命令行、不开窗口；
+  CLI 直连本地数据库/工具链目录，与 daemon 共享数据属已知限制。
+- 命名管道是 Windows 专有实现；非 Windows 平台启动时直接报错（Unix domain socket 待独立 change）。
 
 ## Agent 循环（`agent/fast_loop.rs`）
 

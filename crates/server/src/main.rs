@@ -22,7 +22,10 @@ use agent_server::dispatch::Server;
 use agent_server::sink::{BroadcastWriter, ProtocolEventSink, StdoutLineWriter, HISTORY_CAPACITY};
 
 #[derive(Parser)]
-#[command(name = "agent-server", about = "Standalone agent daemon speaking JSON-RPC")]
+#[command(
+    name = "agent-server",
+    about = "Standalone agent daemon speaking JSON-RPC"
+)]
 struct Args {
     /// 使用 stdin/stdout 通信。
     #[arg(long, conflicts_with = "pipe")]
@@ -30,6 +33,9 @@ struct Args {
     /// 监听命名管道 `<NAME>`。
     #[arg(long, value_name = "NAME")]
     pipe: Option<String>,
+    /// 启动后运行后台初始化；`--pipe` 默认开启，`--stdio` 默认关闭。
+    #[arg(long)]
+    bootstrap: bool,
     /// 数据根目录；实际数据在 `<DIR>/agent`。
     #[arg(long, value_name = "DIR")]
     data_dir: Option<PathBuf>,
@@ -68,10 +74,10 @@ fn main() -> ExitCode {
 async fn run(args: Args) -> Result<ExitCode, Box<dyn std::error::Error>> {
     let paths = resolve_paths(&args);
     if args.stdio {
-        return run_stdio(paths).await;
+        return run_stdio(paths, bootstrap_enabled(args.bootstrap, false)).await;
     }
     match args.pipe {
-        Some(name) => run_pipe(name, paths).await,
+        Some(name) => run_pipe(name, paths, bootstrap_enabled(args.bootstrap, true)).await,
         None => {
             eprintln!("error: pick a transport: --stdio or --pipe <NAME>");
             Ok(ExitCode::from(2))
@@ -79,11 +85,20 @@ async fn run(args: Args) -> Result<ExitCode, Box<dyn std::error::Error>> {
     }
 }
 
+/// 是否运行后台初始化：`--bootstrap` 显式开启，pipe 默认开启；环境变量可强制关闭。
+fn bootstrap_enabled(explicit: bool, default_on: bool) -> bool {
+    if std::env::var_os("AGENT_SERVER_NO_BOOTSTRAP").is_some() {
+        return false;
+    }
+    explicit || default_on
+}
+
 /// stdio 后端：一条连接，出口就是 stdout。
-async fn run_stdio(paths: Paths) -> Result<ExitCode, Box<dyn std::error::Error>> {
+async fn run_stdio(paths: Paths, bootstrap: bool) -> Result<ExitCode, Box<dyn std::error::Error>> {
     let out = StdoutLineWriter::shared();
     let sink = Arc::new(ProtocolEventSink::new(out.clone(), HISTORY_CAPACITY));
     let state = Arc::new(AppState::new(sink.clone(), paths)?);
+    spawn_bootstrap(&state, bootstrap);
     let server = Arc::new(Server::new(state, sink));
 
     log::info!("agent-server listening on stdio");
@@ -96,7 +111,11 @@ async fn run_stdio(paths: Paths) -> Result<ExitCode, Box<dyn std::error::Error>>
 
 /// 命名管道后端：先抢管道名，再开库；抢不到直接以 3 退出。
 #[cfg(windows)]
-async fn run_pipe(name: String, paths: Paths) -> Result<ExitCode, Box<dyn std::error::Error>> {
+async fn run_pipe(
+    name: String,
+    paths: Paths,
+    bootstrap: bool,
+) -> Result<ExitCode, Box<dyn std::error::Error>> {
     use agent_server::pipe;
 
     let listener = match pipe::listen(name.clone()) {
@@ -112,6 +131,7 @@ async fn run_pipe(name: String, paths: Paths) -> Result<ExitCode, Box<dyn std::e
     let out: Arc<dyn agent_server::sink::LineWriter> = hub.clone();
     let sink = Arc::new(ProtocolEventSink::new(out, HISTORY_CAPACITY));
     let state = Arc::new(AppState::new(sink.clone(), paths)?);
+    spawn_bootstrap(&state, bootstrap);
     let server = Arc::new(Server::new(state, sink));
 
     log::info!("agent-server listening on {name}");
@@ -120,9 +140,24 @@ async fn run_pipe(name: String, paths: Paths) -> Result<ExitCode, Box<dyn std::e
 }
 
 #[cfg(not(windows))]
-async fn run_pipe(_name: String, _paths: Paths) -> Result<ExitCode, Box<dyn std::error::Error>> {
+async fn run_pipe(
+    _name: String,
+    _paths: Paths,
+    _bootstrap: bool,
+) -> Result<ExitCode, Box<dyn std::error::Error>> {
     eprintln!("error: pipe transport is only supported on windows");
     Ok(ExitCode::from(2))
+}
+
+/// 后台初始化不阻塞监听：daemon 先对外可用，订阅与探测在后台完成。
+fn spawn_bootstrap(state: &Arc<AppState>, enabled: bool) {
+    if !enabled {
+        return;
+    }
+    let state = state.clone();
+    tokio::spawn(async move {
+        agent_api::bootstrap::run(&state).await;
+    });
 }
 
 /// 把 CLI 参数翻译成装配根需要的三个目录。

@@ -8,10 +8,10 @@ use std::path::PathBuf;
 
 use chrono::Utc;
 
-use agent_core::util::truncate_chars;
 use crate::orchestrator::plan_error::ExecutionError;
 use crate::orchestrator::plan_types::*;
 use crate::workflow::models::{StepDef, WorkflowDef};
+use agent_core::util::truncate_chars;
 
 /// 步骤标签中模板预览的最大字符数。
 const LABEL_PREVIEW_CHARS: usize = 40;
@@ -101,12 +101,8 @@ impl PipelineAdapter {
                 condition,
                 on_false,
             } => {
-                let rendered = WorkflowDef::render_template(
-                    condition,
-                    &HashMap::new(),
-                    vars,
-                    &HashMap::new(),
-                );
+                let rendered =
+                    WorkflowDef::render_template(condition, &HashMap::new(), vars, &HashMap::new());
                 (
                     id.clone(),
                     format!("条件: {}", truncate_chars(&rendered, LABEL_PREVIEW_CHARS)),

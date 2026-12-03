@@ -70,7 +70,9 @@ export function ProjectOutputSection() {
             <div className="min-w-0 flex-1">
               <div className="text-gray-700 dark:text-gray-200 break-words">{row.title}</div>
               {row.message && (
-                <div className="text-[11px] text-gray-500 dark:text-gray-400 break-words">{row.message}</div>
+                <div className="text-[11px] text-gray-500 dark:text-gray-400 break-words">
+                  {row.message}
+                </div>
               )}
               {row.detail != null && (
                 <details className="mt-1">
@@ -78,7 +80,9 @@ export function ProjectOutputSection() {
                     详情
                   </summary>
                   <pre className="mt-1 p-2 max-h-[200px] overflow-auto rounded bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-[10px] font-mono text-gray-600 dark:text-gray-300 whitespace-pre-wrap">
-                    {typeof row.detail === 'string' ? row.detail : JSON.stringify(row.detail, null, 2)}
+                    {typeof row.detail === 'string'
+                      ? row.detail
+                      : JSON.stringify(row.detail, null, 2)}
                   </pre>
                 </details>
               )}

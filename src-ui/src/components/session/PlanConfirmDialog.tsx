@@ -178,7 +178,8 @@ export function PlanConfirmDialog({
                   <div className="flex items-center gap-3 flex-wrap mt-1.5 text-[11px] text-gray-400 dark:text-gray-500">
                     <span className="inline-flex items-center gap-1">
                       <Terminal size={11} />
-                      工具: {intent.allowed_tools.length > 0 ? intent.allowed_tools.join(' · ') : '无'}
+                      工具:{' '}
+                      {intent.allowed_tools.length > 0 ? intent.allowed_tools.join(' · ') : '无'}
                     </span>
                     <span>模型: {intent.model_id ?? '跟随会话'}</span>
                   </div>

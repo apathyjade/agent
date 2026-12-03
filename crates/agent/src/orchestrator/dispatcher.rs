@@ -5,8 +5,8 @@
 
 use std::collections::HashMap;
 
+use crate::workers::{SubTask, WorkerAgent, WorkerFeedback, WorkerKind, WorkerResult};
 use agent_core::error::{AppError, Result};
-use crate::workers::{SubTask, WorkerAgent, WorkerKind, WorkerFeedback, WorkerResult};
 
 /// 管理 worker 注册与任务分发。
 pub struct Dispatcher {
@@ -17,7 +17,6 @@ impl Default for Dispatcher {
     fn default() -> Self {
         Self::new()
     }
-    
 }
 
 impl Dispatcher {

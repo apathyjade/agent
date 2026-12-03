@@ -275,7 +275,6 @@ impl Decomposition {
     }
 }
 
-
 /// 一个意图的执行配方：拆解项 + 它投影出的意图行。
 #[derive(Debug, Clone)]
 pub struct IntentPolicy {
@@ -441,8 +440,11 @@ mod tests {
 
     #[test]
     fn zero_decomposition_has_no_intents() {
-        let decomposition =
-            Decomposition::zero_intent(DecisionSource::Fallback, Vec::new(), DecisionEvidence::default());
+        let decomposition = Decomposition::zero_intent(
+            DecisionSource::Fallback,
+            Vec::new(),
+            DecisionEvidence::default(),
+        );
 
         assert!(decomposition.is_empty());
         assert_eq!(decomposition.confidence, 0.0);

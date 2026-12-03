@@ -14,9 +14,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tokio::sync::Mutex;
 
-use agent_llm::provider::ProviderRegistry;
-use agent_core::error::Result;
 use crate::workers::{SubTask, WorkerAgent, WorkerKind, WorkerResult};
+use agent_core::error::Result;
+use agent_llm::provider::ProviderRegistry;
 
 /// 读文件时展示的最大行数。
 const READ_PREVIEW_LINES: usize = 200;
@@ -122,13 +122,7 @@ impl CodeEditorWorker {
     }
 
     /// 处理 `@@write_file`：按需创建父目录后写入正文。
-    fn handle_write(
-        root: &Path,
-        arg: &str,
-        content: &str,
-        line_count: usize,
-        out: &mut String,
-    ) {
+    fn handle_write(root: &Path, arg: &str, content: &str, line_count: usize, out: &mut String) {
         let file_path = Self::resolve_target(root, arg);
 
         if let Some(parent) = file_path.parent() {
@@ -315,9 +309,7 @@ mod tests {
 
     #[test]
     fn test_code_editor_kind() {
-        let providers = Arc::new(Mutex::new(
-            agent_llm::provider::ProviderRegistry::new(&[]),
-        ));
+        let providers = Arc::new(Mutex::new(agent_llm::provider::ProviderRegistry::new(&[])));
         let worker = CodeEditorWorker::new(providers);
         assert_eq!(worker.kind(), WorkerKind::CodeEditor);
     }
@@ -326,10 +318,7 @@ mod tests {
     async fn test_execute_tools_read_file() {
         let dir = TempDir::new().unwrap();
         fs::write(dir.path().join("test.txt"), "hello world").unwrap();
-        let instruction = format!(
-            "@@read_file(\"{}\")",
-            dir.path().join("test.txt").display()
-        );
+        let instruction = format!("@@read_file(\"{}\")", dir.path().join("test.txt").display());
         let result = CodeEditorWorker::execute_tools(&instruction, dir.path()).await;
         assert!(result.contains("hello world"));
     }
@@ -379,8 +368,7 @@ mod tests {
         fs::write(&file_path, "bye").unwrap();
         assert!(file_path.exists());
 
-        let instruction =
-            format!("@@delete_file(\"{}\")", file_path.display());
+        let instruction = format!("@@delete_file(\"{}\")", file_path.display());
         let result = CodeEditorWorker::execute_tools(&instruction, dir.path()).await;
         assert!(result.contains("Deleted file"));
         assert!(!file_path.exists());
@@ -425,10 +413,7 @@ mod tests {
     async fn test_write_file_creates_parent_dirs() {
         let dir = TempDir::new().unwrap();
         let nested_path = dir.path().join("a").join("b").join("nested.txt");
-        let instruction = format!(
-            "@@write_file(\"{}\")\nhello nested",
-            nested_path.display()
-        );
+        let instruction = format!("@@write_file(\"{}\")\nhello nested", nested_path.display());
         let result = CodeEditorWorker::execute_tools(&instruction, dir.path()).await;
         assert!(result.contains("Wrote"));
         assert!(nested_path.exists());

@@ -1,18 +1,18 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use crate::model::ModelConfig;
+use agent_core::error::{AppError, Result};
 use async_trait::async_trait;
 use futures::stream::BoxStream;
+use rig::__core::tool::{Scope, Touches};
 use rig::agent::StreamingResult;
 use rig::completion::{Message, ToolAnnotations};
 use rig::tool::DynamicTool;
-use rig::__core::tool::{Scope, Touches};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use agent_core::error::{AppError, Result};
-use crate::model::ModelConfig;
 
-use super::rig::{create_rig_provider_with_approval};
+use super::rig::create_rig_provider_with_approval;
 
 // ---------------------------------------------------------------------------
 // 工具策略：审批判定与运行时输入
@@ -71,7 +71,9 @@ pub fn apply_workspace_trust(
     match footprint {
         Some(Touches::Writes(Scope::Paths(paths)))
             if !paths.is_empty()
-                && paths.iter().all(|path| resolve_symlinks(path).starts_with(&root)) =>
+                && paths
+                    .iter()
+                    .all(|path| resolve_symlinks(path).starts_with(&root)) =>
         {
             ApprovalDecision::Allow
         }
@@ -115,10 +117,7 @@ pub fn decide(
     footprint: Option<&Touches>,
 ) -> ApprovalDecision {
     if policy.deny_list.iter().any(|name| name == tool_name) {
-        return ApprovalDecision::Deny(format!(
-            "Tool '{}' is denied by policy",
-            tool_name
-        ));
+        return ApprovalDecision::Deny(format!("Tool '{}' is denied by policy", tool_name));
     }
     if policy.allow_list.iter().any(|name| name == tool_name) {
         return ApprovalDecision::Allow;
@@ -148,8 +147,13 @@ pub trait ApprovalGate: Send + Sync {
     fn policy(&self) -> &ToolPolicy;
 
     /// 请求确认；返回 `false` 表示拒绝或等待超时。
-    async fn request(&self, call_id: &str, tool_name: &str, arguments: &Value, reason: &str)
-        -> bool;
+    async fn request(
+        &self,
+        call_id: &str,
+        tool_name: &str,
+        arguments: &Value,
+        reason: &str,
+    ) -> bool;
 }
 
 /// 交给 Provider 的工具集合与策略信息。
@@ -326,7 +330,9 @@ impl ProviderRegistry {
                 Err(e) => {
                     log::warn!(
                         "Failed to create Rig provider for '{}' ({}): {}",
-                        model.id, model.provider, e
+                        model.id,
+                        model.provider,
+                        e
                     );
                     continue;
                 }
@@ -354,15 +360,9 @@ impl ProviderRegistry {
 
     /// 按 `model_id` 精确查找供应商；未注册时返回 [`AppError::Provider`]。
     pub fn get(&self, model_id: &str) -> Result<Arc<dyn ProviderBox>> {
-        self.providers
-            .get(model_id)
-            .cloned()
-            .ok_or_else(|| {
-                AppError::Provider(format!(
-                    "Model '{}' not found or not configured",
-                    model_id
-                ))
-            })
+        self.providers.get(model_id).cloned().ok_or_else(|| {
+            AppError::Provider(format!("Model '{}' not found or not configured", model_id))
+        })
     }
 
     /// 按 `model_id` 解析供应商；`None` 时回退到默认模型。
@@ -455,7 +455,13 @@ mod tests {
 
         let root = std::path::Path::new("/ws");
         let fp = Touches::Writes(Scope::Paths(vec![link.join("note.md")]));
-        let trust = apply_workspace_trust(ApprovalDecision::Confirm, &ToolPolicy::default(), "write", Some(&fp), Some(root));
+        let trust = apply_workspace_trust(
+            ApprovalDecision::Confirm,
+            &ToolPolicy::default(),
+            "write",
+            Some(&fp),
+            Some(root),
+        );
         assert_eq!(trust, ApprovalDecision::Confirm, "符号链接逃逸应仍需确认");
 
         let _ = std::fs::remove_dir_all(&outside);

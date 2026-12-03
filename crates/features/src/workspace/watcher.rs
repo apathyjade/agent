@@ -67,9 +67,8 @@ impl FileWatcher {
     fn run_blocking(root: &Path, tx: mpsc::Sender<FileChangeEvent>) {
         use notify::{Config, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 
-        let (notify_tx, notify_rx) = std::sync::mpsc::channel::<
-            std::result::Result<notify::Event, notify::Error>,
-        >();
+        let (notify_tx, notify_rx) =
+            std::sync::mpsc::channel::<std::result::Result<notify::Event, notify::Error>>();
 
         let mut watcher = match RecommendedWatcher::new(
             move |res| {
@@ -165,8 +164,7 @@ mod tests {
 
     #[test]
     fn test_is_excluded_node_modules() {
-        let event =
-            FileChangeEvent::Created(PathBuf::from("/project/node_modules/pkg/index.js"));
+        let event = FileChangeEvent::Created(PathBuf::from("/project/node_modules/pkg/index.js"));
         assert!(FileWatcher::is_excluded(&event));
     }
 
@@ -196,8 +194,7 @@ mod tests {
 
     #[test]
     fn test_not_excluded_deep_src() {
-        let event =
-            FileChangeEvent::Deleted(PathBuf::from("/project/src/components/Button.tsx"));
+        let event = FileChangeEvent::Deleted(PathBuf::from("/project/src/components/Button.tsx"));
         assert!(!FileWatcher::is_excluded(&event));
     }
 

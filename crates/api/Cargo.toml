@@ -23,6 +23,10 @@ log = "0.4"
 async-trait = "0.1"
 thiserror = "1"
 rig = "0.46"
+reqwest = { version = "0.12", features = ["json", "stream", "blocking"] }
+zip = "2"
+tar = "0.4"
+flate2 = "1.0"
 
 [dev-dependencies]
 tempfile = "3"

@@ -5,8 +5,8 @@ use std::path::Path;
 
 use serde::Deserialize;
 
-use agent_core::error::Result;
 use crate::toolchain::RuntimeType;
+use agent_core::error::Result;
 
 /// 绑定到运行时版本管理的项目。
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]

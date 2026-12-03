@@ -1,5 +1,21 @@
 import { useState, useEffect } from 'react';
-import { Eye, EyeOff, Check, FileText, Cpu, MessageSquare, ChevronRight, Star, Trash2, Plus, Sparkles, Settings as SettingsIcon, Server, FolderOpen, Globe } from 'lucide-react';
+import {
+  Eye,
+  EyeOff,
+  Check,
+  FileText,
+  Cpu,
+  MessageSquare,
+  ChevronRight,
+  Star,
+  Trash2,
+  Plus,
+  Sparkles,
+  Settings as SettingsIcon,
+  Server,
+  FolderOpen,
+  Globe,
+} from 'lucide-react';
 import { Row } from '@jelper/component';
 import { Select, Switch, InputNumber } from 'antd';
 import { useStore } from '../../store';
@@ -23,11 +39,25 @@ type TabId = 'providers' | 'prompts' | 'runtime' | 'conversation';
 export function SettingsPage() {
   const [activeTab, setActiveTab] = useState<TabId>('providers');
   const {
-    providers, fetchProviders, setupProvider, updateProviderConfig, removeProvider,
-    systemPrompts, fetchSystemPrompts, deleteSystemPrompt, setDefaultSystemPrompt,
-    models, fetchModels, defaultModel, setDefaultModel,
-    installDir, fetchInstallDir, setInstallDir,
-    lifecycleConfig, updateLifecycleConfig, fetchLifecycleConfig,
+    providers,
+    fetchProviders,
+    setupProvider,
+    updateProviderConfig,
+    removeProvider,
+    systemPrompts,
+    fetchSystemPrompts,
+    deleteSystemPrompt,
+    setDefaultSystemPrompt,
+    models,
+    fetchModels,
+    defaultModel,
+    setDefaultModel,
+    installDir,
+    fetchInstallDir,
+    setInstallDir,
+    lifecycleConfig,
+    updateLifecycleConfig,
+    fetchLifecycleConfig,
   } = useStore();
 
   const [selectedProvider, setSelectedProvider] = useState<string | null>(null);
@@ -97,9 +127,9 @@ export function SettingsPage() {
     fetchLifecycleConfig();
   }, []);
 
-  const selected = providers.find(p => p.id === selectedProvider);
+  const selected = providers.find((p) => p.id === selectedProvider);
 
-  const handleSelectProvider = (provider: typeof providers[0]) => {
+  const handleSelectProvider = (provider: (typeof providers)[0]) => {
     setSelectedProvider(provider.id);
     setIsEditing(false);
     setShowAddForm(false);
@@ -146,18 +176,18 @@ export function SettingsPage() {
     }
   };
 
-  const handleStartSetup = (provider: typeof providers[0]) => {
+  const handleStartSetup = (provider: (typeof providers)[0]) => {
     setSelectedProvider(provider.id);
     setShowAddForm(true);
     setIsEditing(false);
     setNewApiKey('');
     setNewBaseUrl(provider.configured ? provider.base_url || '' : '');
-    setNewModels(provider.available_models.map(m => m.id));
+    setNewModels(provider.available_models.map((m) => m.id));
   };
 
   const toggleModel = (modelId: string, checked: boolean) => {
     if (isEditing || showAddForm) {
-      setNewModels(prev => checked ? [...prev, modelId] : prev.filter(m => m !== modelId));
+      setNewModels((prev) => (checked ? [...prev, modelId] : prev.filter((m) => m !== modelId)));
     }
   };
 
@@ -216,10 +246,14 @@ export function SettingsPage() {
 
   const renderTabContent = () => {
     switch (activeTab) {
-      case 'providers': return renderProvidersTab();
-      case 'prompts': return renderPromptsTab();
-      case 'runtime': return renderRuntimeTab();
-      case 'conversation': return renderConversationTab();
+      case 'providers':
+        return renderProvidersTab();
+      case 'prompts':
+        return renderPromptsTab();
+      case 'runtime':
+        return renderRuntimeTab();
+      case 'conversation':
+        return renderConversationTab();
     }
   };
 
@@ -236,21 +270,25 @@ export function SettingsPage() {
           <div className="flex items-center gap-3">
             <Select
               value={defaultModel || undefined}
-              onChange={(v) => { if (v) setDefaultModel(v); }}
+              onChange={(v) => {
+                if (v) setDefaultModel(v);
+              }}
               className="flex-1"
               placeholder="选择默认模型..."
-              options={models.filter(m => m.enabled).map(m => ({
-                value: m.id,
-                label: `${m.display_name} (${m.provider})`
-              }))}
+              options={models
+                .filter((m) => m.enabled)
+                .map((m) => ({
+                  value: m.id,
+                  label: `${m.display_name} (${m.provider})`,
+                }))}
             />
             {defaultModel && (
               <span className="text-xs bg-purple-100 dark:bg-purple-900/40 text-purple-600 dark:text-purple-400 px-2 py-1 rounded-full whitespace-nowrap">
-                当前: {models.find(m => m.id === defaultModel)?.display_name || defaultModel}
+                当前: {models.find((m) => m.id === defaultModel)?.display_name || defaultModel}
               </span>
             )}
           </div>
-          {models.filter(m => m.enabled).length === 0 && (
+          {models.filter((m) => m.enabled).length === 0 && (
             <p className="text-xs text-red-500 mt-2">请先配置模型提供商并启用至少一个模型</p>
           )}
         </div>
@@ -268,7 +306,9 @@ export function SettingsPage() {
                       : 'hover:bg-gray-50 dark:hover:bg-gray-700/50 text-gray-700 dark:text-gray-300'
                   }`}
                 >
-                  <span className={`text-xs px-2 py-0.5 rounded-full ${getProviderColor(provider.id)}`}>
+                  <span
+                    className={`text-xs px-2 py-0.5 rounded-full ${getProviderColor(provider.id)}`}
+                  >
                     {provider.name}
                   </span>
                   <div className="flex-1" />
@@ -286,13 +326,19 @@ export function SettingsPage() {
             {selected && !showAddForm && !isEditing && (
               <div className="space-y-4">
                 <div className="flex items-center gap-2 flex-wrap">
-                  <span className={`text-sm px-3 py-1 rounded-full ${getProviderColor(selected.id)}`}>
+                  <span
+                    className={`text-sm px-3 py-1 rounded-full ${getProviderColor(selected.id)}`}
+                  >
                     {selected.name}
                   </span>
                   {selected.configured ? (
-                    <span className="text-xs bg-green-100 dark:bg-green-900/40 text-green-600 dark:text-green-400 px-2 py-0.5 rounded-full">已配置</span>
+                    <span className="text-xs bg-green-100 dark:bg-green-900/40 text-green-600 dark:text-green-400 px-2 py-0.5 rounded-full">
+                      已配置
+                    </span>
                   ) : (
-                    <span className="text-xs bg-gray-100 dark:bg-gray-700 text-gray-500 dark:text-gray-400 px-2 py-0.5 rounded-full">未配置</span>
+                    <span className="text-xs bg-gray-100 dark:bg-gray-700 text-gray-500 dark:text-gray-400 px-2 py-0.5 rounded-full">
+                      未配置
+                    </span>
                   )}
                 </div>
 
@@ -307,15 +353,29 @@ export function SettingsPage() {
                 {selected.configured && (
                   <>
                     <div>
-                      <label className="text-xs text-gray-500 dark:text-gray-400 mb-1 block">已启用模型</label>
+                      <label className="text-xs text-gray-500 dark:text-gray-400 mb-1 block">
+                        已启用模型
+                      </label>
                       <div className="space-y-1">
                         {selected.available_models.map((model) => (
-                          <div key={model.id} className="flex items-center gap-2 px-3 py-1.5 rounded bg-gray-50 dark:bg-gray-700/50">
-                            <Check size={14} className={`flex-shrink-0 ${selected.enabled_models.includes(model.id) ? 'text-green-500' : 'text-gray-300 dark:text-gray-600'}`} />
-                            <span className="text-sm text-gray-700 dark:text-gray-300">{model.name}</span>
-                            <span className="text-xs text-gray-400 dark:text-gray-500 ml-auto">{model.id}</span>
+                          <div
+                            key={model.id}
+                            className="flex items-center gap-2 px-3 py-1.5 rounded bg-gray-50 dark:bg-gray-700/50"
+                          >
+                            <Check
+                              size={14}
+                              className={`flex-shrink-0 ${selected.enabled_models.includes(model.id) ? 'text-green-500' : 'text-gray-300 dark:text-gray-600'}`}
+                            />
+                            <span className="text-sm text-gray-700 dark:text-gray-300">
+                              {model.name}
+                            </span>
+                            <span className="text-xs text-gray-400 dark:text-gray-500 ml-auto">
+                              {model.id}
+                            </span>
                             {model.context_window && (
-                              <span className="text-xs text-gray-400">{(model.context_window / 1000).toFixed(0)}K</span>
+                              <span className="text-xs text-gray-400">
+                                {(model.context_window / 1000).toFixed(0)}K
+                              </span>
                             )}
                           </div>
                         ))}
@@ -327,7 +387,7 @@ export function SettingsPage() {
                           setIsEditing(true);
                           setNewApiKey('');
                           setNewBaseUrl(selected.base_url || '');
-                          setNewModels(selected.available_models.map(m => m.id));
+                          setNewModels(selected.available_models.map((m) => m.id));
                         }}
                         className="flex-1 bg-purple-600 hover:bg-purple-700 text-white px-4 py-2 rounded-lg text-sm transition-colors"
                       >
@@ -357,17 +417,23 @@ export function SettingsPage() {
             {selected && showAddForm && (
               <div className="space-y-3">
                 <div className="flex items-center gap-2 mb-1">
-                  <h3 className="text-sm font-medium text-gray-900 dark:text-gray-100">配置 {selected.name}</h3>
+                  <h3 className="text-sm font-medium text-gray-900 dark:text-gray-100">
+                    配置 {selected.name}
+                  </h3>
                 </div>
 
                 {/* Provider hint */}
                 {providerHints[selected.id] && (
-                  <p className="text-xs text-gray-500 dark:text-gray-400">{providerHints[selected.id].hint}</p>
+                  <p className="text-xs text-gray-500 dark:text-gray-400">
+                    {providerHints[selected.id].hint}
+                  </p>
                 )}
 
                 {selected.requires_api_key && (
                   <div>
-                    <label className="text-xs text-gray-500 dark:text-gray-400 mb-1 block">API Key</label>
+                    <label className="text-xs text-gray-500 dark:text-gray-400 mb-1 block">
+                      API Key
+                    </label>
                     <div className="relative">
                       <input
                         type={showApiKey ? 'text' : 'password'}
@@ -386,7 +452,9 @@ export function SettingsPage() {
                   </div>
                 )}
                 <div>
-                  <label className="text-xs text-gray-500 dark:text-gray-400 mb-1 block">Base URL</label>
+                  <label className="text-xs text-gray-500 dark:text-gray-400 mb-1 block">
+                    Base URL
+                  </label>
                   <input
                     type="text"
                     value={newBaseUrl}
@@ -401,35 +469,52 @@ export function SettingsPage() {
                   )}
                 </div>
                 <div>
-                  <label className="text-xs text-gray-500 dark:text-gray-400 mb-1 block">选择模型</label>
+                  <label className="text-xs text-gray-500 dark:text-gray-400 mb-1 block">
+                    选择模型
+                  </label>
                   <div className="space-y-1 max-h-48 overflow-y-auto">
                     {selected.available_models.map((model) => (
-                      <label key={model.id} className="flex items-center gap-2 px-3 py-1.5 rounded hover:bg-gray-50 dark:hover:bg-gray-700/50 cursor-pointer">
+                      <label
+                        key={model.id}
+                        className="flex items-center gap-2 px-3 py-1.5 rounded hover:bg-gray-50 dark:hover:bg-gray-700/50 cursor-pointer"
+                      >
                         <input
                           type="checkbox"
                           checked={newModels.includes(model.id)}
                           onChange={(e) => toggleModel(model.id, e.target.checked)}
                           className="rounded border-gray-300 dark:border-gray-600 text-purple-600 focus:ring-purple-500"
                         />
-                        <span className="text-sm text-gray-700 dark:text-gray-300">{model.name}</span>
-                        <span className="text-xs text-gray-400 dark:text-gray-500 ml-auto">{model.id}</span>
+                        <span className="text-sm text-gray-700 dark:text-gray-300">
+                          {model.name}
+                        </span>
+                        <span className="text-xs text-gray-400 dark:text-gray-500 ml-auto">
+                          {model.id}
+                        </span>
                       </label>
                     ))}
                   </div>
                 </div>
                 {saveError && (
-                  <div className="p-3 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700">{saveError}</div>
+                  <div className="p-3 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700">
+                    {saveError}
+                  </div>
                 )}
                 <div className="flex gap-2 pt-2">
                   <button
                     onClick={handleSetupProvider}
-                    disabled={selected.requires_api_key && !newApiKey.trim() || newModels.length === 0}
+                    disabled={
+                      (selected.requires_api_key && !newApiKey.trim()) || newModels.length === 0
+                    }
                     className="flex-1 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-700 hover:to-indigo-700 disabled:opacity-50 text-white px-4 py-2 rounded-lg text-sm transition-all"
                   >
                     保存配置
                   </button>
                   <button
-                    onClick={() => { setShowAddForm(false); setSelectedProvider(null); setSaveError(null); }}
+                    onClick={() => {
+                      setShowAddForm(false);
+                      setSelectedProvider(null);
+                      setSaveError(null);
+                    }}
                     className="px-4 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-lg text-sm transition-colors"
                   >
                     取消
@@ -441,11 +526,15 @@ export function SettingsPage() {
             {selected && isEditing && (
               <div className="space-y-3">
                 <div className="flex items-center gap-2 mb-1">
-                  <h3 className="text-sm font-medium text-gray-900 dark:text-gray-100">编辑 {selected.name}</h3>
+                  <h3 className="text-sm font-medium text-gray-900 dark:text-gray-100">
+                    编辑 {selected.name}
+                  </h3>
                 </div>
                 {selected.requires_api_key && (
                   <div>
-                    <label className="text-xs text-gray-500 dark:text-gray-400 mb-1 block">API Key (留空保持不变)</label>
+                    <label className="text-xs text-gray-500 dark:text-gray-400 mb-1 block">
+                      API Key (留空保持不变)
+                    </label>
                     <div className="relative">
                       <input
                         type={showApiKey ? 'text' : 'password'}
@@ -455,7 +544,10 @@ export function SettingsPage() {
                         className="w-full bg-white dark:bg-gray-700 border border-gray-200 dark:border-gray-600 rounded-lg px-3 py-2 pr-10 text-sm focus:outline-none focus:ring-2 focus:ring-purple-500 dark:text-gray-100 dark:placeholder-gray-400"
                       />
                       {newApiKey && (
-                        <button onClick={() => setShowApiKey(!showApiKey)} className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600">
+                        <button
+                          onClick={() => setShowApiKey(!showApiKey)}
+                          className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
+                        >
                           {showApiKey ? <EyeOff size={14} /> : <Eye size={14} />}
                         </button>
                       )}
@@ -463,7 +555,9 @@ export function SettingsPage() {
                   </div>
                 )}
                 <div>
-                  <label className="text-xs text-gray-500 dark:text-gray-400 mb-1 block">Base URL</label>
+                  <label className="text-xs text-gray-500 dark:text-gray-400 mb-1 block">
+                    Base URL
+                  </label>
                   <input
                     type="text"
                     value={newBaseUrl}
@@ -478,18 +572,27 @@ export function SettingsPage() {
                   )}
                 </div>
                 <div>
-                  <label className="text-xs text-gray-500 dark:text-gray-400 mb-1 block">选择模型</label>
+                  <label className="text-xs text-gray-500 dark:text-gray-400 mb-1 block">
+                    选择模型
+                  </label>
                   <div className="space-y-1 max-h-48 overflow-y-auto">
                     {selected.available_models.map((model) => (
-                      <label key={model.id} className="flex items-center gap-2 px-3 py-1.5 rounded hover:bg-gray-50 dark:hover:bg-gray-700/50 cursor-pointer">
+                      <label
+                        key={model.id}
+                        className="flex items-center gap-2 px-3 py-1.5 rounded hover:bg-gray-50 dark:hover:bg-gray-700/50 cursor-pointer"
+                      >
                         <input
                           type="checkbox"
                           checked={newModels.includes(model.id)}
                           onChange={(e) => toggleModel(model.id, e.target.checked)}
                           className="rounded border-gray-300 dark:border-gray-600 text-purple-600 focus:ring-purple-500"
                         />
-                        <span className="text-sm text-gray-700 dark:text-gray-300">{model.name}</span>
-                        <span className="text-xs text-gray-400 dark:text-gray-500 ml-auto">{model.id}</span>
+                        <span className="text-sm text-gray-700 dark:text-gray-300">
+                          {model.name}
+                        </span>
+                        <span className="text-xs text-gray-400 dark:text-gray-500 ml-auto">
+                          {model.id}
+                        </span>
                       </label>
                     ))}
                   </div>
@@ -531,15 +634,24 @@ export function SettingsPage() {
         <PromptForm />
         <div className="space-y-2">
           {systemPrompts.map((prompt) => (
-            <div key={prompt.id} className="p-4 bg-gray-50 dark:bg-gray-700/50 rounded-xl border border-gray-100 dark:border-gray-700 flex items-start gap-3">
+            <div
+              key={prompt.id}
+              className="p-4 bg-gray-50 dark:bg-gray-700/50 rounded-xl border border-gray-100 dark:border-gray-700 flex items-start gap-3"
+            >
               <div className="flex-1">
                 <div className="flex items-center gap-2">
-                  <h4 className="text-sm font-medium text-gray-900 dark:text-gray-100">{prompt.name}</h4>
+                  <h4 className="text-sm font-medium text-gray-900 dark:text-gray-100">
+                    {prompt.name}
+                  </h4>
                   {prompt.is_default && (
-                    <span className="text-xs bg-purple-100 dark:bg-purple-900/40 text-purple-600 dark:text-purple-400 px-2 py-0.5 rounded-full">默认</span>
+                    <span className="text-xs bg-purple-100 dark:bg-purple-900/40 text-purple-600 dark:text-purple-400 px-2 py-0.5 rounded-full">
+                      默认
+                    </span>
                   )}
                 </div>
-                <p className="text-xs text-gray-500 dark:text-gray-400 mt-1 line-clamp-2">{prompt.content}</p>
+                <p className="text-xs text-gray-500 dark:text-gray-400 mt-1 line-clamp-2">
+                  {prompt.content}
+                </p>
               </div>
               <div className="flex items-center gap-1">
                 {!prompt.is_default && (
@@ -578,10 +690,17 @@ export function SettingsPage() {
           </div>
           {editingDir ? (
             <div className="space-y-2">
-              <DirectoryPicker value={dirValue} onChange={setDirValue} placeholder="选择运行时安装目录..." />
+              <DirectoryPicker
+                value={dirValue}
+                onChange={setDirValue}
+                placeholder="选择运行时安装目录..."
+              />
               <div className="flex gap-2">
                 <button
-                  onClick={async () => { await setInstallDir(dirValue); setEditingDir(false); }}
+                  onClick={async () => {
+                    await setInstallDir(dirValue);
+                    setEditingDir(false);
+                  }}
                   className="px-3 py-1.5 bg-purple-600 hover:bg-purple-700 text-white rounded-lg text-xs transition-colors"
                 >
                   保存
@@ -600,7 +719,10 @@ export function SettingsPage() {
                 {installDir || '加载中...'}
               </span>
               <button
-                onClick={() => { setDirValue(installDir); setEditingDir(true); }}
+                onClick={() => {
+                  setDirValue(installDir);
+                  setEditingDir(true);
+                }}
                 className="text-xs text-purple-500 hover:text-purple-600 hover:underline"
               >
                 修改
@@ -651,14 +773,20 @@ export function SettingsPage() {
         <div className="p-4 bg-gray-50 dark:bg-gray-700/50 rounded-xl border border-gray-100 dark:border-gray-700">
           <div className="mb-3">
             <h3 className="text-sm font-medium text-gray-900 dark:text-gray-100">默认工作空间</h3>
-            <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">新建会话时自动关联的默认工作目录（基于系统自动生成，仅可修改）</p>
+            <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
+              新建会话时自动关联的默认工作目录（基于系统自动生成，仅可修改）
+            </p>
           </div>
           <div className="flex items-center gap-2">
             <button
               onClick={async () => {
                 try {
                   const { open } = await import('@tauri-apps/plugin-dialog');
-                  const selected = await open({ directory: true, multiple: false, title: '选择默认工作空间目录' });
+                  const selected = await open({
+                    directory: true,
+                    multiple: false,
+                    title: '选择默认工作空间目录',
+                  });
                   if (selected) {
                     setDefaultWorkspace(selected as string);
                     localStorage.setItem('agent_default_workspace', selected as string);
@@ -675,7 +803,9 @@ export function SettingsPage() {
               <FolderOpen size={16} className="flex-shrink-0 text-amber-500" />
               <span className="truncate">{defaultWorkspace}</span>
             </button>
-            <span className="text-[10px] text-gray-400 dark:text-gray-500 flex-shrink-0">仅可修改</span>
+            <span className="text-[10px] text-gray-400 dark:text-gray-500 flex-shrink-0">
+              仅可修改
+            </span>
           </div>
           {savedWorkspace && (
             <p className="text-[11px] text-green-600 dark:text-green-400 mt-1.5">已保存</p>
@@ -687,11 +817,15 @@ export function SettingsPage() {
           <div className="flex items-center justify-between mb-1">
             <div>
               <h3 className="text-sm font-medium text-gray-900 dark:text-gray-100">自动标题生成</h3>
-              <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">AI 自动为对话生成标题</p>
+              <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
+                AI 自动为对话生成标题
+              </p>
             </div>
             <Switch
               checked={lifecycleConfig.auto_title_enabled}
-              onChange={(checked) => updateLifecycleConfig({ ...lifecycleConfig, auto_title_enabled: checked })}
+              onChange={(checked) =>
+                updateLifecycleConfig({ ...lifecycleConfig, auto_title_enabled: checked })
+              }
             />
           </div>
         </div>
@@ -701,11 +835,15 @@ export function SettingsPage() {
           <div className="flex items-center justify-between mb-3">
             <div>
               <h3 className="text-sm font-medium text-gray-900 dark:text-gray-100">自动摘要</h3>
-              <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">将早期消息压缩为摘要以节省上下文</p>
+              <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
+                将早期消息压缩为摘要以节省上下文
+              </p>
             </div>
             <Switch
               checked={lifecycleConfig.auto_summarize_enabled}
-              onChange={(checked) => updateLifecycleConfig({ ...lifecycleConfig, auto_summarize_enabled: checked })}
+              onChange={(checked) =>
+                updateLifecycleConfig({ ...lifecycleConfig, auto_summarize_enabled: checked })
+              }
             />
           </div>
           {lifecycleConfig.auto_summarize_enabled && (
@@ -717,7 +855,9 @@ export function SettingsPage() {
                   min={5}
                   max={100}
                   value={lifecycleConfig.summarize_chunk_size}
-                  onChange={(val) => val && updateLifecycleConfig({ ...lifecycleConfig, summarize_chunk_size: val })}
+                  onChange={(val) =>
+                    val && updateLifecycleConfig({ ...lifecycleConfig, summarize_chunk_size: val })
+                  }
                   className="w-20"
                 />
                 <span className="text-xs text-gray-400">条消息</span>
@@ -731,11 +871,15 @@ export function SettingsPage() {
           <div className="flex items-center justify-between mb-3">
             <div>
               <h3 className="text-sm font-medium text-gray-900 dark:text-gray-100">自动归档</h3>
-              <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">将长期未更新的会话自动归档</p>
+              <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
+                将长期未更新的会话自动归档
+              </p>
             </div>
             <Switch
               checked={lifecycleConfig.auto_archive_enabled}
-              onChange={(checked) => updateLifecycleConfig({ ...lifecycleConfig, auto_archive_enabled: checked })}
+              onChange={(checked) =>
+                updateLifecycleConfig({ ...lifecycleConfig, auto_archive_enabled: checked })
+              }
             />
           </div>
           {lifecycleConfig.auto_archive_enabled && (
@@ -747,7 +891,9 @@ export function SettingsPage() {
                   min={1}
                   max={365}
                   value={lifecycleConfig.archive_after_days}
-                  onChange={(val) => val && updateLifecycleConfig({ ...lifecycleConfig, archive_after_days: val })}
+                  onChange={(val) =>
+                    val && updateLifecycleConfig({ ...lifecycleConfig, archive_after_days: val })
+                  }
                   className="w-20"
                 />
                 <span className="text-xs text-gray-400">天未活跃</span>
@@ -756,9 +902,7 @@ export function SettingsPage() {
           )}
         </div>
 
-        <p className="text-[11px] text-gray-400 px-1">
-          所有配置更改会自动保存
-        </p>
+        <p className="text-[11px] text-gray-400 px-1">所有配置更改会自动保存</p>
       </div>
     );
   }
@@ -774,7 +918,10 @@ export function SettingsPage() {
       <Row style={{ height: '100%' }}>
         {/* Sidebar tabs — vertical with categories */}
         <Row.Item $width={176} $fixed>
-          <div style={{ borderRight: '1px solid #e5e7eb', paddingRight: 24 }} className="dark:border-gray-700 h-full overflow-y-auto">
+          <div
+            style={{ borderRight: '1px solid #e5e7eb', paddingRight: 24 }}
+            className="dark:border-gray-700 h-full overflow-y-auto"
+          >
             {tabGroups.map((group) => (
               <div key={group.label} className="mb-4 last:mb-0">
                 <div className="text-[10px] font-semibold text-gray-400 dark:text-gray-500 uppercase tracking-wider px-3 mb-1.5">
@@ -806,7 +953,6 @@ export function SettingsPage() {
           {renderTabContent()}
         </Row.Item>
       </Row>
-
     </ManagerPageLayout>
   );
 }

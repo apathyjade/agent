@@ -43,7 +43,10 @@ fn format_info(info: Option<RuntimeInfo>) -> String {
                 .as_deref()
                 .map(|p| format!(" path={p}"))
                 .unwrap_or_default();
-            format!("{}: available={}{}{}", info.display_name, info.available, version, path)
+            format!(
+                "{}: available={}{}{}",
+                info.display_name, info.available, version, path
+            )
         }
         None => "not installed".to_string(),
     }
@@ -54,7 +57,11 @@ async fn collect_status() -> String {
     let detector = RuntimeDetector::new();
     let mut lines = Vec::new();
     for rt in ALL_TYPES {
-        lines.push(format!("{}: {}", rt.display_name(), format_info(detector.detect_system(rt).await)));
+        lines.push(format!(
+            "{}: {}",
+            rt.display_name(),
+            format_info(detector.detect_system(rt).await)
+        ));
     }
     lines.join("\n")
 }
@@ -97,7 +104,6 @@ impl Tool for ToolchainStatus {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rig::tool::Tool as _;
 
     #[tokio::test]
     async fn status_outputs_all_runtime_names() {
@@ -106,7 +112,11 @@ mod tests {
             .await
             .expect("应成功");
         for rt in ALL_TYPES {
-            assert!(out.contains(rt.display_name()), "缺少: {}", rt.display_name());
+            assert!(
+                out.contains(rt.display_name()),
+                "缺少: {}",
+                rt.display_name()
+            );
         }
     }
 }

@@ -6,12 +6,30 @@ import { DiffViewer } from './DiffViewer';
 
 /** 文件状态徽标样式：新增绿 / 修改琥珀 / 删除红 / 重命名蓝 / 未跟踪与类型变更灰。 */
 const statusStyles: Record<string, { label: string; className: string }> = {
-  added: { label: '新增', className: 'text-green-600 bg-green-50 dark:bg-green-900/20 dark:text-green-400' },
-  modified: { label: '修改', className: 'text-amber-600 bg-amber-50 dark:bg-amber-900/20 dark:text-amber-400' },
-  deleted: { label: '删除', className: 'text-red-600 bg-red-50 dark:bg-red-900/20 dark:text-red-400' },
-  renamed: { label: '重命名', className: 'text-blue-600 bg-blue-50 dark:bg-blue-900/20 dark:text-blue-400' },
-  untracked: { label: '未跟踪', className: 'text-gray-500 bg-gray-50 dark:bg-gray-800 dark:text-gray-400' },
-  typechange: { label: '类型变更', className: 'text-gray-500 bg-gray-50 dark:bg-gray-800 dark:text-gray-400' },
+  added: {
+    label: '新增',
+    className: 'text-green-600 bg-green-50 dark:bg-green-900/20 dark:text-green-400',
+  },
+  modified: {
+    label: '修改',
+    className: 'text-amber-600 bg-amber-50 dark:bg-amber-900/20 dark:text-amber-400',
+  },
+  deleted: {
+    label: '删除',
+    className: 'text-red-600 bg-red-50 dark:bg-red-900/20 dark:text-red-400',
+  },
+  renamed: {
+    label: '重命名',
+    className: 'text-blue-600 bg-blue-50 dark:bg-blue-900/20 dark:text-blue-400',
+  },
+  untracked: {
+    label: '未跟踪',
+    className: 'text-gray-500 bg-gray-50 dark:bg-gray-800 dark:text-gray-400',
+  },
+  typechange: {
+    label: '类型变更',
+    className: 'text-gray-500 bg-gray-50 dark:bg-gray-800 dark:text-gray-400',
+  },
 };
 
 interface FileNode {
@@ -66,7 +84,9 @@ function buildFileTree(changes: mgmt.ProjectFileChange[]): TreeNode[] {
     });
   }
 
-  const convert = (dir: InternalDir): { nodes: TreeNode[]; additions: number; deletions: number } => {
+  const convert = (
+    dir: InternalDir,
+  ): { nodes: TreeNode[]; additions: number; deletions: number } => {
     const nodes: TreeNode[] = [];
     let additions = 0;
     let deletions = 0;
@@ -136,21 +156,18 @@ export function ProjectChangesSection() {
     void loadChanges(activeProjectId);
   }, [activeProjectId, loadChanges]);
 
-  const loadPair = useCallback(
-    async (projectId: string, path: string) => {
-      setDiffLoading(path);
-      setDiffError(null);
-      try {
-        const pair = await mgmt.getProjectFilePair(projectId, path);
-        setPairCache((prev) => ({ ...prev, [path]: pair }));
-      } catch (err) {
-        setDiffError({ path, message: err instanceof Error ? err.message : String(err) });
-      } finally {
-        setDiffLoading(null);
-      }
-    },
-    [],
-  );
+  const loadPair = useCallback(async (projectId: string, path: string) => {
+    setDiffLoading(path);
+    setDiffError(null);
+    try {
+      const pair = await mgmt.getProjectFilePair(projectId, path);
+      setPairCache((prev) => ({ ...prev, [path]: pair }));
+    } catch (err) {
+      setDiffError({ path, message: err instanceof Error ? err.message : String(err) });
+    } finally {
+      setDiffLoading(null);
+    }
+  }, []);
 
   const tree = useMemo(
     () => buildFileTree([...changes].sort((a, b) => a.path.localeCompare(b.path))),

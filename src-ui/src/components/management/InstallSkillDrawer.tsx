@@ -144,10 +144,10 @@ export function InstallSkillDrawer({ open, onClose, initialSource }: InstallSkil
   const projectDisabled = scope === 'project' && !projectPath;
   const canInstall = Boolean(
     source.trim() &&
-      selectedAgents.size > 0 &&
-      !isBusy &&
-      !projectDisabled &&
-      (!preview || preview.skills.length === 0 || selectedSkills.size > 0)
+    selectedAgents.size > 0 &&
+    !isBusy &&
+    !projectDisabled &&
+    (!preview || preview.skills.length === 0 || selectedSkills.size > 0),
   );
 
   if (!open) return null;
@@ -218,7 +218,7 @@ export function InstallSkillDrawer({ open, onClose, initialSource }: InstallSkil
                     setSelectedSkills(
                       selectedSkills.size === preview.skills.length
                         ? new Set()
-                        : new Set(preview.skills.map((s) => s.name))
+                        : new Set(preview.skills.map((s) => s.name)),
                     )
                   }
                   className="text-[11px] text-purple-600 dark:text-purple-400 hover:underline"

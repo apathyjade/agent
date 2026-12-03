@@ -100,20 +100,19 @@ impl ApprovalGate for ToolApprovalService {
         );
         emit_phase(self.events.as_ref(), "waiting_confirmation");
 
-        let approved = match tokio::time::timeout(Duration::from_secs(APPROVAL_TIMEOUT_SECS), rx)
-            .await
-        {
-            Ok(Ok(approved)) => approved,
-            Ok(Err(_)) => false,
-            Err(_) => {
-                log::warn!(
-                    "tool approval for '{}' timed out after {}s",
-                    call_id,
-                    APPROVAL_TIMEOUT_SECS
-                );
-                false
-            }
-        };
+        let approved =
+            match tokio::time::timeout(Duration::from_secs(APPROVAL_TIMEOUT_SECS), rx).await {
+                Ok(Ok(approved)) => approved,
+                Ok(Err(_)) => false,
+                Err(_) => {
+                    log::warn!(
+                        "tool approval for '{}' timed out after {}s",
+                        call_id,
+                        APPROVAL_TIMEOUT_SECS
+                    );
+                    false
+                }
+            };
         emit_phase(self.events.as_ref(), "thinking");
 
         // 超时 / 取消后清掉残留；`respond` 已经移除时这里是空操作。

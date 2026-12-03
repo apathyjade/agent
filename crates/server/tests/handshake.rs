@@ -56,13 +56,10 @@ async fn initialize_helper_returns_compatible_result() {
     let dir = tempfile::tempdir().unwrap();
     let client = spawn_server(dir.path());
 
-    let result = tokio::time::timeout(
-        Duration::from_secs(120),
-        client.initialize("test", Some(0)),
-    )
-    .await
-    .expect("initialize should answer")
-    .unwrap();
+    let result = tokio::time::timeout(Duration::from_secs(120), client.initialize("test", Some(0)))
+        .await
+        .expect("initialize should answer")
+        .unwrap();
 
     assert!(result.is_compatible());
     assert_eq!(result.protocol_version, agent_protocol::PROTOCOL_VERSION);

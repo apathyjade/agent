@@ -144,17 +144,22 @@ impl PersonaManager {
         let now = Utc::now().to_rfc3339();
 
         if params.name.trim().is_empty() {
-            return Err(agent_core::error::AppError::InvalidInput("Persona name cannot be empty".to_string()));
+            return Err(agent_core::error::AppError::InvalidInput(
+                "Persona name cannot be empty".to_string(),
+            ));
         }
         if params.system_prompt.trim().is_empty() {
-            return Err(agent_core::error::AppError::InvalidInput("Persona system_prompt cannot be empty".to_string()));
+            return Err(agent_core::error::AppError::InvalidInput(
+                "Persona system_prompt cannot be empty".to_string(),
+            ));
         }
 
         let valid_styles = ["concise", "verbose", "academic"];
         let style = params.response_style.as_deref().unwrap_or("concise");
         if !valid_styles.contains(&style) {
             return Err(agent_core::error::AppError::InvalidInput(format!(
-                "Invalid response_style '{}'. Must be: {:?}", style, valid_styles
+                "Invalid response_style '{}'. Must be: {:?}",
+                style, valid_styles
             )));
         }
 
@@ -168,7 +173,9 @@ impl PersonaManager {
             id: id.clone(),
             name: params.name.trim().to_string(),
             title: params.title.unwrap_or_default(),
-            emoji: params.emoji.unwrap_or_else(|| "\u{1f9d1}\u{200d}\u{1f4bb}".to_string()),
+            emoji: params
+                .emoji
+                .unwrap_or_else(|| "\u{1f9d1}\u{200d}\u{1f4bb}".to_string()),
             description: params.description.unwrap_or_default(),
             system_prompt: params.system_prompt,
             temperature: params.temperature.unwrap_or(0.3).clamp(0.0, 2.0),
@@ -194,8 +201,9 @@ impl PersonaManager {
     /// 按 id 获取 persona，不存在时返回 `NotFound`。
     pub async fn get(&self, id: &str) -> Result<PersonaInfo> {
         let db = self.db.lock().await;
-        let record = db.get_persona(id)?
-            .ok_or_else(|| agent_core::error::AppError::NotFound(format!("Persona '{}' not found", id)))?;
+        let record = db.get_persona(id)?.ok_or_else(|| {
+            agent_core::error::AppError::NotFound(format!("Persona '{}' not found", id))
+        })?;
         Ok(PersonaInfo::from(record))
     }
 
@@ -219,36 +227,54 @@ impl PersonaManager {
     /// 为 true 时会先清除其他默认标记。
     pub async fn update(&self, id: &str, params: UpdatePersonaParams) -> Result<PersonaInfo> {
         let db = self.db.lock().await;
-        let mut record = db.get_persona(id)?
-            .ok_or_else(|| agent_core::error::AppError::NotFound(format!("Persona '{}' not found", id)))?;
+        let mut record = db.get_persona(id)?.ok_or_else(|| {
+            agent_core::error::AppError::NotFound(format!("Persona '{}' not found", id))
+        })?;
 
         if let Some(name) = params.name {
             if name.trim().is_empty() {
-                return Err(agent_core::error::AppError::InvalidInput("Persona name cannot be empty".to_string()));
+                return Err(agent_core::error::AppError::InvalidInput(
+                    "Persona name cannot be empty".to_string(),
+                ));
             }
             record.name = name.trim().to_string();
         }
-        if let Some(title) = params.title { record.title = title; }
-        if let Some(emoji) = params.emoji { record.emoji = emoji; }
-        if let Some(desc) = params.description { record.description = desc; }
+        if let Some(title) = params.title {
+            record.title = title;
+        }
+        if let Some(emoji) = params.emoji {
+            record.emoji = emoji;
+        }
+        if let Some(desc) = params.description {
+            record.description = desc;
+        }
         if let Some(sp) = params.system_prompt {
             if sp.trim().is_empty() {
-                return Err(agent_core::error::AppError::InvalidInput("Persona system_prompt cannot be empty".to_string()));
+                return Err(agent_core::error::AppError::InvalidInput(
+                    "Persona system_prompt cannot be empty".to_string(),
+                ));
             }
             record.system_prompt = sp;
         }
-        if let Some(temp) = params.temperature { record.temperature = temp.clamp(0.0, 2.0); }
+        if let Some(temp) = params.temperature {
+            record.temperature = temp.clamp(0.0, 2.0);
+        }
         if let Some(style) = params.response_style {
             let valid = ["concise", "verbose", "academic"];
             if !valid.contains(&style.as_str()) {
                 return Err(agent_core::error::AppError::InvalidInput(format!(
-                    "Invalid response_style '{}'", style
+                    "Invalid response_style '{}'",
+                    style
                 )));
             }
             record.response_style = style;
         }
-        if let Some(prov) = params.model_provider { record.model_provider = prov; }
-        if let Some(model) = params.model_name { record.model_name = model; }
+        if let Some(prov) = params.model_provider {
+            record.model_provider = prov;
+        }
+        if let Some(model) = params.model_name {
+            record.model_name = model;
+        }
         if let Some(is_default) = params.is_default {
             if is_default {
                 db.clear_persona_default()?;
@@ -264,8 +290,9 @@ impl PersonaManager {
     /// 删除 persona；不存在时返回 `NotFound`。
     pub async fn delete(&self, id: &str) -> Result<()> {
         let db = self.db.lock().await;
-        let _ = db.get_persona(id)?
-            .ok_or_else(|| agent_core::error::AppError::NotFound(format!("Persona '{}' not found", id)))?;
+        let _ = db.get_persona(id)?.ok_or_else(|| {
+            agent_core::error::AppError::NotFound(format!("Persona '{}' not found", id))
+        })?;
         db.delete_persona(id)?;
         Ok(())
     }
@@ -295,7 +322,12 @@ impl PersonaManager {
     // ── 项目绑定 ──
 
     /// 把 persona 绑定到项目路径；`auto_select` 表示进入该项目时自动选用。
-    pub async fn bind_project(&self, persona_id: &str, project_path: &str, auto_select: bool) -> Result<()> {
+    pub async fn bind_project(
+        &self,
+        persona_id: &str,
+        project_path: &str,
+        auto_select: bool,
+    ) -> Result<()> {
         let db = self.db.lock().await;
         db.bind_persona_to_project(persona_id, project_path, auto_select)?;
         Ok(())
@@ -317,14 +349,21 @@ impl PersonaManager {
         // 显式指令：/persona <name>
         if let Some(rest) = msg.strip_prefix("/persona ") {
             let name = rest.split_whitespace().next()?;
-            if !name.is_empty() { return Some(name.to_string()); }
+            if !name.is_empty() {
+                return Some(name.to_string());
+            }
         }
         // 形式："Name, ..." / "Name: ..." / "Name，..."
         for sep in [", ", ": ", "\u{ff0c}", "\u{ff1a}"] {
             if let Some(idx) = msg.find(sep) {
                 let candidate = &msg[..idx].trim();
-                if !candidate.is_empty() && candidate.len() <= 30
-                && candidate.chars().next().is_some_and(|c| c.is_uppercase() || !c.is_ascii()) {
+                if !candidate.is_empty()
+                    && candidate.len() <= 30
+                    && candidate
+                        .chars()
+                        .next()
+                        .is_some_and(|c| c.is_uppercase() || !c.is_ascii())
+                {
                     return Some(candidate.to_string());
                 }
             }
@@ -349,26 +388,40 @@ impl PersonaManager {
         let all = db.list_personas()?;
         let path_lower = project_path.to_lowercase();
 
-        let mut scored: Vec<(i32, PersonaRecord)> = all.into_iter().filter_map(|p| {
-            let lower_name = p.name.to_lowercase();
-            let lower_title = p.title.to_lowercase();
-            let score = if path_lower.contains("rust") && (lower_name.contains("rust") || lower_title.contains("rust")) {
-                10
-            } else if (path_lower.contains("node") || path_lower.contains("js") || path_lower.contains("ts")
-                || path_lower.contains("react") || path_lower.contains("vue"))
-                && (lower_name.contains("type") || lower_title.contains("type")
-                    || lower_title.contains("front") || lower_title.contains("web"))
-            {
-                8
-            } else if p.is_default {
-                5
-            } else {
-                0
-            };
-            if score > 0 { Some((score, p)) } else { None }
-        }).collect();
+        let mut scored: Vec<(i32, PersonaRecord)> = all
+            .into_iter()
+            .filter_map(|p| {
+                let lower_name = p.name.to_lowercase();
+                let lower_title = p.title.to_lowercase();
+                let score = if path_lower.contains("rust")
+                    && (lower_name.contains("rust") || lower_title.contains("rust"))
+                {
+                    10
+                } else if (path_lower.contains("node")
+                    || path_lower.contains("js")
+                    || path_lower.contains("ts")
+                    || path_lower.contains("react")
+                    || path_lower.contains("vue"))
+                    && (lower_name.contains("type")
+                        || lower_title.contains("type")
+                        || lower_title.contains("front")
+                        || lower_title.contains("web"))
+                {
+                    8
+                } else if p.is_default {
+                    5
+                } else {
+                    0
+                };
+                if score > 0 {
+                    Some((score, p))
+                } else {
+                    None
+                }
+            })
+            .collect();
 
-        scored.sort_by(|a, b| b.0.cmp(&a.0));
+        scored.sort_by_key(|item| std::cmp::Reverse(item.0));
 
         if scored.len() == 1 {
             return Ok(Some(PersonaInfo::from(scored[0].1.clone())));

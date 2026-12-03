@@ -7,8 +7,8 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 use crate::orchestrator::plan_error::ExecutionError;
 
@@ -51,7 +51,6 @@ impl PlanRunMode {
     }
 }
 
-
 /// Session 执行状态（序列化为 JSON 存储在 DB）
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
@@ -59,13 +58,23 @@ impl PlanRunMode {
 pub enum ExecStatus {
     #[default]
     Idle,
-    Running { step_index: usize, started_at: String },
-    Paused { step_index: usize, reason: String },
-    Completed { finished_at: String },
-    Failed { step_index: usize, error: String },
+    Running {
+        step_index: usize,
+        started_at: String,
+    },
+    Paused {
+        step_index: usize,
+        reason: String,
+    },
+    Completed {
+        finished_at: String,
+    },
+    Failed {
+        step_index: usize,
+        error: String,
+    },
     Cancelled,
 }
-
 
 // ── 执行步骤类型 ──
 
@@ -132,7 +141,6 @@ pub enum BranchTarget {
     Goto(String),
 }
 
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RetryConfig {
     pub max: u32,
@@ -161,13 +169,8 @@ pub fn exec_step_type_name(step: &ExecStep) -> &'static str {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum PlanSource {
-    Dynamic {
-        goal: String,
-        generated_by: String,
-    },
-    Static {
-        workflow_name: String,
-    },
+    Dynamic { goal: String, generated_by: String },
+    Static { workflow_name: String },
 }
 
 /// 执行计划
@@ -208,7 +211,6 @@ impl PlanStatus {
         }
     }
 }
-
 
 /// Plan 中的单个步骤
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -263,8 +265,6 @@ impl StepStatus {
         }
     }
 }
-
-
 
 // ── 运行结果 ──
 

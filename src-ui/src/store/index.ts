@@ -25,15 +25,25 @@ export interface StreamSlice {
   ) => Promise<void>;
 }
 
-export type AppState = UISlice & SessionSlice & ModelSlice & SkillSlice & McpSlice & MemorySlice & PersonaSlice & RuntimeSlice & WorkflowSlice & LifecycleSlice & StreamSlice & {
-  summaries: SessionSummary[];
-  fetchSummaries: (sessionId: string) => Promise<void>;
-  activePersonaId: string | null;
-  activePersonaInfo: PersonaInfo | null;
-  setActivePersona: (info: PersonaInfo | null) => void;
-  pendingProjectId: string | null;
-  setPendingProjectId: (id: string | null) => void;
-};
+export type AppState = UISlice &
+  SessionSlice &
+  ModelSlice &
+  SkillSlice &
+  McpSlice &
+  MemorySlice &
+  PersonaSlice &
+  RuntimeSlice &
+  WorkflowSlice &
+  LifecycleSlice &
+  StreamSlice & {
+    summaries: SessionSummary[];
+    fetchSummaries: (sessionId: string) => Promise<void>;
+    activePersonaId: string | null;
+    activePersonaInfo: PersonaInfo | null;
+    setActivePersona: (info: PersonaInfo | null) => void;
+    pendingProjectId: string | null;
+    setPendingProjectId: (id: string | null) => void;
+  };
 
 export const useStore = create<AppState>()((set, get, store) => ({
   ...createUISlice(set, get, store),
@@ -101,7 +111,9 @@ export const useStore = create<AppState>()((set, get, store) => ({
       activeToolCalls: [],
       currentTurnIntent: null,
       // 普通聊天开启新一轮时清掉上一条已结束的计划展示；确认的计划保留。
-      ...(planId ? {} : { activePlan: null, executionStatus: { type: 'idle' as const }, planProgress: null }),
+      ...(planId
+        ? {}
+        : { activePlan: null, executionStatus: { type: 'idle' as const }, planProgress: null }),
     });
 
     try {
@@ -146,9 +158,7 @@ export const useStore = create<AppState>()((set, get, store) => ({
                     }),
                     created_at: new Date().toISOString(),
                   }));
-                return rows.length > 0
-                  ? { messages: [...state.messages, ...rows] }
-                  : {};
+                return rows.length > 0 ? { messages: [...state.messages, ...rows] } : {};
               });
             }
           }
@@ -188,7 +198,13 @@ export const useStore = create<AppState>()((set, get, store) => ({
       // 回合结束：实时区收起，事件侧（session_log_done）负责刷新历史列表。
       set({ activeTurnId: null, liveTurnLog: null });
     } catch (err) {
-      set({ error: String(err), loading: false, isStreaming: false, activeTurnId: null, liveTurnLog: null });
+      set({
+        error: String(err),
+        loading: false,
+        isStreaming: false,
+        activeTurnId: null,
+        liveTurnLog: null,
+      });
     }
   },
 }));

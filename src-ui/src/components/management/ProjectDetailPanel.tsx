@@ -104,7 +104,10 @@ export function ProjectDetailPanel() {
                 {project?.name ?? '项目'}
               </h2>
               {project?.path && (
-                <p className="text-[10px] text-gray-500 dark:text-gray-400 truncate mt-0.5" title={project.path}>
+                <p
+                  className="text-[10px] text-gray-500 dark:text-gray-400 truncate mt-0.5"
+                  title={project.path}
+                >
                   {project.path}
                 </p>
               )}
@@ -151,13 +154,17 @@ export function ProjectDetailPanel() {
                 <ProjectSessionInfo />
 
                 <section>
-                  <h3 className="text-[11px] font-semibold text-gray-400 dark:text-gray-500 mb-1">项目会话</h3>
+                  <h3 className="text-[11px] font-semibold text-gray-400 dark:text-gray-500 mb-1">
+                    项目会话
+                  </h3>
                   {sessions.length === 0 && (
                     <p className="text-[11px] text-gray-400 dark:text-gray-500">暂无会话</p>
                   )}
                   {sessions.slice(0, 20).map((s) => (
                     <div key={s.id} className="py-0.5">
-                      <div className="text-xs text-gray-700 dark:text-gray-200 truncate">{s.title}</div>
+                      <div className="text-xs text-gray-700 dark:text-gray-200 truncate">
+                        {s.title}
+                      </div>
                       <div className="text-[10px] text-gray-400 dark:text-gray-500">
                         {new Date(s.updated_at).toLocaleString('zh-CN', {
                           month: '2-digit',
@@ -171,7 +178,9 @@ export function ProjectDetailPanel() {
                 </section>
 
                 <section>
-                  <h3 className="text-[11px] font-semibold text-gray-400 dark:text-gray-500 mb-1">审查</h3>
+                  <h3 className="text-[11px] font-semibold text-gray-400 dark:text-gray-500 mb-1">
+                    审查
+                  </h3>
                   {audit.length === 0 && (
                     <p className="text-[11px] text-gray-400 dark:text-gray-500">暂无审查记录</p>
                   )}
@@ -182,7 +191,9 @@ export function ProjectDetailPanel() {
                           {statusLabels[entry.status] ?? entry.status}
                         </span>
                         <span className="text-gray-400 dark:text-gray-500">{entry.question}</span>
-                        <span className="ml-auto text-gray-400 dark:text-gray-500">{entry.entry_count} 条</span>
+                        <span className="ml-auto text-gray-400 dark:text-gray-500">
+                          {entry.entry_count} 条
+                        </span>
                       </div>
                     </div>
                   ))}

@@ -8,10 +8,10 @@ use std::sync::Arc;
 
 use tokio::sync::Mutex;
 
+use crate::toolchain::RuntimeServices;
 use agent_core::db::models::BoundProjectModel;
 use agent_core::db::repository::Database;
 use agent_core::error::{AppError, Result};
-use crate::toolchain::RuntimeServices;
 
 use super::detector::{
     BoundProject, ProjectDetector, ProjectRuntimeRequirement, SyncAction, SyncResult,

@@ -19,19 +19,27 @@ export function ExecutionLogPanel() {
 
   const getLevelColor = (level: string) => {
     switch (level) {
-      case 'error': return 'text-red-500 dark:text-red-400 bg-red-50 dark:bg-red-900/10';
-      case 'warn': return 'text-yellow-600 dark:text-yellow-400 bg-yellow-50 dark:bg-yellow-900/10';
-      default: return 'text-gray-600 dark:text-gray-400';
+      case 'error':
+        return 'text-red-500 dark:text-red-400 bg-red-50 dark:bg-red-900/10';
+      case 'warn':
+        return 'text-yellow-600 dark:text-yellow-400 bg-yellow-50 dark:bg-yellow-900/10';
+      default:
+        return 'text-gray-600 dark:text-gray-400';
     }
   };
 
   const getStepBadge = (step: string) => {
     switch (step) {
-      case 'intent': return 'bg-purple-100 dark:bg-purple-900/30 text-purple-700 dark:text-purple-300';
-      case 'planner': return 'bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300';
-      case 'execution': return 'bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-300';
-      case 'runtime': return 'bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-300';
-      default: return 'bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-400';
+      case 'intent':
+        return 'bg-purple-100 dark:bg-purple-900/30 text-purple-700 dark:text-purple-300';
+      case 'planner':
+        return 'bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300';
+      case 'execution':
+        return 'bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-300';
+      case 'runtime':
+        return 'bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-300';
+      default:
+        return 'bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-400';
     }
   };
 
@@ -71,12 +79,12 @@ export function ExecutionLogPanel() {
                 <span className="text-[10px] text-gray-400 dark:text-gray-500 whitespace-nowrap mt-0.5">
                   {entry.timestamp.slice(11, 19)}
                 </span>
-                <span className={`text-[10px] px-1 rounded font-medium whitespace-nowrap ${getStepBadge(entry.step)}`}>
+                <span
+                  className={`text-[10px] px-1 rounded font-medium whitespace-nowrap ${getStepBadge(entry.step)}`}
+                >
                   {entry.step}
                 </span>
-                <span className="flex-1 break-words min-w-0">
-                  {entry.message}
-                </span>
+                <span className="flex-1 break-words min-w-0">{entry.message}</span>
               </div>
               {entry.detail && (
                 <div className="mt-1 ml-[52px] text-[10px] text-gray-500 dark:text-gray-400 bg-white/50 dark:bg-black/20 p-1 rounded">

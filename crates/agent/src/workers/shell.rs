@@ -12,11 +12,12 @@ use std::process::Output;
 use std::sync::Arc;
 use tokio::sync::Mutex;
 
-use agent_llm::provider::ProviderRegistry;
-use agent_core::error::Result;
 use crate::workers::{SubTask, WorkerAgent, WorkerKind, WorkerResult};
+use agent_core::error::Result;
+use agent_llm::provider::ProviderRegistry;
 
-const SHELL_SYSTEM_PROMPT: &str = r#"You are a shell command executor. Execute commands and provide analysis of the output."#;
+const SHELL_SYSTEM_PROMPT: &str =
+    r#"You are a shell command executor. Execute commands and provide analysis of the output."#;
 
 /// shell 命令 worker。
 pub struct ShellWorker {
@@ -181,7 +182,10 @@ impl WorkerAgent for ShellWorker {
 
         let provider = {
             let registry = self.providers.lock().await;
-            let mid = task.model_id.as_deref().unwrap_or_else(|| registry.default_model_id());
+            let mid = task
+                .model_id
+                .as_deref()
+                .unwrap_or_else(|| registry.default_model_id());
             if mid.is_empty() {
                 drop(root);
                 return Err(agent_core::error::AppError::Worker(
@@ -191,9 +195,7 @@ impl WorkerAgent for ShellWorker {
             registry.get(mid)?
         };
 
-        let content = provider
-            .prompt(&system_prompt, &task.instruction)
-            .await?;
+        let content = provider.prompt(&system_prompt, &task.instruction).await?;
 
         drop(root);
 
@@ -215,9 +217,7 @@ mod tests {
 
     #[test]
     fn test_shell_kind() {
-        let providers = Arc::new(Mutex::new(
-            agent_llm::provider::ProviderRegistry::new(&[]),
-        ));
+        let providers = Arc::new(Mutex::new(agent_llm::provider::ProviderRegistry::new(&[])));
         let worker = ShellWorker::new(providers);
         assert_eq!(worker.kind(), WorkerKind::Shell);
     }

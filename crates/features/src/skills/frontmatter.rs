@@ -167,7 +167,10 @@ mod tests {
         assert_eq!(md.description.as_deref(), Some("Finds skills"));
         assert_eq!(md.version.as_deref(), Some("1.2.0"));
         assert_eq!(md.author.as_deref(), Some("vercel"));
-        assert_eq!(md.tags.as_deref(), Some(&["a".to_string(), "b".to_string()][..]));
+        assert_eq!(
+            md.tags.as_deref(),
+            Some(&["a".to_string(), "b".to_string()][..])
+        );
         assert!(md.body.contains("# Find Skills"));
     }
 
@@ -221,6 +224,9 @@ mod tests {
     #[test]
     fn parses_comma_separated_tags() {
         let md = parse("---\nname: tagsy\ntags: \"a, b\"\n---\nBody");
-        assert_eq!(md.tags.as_deref(), Some(&["a".to_string(), "b".to_string()][..]));
+        assert_eq!(
+            md.tags.as_deref(),
+            Some(&["a".to_string(), "b".to_string()][..])
+        );
     }
 }

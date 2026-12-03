@@ -19,10 +19,7 @@ use agent_core::ipc::StreamChunk;
 /// - TaskStarted / TaskCompleted / TaskFailed → `orchestrator_task_*`
 /// - CritiqueReceived → `orchestrator_critique`
 /// - SynthesizedOutput → `orchestrator_done`
-pub fn spawn_event_bridge(
-    events: Arc<dyn EventSink>,
-    mut rx: mpsc::Receiver<OrchestrationEvent>,
-) {
+pub fn spawn_event_bridge(events: Arc<dyn EventSink>, mut rx: mpsc::Receiver<OrchestrationEvent>) {
     tokio::spawn(async move {
         while let Some(event) = rx.recv().await {
             let sink = events.as_ref();

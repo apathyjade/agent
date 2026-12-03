@@ -72,6 +72,7 @@ enum ShellKind {
     Pwsh,
     PowerShell,
     Cmd,
+    #[cfg_attr(windows, allow(dead_code))]
     Sh,
 }
 
@@ -87,7 +88,8 @@ fn detect_shell() -> ShellKind {
         for (exe, kind) in [
             ("pwsh", ShellKind::Pwsh),
             ("powershell", ShellKind::PowerShell),
-        ] {            let ok = std::process::Command::new(exe)
+        ] {
+            let ok = std::process::Command::new(exe)
                 .args(["-NoProfile", "-Command", "exit 0"])
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
@@ -111,22 +113,17 @@ fn pwsh_major() -> Option<u32> {
     static MAJOR: OnceLock<Option<u32>> = OnceLock::new();
     *MAJOR.get_or_init(|| {
         std::process::Command::new("pwsh")
-            .args([
-                "-NoProfile",
-                "-Command",
-                "$PSVersionTable.PSVersion.Major",
-            ])
+            .args(["-NoProfile", "-Command", "$PSVersionTable.PSVersion.Major"])
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .output()
             .ok()
-            .map(|o| {
+            .and_then(|o| {
                 String::from_utf8_lossy(&o.stdout)
                     .trim()
                     .parse::<u32>()
                     .ok()
             })
-            .flatten()
     })
 }
 
@@ -156,9 +153,8 @@ fn build_command(shell: ShellKind, command: &str) -> tokio::process::Command {
             cmd
         }
         ShellKind::PowerShell => {
-            let script = format!(
-                "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; {command}"
-            );
+            let script =
+                format!("[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; {command}");
             let mut cmd = tokio::process::Command::new("powershell");
             cmd.args(["-NoProfile", "-Command", &script]);
             cmd

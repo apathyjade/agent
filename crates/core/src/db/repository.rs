@@ -361,11 +361,13 @@ impl Database {
     /// 迁移失败时错误向上传播，不会继续执行后续步骤。
     fn migrate_tables(conn: &Connection) -> Result<()> {
         // 迁移 v1：重命名 provider 列（旧结构）。
-        let has_provider = conn.query_row(
-            "SELECT COUNT(*) FROM pragma_table_info('sessions') WHERE name='provider'",
-            [],
-            |row| row.get::<_, i32>(0),
-        ).unwrap_or(0);
+        let has_provider = conn
+            .query_row(
+                "SELECT COUNT(*) FROM pragma_table_info('sessions') WHERE name='provider'",
+                [],
+                |row| row.get::<_, i32>(0),
+            )
+            .unwrap_or(0);
 
         if has_provider > 0 {
             conn.execute_batch(
@@ -391,11 +393,13 @@ impl Database {
         }
 
         // 迁移 v3：为 workflow_runs 增加 trigger_type 与 step_progress 列。
-        let has_trigger_type = conn.query_row(
-            "SELECT COUNT(*) FROM pragma_table_info('workflow_runs') WHERE name='trigger_type'",
-            [],
-            |row| row.get::<_, i32>(0),
-        ).unwrap_or(0);
+        let has_trigger_type = conn
+            .query_row(
+                "SELECT COUNT(*) FROM pragma_table_info('workflow_runs') WHERE name='trigger_type'",
+                [],
+                |row| row.get::<_, i32>(0),
+            )
+            .unwrap_or(0);
 
         if has_trigger_type == 0 {
             conn.execute_batch(
@@ -405,11 +409,13 @@ impl Database {
         }
 
         // 迁移 v4：把 sessersations 改名为 sessions、sessersation_id 改名为 session_id。
-        let has_old_table = conn.query_row(
-            "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='sessersations'",
-            [],
-            |row| row.get::<_, i32>(0),
-        ).unwrap_or(0);
+        let has_old_table = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='sessersations'",
+                [],
+                |row| row.get::<_, i32>(0),
+            )
+            .unwrap_or(0);
         if has_old_table > 0 {
             conn.execute_batch(
                 "
@@ -442,11 +448,13 @@ impl Database {
         }
 
         // 迁移 v6：为 sessions 增加 title_source 与 archived 列。
-        let has_title_source = conn.query_row(
-            "SELECT COUNT(*) FROM pragma_table_info('sessions') WHERE name='title_source'",
-            [],
-            |row| row.get::<_, i32>(0),
-        ).unwrap_or(0);
+        let has_title_source = conn
+            .query_row(
+                "SELECT COUNT(*) FROM pragma_table_info('sessions') WHERE name='title_source'",
+                [],
+                |row| row.get::<_, i32>(0),
+            )
+            .unwrap_or(0);
 
         if has_title_source == 0 {
             conn.execute_batch(
@@ -456,11 +464,13 @@ impl Database {
         }
 
         // 迁移 v7：为 sessions 增加 persona_id 列。
-        let has_persona_id = conn.query_row(
-            "SELECT COUNT(*) FROM pragma_table_info('sessions') WHERE name='persona_id'",
-            [],
-            |row| row.get::<_, i32>(0),
-        ).unwrap_or(0);
+        let has_persona_id = conn
+            .query_row(
+                "SELECT COUNT(*) FROM pragma_table_info('sessions') WHERE name='persona_id'",
+                [],
+                |row| row.get::<_, i32>(0),
+            )
+            .unwrap_or(0);
 
         if has_persona_id == 0 {
             conn.execute_batch(
@@ -469,24 +479,26 @@ impl Database {
         }
 
         // 迁移 v8：为 sessions 增加 config 列。
-        let has_config = conn.query_row(
-            "SELECT COUNT(*) FROM pragma_table_info('sessions') WHERE name='config'",
-            [],
-            |row| row.get::<_, i32>(0),
-        ).unwrap_or(0);
+        let has_config = conn
+            .query_row(
+                "SELECT COUNT(*) FROM pragma_table_info('sessions') WHERE name='config'",
+                [],
+                |row| row.get::<_, i32>(0),
+            )
+            .unwrap_or(0);
 
         if has_config == 0 {
-            conn.execute_batch(
-                "ALTER TABLE sessions ADD COLUMN config TEXT;",
-            )?;
+            conn.execute_batch("ALTER TABLE sessions ADD COLUMN config TEXT;")?;
         }
 
         // 迁移 v9：为 sessions 增加 mode、execution_status 与 active_plan_id 列。
-        let has_mode = conn.query_row(
-            "SELECT COUNT(*) FROM pragma_table_info('sessions') WHERE name='mode'",
-            [],
-            |row| row.get::<_, i32>(0),
-        ).unwrap_or(0);
+        let has_mode = conn
+            .query_row(
+                "SELECT COUNT(*) FROM pragma_table_info('sessions') WHERE name='mode'",
+                [],
+                |row| row.get::<_, i32>(0),
+            )
+            .unwrap_or(0);
 
         if has_mode == 0 {
             conn.execute_batch(
@@ -497,11 +509,13 @@ impl Database {
         }
 
         // 迁移 v10：为 sessions 增加 project_id 列。
-        let has_project_id = conn.query_row(
-            "SELECT COUNT(*) FROM pragma_table_info('sessions') WHERE name='project_id'",
-            [],
-            |row| row.get::<_, i32>(0),
-        ).unwrap_or(0);
+        let has_project_id = conn
+            .query_row(
+                "SELECT COUNT(*) FROM pragma_table_info('sessions') WHERE name='project_id'",
+                [],
+                |row| row.get::<_, i32>(0),
+            )
+            .unwrap_or(0);
 
         if has_project_id == 0 {
             conn.execute_batch(
@@ -514,11 +528,13 @@ impl Database {
         // `intent_domain_mode` 的合法值为 "pinned" 或 "none"。迁移默认值用
         // "none"：没有领域的历史会话退化为普通聊天；显式存过 "auto" 的历史行
         // 在读取时归一化为 "pinned"。
-        let has_intent_domain_id = conn.query_row(
-            "SELECT COUNT(*) FROM pragma_table_info('sessions') WHERE name='intent_domain_id'",
-            [],
-            |row| row.get::<_, i32>(0),
-        ).unwrap_or(0);
+        let has_intent_domain_id = conn
+            .query_row(
+                "SELECT COUNT(*) FROM pragma_table_info('sessions') WHERE name='intent_domain_id'",
+                [],
+                |row| row.get::<_, i32>(0),
+            )
+            .unwrap_or(0);
 
         if has_intent_domain_id == 0 {
             conn.execute_batch(
@@ -528,11 +544,13 @@ impl Database {
         }
 
         // 迁移 v12：为 messages 增加工具名，避免历史里的工具结果只能叫 "tool"。
-        let has_tool_name = conn.query_row(
-            "SELECT COUNT(*) FROM pragma_table_info('messages') WHERE name='tool_name'",
-            [],
-            |row| row.get::<_, i32>(0),
-        ).unwrap_or(0);
+        let has_tool_name = conn
+            .query_row(
+                "SELECT COUNT(*) FROM pragma_table_info('messages') WHERE name='tool_name'",
+                [],
+                |row| row.get::<_, i32>(0),
+            )
+            .unwrap_or(0);
 
         if has_tool_name == 0 {
             conn.execute_batch("ALTER TABLE messages ADD COLUMN tool_name TEXT;")?;
@@ -600,19 +618,21 @@ impl Database {
             "SELECT id, workflow_name, status, step_results, step_progress, error, trigger_type, started_at, finished_at
              FROM workflow_runs ORDER BY started_at DESC LIMIT ?1",
         )?;
-        let runs = stmt.query_map(params![limit], |row| {
-            Ok(WorkflowRunRecord {
-                id: row.get(0)?,
-                workflow_name: row.get(1)?,
-                status: row.get(2)?,
-                step_results: row.get(3)?,
-                step_progress: row.get(4)?,
-                error: row.get(5)?,
-                trigger_type: row.get(6)?,
-                started_at: row.get(7)?,
-                finished_at: row.get(8)?,
-            })
-        })?.collect::<std::result::Result<Vec<_>, _>>()?;
+        let runs = stmt
+            .query_map(params![limit], |row| {
+                Ok(WorkflowRunRecord {
+                    id: row.get(0)?,
+                    workflow_name: row.get(1)?,
+                    status: row.get(2)?,
+                    step_results: row.get(3)?,
+                    step_progress: row.get(4)?,
+                    error: row.get(5)?,
+                    trigger_type: row.get(6)?,
+                    started_at: row.get(7)?,
+                    finished_at: row.get(8)?,
+                })
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
         Ok(runs)
     }
 
@@ -622,19 +642,21 @@ impl Database {
             "SELECT id, workflow_name, status, step_results, step_progress, error, trigger_type, started_at, finished_at
              FROM workflow_runs WHERE id = ?1",
         )?;
-        let run = stmt.query_row(params![id], |row| {
-            Ok(WorkflowRunRecord {
-                id: row.get(0)?,
-                workflow_name: row.get(1)?,
-                status: row.get(2)?,
-                step_results: row.get(3)?,
-                step_progress: row.get(4)?,
-                error: row.get(5)?,
-                trigger_type: row.get(6)?,
-                started_at: row.get(7)?,
-                finished_at: row.get(8)?,
+        let run = stmt
+            .query_row(params![id], |row| {
+                Ok(WorkflowRunRecord {
+                    id: row.get(0)?,
+                    workflow_name: row.get(1)?,
+                    status: row.get(2)?,
+                    step_results: row.get(3)?,
+                    step_progress: row.get(4)?,
+                    error: row.get(5)?,
+                    trigger_type: row.get(6)?,
+                    started_at: row.get(7)?,
+                    finished_at: row.get(8)?,
+                })
             })
-        }).optional()?;
+            .optional()?;
         Ok(run)
     }
 
@@ -696,8 +718,10 @@ impl Database {
 
     /// 清空某运行时类型的版本缓存；返回后该类型没有任何缓存条目。
     pub fn clear_version_cache(&self, rt: &str) -> Result<()> {
-        self.conn
-            .execute("DELETE FROM runtime_version_cache WHERE runtime_type = ?1", params![rt])?;
+        self.conn.execute(
+            "DELETE FROM runtime_version_cache WHERE runtime_type = ?1",
+            params![rt],
+        )?;
         Ok(())
     }
 
@@ -806,7 +830,13 @@ impl Database {
         self.conn.execute(
             "INSERT INTO projects (id, name, path, created_at, updated_at)
              VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![project.id, project.name, project.path, project.created_at, project.updated_at],
+            params![
+                project.id,
+                project.name,
+                project.path,
+                project.created_at,
+                project.updated_at
+            ],
         )?;
         Ok(())
     }
@@ -817,15 +847,17 @@ impl Database {
             "SELECT id, name, path, created_at, updated_at
              FROM projects ORDER BY updated_at DESC",
         )?;
-        let projects = stmt.query_map([], |row| {
-            Ok(Project {
-                id: row.get(0)?,
-                name: row.get(1)?,
-                path: row.get(2)?,
-                created_at: row.get(3)?,
-                updated_at: row.get(4)?,
-            })
-        })?.collect::<std::result::Result<Vec<_>, _>>()?;
+        let projects = stmt
+            .query_map([], |row| {
+                Ok(Project {
+                    id: row.get(0)?,
+                    name: row.get(1)?,
+                    path: row.get(2)?,
+                    created_at: row.get(3)?,
+                    updated_at: row.get(4)?,
+                })
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
         Ok(projects)
     }
 
@@ -835,21 +867,24 @@ impl Database {
             "SELECT id, name, path, created_at, updated_at
              FROM projects WHERE id = ?1",
         )?;
-        let project = stmt.query_row(params![id], |row| {
-            Ok(Project {
-                id: row.get(0)?,
-                name: row.get(1)?,
-                path: row.get(2)?,
-                created_at: row.get(3)?,
-                updated_at: row.get(4)?,
+        let project = stmt
+            .query_row(params![id], |row| {
+                Ok(Project {
+                    id: row.get(0)?,
+                    name: row.get(1)?,
+                    path: row.get(2)?,
+                    created_at: row.get(3)?,
+                    updated_at: row.get(4)?,
+                })
             })
-        }).optional()?;
+            .optional()?;
         Ok(project)
     }
 
     /// 删除项目记录。不会级联处理会话，调用方应先执行 [`Self::set_sessions_project_null`]。
     pub fn delete_project(&self, id: &str) -> Result<()> {
-        self.conn.execute("DELETE FROM projects WHERE id = ?1", params![id])?;
+        self.conn
+            .execute("DELETE FROM projects WHERE id = ?1", params![id])?;
         Ok(())
     }
 
@@ -868,31 +903,33 @@ impl Database {
             "SELECT id, title, model_id, system_prompt, persona_id, config, title_source, archived, created_at, updated_at, mode, execution_status, active_plan_id, project_id, intent_domain_id, intent_domain_mode
              FROM sessions WHERE project_id = ?1 ORDER BY updated_at DESC",
         )?;
-        let sessions = stmt.query_map(params![project_id], |row| {
-            let intent_domain_id: Option<String> = row.get(14)?;
-            let stored_mode: String = row.get(15)?;
-            Ok(Session {
-                id: row.get(0)?,
-                title: row.get(1)?,
-                model_id: row.get(2)?,
-                system_prompt: row.get(3)?,
-                persona_id: row.get(4)?,
-                config: row.get(5)?,
-                title_source: row.get(6)?,
-                archived: row.get::<_, i32>(7)? != 0,
-                created_at: row.get(8)?,
-                updated_at: row.get(9)?,
-                mode: row.get(10)?,
-                execution_status: row.get(11)?,
-                active_plan_id: row.get(12)?,
-                project_id: row.get(13)?,
-                intent_domain_mode: normalize_intent_domain_mode(
-                    intent_domain_id.as_deref(),
-                    &stored_mode,
-                ),
-                intent_domain_id,
-            })
-        })?.collect::<std::result::Result<Vec<_>, _>>()?;
+        let sessions = stmt
+            .query_map(params![project_id], |row| {
+                let intent_domain_id: Option<String> = row.get(14)?;
+                let stored_mode: String = row.get(15)?;
+                Ok(Session {
+                    id: row.get(0)?,
+                    title: row.get(1)?,
+                    model_id: row.get(2)?,
+                    system_prompt: row.get(3)?,
+                    persona_id: row.get(4)?,
+                    config: row.get(5)?,
+                    title_source: row.get(6)?,
+                    archived: row.get::<_, i32>(7)? != 0,
+                    created_at: row.get(8)?,
+                    updated_at: row.get(9)?,
+                    mode: row.get(10)?,
+                    execution_status: row.get(11)?,
+                    active_plan_id: row.get(12)?,
+                    project_id: row.get(13)?,
+                    intent_domain_mode: normalize_intent_domain_mode(
+                        intent_domain_id.as_deref(),
+                        &stored_mode,
+                    ),
+                    intent_domain_id,
+                })
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
         Ok(sessions)
     }
 }
@@ -984,7 +1021,10 @@ mod tests {
             domain.is_none(),
             "既有会话的 intent_domain_id 必须默认为 NULL"
         );
-        assert_eq!(mode, "none", "既有会话的 intent_domain_mode 必须默认为 none");
+        assert_eq!(
+            mode, "none",
+            "既有会话的 intent_domain_mode 必须默认为 none"
+        );
     }
 
     #[test]
@@ -1010,7 +1050,10 @@ mod tests {
         db.create_session(&mk_session("session-b")).unwrap();
 
         let stored = db.get_session("session-b").unwrap().unwrap();
-        assert!(stored.intent_domain_id.is_none(), "无默认领域时必须保持 NULL");
+        assert!(
+            stored.intent_domain_id.is_none(),
+            "无默认领域时必须保持 NULL"
+        );
         assert_eq!(stored.intent_domain_mode, "none");
     }
 
@@ -1027,7 +1070,10 @@ mod tests {
         assert_eq!(after.intent_domain_id.as_deref(), Some("domain-a"));
         assert_eq!(after.intent_domain_mode, "pinned");
         assert_eq!(after.title, before.title, "不得改动标题");
-        assert_eq!(after.updated_at, before.updated_at, "只更新领域两列，不得刷新 updated_at");
+        assert_eq!(
+            after.updated_at, before.updated_at,
+            "只更新领域两列，不得刷新 updated_at"
+        );
 
         db.set_session_intent_domain("session-c", None, "none")
             .unwrap();

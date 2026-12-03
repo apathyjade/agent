@@ -158,11 +158,7 @@ export function ThinkingPanel() {
       >
         <Brain size={14} />
         <span>Deep Thinking</span>
-        {phase && (
-          <span className="ml-1 text-purple-500 dark:text-purple-400 italic">
-            {phase}
-          </span>
-        )}
+        {phase && <span className="ml-1 text-purple-500 dark:text-purple-400 italic">{phase}</span>}
         {isActive && <Loader2 size={12} className="animate-spin ml-auto" />}
         <span className="ml-auto">
           {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
@@ -251,9 +247,7 @@ export function ThinkingPanel() {
 
           {/* Empty state */}
           {taskList.length === 0 && critiques.length === 0 && (
-            <div className="text-gray-400 dark:text-gray-500 italic">
-              Thinking in progress...
-            </div>
+            <div className="text-gray-400 dark:text-gray-500 italic">Thinking in progress...</div>
           )}
         </div>
       )}

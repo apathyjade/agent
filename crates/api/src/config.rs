@@ -12,8 +12,8 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
 use agent_core::error::{AppError, Result};
-use agent_llm::model::{ModelConfig, ModelProvider};
 use agent_features::mcp::config::McpServerConfig;
+use agent_llm::model::{ModelConfig, ModelProvider};
 
 /// 应用级配置，序列化为 `<config_dir>/agent/config.json`。
 ///
@@ -271,7 +271,10 @@ fn config_path_in(config_dir: &std::path::Path) -> PathBuf {
 pub fn fallback_workspace_dir(paths: &crate::state::Paths) -> PathBuf {
     let path = paths.config_dir.join("workspace");
     if let Err(error) = std::fs::create_dir_all(&path) {
-        log::warn!("failed to create fallback workspace {}: {error}", path.display());
+        log::warn!(
+            "failed to create fallback workspace {}: {error}",
+            path.display()
+        );
     }
     path
 }
@@ -340,8 +343,10 @@ impl AppConfig {
             }
             Ok(config)
         } else {
-            let mut config = Self::default();
-            config.config_dir = Some(config_dir.to_path_buf());
+            let config = Self {
+                config_dir: Some(config_dir.to_path_buf()),
+                ..Self::default()
+            };
             config.save()?;
             Ok(config)
         }
@@ -400,9 +405,8 @@ impl AppConfig {
     }
 
     pub fn save(&self) -> Result<()> {
-        let config_path = config_path_in(
-            self.config_dir.as_deref().unwrap_or(&default_config_dir()),
-        );
+        let config_path =
+            config_path_in(self.config_dir.as_deref().unwrap_or(&default_config_dir()));
         if let Some(parent) = config_path.parent() {
             std::fs::create_dir_all(parent)?;
         }
@@ -508,7 +512,8 @@ mod tests {
     }
 
     #[test]
-    fn empty_intent_section_defaults_to_enabled() {        let json = r#"{
+    fn empty_intent_section_defaults_to_enabled() {
+        let json = r#"{
             "models": [],
             "enabled_tools": [],
             "intent": {}

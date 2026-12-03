@@ -1,10 +1,10 @@
 //! 升级检查：发现过期的运行时版本并给出升级建议。
 
-use agent_core::error::Result;
 use crate::toolchain::lifecycle;
 use crate::toolchain::registry::RuntimeRegistry;
 use crate::toolchain::version::compare_versions;
 use crate::toolchain::{RuntimeManager, RuntimeType};
+use agent_core::error::Result;
 
 /// 单个运行时版本更新检查的结果。
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]

@@ -3,17 +3,17 @@
 //! 汇总自动命名、自动摘要、上下文压缩与归档四项后台能力，共享同一份
 //! [`LifecycleConfig`]（持久化在 `settings` 表）与数据库/Provider 句柄。
 
-pub mod config;
-pub mod titler;
-pub mod summarizer;
-pub mod compactor;
 pub mod archiver;
+pub mod compactor;
+pub mod config;
+pub mod summarizer;
+pub mod titler;
 
-use std::sync::Arc;
-use tokio::sync::Mutex;
+use crate::session::lifecycle::config::LifecycleConfig;
 use agent_core::db::repository::Database;
 use agent_llm::provider::ProviderRegistry;
-use crate::session::lifecycle::config::LifecycleConfig;
+use std::sync::Arc;
+use tokio::sync::Mutex;
 
 /// 会话生命周期管理器，向各子模块提供共享依赖。
 #[derive(Clone)]
@@ -26,10 +26,7 @@ pub struct LifecycleManager {
 impl LifecycleManager {
     /// 用共享句柄构造管理器，配置先取默认值，启动后调用
     /// [`LifecycleManager::load_config`] 覆盖。
-    pub fn new(
-        db: Arc<Mutex<Database>>,
-        providers: Arc<Mutex<ProviderRegistry>>,
-    ) -> Self {
+    pub fn new(db: Arc<Mutex<Database>>, providers: Arc<Mutex<ProviderRegistry>>) -> Self {
         Self {
             db,
             providers,

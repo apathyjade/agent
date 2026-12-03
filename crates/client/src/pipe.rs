@@ -10,9 +10,7 @@ use crate::client::{Client, ClientError};
 #[cfg(windows)]
 mod imp {
     use async_trait::async_trait;
-    use tokio::io::{
-        split, AsyncBufReadExt, AsyncWriteExt, BufReader, ReadHalf, WriteHalf,
-    };
+    use tokio::io::{split, AsyncBufReadExt, AsyncWriteExt, BufReader, ReadHalf, WriteHalf};
     use tokio::net::windows::named_pipe::{ClientOptions, NamedPipeClient};
 
     use crate::transport::{Transport, TransportRead, TransportWrite};

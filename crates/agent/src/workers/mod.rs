@@ -27,7 +27,10 @@ pub struct WorkerFeedback {
 impl WorkerFeedback {
     /// 用问题列表与建议列表构造反馈。
     pub fn new(issues: Vec<String>, suggestions: Vec<String>) -> Self {
-        Self { issues, suggestions }
+        Self {
+            issues,
+            suggestions,
+        }
     }
 }
 

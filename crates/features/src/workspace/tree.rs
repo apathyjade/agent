@@ -100,9 +100,19 @@ fn walk_dir(
     }
     // 目录在前，同类型按名称（大小写不敏感）排序。
     entries.sort_by(|(pa, da, _), (pb, db, _)| {
-        let na = pa.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
-        let nb = pb.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
-        db.cmp(da).then_with(|| na.cmp(&nb)).then_with(|| pa.cmp(pb))
+        let na = pa
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_lowercase();
+        let nb = pb
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_lowercase();
+        db.cmp(da)
+            .then_with(|| na.cmp(&nb))
+            .then_with(|| pa.cmp(pb))
     });
 
     let mut nodes = Vec::new();
@@ -192,9 +202,7 @@ fn collect_matches(root: &Path, dir: &Path, needle: &str, hits: &mut Vec<Project
 pub fn read_file(root: &Path, path: &str) -> Result<ProjectFileContent> {
     let target = resolve_in_root(root, path)?;
     if !target.is_file() {
-        return Err(AppError::InvalidInput(format!(
-            "Not a file: {path}"
-        )));
+        return Err(AppError::InvalidInput(format!("Not a file: {path}")));
     }
     let size = std::fs::metadata(&target).map(|m| m.len()).unwrap_or(0);
 
@@ -233,22 +241,25 @@ pub fn resolve_in_root(root: &Path, rel: &str) -> Result<PathBuf> {
     }
     let candidate = Path::new(rel);
     if candidate.is_absolute()
-        || candidate
-            .components()
-            .any(|c| matches!(c, Component::ParentDir | Component::RootDir | Component::Prefix(_)))
+        || candidate.components().any(|c| {
+            matches!(
+                c,
+                Component::ParentDir | Component::RootDir | Component::Prefix(_)
+            )
+        })
     {
         return Err(AppError::InvalidInput(format!(
             "Path must be a relative path inside the project: {rel}"
         )));
     }
 
-    let root_canon = root.canonicalize().map_err(|e| {
-        AppError::Workspace(format!("Failed to resolve project root: {e}"))
-    })?;
+    let root_canon = root
+        .canonicalize()
+        .map_err(|e| AppError::Workspace(format!("Failed to resolve project root: {e}")))?;
     let target = root_canon.join(candidate);
-    let target_canon = target.canonicalize().map_err(|e| {
-        AppError::NotFound(format!("Path not found: {rel} ({e})"))
-    })?;
+    let target_canon = target
+        .canonicalize()
+        .map_err(|e| AppError::NotFound(format!("Path not found: {rel} ({e})")))?;
     if !target_canon.starts_with(&root_canon) {
         return Err(AppError::InvalidInput(format!(
             "Path escapes project root: {rel}"
@@ -366,16 +377,13 @@ fn read_workdir_side(target: &Path) -> Result<FileSide> {
     let size = std::fs::metadata(target).map(|m| m.len()).unwrap_or(0);
 
     use std::io::Read;
-    let mut file = std::fs::File::open(target).map_err(|e| {
-        AppError::Workspace(format!("Failed to open {}: {e}", target.display()))
-    })?;
+    let mut file = std::fs::File::open(target)
+        .map_err(|e| AppError::Workspace(format!("Failed to open {}: {e}", target.display())))?;
     let mut bytes = Vec::new();
     file.by_ref()
         .take(MAX_READ_BYTES as u64)
         .read_to_end(&mut bytes)
-        .map_err(|e| {
-            AppError::Workspace(format!("Failed to read {}: {e}", target.display()))
-        })?;
+        .map_err(|e| AppError::Workspace(format!("Failed to read {}: {e}", target.display())))?;
 
     let binary = bytes.contains(&0);
     Ok(FileSide {
@@ -405,8 +413,16 @@ pub fn read_file_pair(root: &Path, path: &str) -> Result<ProjectFilePair> {
         (String::new(), String::new())
     } else {
         (
-            if old.missing { String::new() } else { old.content },
-            if new.missing { String::new() } else { new.content },
+            if old.missing {
+                String::new()
+            } else {
+                old.content
+            },
+            if new.missing {
+                String::new()
+            } else {
+                new.content
+            },
         )
     };
 
@@ -548,7 +564,8 @@ mod tests {
         index.write().unwrap();
         let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
         let sig = git2::Signature::now("test", "test@test.com").unwrap();
-        repo.commit(Some("HEAD"), &sig, &sig, "init", &tree, &[]).unwrap();
+        repo.commit(Some("HEAD"), &sig, &sig, "init", &tree, &[])
+            .unwrap();
         dir
     }
 

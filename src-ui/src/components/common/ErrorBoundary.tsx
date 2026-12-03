@@ -35,7 +35,10 @@ export class ErrorBoundary extends Component<Props, State> {
               {this.state.error?.stack}
             </pre>
             <button
-              onClick={() => { this.setState({ hasError: false, error: null }); window.location.reload(); }}
+              onClick={() => {
+                this.setState({ hasError: false, error: null });
+                window.location.reload();
+              }}
               className="mt-4 bg-purple-600 hover:bg-purple-700 text-white px-6 py-2 rounded-lg text-sm"
             >
               重新加载

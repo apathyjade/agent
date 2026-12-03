@@ -37,15 +37,18 @@ export function Sidebar() {
         setProjects(list);
         // Auto-activate the most recent project
         if (list.length > 0) {
-          const sorted = [...list].sort((a, b) =>
-            new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime()
+          const sorted = [...list].sort(
+            (a, b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime(),
           );
           const latest = sorted[0];
           setActiveProjectId(latest.id);
           const store = useStore.getState();
           const recent = store.sessions
             .filter((s: Session) => s.project_id === latest.id && !s.archived)
-            .sort((a: Session, b: Session) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime())[0];
+            .sort(
+              (a: Session, b: Session) =>
+                new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime(),
+            )[0];
           if (recent) {
             store.selectSession(recent.id);
           } else {
@@ -59,9 +62,7 @@ export function Sidebar() {
   }, []);
 
   // ── Session grouping ──
-  const filteredSessions = sessions.filter((s) =>
-    showArchived ? s.archived : !s.archived
-  );
+  const filteredSessions = sessions.filter((s) => (showArchived ? s.archived : !s.archived));
 
   const sessionsByProject = new Map<string | null, Session[]>();
   for (const sess of filteredSessions) {
@@ -79,13 +80,16 @@ export function Sidebar() {
   const projectMap = new Map(projects.map((p) => [p.id, p]));
 
   // Active project first, then rest sorted by last updated (most recent first)
-  const projectIds = [...projects].sort((a, b) => {
-    if (a.id === activeProjectId) return -1;
-    if (b.id === activeProjectId) return 1;
-    return new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime();
-  }).map((p) => p.id);
+  const projectIds = [...projects]
+    .sort((a, b) => {
+      if (a.id === activeProjectId) return -1;
+      if (b.id === activeProjectId) return 1;
+      return new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime();
+    })
+    .map((p) => p.id);
 
-  const hasSessionsWithoutProject = sessionsByProject.has(null) && sessionsByProject.get(null)!.length > 0;
+  const hasSessionsWithoutProject =
+    sessionsByProject.has(null) && sessionsByProject.get(null)!.length > 0;
 
   // ── Handlers ──
 
@@ -124,7 +128,11 @@ export function Sidebar() {
         return;
       }
 
-      const folderName = folderPath.replace(/[\\/]$/, '').split(/[\\/]/).pop() || 'New Project';
+      const folderName =
+        folderPath
+          .replace(/[\\/]$/, '')
+          .split(/[\\/]/)
+          .pop() || 'New Project';
       const project = await mgmt.createProject(folderName, folderPath);
       setProjects((prev) => [project, ...prev]);
       setActiveProjectId(project.id);
@@ -146,11 +154,14 @@ export function Sidebar() {
   };
 
   // Helper: get most recent session for a project (or null)
-  const getMostRecentSession = useCallback((projectId: string): Session | undefined => {
-    return sessions
-      .filter((s) => s.project_id === projectId && !s.archived)
-      .sort((a, b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime())[0];
-  }, [sessions]);
+  const getMostRecentSession = useCallback(
+    (projectId: string): Session | undefined => {
+      return sessions
+        .filter((s) => s.project_id === projectId && !s.archived)
+        .sort((a, b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime())[0];
+    },
+    [sessions],
+  );
 
   const handleDeleteProject = async (projectId: string) => {
     try {
@@ -160,7 +171,6 @@ export function Sidebar() {
       console.error('Failed to delete project:', err);
     }
   };
-
 
   // ── Render helpers ──
 
@@ -214,7 +224,10 @@ export function Sidebar() {
                 key: 'new-session',
                 icon: <MessageSquare size={14} />,
                 label: '新建会话',
-                onClick: (e) => { e.domEvent.stopPropagation(); handleCreateSession(project.id); },
+                onClick: (e) => {
+                  e.domEvent.stopPropagation();
+                  handleCreateSession(project.id);
+                },
               },
               { type: 'divider' },
               {
@@ -222,7 +235,10 @@ export function Sidebar() {
                 icon: <Trash2 size={14} />,
                 label: '删除项目',
                 danger: true,
-                onClick: (e) => { e.domEvent.stopPropagation(); handleDeleteProject(project.id); },
+                onClick: (e) => {
+                  e.domEvent.stopPropagation();
+                  handleDeleteProject(project.id);
+                },
               },
             ],
             style: { minWidth: 140 },
@@ -259,92 +275,90 @@ export function Sidebar() {
           animation: projectSlideIn 0.25s ease-out;
         }
       `}</style>
-    <Col className="h-full bg-white dark:bg-gray-800/70 border-r border-purple-100/50 dark:border-purple-900/30 transition-colors backdrop-blur-sm">
-      <Col.Item $scale={1}>
-        <div className="overflow-y-auto h-full px-2 flex flex-col">
-          {/* Filter toggle */}
-          <div className="flex items-center gap-1 px-3 py-2">
+      <Col className="h-full bg-white dark:bg-gray-800/70 border-r border-purple-100/50 dark:border-purple-900/30 transition-colors backdrop-blur-sm">
+        <Col.Item $scale={1}>
+          <div className="overflow-y-auto h-full px-2 flex flex-col">
+            {/* Filter toggle */}
+            <div className="flex items-center gap-1 px-3 py-2">
+              <button
+                onClick={() => setShowArchived(false)}
+                className={`text-xs px-2.5 py-1 rounded-lg font-medium transition-all ${
+                  !showArchived
+                    ? 'bg-purple-100 dark:bg-purple-900/40 text-purple-700 dark:text-purple-300'
+                    : 'text-gray-400 dark:text-gray-500 hover:text-gray-600 dark:hover:text-gray-400'
+                }`}
+              >
+                项目
+              </button>
+              <button
+                onClick={() => setShowArchived(true)}
+                className={`text-xs px-2.5 py-1 rounded-lg font-medium transition-all ${
+                  showArchived
+                    ? 'bg-purple-100 dark:bg-purple-900/40 text-purple-700 dark:text-purple-300'
+                    : 'text-gray-400 dark:text-gray-500 hover:text-gray-600 dark:hover:text-gray-400'
+                }`}
+              >
+                已归档
+              </button>
+            </div>
+
+            {/* Empty state */}
+            {!hasAnyContent && (
+              <div className="flex flex-col items-center justify-center py-12 px-4 text-center">
+                <Kanban size={32} className="text-gray-300 dark:text-gray-600 mb-3" />
+                <p className="text-sm text-gray-400 dark:text-gray-500 mb-1">{emptyLabel}</p>
+                <p className="text-xs text-gray-300 dark:text-gray-600">点击下方按钮打开项目</p>
+              </div>
+            )}
+
+            {/* Active project at top */}
+            {activeProjectId && projectMap.has(activeProjectId) && (
+              <div key={activeProjectId} className="mb-2 animate-project-active">
+                {renderProject(projectMap.get(activeProjectId)!)}
+              </div>
+            )}
+
+            {/* Spacer to push inactive projects to bottom */}
+            {projectIds.filter((pid) => pid !== activeProjectId).length > 0 && (
+              <div className="flex-1 min-h-[8px]" />
+            )}
+
+            {/* All other projects at bottom (collapsed) */}
+            {projectIds
+              .filter((pid) => pid !== activeProjectId)
+              .map((pid) => {
+                const p = projectMap.get(pid)!;
+                return renderProject(p);
+              })}
+
+            {/* Uncategorized sessions */}
+            {hasSessionsWithoutProject && (
+              <div className="mb-1">
+                <div className="flex items-center gap-2 px-3 py-2 rounded-lg">
+                  <Kanban size={14} className="text-gray-400 flex-shrink-0" />
+                  <span className="text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
+                    未分类
+                  </span>
+                </div>
+                {sessionsByProject.get(null)!.map(renderSessionItem)}
+              </div>
+            )}
+          </div>
+        </Col.Item>
+
+        {/* Bottom bar */}
+        <Col.Item $fixed>
+          <div className="p-3 border-t border-purple-100/50 dark:border-purple-900/30 space-y-2">
             <button
-              onClick={() => setShowArchived(false)}
-              className={`text-xs px-2.5 py-1 rounded-lg font-medium transition-all ${
-                !showArchived
-                  ? 'bg-purple-100 dark:bg-purple-900/40 text-purple-700 dark:text-purple-300'
-                  : 'text-gray-400 dark:text-gray-500 hover:text-gray-600 dark:hover:text-gray-400'
-              }`}
+              onClick={handleNewChat}
+              className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl transition-all shadow-sm bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-700 hover:to-indigo-700 text-white"
             >
-              项目
-            </button>
-            <button
-              onClick={() => setShowArchived(true)}
-              className={`text-xs px-2.5 py-1 rounded-lg font-medium transition-all ${
-                showArchived
-                  ? 'bg-purple-100 dark:bg-purple-900/40 text-purple-700 dark:text-purple-300'
-                  : 'text-gray-400 dark:text-gray-500 hover:text-gray-600 dark:hover:text-gray-400'
-              }`}
-            >
-              已归档
+              <Plus size={16} />
+              打开项目
             </button>
           </div>
-
-          {/* Empty state */}
-          {!hasAnyContent && (
-            <div className="flex flex-col items-center justify-center py-12 px-4 text-center">
-              <Kanban size={32} className="text-gray-300 dark:text-gray-600 mb-3" />
-              <p className="text-sm text-gray-400 dark:text-gray-500 mb-1">{emptyLabel}</p>
-              <p className="text-xs text-gray-300 dark:text-gray-600">
-                点击下方按钮打开项目
-              </p>
-            </div>
-          )}
-
-          {/* Active project at top */}
-          {activeProjectId && projectMap.has(activeProjectId) && (
-            <div key={activeProjectId} className="mb-2 animate-project-active">
-              {renderProject(projectMap.get(activeProjectId)!)}
-            </div>
-          )}
-
-          {/* Spacer to push inactive projects to bottom */}
-          {projectIds.filter((pid) => pid !== activeProjectId).length > 0 && (
-            <div className="flex-1 min-h-[8px]" />
-          )}
-
-          {/* All other projects at bottom (collapsed) */}
-          {projectIds.filter((pid) => pid !== activeProjectId).map((pid) => {
-            const p = projectMap.get(pid)!;
-            return renderProject(p);
-          })}
-
-          {/* Uncategorized sessions */}
-          {hasSessionsWithoutProject && (
-            <div className="mb-1">
-              <div className="flex items-center gap-2 px-3 py-2 rounded-lg">
-                <Kanban size={14} className="text-gray-400 flex-shrink-0" />
-                <span className="text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
-                  未分类
-                </span>
-              </div>
-              {sessionsByProject.get(null)!.map(renderSessionItem)}
-            </div>
-          )}
-        </div>
-      </Col.Item>
-
-      {/* Bottom bar */}
-      <Col.Item $fixed>
-        <div className="p-3 border-t border-purple-100/50 dark:border-purple-900/30 space-y-2">
-          <button
-            onClick={handleNewChat}
-            className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl transition-all shadow-sm bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-700 hover:to-indigo-700 text-white"
-          >
-            <Plus size={16} />
-            打开项目
-          </button>
-        </div>
-      </Col.Item>
-
-
-    </Col>
+        </Col.Item>
+      </Col>
     </>
   );
 }

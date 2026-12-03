@@ -1,6 +1,6 @@
-use std::path::Path;
-use serde::{Deserialize, Serialize};
 use agent_core::error::Result;
+use serde::{Deserialize, Serialize};
+use std::path::Path;
 
 /// 工作区中单个文件的 git 状态。
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -75,8 +75,9 @@ impl GitIntegration {
             None => return Ok(Vec::new()),
         };
 
-        let statuses = repo.statuses(None)
-            .map_err(|e| agent_core::error::AppError::Workspace(format!("Git status error: {}", e)))?;
+        let statuses = repo.statuses(None).map_err(|e| {
+            agent_core::error::AppError::Workspace(format!("Git status error: {}", e))
+        })?;
 
         let mut results = Vec::new();
         for entry in statuses.iter() {
@@ -84,26 +85,42 @@ impl GitIntegration {
             let path = entry.path().unwrap_or("").to_string();
 
             let staged = flags.intersects(
-                git2::Status::INDEX_NEW | git2::Status::INDEX_MODIFIED |
-                git2::Status::INDEX_DELETED | git2::Status::INDEX_RENAMED |
-                git2::Status::INDEX_TYPECHANGE
+                git2::Status::INDEX_NEW
+                    | git2::Status::INDEX_MODIFIED
+                    | git2::Status::INDEX_DELETED
+                    | git2::Status::INDEX_RENAMED
+                    | git2::Status::INDEX_TYPECHANGE,
             );
 
-            let status = if flags.contains(git2::Status::WT_NEW) || flags.contains(git2::Status::INDEX_NEW) {
+            let status = if flags.contains(git2::Status::WT_NEW)
+                || flags.contains(git2::Status::INDEX_NEW)
+            {
                 "added"
-            } else if flags.contains(git2::Status::WT_MODIFIED) || flags.contains(git2::Status::INDEX_MODIFIED) {
+            } else if flags.contains(git2::Status::WT_MODIFIED)
+                || flags.contains(git2::Status::INDEX_MODIFIED)
+            {
                 "modified"
-            } else if flags.contains(git2::Status::WT_DELETED) || flags.contains(git2::Status::INDEX_DELETED) {
+            } else if flags.contains(git2::Status::WT_DELETED)
+                || flags.contains(git2::Status::INDEX_DELETED)
+            {
                 "deleted"
-            } else if flags.contains(git2::Status::WT_RENAMED) || flags.contains(git2::Status::INDEX_RENAMED) {
+            } else if flags.contains(git2::Status::WT_RENAMED)
+                || flags.contains(git2::Status::INDEX_RENAMED)
+            {
                 "renamed"
-            } else if flags.contains(git2::Status::WT_TYPECHANGE) || flags.contains(git2::Status::INDEX_TYPECHANGE) {
+            } else if flags.contains(git2::Status::WT_TYPECHANGE)
+                || flags.contains(git2::Status::INDEX_TYPECHANGE)
+            {
                 "typechange"
             } else {
                 continue;
             };
 
-            results.push(GitFileStatus { path, status: status.to_string(), staged });
+            results.push(GitFileStatus {
+                path,
+                status: status.to_string(),
+                staged,
+            });
         }
 
         Ok(results)
@@ -123,8 +140,11 @@ impl GitIntegration {
             opts.pathspec(p);
         }
 
-        let diff = repo.diff_index_to_workdir(None, Some(&mut opts))
-            .map_err(|e| agent_core::error::AppError::Workspace(format!("Git diff error: {}", e)))?;
+        let diff = repo
+            .diff_index_to_workdir(None, Some(&mut opts))
+            .map_err(|e| {
+                agent_core::error::AppError::Workspace(format!("Git diff error: {}", e))
+            })?;
 
         let mut result = String::new();
         diff.print(git2::DiffFormat::Patch, |_delta, _hunk, line| {
@@ -140,7 +160,10 @@ impl GitIntegration {
                 result.push_str(&format!("{}{}\n", prefix, content));
             }
             true
-        }).map_err(|e| agent_core::error::AppError::Workspace(format!("Git diff print error: {}", e)))?;
+        })
+        .map_err(|e| {
+            agent_core::error::AppError::Workspace(format!("Git diff print error: {}", e))
+        })?;
 
         Ok(result)
     }
@@ -208,13 +231,17 @@ impl GitIntegration {
         if let Some(tree) = &head_tree {
             let diff = repo
                 .diff_tree_to_index(Some(tree), None, Some(&mut opts))
-                .map_err(|e| agent_core::error::AppError::Workspace(format!("Git diff error: {}", e)))?;
+                .map_err(|e| {
+                    agent_core::error::AppError::Workspace(format!("Git diff error: {}", e))
+                })?;
             Self::append_patch(&diff, &mut result)?;
         }
         // 索引 → 工作区：未暂存改动与未跟踪文件
         let diff = repo
             .diff_index_to_workdir(None, Some(&mut opts))
-            .map_err(|e| agent_core::error::AppError::Workspace(format!("Git diff error: {}", e)))?;
+            .map_err(|e| {
+                agent_core::error::AppError::Workspace(format!("Git diff error: {}", e))
+            })?;
         Self::append_patch(&diff, &mut result)?;
 
         Ok(result)
@@ -233,7 +260,10 @@ impl GitIntegration {
                 result.push_str(&format!("{}{}\n", prefix, content));
             }
             true
-        }).map_err(|e| agent_core::error::AppError::Workspace(format!("Git diff print error: {}", e)))?;
+        })
+        .map_err(|e| {
+            agent_core::error::AppError::Workspace(format!("Git diff print error: {}", e))
+        })?;
         Ok(())
     }
 
@@ -254,22 +284,23 @@ impl GitIntegration {
         if let Some(tree) = &head_tree {
             let diff = repo
                 .diff_tree_to_index(Some(tree), None, Some(&mut opts))
-                .map_err(|e| agent_core::error::AppError::Workspace(format!("Git diff error: {}", e)))?;
+                .map_err(|e| {
+                    agent_core::error::AppError::Workspace(format!("Git diff error: {}", e))
+                })?;
             Self::accumulate_stats(&diff, &mut stats)?;
         }
         let diff = repo
             .diff_index_to_workdir(None, Some(&mut opts))
-            .map_err(|e| agent_core::error::AppError::Workspace(format!("Git diff error: {}", e)))?;
+            .map_err(|e| {
+                agent_core::error::AppError::Workspace(format!("Git diff error: {}", e))
+            })?;
         Self::accumulate_stats(&diff, &mut stats)?;
 
         Ok(stats)
     }
 
     /// 逐行累计 +/- 行数。
-    fn accumulate_stats(
-        diff: &git2::Diff,
-        stats: &mut Vec<(String, u32, u32)>,
-    ) -> Result<()> {
+    fn accumulate_stats(diff: &git2::Diff, stats: &mut Vec<(String, u32, u32)>) -> Result<()> {
         diff.print(git2::DiffFormat::Patch, |delta, _hunk, line| {
             let path = delta
                 .new_file()
@@ -294,7 +325,10 @@ impl GitIntegration {
                 }
             }
             true
-        }).map_err(|e| agent_core::error::AppError::Workspace(format!("Git diff stats error: {}", e)))?;
+        })
+        .map_err(|e| {
+            agent_core::error::AppError::Workspace(format!("Git diff stats error: {}", e))
+        })?;
         Ok(())
     }
 
@@ -305,21 +339,27 @@ impl GitIntegration {
             None => return Ok(Vec::new()),
         };
 
-        let mut revwalk = repo.revwalk()
-            .map_err(|e| agent_core::error::AppError::Workspace(format!("Git revwalk error: {}", e)))?;
-        revwalk.push_head()
-            .map_err(|e| agent_core::error::AppError::Workspace(format!("Git push head error: {}", e)))?;
-        revwalk.set_sorting(git2::Sort::TIME)
-            .map_err(|e| agent_core::error::AppError::Workspace(format!("Git sort error: {}", e)))?;
+        let mut revwalk = repo.revwalk().map_err(|e| {
+            agent_core::error::AppError::Workspace(format!("Git revwalk error: {}", e))
+        })?;
+        revwalk.push_head().map_err(|e| {
+            agent_core::error::AppError::Workspace(format!("Git push head error: {}", e))
+        })?;
+        revwalk.set_sorting(git2::Sort::TIME).map_err(|e| {
+            agent_core::error::AppError::Workspace(format!("Git sort error: {}", e))
+        })?;
 
         let mut commits = Vec::new();
         for (i, oid) in revwalk.enumerate() {
             if i >= n {
                 break;
             }
-            let oid = oid.map_err(|e| agent_core::error::AppError::Workspace(format!("Git oid error: {}", e)))?;
-            let commit = repo.find_commit(oid)
-                .map_err(|e| agent_core::error::AppError::Workspace(format!("Git find commit error: {}", e)))?;
+            let oid = oid.map_err(|e| {
+                agent_core::error::AppError::Workspace(format!("Git oid error: {}", e))
+            })?;
+            let commit = repo.find_commit(oid).map_err(|e| {
+                agent_core::error::AppError::Workspace(format!("Git find commit error: {}", e))
+            })?;
 
             let hash = oid.to_string();
             let author = commit.author().name().unwrap_or("unknown").to_string();
@@ -328,7 +368,12 @@ impl GitIntegration {
                 .unwrap_or_else(|| "unknown".to_string());
             let message = commit.summary().unwrap_or("").to_string();
 
-            commits.push(CommitInfo { hash, author, timestamp, message });
+            commits.push(CommitInfo {
+                hash,
+                author,
+                timestamp,
+                message,
+            });
         }
 
         Ok(commits)
@@ -347,11 +392,13 @@ impl GitIntegration {
         let repo_path = repo.path().parent().unwrap_or(Path::new("."));
         let full_path = repo_path.join(path);
 
-        let blame = repo.blame_file(&full_path, None)
-            .map_err(|e| agent_core::error::AppError::Workspace(format!("Git blame error: {}", e)))?;
+        let blame = repo.blame_file(&full_path, None).map_err(|e| {
+            agent_core::error::AppError::Workspace(format!("Git blame error: {}", e))
+        })?;
 
-        let content = std::fs::read_to_string(&full_path)
-            .map_err(|e| agent_core::error::AppError::Workspace(format!("Read file error: {}", e)))?;
+        let content = std::fs::read_to_string(&full_path).map_err(|e| {
+            agent_core::error::AppError::Workspace(format!("Read file error: {}", e))
+        })?;
 
         let mut results = Vec::new();
         for (i, line_content) in content.lines().enumerate() {
@@ -374,10 +421,15 @@ impl GitIntegration {
             if let Some(hunk) = found_hunk {
                 let oid = hunk.final_commit_id();
                 let hash = oid.to_string();
-                let author = hunk.final_signature().name().unwrap_or("unknown").to_string();
-                let timestamp = chrono::DateTime::from_timestamp(hunk.final_signature().when().seconds(), 0)
-                    .map(|dt| dt.to_rfc3339())
-                    .unwrap_or_else(|| "unknown".to_string());
+                let author = hunk
+                    .final_signature()
+                    .name()
+                    .unwrap_or("unknown")
+                    .to_string();
+                let timestamp =
+                    chrono::DateTime::from_timestamp(hunk.final_signature().when().seconds(), 0)
+                        .map(|dt| dt.to_rfc3339())
+                        .unwrap_or_else(|| "unknown".to_string());
 
                 results.push(BlameLine {
                     line: line_num,
@@ -424,7 +476,15 @@ mod tests {
         let tree_id = index.write_tree().unwrap();
         let tree = repo.find_tree(tree_id).unwrap();
         let signature = git2::Signature::now("test", "test@test.com").unwrap();
-        repo.commit(Some("HEAD"), &signature, &signature, "Initial commit", &tree, &[]).unwrap();
+        repo.commit(
+            Some("HEAD"),
+            &signature,
+            &signature,
+            "Initial commit",
+            &tree,
+            &[],
+        )
+        .unwrap();
 
         // 修改一个文件
         fs::write(dir.path().join("README.md"), "# Test\nModified content\n").unwrap();
@@ -449,7 +509,10 @@ mod tests {
         assert!(git.is_repo());
 
         let statuses = git.status().unwrap();
-        assert!(!statuses.is_empty(), "should have at least one changed file");
+        assert!(
+            !statuses.is_empty(),
+            "should have at least one changed file"
+        );
 
         // README.md 应为 modified
         let readme = statuses.iter().find(|s| s.path == "README.md");
@@ -466,7 +529,10 @@ mod tests {
         let dir = init_test_repo();
         let git = GitIntegration::open(dir.path()).unwrap();
         let diff_output = git.diff(None).unwrap();
-        assert!(diff_output.contains("Modified content"), "diff should show changes");
+        assert!(
+            diff_output.contains("Modified content"),
+            "diff should show changes"
+        );
     }
 
     #[test]
@@ -486,7 +552,10 @@ mod tests {
         assert_eq!(git.log(5).unwrap().len(), 0);
         assert!(git.diff(None).unwrap().contains("not a git repository"));
         assert!(git.changes().unwrap().is_empty());
-        assert!(git.diff_vs_head(None).unwrap().contains("not a git repository"));
+        assert!(git
+            .diff_vs_head(None)
+            .unwrap()
+            .contains("not a git repository"));
     }
 
     #[test]
@@ -526,9 +595,15 @@ mod tests {
         let git = GitIntegration::open(dir.path()).unwrap();
 
         let output = git.diff_vs_head(None).unwrap();
-        assert!(output.contains("+Modified content"), "modified line should be added: {output}");
+        assert!(
+            output.contains("+Modified content"),
+            "modified line should be added: {output}"
+        );
         // 未跟踪文件按整文件新增输出
-        assert!(output.contains("+fn main() {}"), "untracked file content should be added: {output}");
+        assert!(
+            output.contains("+fn main() {}"),
+            "untracked file content should be added: {output}"
+        );
 
         let single = git.diff_vs_head(Some("README.md")).unwrap();
         assert!(single.contains("+Modified content"));

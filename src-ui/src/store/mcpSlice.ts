@@ -26,10 +26,24 @@ export interface McpSlice {
   connectMcpServer: (id: string) => Promise<void>;
   disconnectMcpServer: (id: string) => Promise<void>;
   restartMcpServer: (id: string) => Promise<void>;
-  updateToolConfig: (connectionId: string, toolName: string, enabled: boolean, confirmation: string) => Promise<void>;
+  updateToolConfig: (
+    connectionId: string,
+    toolName: string,
+    enabled: boolean,
+    confirmation: string,
+  ) => Promise<void>;
   fetchConnectionStats: (id: string) => Promise<ConnectionStats | null>;
   fetchMcpLogs: (id: string) => Promise<void>;
-  updateStartupPolicy: (id: string, options: { launchOnStartup?: boolean; launchOnDemand?: boolean; priority?: number; maxRetries?: number; healthCheckIntervalMs?: number }) => Promise<void>;
+  updateStartupPolicy: (
+    id: string,
+    options: {
+      launchOnStartup?: boolean;
+      launchOnDemand?: boolean;
+      priority?: number;
+      maxRetries?: number;
+      healthCheckIntervalMs?: number;
+    },
+  ) => Promise<void>;
   openLogViewer: (serverId: string) => Promise<void>;
   closeLogViewer: () => void;
   setNewMcpName: (name: string) => void;
@@ -75,8 +89,8 @@ export const createMcpSlice: StateCreator<McpSlice, [], [], McpSlice> = (set, ge
     try {
       const args = newMcpArgs
         .split(' ')
-        .map(a => a.trim())
-        .filter(a => a.length > 0);
+        .map((a) => a.trim())
+        .filter((a) => a.length > 0);
       // Infer runtime type from command
       const rtSuggestion = await api.suggestRuntimeForCommand(newMcpCommand.trim());
       const rt = rtSuggestion.runtime_type ?? undefined;

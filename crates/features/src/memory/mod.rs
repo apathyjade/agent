@@ -76,10 +76,18 @@ pub struct CreateMemoryParams {
     pub tags: Option<Vec<String>>,
 }
 
-fn default_memory_type() -> String { "fact".to_string() }
-fn default_scope() -> String { "global".to_string() }
-fn default_source() -> String { "manual".to_string() }
-fn default_relevance() -> f64 { 1.0 }
+fn default_memory_type() -> String {
+    "fact".to_string()
+}
+fn default_scope() -> String {
+    "global".to_string()
+}
+fn default_source() -> String {
+    "manual".to_string()
+}
+fn default_relevance() -> f64 {
+    1.0
+}
 
 /// 更新记忆的入参；`None` 表示该字段保持不变。
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -159,10 +167,18 @@ impl MemoryManager {
         let now = Utc::now().to_rfc3339();
 
         if params.content.trim().is_empty() {
-            return Err(AppError::InvalidInput("Memory content cannot be empty".to_string()));
+            return Err(AppError::InvalidInput(
+                "Memory content cannot be empty".to_string(),
+            ));
         }
 
-        let valid_types = ["fact", "preference", "project_context", "user_info", "conversation_summary"];
+        let valid_types = [
+            "fact",
+            "preference",
+            "project_context",
+            "user_info",
+            "conversation_summary",
+        ];
         if !valid_types.contains(&params.memory_type.as_str()) {
             return Err(AppError::InvalidInput(format!(
                 "Invalid memory_type '{}'. Must be one of: {:?}",
@@ -201,13 +217,13 @@ impl MemoryManager {
         Ok(MemoryInfo::from(record))
     }
 
-
     /// 按 id 获取一条记忆。
     ///
     /// 作为读取副作用会递增 `access_count` 并刷新 `last_accessed_at`。
     pub async fn get(&self, id: &str) -> Result<MemoryInfo> {
         let db = self.db.lock().await;
-        let record = db.get_memory(id)?
+        let record = db
+            .get_memory(id)?
             .ok_or_else(|| AppError::NotFound(format!("Memory '{}' not found", id)))?;
         // 记录一次访问
         db.touch_memory(id)?;
@@ -286,18 +302,27 @@ impl MemoryManager {
     /// 则不动索引。
     pub async fn update(&self, id: &str, params: UpdateMemoryParams) -> Result<MemoryInfo> {
         let db = self.db.lock().await;
-        let mut record = db.get_memory(id)?
+        let mut record = db
+            .get_memory(id)?
             .ok_or_else(|| AppError::NotFound(format!("Memory '{}' not found", id)))?;
 
         let content_updated = params.content.is_some();
         if let Some(content) = params.content {
             if content.trim().is_empty() {
-                return Err(AppError::InvalidInput("Memory content cannot be empty".to_string()));
+                return Err(AppError::InvalidInput(
+                    "Memory content cannot be empty".to_string(),
+                ));
             }
             record.content = content;
         }
         if let Some(memory_type) = params.memory_type {
-            let valid_types = ["fact", "preference", "project_context", "user_info", "conversation_summary"];
+            let valid_types = [
+                "fact",
+                "preference",
+                "project_context",
+                "user_info",
+                "conversation_summary",
+            ];
             if !valid_types.contains(&memory_type.as_str()) {
                 return Err(AppError::InvalidInput(format!(
                     "Invalid memory_type '{}'. Must be one of: {:?}",
@@ -338,7 +363,8 @@ impl MemoryManager {
     pub async fn delete(&self, id: &str) -> Result<()> {
         let db = self.db.lock().await;
         // 先确认存在，避免静默删除不存在的 id
-        let _ = db.get_memory(id)?
+        let _ = db
+            .get_memory(id)?
             .ok_or_else(|| AppError::NotFound(format!("Memory '{}' not found", id)))?;
         db.delete_memory(id)?;
         drop(db);
@@ -380,7 +406,11 @@ impl MemoryManager {
     /// 把最相关的记忆拼成系统提示词片段，即注入 agent 上下文的内容。
     ///
     /// 没有命中任何记忆时返回 `None`，调用方无需拼接空片段。
-    pub async fn build_context_prompt(&self, user_message: &str, max_memories: i64) -> Result<Option<String>> {
+    pub async fn build_context_prompt(
+        &self,
+        user_message: &str,
+        max_memories: i64,
+    ) -> Result<Option<String>> {
         let relevant = self.retrieve_relevant(user_message, max_memories).await?;
         if relevant.is_empty() {
             return Ok(None);

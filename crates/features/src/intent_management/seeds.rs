@@ -340,7 +340,10 @@ pub fn seed_builtin_intents(db: &Database) -> Result<()> {
     let (domain, intents) = builtin_software_dev();
     db.seed_intent_domain_atomic(&domain, &intents, SEEDED_SETTING, "1")?;
 
-    log::info!("Seeded built-in intent domain {DOMAIN_ID} with {} intents", intents.len());
+    log::info!(
+        "Seeded built-in intent domain {DOMAIN_ID} with {} intents",
+        intents.len()
+    );
     Ok(())
 }
 
@@ -368,14 +371,7 @@ mod tests {
     ];
 
     const KNOWN_TOOLS: [&str; 8] = [
-        "read",
-        "write",
-        "edit",
-        "search",
-        "list",
-        "shell",
-        "delete",
-        "move",
+        "read", "write", "edit", "search", "list", "shell", "delete", "move",
     ];
 
     const KNOWN_AGENTS: [&str; 8] = [
@@ -570,7 +566,11 @@ mod tests {
             Some("user-domain".to_string()),
             "用户领域必须仍然是活跃领域"
         );
-        assert_eq!(db.count_intents("user-domain"), 2, "用户领域的数据不得被动到");
+        assert_eq!(
+            db.count_intents("user-domain"),
+            2,
+            "用户领域的数据不得被动到"
+        );
         assert!(
             db.get_setting(SEEDED_SETTING).unwrap().is_none(),
             "失败的事务不得写入标记"
@@ -691,10 +691,7 @@ mod tests {
         assert_eq!(actual, expected);
 
         assert_eq!(
-            intents
-                .iter()
-                .map(|i| i.name.as_str())
-                .collect::<Vec<_>>(),
+            intents.iter().map(|i| i.name.as_str()).collect::<Vec<_>>(),
             EXPECTED_NAMES.to_vec(),
             "意图名字必须按 §6.3 顺序逐一对应"
         );
@@ -767,12 +764,15 @@ mod tests {
                     intent.confidence_threshold,
                     intent.fallback_intent.as_str(),
                 ),
-                (*path, *auto_escalate, *threshold, expected_fallback.as_str()),
+                (
+                    *path,
+                    *auto_escalate,
+                    *threshold,
+                    expected_fallback.as_str()
+                ),
                 "{} 的路由字段与 §6.3 不一致",
                 intent.id
             );
         }
     }
 }
-
-

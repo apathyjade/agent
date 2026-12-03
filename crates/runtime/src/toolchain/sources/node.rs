@@ -13,7 +13,6 @@
 use async_trait::async_trait;
 use serde::Deserialize;
 
-use agent_core::error::Result;
 use crate::toolchain::http_client::get_http_client;
 use crate::toolchain::node_integration::{
     ExternalManager, ExternalNodeManager, NodeIntegrationStrategy,
@@ -22,6 +21,7 @@ use crate::toolchain::platform;
 use crate::toolchain::registry::{RuntimeVersion, VersionSource};
 use crate::toolchain::version::sort_versions_desc;
 use crate::toolchain::RuntimeType;
+use agent_core::error::Result;
 
 // ── 下载镜像 ──
 

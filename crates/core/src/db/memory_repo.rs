@@ -31,21 +31,23 @@ impl Database {
             "SELECT id, content, memory_type, scope, source, relevance, tags, created_at, updated_at, last_accessed_at, access_count
              FROM memories WHERE id = ?1",
         )?;
-        let mem = stmt.query_row(params![id], |row| {
-            Ok(MemoryRecord {
-                id: row.get(0)?,
-                content: row.get(1)?,
-                memory_type: row.get(2)?,
-                scope: row.get(3)?,
-                source: row.get(4)?,
-                relevance: row.get(5)?,
-                tags: row.get(6)?,
-                created_at: row.get(7)?,
-                updated_at: row.get(8)?,
-                last_accessed_at: row.get(9)?,
-                access_count: row.get(10)?,
+        let mem = stmt
+            .query_row(params![id], |row| {
+                Ok(MemoryRecord {
+                    id: row.get(0)?,
+                    content: row.get(1)?,
+                    memory_type: row.get(2)?,
+                    scope: row.get(3)?,
+                    source: row.get(4)?,
+                    relevance: row.get(5)?,
+                    tags: row.get(6)?,
+                    created_at: row.get(7)?,
+                    updated_at: row.get(8)?,
+                    last_accessed_at: row.get(9)?,
+                    access_count: row.get(10)?,
+                })
             })
-        }).optional()?;
+            .optional()?;
         Ok(mem)
     }
 
@@ -55,21 +57,23 @@ impl Database {
             "SELECT id, content, memory_type, scope, source, relevance, tags, created_at, updated_at, last_accessed_at, access_count
              FROM memories ORDER BY relevance DESC, last_accessed_at DESC",
         )?;
-        let memories = stmt.query_map([], |row| {
-            Ok(MemoryRecord {
-                id: row.get(0)?,
-                content: row.get(1)?,
-                memory_type: row.get(2)?,
-                scope: row.get(3)?,
-                source: row.get(4)?,
-                relevance: row.get(5)?,
-                tags: row.get(6)?,
-                created_at: row.get(7)?,
-                updated_at: row.get(8)?,
-                last_accessed_at: row.get(9)?,
-                access_count: row.get(10)?,
-            })
-        })?.collect::<std::result::Result<Vec<_>, _>>()?;
+        let memories = stmt
+            .query_map([], |row| {
+                Ok(MemoryRecord {
+                    id: row.get(0)?,
+                    content: row.get(1)?,
+                    memory_type: row.get(2)?,
+                    scope: row.get(3)?,
+                    source: row.get(4)?,
+                    relevance: row.get(5)?,
+                    tags: row.get(6)?,
+                    created_at: row.get(7)?,
+                    updated_at: row.get(8)?,
+                    last_accessed_at: row.get(9)?,
+                    access_count: row.get(10)?,
+                })
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
         Ok(memories)
     }
 
@@ -88,10 +92,7 @@ impl Database {
                     return false;
                 }
                 // 过滤 FTS5 保留关键字（不区分大小写）
-                !matches!(
-                    t.to_uppercase().as_str(),
-                    "AND" | "OR" | "NOT" | "NEAR"
-                )
+                !matches!(t.to_uppercase().as_str(), "AND" | "OR" | "NOT" | "NEAR")
             })
             .collect();
 
@@ -108,7 +109,12 @@ impl Database {
     /// - `memory_type` / `scope` 为 `Some` 时追加过滤；`scope` 按前缀匹配。
     /// - 查询串清洗后为空时退化为“列出全部记忆”，仍应用上述过滤。
     /// - 结果按 `relevance` 倒序、`last_accessed_at` 倒序。
-    pub fn search_memories(&self, query: &str, memory_type: Option<&str>, scope: Option<&str>) -> Result<Vec<MemoryRecord>> {
+    pub fn search_memories(
+        &self,
+        query: &str,
+        memory_type: Option<&str>,
+        scope: Option<&str>,
+    ) -> Result<Vec<MemoryRecord>> {
         let fts_query = Self::sanitize_fts_query(query);
 
         if fts_query.is_empty() {
@@ -132,8 +138,10 @@ impl Database {
             sql.push_str(" ORDER BY relevance DESC, last_accessed_at DESC");
 
             let mut stmt = self.conn.prepare(&sql)?;
-            let params_refs: Vec<&dyn rusqlite::types::ToSql> = param_values.iter().map(|p| p.as_ref()).collect();
-            let memories = stmt.query_map(params_refs.as_slice(), Self::map_memory_row)?
+            let params_refs: Vec<&dyn rusqlite::types::ToSql> =
+                param_values.iter().map(|p| p.as_ref()).collect();
+            let memories = stmt
+                .query_map(params_refs.as_slice(), Self::map_memory_row)?
                 .collect::<std::result::Result<Vec<_>, _>>()?;
             return Ok(memories);
         }
@@ -160,8 +168,10 @@ impl Database {
         sql.push_str(" ORDER BY m.relevance DESC, m.last_accessed_at DESC");
 
         let mut stmt = self.conn.prepare(&sql)?;
-        let params_refs: Vec<&dyn rusqlite::types::ToSql> = param_values.iter().map(|p| p.as_ref()).collect();
-        let memories = stmt.query_map(params_refs.as_slice(), Self::map_memory_row)?
+        let params_refs: Vec<&dyn rusqlite::types::ToSql> =
+            param_values.iter().map(|p| p.as_ref()).collect();
+        let memories = stmt
+            .query_map(params_refs.as_slice(), Self::map_memory_row)?
             .collect::<std::result::Result<Vec<_>, _>>()?;
         Ok(memories)
     }
@@ -181,7 +191,8 @@ impl Database {
 
     /// 删除记忆；FTS 索引由触发器同步清理，记录不存在时静默成功。
     pub fn delete_memory(&self, id: &str) -> Result<()> {
-        self.conn.execute("DELETE FROM memories WHERE id = ?1", params![id])?;
+        self.conn
+            .execute("DELETE FROM memories WHERE id = ?1", params![id])?;
         Ok(())
     }
 
@@ -219,7 +230,8 @@ impl Database {
              LIMIT ?2".to_string();
 
         let mut stmt = self.conn.prepare(&sql)?;
-        let memories = stmt.query_map(params![fts_query, limit], Self::map_memory_row)?
+        let memories = stmt
+            .query_map(params![fts_query, limit], Self::map_memory_row)?
             .collect::<std::result::Result<Vec<_>, _>>()?;
         Ok(memories)
     }

@@ -9,13 +9,13 @@ use std::path::PathBuf;
 use chrono::Utc;
 use futures::StreamExt;
 
-use agent_core::error::Result;
 use crate::toolchain::platform;
 use crate::toolchain::RuntimeType::*;
 use crate::toolchain::{
     read_manifest, write_manifest, AvailableVersion, InstallProgress, RuntimeInfo, RuntimeManifest,
     RuntimeSource, RuntimeType,
 };
+use agent_core::error::Result;
 
 /// 负责下载、解压并登记运行时版本的安装器。
 pub struct RuntimeInstaller {
@@ -834,9 +834,9 @@ fn extract_archive(bytes: &[u8], dest: &std::path::Path, ext: &str) -> Result<()
         "zip" => {
             let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes))
                 .map_err(|e| agent_core::error::AppError::InvalidInput(e.to_string()))?;
-            archive.extract(dest).map_err(|e| {
-                agent_core::error::AppError::Io(std::io::Error::other(e))
-            })?;
+            archive
+                .extract(dest)
+                .map_err(|e| agent_core::error::AppError::Io(std::io::Error::other(e)))?;
         }
         "tar.gz" | "tgz" => {
             let decoder = flate2::read::GzDecoder::new(bytes);

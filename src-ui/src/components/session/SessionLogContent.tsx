@@ -102,7 +102,9 @@ function EntryTimeline({ entries }: { entries: TurnLogEntry[] }) {
               )}
             </div>
             {entry.summary && (
-              <div className="text-[11px] text-gray-500 dark:text-gray-400 break-words">{entry.summary}</div>
+              <div className="text-[11px] text-gray-500 dark:text-gray-400 break-words">
+                {entry.summary}
+              </div>
             )}
             {entry.detail != null && (
               <details className="mt-1">

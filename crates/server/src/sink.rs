@@ -121,8 +121,7 @@ impl EventSink for ProtocolEventSink {
             }
             frame
         };
-        self.out
-            .write_line(jsonrpc::encode(&Message::Event(frame)));
+        self.out.write_line(jsonrpc::encode(&Message::Event(frame)));
     }
 }
 

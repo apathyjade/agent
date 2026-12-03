@@ -9,7 +9,7 @@ use std::sync::Arc;
 use clap::Subcommand;
 use tokio::sync::Mutex;
 
-use crate::app::config::AppConfig;
+use agent_api::config::AppConfig;
 use agent_core::db::repository::Database;
 use agent_core::error::Result;
 use agent_runtime::project_env::{service as project_service, ProjectRuntimeRequirement};
@@ -166,6 +166,7 @@ impl ToolchainContext {
 
     /// 以 JSON 输出运行时列表；`remote` 为 true 时给每一项补上
     /// `remote_versions`（查询失败则省略该字段）。
+    #[allow(clippy::disallowed_methods)]
     async fn print_runtime_json(&self, runtimes: &[RuntimeInfo], remote: bool) -> Result<()> {
         if !remote {
             print_json(&runtimes)?;

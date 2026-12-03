@@ -2,6 +2,8 @@
 //!
 //! 运行：`INTENT_ROUTING_EVAL=1 cargo test -p agent --test intent_decomposition_eval -- --ignored --nocapture`
 
+#![allow(clippy::disallowed_methods)]
+
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Instant;
@@ -52,12 +54,11 @@ async fn intent_decomposition_eval() {
         return;
     }
 
-    let fixture: Vec<DecomposeEvalEntry> = serde_json::from_str(include_str!(
-        "fixtures/intent_decomposition_eval.json"
-    ))
-    .expect("valid decomposition eval fixture");
+    let fixture: Vec<DecomposeEvalEntry> =
+        serde_json::from_str(include_str!("fixtures/intent_decomposition_eval.json"))
+            .expect("valid decomposition eval fixture");
 
-    let app_config = agent_lib::app::config::AppConfig::load().unwrap_or_default();
+    let app_config = agent_api::config::AppConfig::load().unwrap_or_default();
     // `AppConfig::load` 不会填充 keychain 里的 key；这里补齐，否则所有
     // provider 都会因空 key 失败。
     let mut models = app_config.models.clone();
@@ -78,19 +79,14 @@ async fn intent_decomposition_eval() {
             .collect()
     };
 
-    let providers = Arc::new(Mutex::new(ProviderRegistry::new(
-        &models,
-    )));
+    let providers = Arc::new(Mutex::new(ProviderRegistry::new(&models)));
     // 允许用 `INTENT_EVAL_MODEL_ID` 覆盖拆解模型，便于横向比较不同模型的
     // 准确率与延迟（例如换用更快的模型来消除超时）。
     let eval_model_id = std::env::var("INTENT_EVAL_MODEL_ID")
         .ok()
         .filter(|id| !id.trim().is_empty())
         .or_else(|| app_config.intent.classifier_model_id.clone());
-    let decomposer = Arc::new(LlmReranker::new(
-        providers,
-        eval_model_id,
-    ));
+    let decomposer = Arc::new(LlmReranker::new(providers, eval_model_id));
     let router = Arc::new(IntentRouter::new(
         db,
         None,
@@ -148,7 +144,10 @@ async fn intent_decomposition_eval() {
         let expected: HashSet<String> = entry.expected_intents.iter().cloned().collect();
 
         predicted_total += predicted.len();
-        hallucinated += predicted.iter().filter(|id| !allowed_ids.contains(*id)).count();
+        hallucinated += predicted
+            .iter()
+            .filter(|id| !allowed_ids.contains(*id))
+            .count();
 
         // 集合准确率：预测集合与期望集合完全一致（跨全部子集）。
         if predicted == expected {
@@ -274,12 +273,8 @@ async fn intent_decomposition_eval() {
     println!(
         "  set accuracy (excluding ambiguous): {non_ambiguous_correct}/{non_ambiguous_total} ({non_ambiguous_accuracy:.2})"
     );
-    println!(
-        "  set accuracy (single): {single_correct}/{single_total} ({single_accuracy:.2})"
-    );
-    println!(
-        "  set accuracy (multi): {multi_correct}/{multi_total} ({multi_accuracy:.2})"
-    );
+    println!("  set accuracy (single): {single_correct}/{single_total} ({single_accuracy:.2})");
+    println!("  set accuracy (multi): {multi_correct}/{multi_total} ({multi_accuracy:.2})");
     println!(
         "  ordered accuracy (multi): {multi_ordered_correct}/{multi_total} ({multi_ordered_accuracy:.2})"
     );

@@ -32,16 +32,28 @@ interface BadgeConfig {
 function getBadges(tool: ToolInfo): BadgeConfig[] {
   const badges: BadgeConfig[] = [];
   if (tool.read_only) {
-    badges.push({ label: '只读', className: 'bg-green-100 text-green-600 dark:bg-green-900/40 dark:text-green-400' });
+    badges.push({
+      label: '只读',
+      className: 'bg-green-100 text-green-600 dark:bg-green-900/40 dark:text-green-400',
+    });
   }
   if (tool.destructive) {
-    badges.push({ label: '需确认', className: 'bg-amber-100 text-amber-600 dark:bg-amber-900/40 dark:text-amber-400' });
+    badges.push({
+      label: '需确认',
+      className: 'bg-amber-100 text-amber-600 dark:bg-amber-900/40 dark:text-amber-400',
+    });
   }
   if (tool.open_world) {
-    badges.push({ label: '联网', className: 'bg-blue-100 text-blue-600 dark:bg-blue-900/40 dark:text-blue-400' });
+    badges.push({
+      label: '联网',
+      className: 'bg-blue-100 text-blue-600 dark:bg-blue-900/40 dark:text-blue-400',
+    });
   }
   if (tool.source !== 'builtin') {
-    badges.push({ label: tool.source, className: 'bg-purple-100 text-purple-600 dark:bg-purple-900/40 dark:text-purple-400' });
+    badges.push({
+      label: tool.source,
+      className: 'bg-purple-100 text-purple-600 dark:bg-purple-900/40 dark:text-purple-400',
+    });
   }
   return badges;
 }
@@ -162,7 +174,7 @@ export function ToolManagerPage() {
         {/* 外部工具入口：扩展工具通过 MCP 服务器接入，添加后自动出现在"外部"分组 */}
         <div className="flex items-center justify-between gap-3 p-3 bg-purple-50 dark:bg-purple-900/20 border border-purple-100 dark:border-purple-800 rounded-lg">
           <div className="text-xs text-gray-600 dark:text-gray-300">
-            需要更多工具？通过 MCP 服务器添加外部工具，添加后会自动出现在"外部"分组。
+            需要更多工具？通过 MCP 服务器添加外部工具，添加后会自动出现在&quot;外部&quot;分组。
           </div>
           <button
             onClick={() => setCurrentView('mcp-manager')}
@@ -197,69 +209,77 @@ export function ToolManagerPage() {
         )}
 
         {/* 分类分组 */}
-        {!loading && groups.map((group) => (
-          <div key={group.category} className="space-y-2">
-            <div className="flex items-center gap-2 px-1">
-              <h3 className="text-xs font-medium text-gray-500 dark:text-gray-400">{group.label}</h3>
-              <span className="text-[10px] text-gray-400 dark:text-gray-500">({group.tools.length})</span>
-            </div>
-            {group.tools.map((tool) => {
-              const badges = getBadges(tool);
-              const locked = tool.source !== 'builtin';
-              const busy = pending === tool.name;
-              return (
-                <div
-                  key={tool.name}
-                  className="p-4 bg-gray-50 dark:bg-gray-700/50 rounded-xl border border-gray-100 dark:border-gray-700"
-                >
-                  <div className="flex items-start gap-4">
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <h4 className="text-sm font-medium text-gray-900 dark:text-gray-100 truncate">{tool.name}</h4>
-                        {badges.map((badge) => (
-                          <span
-                            key={badge.label}
-                            className={`text-xs px-1.5 py-0.5 rounded-full ${badge.className}`}
-                          >
-                            {badge.label}
-                          </span>
-                        ))}
-                      </div>
-                      <p className="text-xs text-gray-500 dark:text-gray-400 mt-1 line-clamp-2">{tool.description}</p>
-                      {locked && (
-                        <p className="flex items-center gap-1 text-xs text-gray-400 dark:text-gray-500 mt-1">
-                          <Lock size={11} />
-                          由 MCP 服务器配置控制
+        {!loading &&
+          groups.map((group) => (
+            <div key={group.category} className="space-y-2">
+              <div className="flex items-center gap-2 px-1">
+                <h3 className="text-xs font-medium text-gray-500 dark:text-gray-400">
+                  {group.label}
+                </h3>
+                <span className="text-[10px] text-gray-400 dark:text-gray-500">
+                  ({group.tools.length})
+                </span>
+              </div>
+              {group.tools.map((tool) => {
+                const badges = getBadges(tool);
+                const locked = tool.source !== 'builtin';
+                const busy = pending === tool.name;
+                return (
+                  <div
+                    key={tool.name}
+                    className="p-4 bg-gray-50 dark:bg-gray-700/50 rounded-xl border border-gray-100 dark:border-gray-700"
+                  >
+                    <div className="flex items-start gap-4">
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <h4 className="text-sm font-medium text-gray-900 dark:text-gray-100 truncate">
+                            {tool.name}
+                          </h4>
+                          {badges.map((badge) => (
+                            <span
+                              key={badge.label}
+                              className={`text-xs px-1.5 py-0.5 rounded-full ${badge.className}`}
+                            >
+                              {badge.label}
+                            </span>
+                          ))}
+                        </div>
+                        <p className="text-xs text-gray-500 dark:text-gray-400 mt-1 line-clamp-2">
+                          {tool.description}
                         </p>
-                      )}
-                    </div>
+                        {locked && (
+                          <p className="flex items-center gap-1 text-xs text-gray-400 dark:text-gray-500 mt-1">
+                            <Lock size={11} />由 MCP 服务器配置控制
+                          </p>
+                        )}
+                      </div>
 
-                    <div className="flex items-center gap-2 flex-shrink-0">
-                      {busy && <Loader2 size={14} className="animate-spin text-purple-500" />}
-                      <button
-                        type="button"
-                        role="switch"
-                        aria-checked={tool.enabled}
-                        aria-label={`${tool.name} 启用开关`}
-                        disabled={locked || busy}
-                        onClick={() => void handleToggle(tool, !tool.enabled)}
-                        className={`relative inline-flex items-center h-4 w-8 rounded-full transition-colors flex-shrink-0 disabled:opacity-50 disabled:cursor-not-allowed ${
-                          tool.enabled ? 'bg-purple-600' : 'bg-gray-300 dark:bg-gray-600'
-                        }`}
-                      >
-                        <span
-                          className={`inline-block h-3 w-3 rounded-full bg-white transition-transform ${
-                            tool.enabled ? 'translate-x-[17px]' : 'translate-x-[2px]'
+                      <div className="flex items-center gap-2 flex-shrink-0">
+                        {busy && <Loader2 size={14} className="animate-spin text-purple-500" />}
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={tool.enabled}
+                          aria-label={`${tool.name} 启用开关`}
+                          disabled={locked || busy}
+                          onClick={() => void handleToggle(tool, !tool.enabled)}
+                          className={`relative inline-flex items-center h-4 w-8 rounded-full transition-colors flex-shrink-0 disabled:opacity-50 disabled:cursor-not-allowed ${
+                            tool.enabled ? 'bg-purple-600' : 'bg-gray-300 dark:bg-gray-600'
                           }`}
-                        />
-                      </button>
+                        >
+                          <span
+                            className={`inline-block h-3 w-3 rounded-full bg-white transition-transform ${
+                              tool.enabled ? 'translate-x-[17px]' : 'translate-x-[2px]'
+                            }`}
+                          />
+                        </button>
+                      </div>
                     </div>
                   </div>
-                </div>
-              );
-            })}
-          </div>
-        ))}
+                );
+              })}
+            </div>
+          ))}
       </div>
     </ManagerPageLayout>
   );

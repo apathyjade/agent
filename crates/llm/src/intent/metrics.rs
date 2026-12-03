@@ -267,7 +267,8 @@ mod tests {
     }
 
     #[test]
-    fn mixed_samples_report_each_bucket() {        let traces = vec![
+    fn mixed_samples_report_each_bucket() {
+        let traces = vec![
             trace(applied(3, 12, false), 50, 2),
             trace(skipped("skipped_no_catalog"), 60, 1),
             trace(None, 70, 0),

@@ -19,7 +19,6 @@ pub enum NodeStatus {
     Skipped,
 }
 
-
 /// 任务图中的一个节点 —— 由某个 worker 执行的一个原子子任务。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TaskNode {
@@ -42,12 +41,7 @@ pub struct TaskNode {
 
 impl TaskNode {
     /// 创建一个状态为 `Pending` 的任务节点。
-    pub fn new(
-        id: String,
-        label: String,
-        worker_kind: WorkerKind,
-        instruction: String,
-    ) -> Self {
+    pub fn new(id: String, label: String, worker_kind: WorkerKind, instruction: String) -> Self {
         Self {
             id,
             label,

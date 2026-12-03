@@ -54,6 +54,10 @@ async fn pipe_roundtrip_and_single_instance() {
         .await
         .expect("initialize should answer");
     assert_eq!(handshake["protocol_version"], 1);
+    assert!(
+        handshake["pid"].as_u64().unwrap_or(0) > 0,
+        "handshake must report the daemon pid"
+    );
 
     // 第二个进程抢同一个名字：必须在开库之前失败并退出 3。
     let mut second = spawn_daemon(&name, dir.path());

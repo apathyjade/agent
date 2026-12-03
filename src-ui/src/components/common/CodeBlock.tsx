@@ -8,52 +8,52 @@ interface CodeBlockProps {
 }
 
 const LANGUAGE_MAP: Record<string, string> = {
-  'js': 'javascript',
-  'ts': 'typescript',
-  'jsx': 'javascript',
-  'tsx': 'typescript',
-  'py': 'python',
-  'rb': 'ruby',
-  'sh': 'shell',
-  'bash': 'shell',
-  'zsh': 'shell',
-  'yml': 'yaml',
-  'yaml': 'yaml',
-  'json': 'json',
-  'md': 'markdown',
-  'mermaid': 'markdown',
-  'html': 'html',
-  'css': 'css',
-  'scss': 'scss',
-  'less': 'less',
-  'rs': 'rust',
-  'rust': 'rust',
-  'go': 'go',
-  'java': 'java',
-  'kt': 'kotlin',
-  'kotlin': 'kotlin',
-  'swift': 'swift',
-  'c': 'c',
-  'cpp': 'cpp',
-  'h': 'c',
-  'hpp': 'cpp',
-  'cs': 'csharp',
-  'csharp': 'csharp',
-  'php': 'php',
-  'sql': 'sql',
-  'graphql': 'graphql',
-  'dockerfile': 'dockerfile',
-  'toml': 'ini',
-  'ini': 'ini',
-  'xml': 'xml',
-  'svg': 'xml',
-  'pl': 'perl',
-  'lua': 'lua',
-  'r': 'r',
-  'dart': 'dart',
-  'scala': 'scala',
-  'tex': 'latex',
-  'latex': 'latex',
+  js: 'javascript',
+  ts: 'typescript',
+  jsx: 'javascript',
+  tsx: 'typescript',
+  py: 'python',
+  rb: 'ruby',
+  sh: 'shell',
+  bash: 'shell',
+  zsh: 'shell',
+  yml: 'yaml',
+  yaml: 'yaml',
+  json: 'json',
+  md: 'markdown',
+  mermaid: 'markdown',
+  html: 'html',
+  css: 'css',
+  scss: 'scss',
+  less: 'less',
+  rs: 'rust',
+  rust: 'rust',
+  go: 'go',
+  java: 'java',
+  kt: 'kotlin',
+  kotlin: 'kotlin',
+  swift: 'swift',
+  c: 'c',
+  cpp: 'cpp',
+  h: 'c',
+  hpp: 'cpp',
+  cs: 'csharp',
+  csharp: 'csharp',
+  php: 'php',
+  sql: 'sql',
+  graphql: 'graphql',
+  dockerfile: 'dockerfile',
+  toml: 'ini',
+  ini: 'ini',
+  xml: 'xml',
+  svg: 'xml',
+  pl: 'perl',
+  lua: 'lua',
+  r: 'r',
+  dart: 'dart',
+  scala: 'scala',
+  tex: 'latex',
+  latex: 'latex',
 };
 
 export function CodeBlock({ language, value }: CodeBlockProps) {
@@ -66,7 +66,8 @@ export function CodeBlock({ language, value }: CodeBlockProps) {
   const lineCount = useMemo(() => value.split('\n').length, [value]);
   const editorHeight = useMemo(() => Math.max(60, Math.min(lineCount * 19 + 26, 600)), [lineCount]);
 
-  const isDark = typeof document !== 'undefined' && document.documentElement.classList.contains('dark');
+  const isDark =
+    typeof document !== 'undefined' && document.documentElement.classList.contains('dark');
 
   const handleCopy = useCallback(async () => {
     await navigator.clipboard.writeText(value);
@@ -146,7 +147,11 @@ export function CodeBlock({ language, value }: CodeBlockProps) {
         beforeMount={handleBeforeMount}
         onMount={handleMount}
         theme={isDark ? 'agentDark' : 'agentLight'}
-        loading={<div className="p-6 text-sm text-gray-400 dark:text-gray-500 text-center">加载编辑器...</div>}
+        loading={
+          <div className="p-6 text-sm text-gray-400 dark:text-gray-500 text-center">
+            加载编辑器...
+          </div>
+        }
         options={{
           readOnly: true,
           minimap: { enabled: false },

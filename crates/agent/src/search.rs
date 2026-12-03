@@ -32,7 +32,14 @@ pub const EXCLUDED_DIRS: &[&str] = &[
 
 /// 到达时视为疑似全局路径的文件夹名称启发式（大小写不敏感）。
 pub const SUSPICIOUS_DIR_NAMES: &[&str] = &[
-    "Music", "StarSpace", "Demos", "HD1", "TEMP", "llm缓存", "Memory", "Music",
+    "Music",
+    "StarSpace",
+    "Demos",
+    "HD1",
+    "TEMP",
+    "llm缓存",
+    "Memory",
+    "Music",
 ];
 
 /// 审计发现的一次疑似全局目录：遍历停止但继续记录。
@@ -63,31 +70,24 @@ pub enum GlobalMarker {
 
 /// 检测绝对路径 `path` 是否落在疑似"全局"搜索范围里，返回标记。
 pub fn detect_global_marker(path: &Path) -> Option<GlobalMarker> {
-    if let Some(first) = path.components().next() {
-        if let std::path::Component::RootDir = first {
-            return Some(GlobalMarker::DriveRoot(String::new()));
-        }
+    if let Some(std::path::Component::RootDir) = path.components().next() {
+        return Some(GlobalMarker::DriveRoot(String::new()));
     }
     None
 }
 
 /// 疑似全局命名的文件夹名称判定（大小写不敏感，与 [`SUSPICIOUS_DIR_NAMES`] 一致）。
 fn is_suspect_dir(dir_name: &str) -> bool {
-    SUSPICIOUS_DIR_NAMES.iter().any(|n| n.eq_ignore_ascii_case(dir_name))
+    SUSPICIOUS_DIR_NAMES
+        .iter()
+        .any(|n| n.eq_ignore_ascii_case(dir_name))
 }
 
 /// 审计工作区相对路径遍历：从 `.` 开始递归，到达疑似全局命名的目录时记录
 /// [`WorkspaceReadAudit`] 并停止递归，返回收集到的审计结果。
 pub fn audit_agent_workspace_relative_reads() -> Result<Vec<WorkspaceReadAudit>> {
     let mut audit = Vec::new();
-    SearchEngine::walk_tree(
-        Path::new("."),
-        Path::new("."),
-        0,
-        30,
-        &mut Vec::new(),
-        Some(&mut audit),
-    )?;
+    SearchEngine::walk_tree(Path::new("."), 0, 30, &mut Vec::new(), Some(&mut audit))?;
     Ok(audit)
 }
 
@@ -209,7 +209,7 @@ impl SearchEngine {
     /// * `max_depth` — 最大递归深度（0 表示只列直接子项）
     pub fn tree(root: &Path, max_depth: usize) -> Result<Vec<TreeEntry>> {
         let mut entries = Vec::new();
-        Self::walk_tree(root, root, 0, max_depth, &mut entries, None)?;
+        Self::walk_tree(root, 0, max_depth, &mut entries, None)?;
         // 排序：目录在前、文件在后，组内按字母序
         entries.sort_by(|a, b| {
             if a.is_dir != b.is_dir {
@@ -263,10 +263,7 @@ impl SearchEngine {
             let path = entry.path();
 
             if path.is_dir() {
-                let dir_name = path
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .unwrap_or("");
+                let dir_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
                 if EXCLUDED_DIRS.contains(&dir_name) {
                     continue;
                 }
@@ -291,7 +288,6 @@ impl SearchEngine {
     /// 带最大深度递归遍历 `dir`，收集 [`TreeEntry`]；疑似全局命名的目录
     /// 进入时记录警告并停止（不递归）。
     pub fn walk_tree(
-        root: &Path,
         dir: &Path,
         depth: usize,
         max_depth: usize,
@@ -319,10 +315,7 @@ impl SearchEngine {
             let is_dir = path.is_dir();
 
             if is_dir {
-                let dir_name = path
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .unwrap_or("");
+                let dir_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
                 if EXCLUDED_DIRS.contains(&dir_name) {
                     continue;
                 }
@@ -362,7 +355,7 @@ impl SearchEngine {
             });
 
             if *is_dir {
-                Self::walk_tree(root, path, depth + 1, max_depth, entries, audit.as_deref_mut())?;
+                Self::walk_tree(path, depth + 1, max_depth, entries, audit.as_deref_mut())?;
             }
         }
 
@@ -392,7 +385,7 @@ mod tests {
 
         let mut entries = Vec::new();
         let mut audit = Vec::new();
-        SearchEngine::walk_tree(dir.path(), dir.path(), 0, 10, &mut entries, Some(&mut audit)).unwrap();
+        SearchEngine::walk_tree(dir.path(), 0, 10, &mut entries, Some(&mut audit)).unwrap();
 
         assert_eq!(audit.len(), 1, "{audit:?}");
         // StarSpace 的子内容不会被列出。

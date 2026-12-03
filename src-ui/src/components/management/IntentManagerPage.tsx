@@ -956,7 +956,9 @@ export function IntentManagerPage() {
                     <div className="flex flex-col items-center justify-center py-16 text-gray-400 dark:text-gray-500">
                       <Target size={40} className="mb-3 opacity-40" />
                       <p className="text-sm">这个领域还没有意图</p>
-                      <p className="text-xs mt-1">点击右上角「新建意图」，或用顶部「导入」粘贴 JSON</p>
+                      <p className="text-xs mt-1">
+                        点击右上角「新建意图」，或用顶部「导入」粘贴 JSON
+                      </p>
                     </div>
                   )}
                   {sortedIntents.map((intent) => {
@@ -1006,7 +1008,10 @@ export function IntentManagerPage() {
                           )}
                         </button>
                         {busyId === intent.id ? (
-                          <Loader2 size={14} className="animate-spin text-purple-500 flex-shrink-0" />
+                          <Loader2
+                            size={14}
+                            className="animate-spin text-purple-500 flex-shrink-0"
+                          />
                         ) : (
                           <button
                             type="button"
@@ -1036,9 +1041,7 @@ export function IntentManagerPage() {
               <div className="flex-1 flex flex-col items-center justify-center px-6 text-gray-400 dark:text-gray-500">
                 <Target size={44} className="mb-3 opacity-40" />
                 <p className="text-sm font-medium text-gray-500 dark:text-gray-400">没有默认领域</p>
-                <p className="text-xs mt-1 text-center">
-                  请选择或新建一个领域，然后管理其中的意图
-                </p>
+                <p className="text-xs mt-1 text-center">请选择或新建一个领域，然后管理其中的意图</p>
                 <button
                   onClick={() => setCreateDomainOpen(true)}
                   className="mt-4 flex items-center gap-1.5 px-3 py-1.5 text-sm text-white bg-purple-500 hover:bg-purple-600 rounded-lg transition-colors"

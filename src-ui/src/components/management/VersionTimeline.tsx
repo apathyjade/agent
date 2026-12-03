@@ -10,7 +10,7 @@ interface VersionTimelineProps {
 // ── Version comparison helpers ──
 
 function parseVersion(v: string): number[] {
-  return v.split('.').map(n => {
+  return v.split('.').map((n) => {
     const parsed = parseInt(n, 10);
     return isNaN(parsed) ? 0 : parsed;
   });
@@ -29,10 +29,7 @@ function compareVersions(a: string, b: string): number {
 
 // ── Lifecycle heuristics ──
 
-function getVersionLifecycle(
-  v: RuntimeVersion,
-  allSorted: RuntimeVersion[],
-): VersionLifecycle {
+function getVersionLifecycle(v: RuntimeVersion, allSorted: RuntimeVersion[]): VersionLifecycle {
   // Newest version is "latest"
   if (allSorted.length > 0 && allSorted[0].version === v.version) return 'latest';
   // Has LTS codename → LTS
@@ -51,11 +48,11 @@ function getVersionLifecycle(
 // ── Dot color per lifecycle ──
 
 const DOT_COLORS: Record<VersionLifecycle, string> = {
-  latest:      'bg-green-500',
-  lts:         'bg-green-500',
-  active:      'bg-blue-500',
+  latest: 'bg-green-500',
+  lts: 'bg-green-500',
+  active: 'bg-blue-500',
   maintenance: 'bg-yellow-500',
-  eol:         'bg-red-500',
+  eol: 'bg-red-500',
 };
 
 // ── Component ──
@@ -84,7 +81,8 @@ export function VersionTimeline({
       <div className="space-y-0">
         {sorted.map((v, _idx) => {
           const lifecycle = getVersionLifecycle(v, sorted);
-          const isCurrent = currentVersion !== null && currentVersion !== undefined && v.version === currentVersion;
+          const isCurrent =
+            currentVersion !== null && currentVersion !== undefined && v.version === currentVersion;
           const dotColor = DOT_COLORS[lifecycle];
 
           return (
@@ -99,7 +97,9 @@ export function VersionTimeline({
             >
               {/* Timeline dot */}
               <div className="absolute left-[5px] top-1/2 -translate-y-1/2 z-10">
-                <div className={`w-3.5 h-3.5 rounded-full border-2 border-white dark:border-gray-800 ${dotColor}`} />
+                <div
+                  className={`w-3.5 h-3.5 rounded-full border-2 border-white dark:border-gray-800 ${dotColor}`}
+                />
               </div>
 
               {/* Version info */}
@@ -120,9 +120,7 @@ export function VersionTimeline({
               {/* Date */}
               <div className="flex-shrink-0 text-right">
                 {v.release_date ? (
-                  <span className="text-xs text-gray-400 dark:text-gray-500">
-                    {v.release_date}
-                  </span>
+                  <span className="text-xs text-gray-400 dark:text-gray-500">{v.release_date}</span>
                 ) : (
                   <span className="text-xs text-gray-300 dark:text-gray-600">日期未知</span>
                 )}

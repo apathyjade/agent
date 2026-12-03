@@ -205,7 +205,10 @@ fn from_value(value: Value) -> Result<Message, RpcError> {
         }
 
         let id = take_id(&obj)?;
-        let params = obj.get("params").cloned().unwrap_or_else(|| Value::Object(Map::new()));
+        let params = obj
+            .get("params")
+            .cloned()
+            .unwrap_or_else(|| Value::Object(Map::new()));
         return Ok(Message::Request(Request {
             id,
             method: method.to_string(),
@@ -226,9 +229,7 @@ fn from_value(value: Value) -> Result<Message, RpcError> {
         return Ok(Message::Error { id, error });
     }
 
-    Err(invalid(
-        "frame must carry `method`, `result`, or `error`",
-    ))
+    Err(invalid("frame must carry `method`, `result`, or `error`"))
 }
 
 #[cfg(test)]
@@ -245,7 +246,8 @@ mod tests {
 
         let error = Message::Error {
             id: 2,
-            error: RpcError::new(codes::BUSY, "session busy").with_data(serde_json::json!({"session_id": "s1"})),
+            error: RpcError::new(codes::BUSY, "session busy")
+                .with_data(serde_json::json!({"session_id": "s1"})),
         };
         assert_eq!(decode(&encode(&error)).unwrap(), error);
     }

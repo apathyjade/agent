@@ -65,7 +65,9 @@ export function ManagerPageLayout({
         <Col.Item $fixed>
           <div className="bg-white dark:bg-gray-800">
             {/* Title + search section — border-b only when no tabs */}
-            <div className={`px-6 py-4 ${tabs?.length ? '' : 'border-b border-gray-100 dark:border-gray-700/60'}`}>
+            <div
+              className={`px-6 py-4 ${tabs?.length ? '' : 'border-b border-gray-100 dark:border-gray-700/60'}`}
+            >
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-3">
                   {onBack && (
@@ -88,9 +90,7 @@ export function ManagerPageLayout({
                   </div>
                 </div>
 
-                {headerActions && (
-                  <div className="flex items-center gap-2">{headerActions}</div>
-                )}
+                {headerActions && <div className="flex items-center gap-2">{headerActions}</div>}
               </div>
 
               {searchBar && <div className="mt-4">{searchBar}</div>}
@@ -122,9 +122,7 @@ export function ManagerPageLayout({
 
         {/* Content */}
         <Col.Item $scale={1}>
-          <div className="px-6 py-5 overflow-auto h-full">
-            {children}
-          </div>
+          <div className="px-6 py-5 overflow-auto h-full">{children}</div>
         </Col.Item>
       </Col>
     </div>

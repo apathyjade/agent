@@ -40,7 +40,13 @@ function seedSession(store: ReturnType<typeof testStore>['store']) {
   });
 }
 
-const emptyResult = { plan_id: null, intents: [], confidence: 0, uncertain: false, unavailable: false };
+const emptyResult = {
+  plan_id: null,
+  intents: [],
+  confidence: 0,
+  uncertain: false,
+  unavailable: false,
+};
 
 describe('sessionSlice plan confirmation', () => {
   beforeEach(() => {
@@ -55,7 +61,11 @@ describe('sessionSlice plan confirmation', () => {
     const outcome = await store.getState().requestPlan('今天天气怎么样');
 
     expect(outcome).toBe('chat');
-    expect(apiMock.decomposeMessage).toHaveBeenCalledWith('session-1', '今天天气怎么样', expect.any(String));
+    expect(apiMock.decomposeMessage).toHaveBeenCalledWith(
+      'session-1',
+      '今天天气怎么样',
+      expect.any(String),
+    );
     expect(apiMock.getPlanDetail).not.toHaveBeenCalled();
     expect(store.getState().planConfirmOpen).toBe(false);
     expect(store.getState().planId).toBeNull();
@@ -100,9 +110,7 @@ describe('sessionSlice plan confirmation', () => {
     expect(outcome).toBe('chat');
     expect(store.getState().planConfirmOpen).toBe(false);
     expect(store.getState().currentSession?.active_plan_id).toBeFalsy();
-    expect(
-      (store.getState() as unknown as { error?: string }).error,
-    ).toContain('不可用');
+    expect((store.getState() as unknown as { error?: string }).error).toContain('不可用');
     // 下一条消息应重试拆解，而不是被固化成零意图会话。
     apiMock.decomposeMessage.mockResolvedValue({ ...emptyResult, plan_id: 'plan-1' });
     await store.getState().requestPlan('再试一次');

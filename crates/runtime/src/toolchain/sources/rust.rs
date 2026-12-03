@@ -5,10 +5,10 @@
 
 use async_trait::async_trait;
 
-use agent_core::error::Result;
 use crate::toolchain::http_client::get_http_client;
 use crate::toolchain::registry::{RuntimeVersion, VersionSource};
 use crate::toolchain::RuntimeType;
+use agent_core::error::Result;
 
 /// Rust 版本源：返回 rustup 可安装的工具链列表。
 pub struct RustupVersionSource;

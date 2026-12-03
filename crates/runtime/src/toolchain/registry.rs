@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 use async_trait::async_trait;
 use tokio::sync::Mutex;
 
-use agent_core::error::Result;
 use crate::toolchain::RuntimeType;
+use agent_core::error::Result;
 
 use super::sources;
 
@@ -123,7 +123,10 @@ impl RuntimeRegistry {
     /// 内部：从版本源拉取并更新缓存。
     async fn fetch_and_cache(&self, rt: &RuntimeType) -> Result<Vec<RuntimeVersion>> {
         let source = self.sources.get(rt).ok_or_else(|| {
-            agent_core::error::AppError::NotFound(format!("没有可用的版本源: {}", rt.display_name()))
+            agent_core::error::AppError::NotFound(format!(
+                "没有可用的版本源: {}",
+                rt.display_name()
+            ))
         })?;
 
         let versions = self.fetch_with_retry(source.as_ref(), rt).await?;

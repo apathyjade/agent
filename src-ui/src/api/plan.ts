@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core';
+import { rpc } from './rpc';
 import type { ExecutionPlan } from '../types';
 
 /** `decompose_message` 返回的单个意图；`allowed_tools` 已是与会话白名单的交集。 */
@@ -67,7 +67,11 @@ export async function decomposeMessage(
   content: string,
   turnId?: string,
 ): Promise<DecomposeMessageResult> {
-  return invoke('decompose_message', { sessionId, content, turnId: turnId ?? null });
+  return rpc('intent_plan.decompose_message', {
+    session_id: sessionId,
+    content,
+    turn_id: turnId ?? null,
+  });
 }
 
 /** 改写待确认步骤的指令，返回更新后的计划。 */
@@ -76,20 +80,17 @@ export async function updatePlanStep(
   stepId: string,
   instruction: string,
 ): Promise<ExecutionPlan> {
-  return invoke('update_plan_step', { planId, stepId, instruction });
+  return rpc('intent_plan.update_plan_step', { plan_id: planId, step_id: stepId, instruction });
 }
 
 /** 从待确认计划里移除一个步骤，返回更新后的计划。 */
-export async function removePlanStep(
-  planId: string,
-  stepId: string,
-): Promise<ExecutionPlan> {
-  return invoke('remove_plan_step', { planId, stepId });
+export async function removePlanStep(planId: string, stepId: string): Promise<ExecutionPlan> {
+  return rpc('intent_plan.remove_plan_step', { plan_id: planId, step_id: stepId });
 }
 
 /** 丢弃待确认计划；该消息不再发送。 */
 export async function cancelPlan(planId: string): Promise<void> {
-  return invoke('cancel_plan', { planId });
+  return rpc('intent_plan.cancel_plan', { plan_id: planId });
 }
 
 /**

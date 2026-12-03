@@ -35,14 +35,20 @@ pub fn truncate_chars(s: &str, max_chars: usize) -> &str {
 pub fn extract_abs_paths(command: &str) -> Vec<std::path::PathBuf> {
     static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
     let re = RE.get_or_init(|| {
-        regex::Regex::new(r#"(?i)(?:^|[\s"'`\(|;&])(?P<p>[a-z]:[\\/][^\s"'`*?<>|()]*|/(?:[^\s"'`*?<>|()]+/?)+)"#)
-            .expect("shell abs path regex valid")
+        regex::Regex::new(
+            r#"(?i)(?:^|[\s"'`\(|;&])(?P<p>[a-z]:[\\/][^\s"'`*?<>|()]*|/(?:[^\s"'`*?<>|()]+/?)+)"#,
+        )
+        .expect("shell abs path regex valid")
     });
     let mut seen = std::collections::HashSet::new();
     re.captures_iter(command)
         .filter_map(|c| c.name("p"))
-        .map(|m| m.as_str().trim_end_matches(['\'', '"'].as_slice()).to_string())
-        .filter(|s| s.len() >= 1)
+        .map(|m| {
+            m.as_str()
+                .trim_end_matches(['\'', '"'].as_slice())
+                .to_string()
+        })
+        .filter(|s| !s.is_empty())
         .filter_map(|s| {
             let p = std::path::PathBuf::from(&s);
             // Windows 下 `/usr/...` 不算 absolute，但本函数刻意把它也算进来

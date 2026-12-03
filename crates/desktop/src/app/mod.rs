@@ -1,18 +1,14 @@
-//! 应用装配层：把 `core` / `runtime` / `llm` / `agent` / `features` 组合成
-//! Tauri 能直接使用的形态。
+//! 应用装配层：把桌面端接到常驻 daemon 上。
 //!
-//! 这一层只做「接线」和 IPC 适配，不实现业务规则；具体能力都在下层 crate
-//! 模块里。`cli` 与 `commands` 是同一套 `RuntimeServices` 的两个入口。
+//! 业务能力在 `agent-api`，协议包装在 `agent-server`；这一层只负责连接、
+//! 事件泵与窗口控制，不构造 `AppState`。
 
 pub mod cli;
 pub mod commands;
-pub mod config;
-pub mod events;
-pub mod state;
-pub mod ui;
+pub mod remote;
 
 use agent_core::error::Result;
-use cli::{Cli, Command, toolchain};
+use cli::{toolchain, Cli, Command};
 
 /// 分发解析好的 CLI。没有子命令时启动桌面应用。
 pub fn run(cli: Cli) -> Result<()> {

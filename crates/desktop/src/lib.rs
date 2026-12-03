@@ -1,11 +1,8 @@
-//! Tauri 应用入口。
+//! Tauri 外壳。
 //!
-//! 本模块只负责两件事：装配 [`AppState`] 并启动桌面运行时，以及把全部
-//! `#[tauri::command]` 注册进 `invoke_handler`。业务逻辑一律下沉到
-//! `core` / `runtime` / `llm` / `agent` / `features` 层，这里不做决策。
-//!
-//! 启动分两个阶段：同步阶段构造状态（失败则应用直接退出），异步阶段执行
-//! 可失败的初始化（失败只记日志，不阻塞窗口出现）。
+//! 本模块只做一件事：把桌面端接到常驻 `agent-server` 上。业务实现在
+//! `agent-api`，协议包装在 `agent-server`；这里不做决策，也不构造
+//! `AppState`。
 
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 

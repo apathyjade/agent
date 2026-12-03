@@ -3,17 +3,17 @@
 //! 同时提供非流式与流式两个入口；流式入口会把文本增量、工具调用与工具结果
 //! 封装成 [`StreamEvent`] 推给上层。
 
+use serde::{Deserialize, Serialize};
 use std::sync::Arc;
-use tokio::sync::{Mutex, mpsc};
-use serde::{Serialize, Deserialize};
+use tokio::sync::{mpsc, Mutex};
 
 use futures::StreamExt;
 use rig::agent::MultiTurnStreamItem;
 use rig::completion::Message;
 
-use agent_llm::provider::{ProviderRegistry, ToolRuntime, TurnOutcome};
-use agent_core::error::Result;
 use crate::tools::registry::ToolRegistry;
+use agent_core::error::Result;
+use agent_llm::provider::{ProviderRegistry, ToolRuntime, TurnOutcome};
 
 // ================================================================
 // IPC 类型 —— 结构保持不变以兼容 Tauri 前端。
@@ -80,10 +80,7 @@ pub struct ToolLoop {
 
 impl ToolLoop {
     /// 用共享的 provider 与工具注册表构造循环，默认最多 10 轮。
-    pub fn new(
-        providers: Arc<Mutex<ProviderRegistry>>,
-        tools: Arc<Mutex<ToolRegistry>>,
-    ) -> Self {
+    pub fn new(providers: Arc<Mutex<ProviderRegistry>>, tools: Arc<Mutex<ToolRegistry>>) -> Self {
         Self {
             providers,
             tools,
@@ -198,7 +195,9 @@ impl ToolLoop {
                         // 文本已经通过增量发过；这里只结束流，避免最终回答重复。
                         break;
                     }
-                    MultiTurnStreamItem::StreamAssistantItem(rig::streaming::Item::Event(rig::streaming::StreamEvent::Text { text, .. })) => {
+                    MultiTurnStreamItem::StreamAssistantItem(rig::streaming::Item::Event(
+                        rig::streaming::StreamEvent::Text { text, .. },
+                    )) => {
                         let _ = tx.send(StreamEvent::Content(text)).await;
                     }
                     MultiTurnStreamItem::StreamAssistantItem(rig::streaming::Item::Unknown(_)) => {}
@@ -401,5 +400,3 @@ mod tests {
         assert!(history.is_empty());
     }
 }
-
-

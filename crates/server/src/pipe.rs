@@ -32,7 +32,9 @@ pub struct Listener {
 
 /// 抢占管道名。失败信息交给调用方决定退出码。
 pub fn listen(name: String) -> std::io::Result<Listener> {
-    let pending = ServerOptions::new().first_pipe_instance(true).create(&name)?;
+    let pending = ServerOptions::new()
+        .first_pipe_instance(true)
+        .create(&name)?;
     Ok(Listener { pending, name })
 }
 

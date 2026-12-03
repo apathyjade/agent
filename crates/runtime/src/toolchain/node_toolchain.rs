@@ -228,30 +228,26 @@ impl NodeToolchainMatrix {
             .pnpm_compat
             .iter()
             .find(|e| e.node_range.matches(node_version))
-            .map(|_| {
-                match node_version {
-                    v if v.starts_with("18.") || v.starts_with("20.") || v.starts_with("22.") => {
-                        "9.15.4".to_string()
-                    }
-                    v if v.starts_with("16.") => "8.15.8".to_string(),
-                    _ => "latest".to_string(),
+            .map(|_| match node_version {
+                v if v.starts_with("18.") || v.starts_with("20.") || v.starts_with("22.") => {
+                    "9.15.4".to_string()
                 }
+                v if v.starts_with("16.") => "8.15.8".to_string(),
+                _ => "latest".to_string(),
             });
 
         let yarn = self
             .yarn_compat
             .iter()
             .find(|e| e.node_range.matches(node_version))
-            .map(|_| {
-                match node_version {
-                    v if v.starts_with("18.") || v.starts_with("20.") || v.starts_with("22.") => {
-                        "4.5.0".to_string()
-                    }
-                    v if v.starts_with("12.") || v.starts_with("14.") || v.starts_with("16.") => {
-                        "3.8.5".to_string()
-                    }
-                    _ => "latest".to_string(),
+            .map(|_| match node_version {
+                v if v.starts_with("18.") || v.starts_with("20.") || v.starts_with("22.") => {
+                    "4.5.0".to_string()
                 }
+                v if v.starts_with("12.") || v.starts_with("14.") || v.starts_with("16.") => {
+                    "3.8.5".to_string()
+                }
+                _ => "latest".to_string(),
             });
 
         ToolchainRecommendation {

@@ -53,10 +53,7 @@ function App() {
       rafId.current = requestAnimationFrame(() => {
         const dx = e.screenX - dragStart.current.x;
         const dy = e.screenY - dragStart.current.y;
-        setWindowPosition(
-          dragStart.current.winX + dx,
-          dragStart.current.winY + dy,
-        );
+        setWindowPosition(dragStart.current.winX + dx, dragStart.current.winY + dy);
       });
     };
     const handleMouseUp = () => {
@@ -236,15 +233,25 @@ function App() {
           <span className="text-sm font-semibold text-gray-800 dark:text-gray-200">Agent</span>
           <div className="flex-1" />
           <span className="text-[11px] text-gray-400 dark:text-gray-500">
-            {currentView === 'skill-manager' ? '技能管理' :
-             currentView === 'mcp-manager' ? 'MCP 连接' :
-             currentView === 'tool-manager' ? '工具管理' :
-             currentView === 'memory-manager' ? '记忆系统' :
-             currentView === 'persona-manager' ? '虚拟人管理' :
-             currentView === 'intent-manager' ? '意图管理' :
-             currentView === 'runtime-manager' ? '运行时管理' :
-             currentView === 'settings' ? '系统设置' :
-             currentView === 'workflows' ? '工作流' : ''}
+            {currentView === 'skill-manager'
+              ? '技能管理'
+              : currentView === 'mcp-manager'
+                ? 'MCP 连接'
+                : currentView === 'tool-manager'
+                  ? '工具管理'
+                  : currentView === 'memory-manager'
+                    ? '记忆系统'
+                    : currentView === 'persona-manager'
+                      ? '虚拟人管理'
+                      : currentView === 'intent-manager'
+                        ? '意图管理'
+                        : currentView === 'runtime-manager'
+                          ? '运行时管理'
+                          : currentView === 'settings'
+                            ? '系统设置'
+                            : currentView === 'workflows'
+                              ? '工作流'
+                              : ''}
           </span>
           {/* Window controls */}
           <div data-window-control className="flex items-center h-full -mr-2">
@@ -282,9 +289,7 @@ function App() {
           </Row.Item>
         )}
 
-        <Row.Item $scale={1}>
-          {renderMainContent()}
-        </Row.Item>
+        <Row.Item $scale={1}>{renderMainContent()}</Row.Item>
       </Col.RowItem>
 
       <ToastContainer />

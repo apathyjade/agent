@@ -1,5 +1,15 @@
 import type { StateCreator } from 'zustand';
-import type { Session, Message, SessionMode, ExecStatus, ExecutionPlan, PlanProgressEvent, ExecutionLogEntry, ToolInfo, SystemPrompt } from '../types';
+import type {
+  Session,
+  Message,
+  SessionMode,
+  ExecStatus,
+  ExecutionPlan,
+  PlanProgressEvent,
+  ExecutionLogEntry,
+  ToolInfo,
+  SystemPrompt,
+} from '../types';
 import type { IntentResolvedEvent, SessionIntentState } from '../api/intent';
 import type { DecomposedIntentPayload, PlanConfirmIntent, ScopePayload } from '../api/plan';
 import type { SessionLogEvent, TurnLogEntry, TurnLogSummary } from '../api/session';
@@ -63,7 +73,13 @@ export interface SessionSlice {
   removePlanIntent: (stepId: string) => Promise<void>;
 
   fetchSessions: () => Promise<void>;
-  createSession: (title: string, modelId: string, systemPrompt?: string, personaId?: string, projectId?: string) => Promise<void>;
+  createSession: (
+    title: string,
+    modelId: string,
+    systemPrompt?: string,
+    personaId?: string,
+    projectId?: string,
+  ) => Promise<void>;
   selectSession: (id: string) => Promise<void>;
   deleteSession: (id: string) => Promise<void>;
   updateSessionTitle: (id: string, title: string) => Promise<void>;
@@ -169,7 +185,11 @@ export const createSessionSlice: StateCreator<any, [], [], SessionSlice> = (set,
         // Load persisted request context for this session
         const ctxJson = await api.getRequestContext(id);
         if (ctxJson) {
-          try { get().setSessionMessages(JSON.parse(ctxJson)); } catch (err) { console.error('Failed to parse session messages:', err); }
+          try {
+            get().setSessionMessages(JSON.parse(ctxJson));
+          } catch (err) {
+            console.error('Failed to parse session messages:', err);
+          }
         }
         set({ currentSession: conv, messages, currentTurnIntent: null, loading: false });
         await get().fetchSessionIntentState(id);
@@ -212,12 +232,11 @@ export const createSessionSlice: StateCreator<any, [], [], SessionSlice> = (set,
     try {
       await api.updateSessionTitle(id, title);
       set((state: any) => ({
-        sessions: state.sessions.map((c: Session) =>
-          c.id === id ? { ...c, title } : c
-        ),
-        currentSession: state.currentSession?.id === id
-          ? { ...state.currentSession, title }
-          : state.currentSession,
+        sessions: state.sessions.map((c: Session) => (c.id === id ? { ...c, title } : c)),
+        currentSession:
+          state.currentSession?.id === id
+            ? { ...state.currentSession, title }
+            : state.currentSession,
       }));
     } catch (err) {
       set({ error: String(err) });
@@ -229,11 +248,12 @@ export const createSessionSlice: StateCreator<any, [], [], SessionSlice> = (set,
       await api.updateSessionModel(id, modelId);
       set((state: any) => ({
         sessions: state.sessions.map((c: Session) =>
-          c.id === id ? { ...c, model_id: modelId } : c
+          c.id === id ? { ...c, model_id: modelId } : c,
         ),
-        currentSession: state.currentSession?.id === id
-          ? { ...state.currentSession, model_id: modelId }
-          : state.currentSession,
+        currentSession:
+          state.currentSession?.id === id
+            ? { ...state.currentSession, model_id: modelId }
+            : state.currentSession,
       }));
     } catch (err) {
       set({ error: String(err) });
@@ -302,12 +322,11 @@ export const createSessionSlice: StateCreator<any, [], [], SessionSlice> = (set,
       const configStr = JSON.stringify(config);
       await api.updateSessionConfig(id, configStr);
       set((state: any) => ({
-        sessions: state.sessions.map((s: any) =>
-          s.id === id ? { ...s, config: configStr } : s
-        ),
-        currentSession: state.currentSession?.id === id
-          ? { ...state.currentSession, config: configStr }
-          : state.currentSession,
+        sessions: state.sessions.map((s: any) => (s.id === id ? { ...s, config: configStr } : s)),
+        currentSession:
+          state.currentSession?.id === id
+            ? { ...state.currentSession, config: configStr }
+            : state.currentSession,
       }));
     } catch (err) {
       console.error('Failed to update session config:', err);
@@ -369,9 +388,10 @@ export const createSessionSlice: StateCreator<any, [], [], SessionSlice> = (set,
   // ── 会话日志 ──
 
   beginTurn: () => {
-    const turnId = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-      ? crypto.randomUUID()
-      : `turn-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+    const turnId =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `turn-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
     set({ activeTurnId: turnId, liveTurnLog: { turnId, entries: [] } });
     return turnId;
   },
@@ -381,9 +401,10 @@ export const createSessionSlice: StateCreator<any, [], [], SessionSlice> = (set,
     if (payload.session_id !== get().currentSession?.id) return;
     set((state: any) => {
       const live = state.liveTurnLog;
-      const entries = live && live.turnId === payload.turn_id
-        ? [...live.entries, payload.entry]
-        : [payload.entry];
+      const entries =
+        live && live.turnId === payload.turn_id
+          ? [...live.entries, payload.entry]
+          : [payload.entry];
       return { liveTurnLog: { turnId: payload.turn_id, entries } };
     });
   },
@@ -653,7 +674,11 @@ export const createSessionSlice: StateCreator<any, [], [], SessionSlice> = (set,
     try {
       await api.pauseExecution(sessionId);
       set((state: any) => ({
-        executionStatus: { type: 'paused', step_index: state.planProgress?.step_index ?? 0, reason: 'user_paused' },
+        executionStatus: {
+          type: 'paused',
+          step_index: state.planProgress?.step_index ?? 0,
+          reason: 'user_paused',
+        },
       }));
     } catch (err) {
       console.error('Failed to pause:', err);
@@ -692,9 +717,7 @@ export const createSessionSlice: StateCreator<any, [], [], SessionSlice> = (set,
     try {
       await api.toggleTool(name, enabled);
       set((state: any) => ({
-        tools: state.tools.map((t: any) =>
-          t.name === name ? { ...t, enabled } : t
-        ),
+        tools: state.tools.map((t: any) => (t.name === name ? { ...t, enabled } : t)),
       }));
     } catch (err) {
       set({ error: String(err) });

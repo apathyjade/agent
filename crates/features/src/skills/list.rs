@@ -66,9 +66,9 @@ pub fn parse_entries(stdout: &str) -> Result<Vec<RawListEntry>> {
     let start = stdout
         .find('[')
         .ok_or_else(|| AppError::Skill("`skills list --json` printed no JSON array".to_string()))?;
-    let end = stdout
-        .rfind(']')
-        .ok_or_else(|| AppError::Skill("`skills list --json` printed an unterminated JSON array".to_string()))?;
+    let end = stdout.rfind(']').ok_or_else(|| {
+        AppError::Skill("`skills list --json` printed an unterminated JSON array".to_string())
+    })?;
 
     let slice = stdout.get(start..end + 1).ok_or_else(|| {
         AppError::Skill("`skills list --json` printed a malformed JSON array".to_string())
@@ -241,7 +241,10 @@ mod tests {
         assert_eq!(skill.description, "From frontmatter");
         assert_eq!(skill.version.as_deref(), Some("2.0.0"));
         assert_eq!(skill.author.as_deref(), Some("vercel"));
-        assert_eq!(skill.tags.as_deref(), Some(&["a".to_string(), "b".to_string()][..]));
+        assert_eq!(
+            skill.tags.as_deref(),
+            Some(&["a".to_string(), "b".to_string()][..])
+        );
         assert!(skill.has_skill_md);
     }
 

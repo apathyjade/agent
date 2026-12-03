@@ -29,6 +29,11 @@ pub struct InitializeResult {
     pub busy: bool,
     /// 事件流当前最大序号；客户端据此判断补发是否出现缺口。
     pub last_seq: u64,
+    /// 服务端进程 id；旧版本或字段缺失时为 0。
+    ///
+    /// 只有确认协议版本不兼容、且服务端空闲时，客户端才会用它终止旧进程。
+    #[serde(default)]
+    pub pid: u32,
 }
 
 impl InitializeResult {

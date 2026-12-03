@@ -11,12 +11,10 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 use tokio::sync::Mutex;
 
-use agent_llm::provider::ProviderRegistry;
+use crate::workflow::models::{StepDef, StepProgress, TriggerDef, WorkflowDef, WorkflowRunRecord};
 use agent_core::error::{AppError, Result};
-use crate::workflow::models::{
-    StepDef, StepProgress, TriggerDef, WorkflowDef, WorkflowRunRecord,
-};
 use agent_engine::tools::registry::{ToolRegistry, ToolResolver};
+use agent_llm::provider::ProviderRegistry;
 
 /// 单个工作流允许的最大步骤数，防止配置错误导致无限执行。
 const MAX_STEPS: usize = 50;
@@ -111,44 +109,38 @@ impl PipelineEngine {
                     on_error,
                     timeout_seconds,
                 } => {
-                    let rendered_params =
-                        self.render_params(params, &step_results, &workflow_vars, &workflow_secrets);
+                    let rendered_params = self.render_params(
+                        params,
+                        &step_results,
+                        &workflow_vars,
+                        &workflow_secrets,
+                    );
 
                     let result = self
-                        .execute_with_retry(
-                            id,
-                            retry,
-                            on_error,
-                            *timeout_seconds,
-                            || {
-                                let tools = self.tools.clone();
-                                let resolver = self.resolver.clone();
-                                let allowed = self.allowed_tools.clone();
-                                let tool = tool.clone();
-                                let params = rendered_params.clone();
-                                async move {
-                                    // 按需连接：未注册时先解析；解析内部会锁注册表，
-                                    // 必须先放锁再调用。
-                                    if let Some(resolver) = resolver {
-                                        let missing = {
-                                            let registry = tools.lock().await;
-                                            registry.canonical_name(&tool).is_none()
-                                        };
-                                        if missing {
-                                            resolver.resolve(&tool).await;
-                                        }
+                        .execute_with_retry(id, retry, on_error, *timeout_seconds, || {
+                            let tools = self.tools.clone();
+                            let resolver = self.resolver.clone();
+                            let allowed = self.allowed_tools.clone();
+                            let tool = tool.clone();
+                            let params = rendered_params.clone();
+                            async move {
+                                // 按需连接：未注册时先解析；解析内部会锁注册表，
+                                // 必须先放锁再调用。
+                                if let Some(resolver) = resolver {
+                                    let missing = {
+                                        let registry = tools.lock().await;
+                                        registry.canonical_name(&tool).is_none()
+                                    };
+                                    if missing {
+                                        resolver.resolve(&tool).await;
                                     }
-                                    let tools = tools.lock().await;
-                                    tools
-                                        .execute_with_policy(
-                                            &tool,
-                                            params,
-                                            allowed.as_deref(),
-                                        )
-                                        .await
                                 }
-                            },
-                        )
+                                let tools = tools.lock().await;
+                                tools
+                                    .execute_with_policy(&tool, params, allowed.as_deref())
+                                    .await
+                            }
+                        })
                         .await;
 
                     match result {
@@ -190,33 +182,27 @@ impl PipelineEngine {
                     );
 
                     let result = self
-                        .execute_with_retry(
-                            id,
-                            retry,
-                            on_error,
-                            *timeout_seconds,
-                            || {
-                                let providers = self.providers.clone();
-                                let prompt = rendered.clone();
-                                let sys = system_prompt.clone();
-                                let m_id = model_id.clone();
-                                async move {
-                                    let providers = providers.lock().await;
-                                    let mid = m_id
-                                        .as_deref()
-                                        .unwrap_or_else(|| providers.default_model_id());
-                                    if mid.is_empty() {
-                                        return Err(AppError::Provider(
-                                            "No default model configured".to_string(),
-                                        ));
-                                    }
-                                    let provider = providers.get(mid)?;
-                                    let system = sys.as_deref().unwrap_or("");
-                                    let content = provider.prompt(system, &prompt).await?;
-                                    Ok(Value::String(content))
+                        .execute_with_retry(id, retry, on_error, *timeout_seconds, || {
+                            let providers = self.providers.clone();
+                            let prompt = rendered.clone();
+                            let sys = system_prompt.clone();
+                            let m_id = model_id.clone();
+                            async move {
+                                let providers = providers.lock().await;
+                                let mid = m_id
+                                    .as_deref()
+                                    .unwrap_or_else(|| providers.default_model_id());
+                                if mid.is_empty() {
+                                    return Err(AppError::Provider(
+                                        "No default model configured".to_string(),
+                                    ));
                                 }
-                            },
-                        )
+                                let provider = providers.get(mid)?;
+                                let system = sys.as_deref().unwrap_or("");
+                                let content = provider.prompt(system, &prompt).await?;
+                                Ok(Value::String(content))
+                            }
+                        })
                         .await;
 
                     match result {
@@ -252,10 +238,7 @@ impl PipelineEngine {
                     );
                     let trimmed = rendered.trim().to_lowercase();
                     let is_truthy = !rendered.is_empty()
-                        && !matches!(
-                            trimmed.as_str(),
-                            "false" | "no" | "0" | "" | "null"
-                        );
+                        && !matches!(trimmed.as_str(), "false" | "no" | "0" | "" | "null");
                     let summary = if is_truthy { "true" } else { "false" }.to_string();
                     self.emit_progress(
                         id,

@@ -231,7 +231,7 @@ export interface WorkflowInfo {
   description: string;
   step_count: number;
   file_path: string;
-  trigger: string;                 // "manual" | "cron: 0 9 * * *"
+  trigger: string; // "manual" | "cron: 0 9 * * *"
   next_run_at?: string | null;
   last_run_status?: string | null;
   last_run_at?: string | null;
@@ -243,9 +243,9 @@ export interface WorkflowRunRecord {
   workflow_name: string;
   status: string;
   step_results?: string | null;
-  step_progress?: string | null;  // JSON string of StepProgress[]
+  step_progress?: string | null; // JSON string of StepProgress[]
   error?: string | null;
-  trigger_type: string;            // NEW
+  trigger_type: string; // NEW
   started_at: string;
   finished_at?: string | null;
 }
@@ -278,14 +278,7 @@ export interface ConnectionStats {
 
 /** Connection status string from backend */
 export type McpConnectionStatus =
-  | 'disabled'
-  | 'waiting'
-  | 'starting'
-  | 'ready'
-  | 'degraded'
-  | 'stopping'
-  | 'stopped'
-  | 'error';
+  'disabled' | 'waiting' | 'starting' | 'ready' | 'degraded' | 'stopping' | 'stopped' | 'error';
 
 /** A single stderr log entry from an MCP server */
 export interface McpLogEntry {
@@ -617,9 +610,30 @@ export type ExecStatus =
   | { type: 'cancelled' };
 
 export type ExecStep =
-  | { type: 'agent_task'; instruction: string; model_id?: string; max_iterations?: number; allowed_tools?: string[]; temperature?: number; system_prompt_appendix?: string }
-  | { type: 'llm_call'; prompt: string; system_prompt?: string; model_id?: string; temperature?: number; max_tokens?: number }
-  | { type: 'tool_call'; tool: string; params: Record<string, unknown>; retry?: { max: number; delay_seconds: number }; timeout_seconds?: number }
+  | {
+      type: 'agent_task';
+      instruction: string;
+      model_id?: string;
+      max_iterations?: number;
+      allowed_tools?: string[];
+      temperature?: number;
+      system_prompt_appendix?: string;
+    }
+  | {
+      type: 'llm_call';
+      prompt: string;
+      system_prompt?: string;
+      model_id?: string;
+      temperature?: number;
+      max_tokens?: number;
+    }
+  | {
+      type: 'tool_call';
+      tool: string;
+      params: Record<string, unknown>;
+      retry?: { max: number; delay_seconds: number };
+      timeout_seconds?: number;
+    }
   | { type: 'condition'; expression: string; on_true?: string; on_false?: string }
   | { type: 'pipeline'; name: string; params?: Record<string, string> };
 
@@ -641,7 +655,9 @@ export interface PlanStep {
 export interface ExecutionPlan {
   id: string;
   session_id: string;
-  source: { type: 'dynamic'; goal: string; generated_by: string } | { type: 'static'; workflow_name: string };
+  source:
+    | { type: 'dynamic'; goal: string; generated_by: string }
+    | { type: 'static'; workflow_name: string };
   steps: PlanStep[];
   status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled';
   created_at: string;
@@ -651,7 +667,14 @@ export interface ExecutionPlan {
 export interface PlanProgressEvent {
   plan_id: string;
   session_id: string;
-  event_type: 'step_started' | 'step_completed' | 'step_failed' | 'plan_completed' | 'plan_failed' | 'paused' | 'cancelled';
+  event_type:
+    | 'step_started'
+    | 'step_completed'
+    | 'step_failed'
+    | 'plan_completed'
+    | 'plan_failed'
+    | 'paused'
+    | 'cancelled';
   step_index?: number | null;
   step_label?: string | null;
   result_summary?: string | null;

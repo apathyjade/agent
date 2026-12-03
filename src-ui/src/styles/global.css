@@ -45,11 +45,15 @@
 }
 
 @keyframes tui-blink {
-  50% { opacity: 0; }
+  50% {
+    opacity: 0;
+  }
 }
 
 :root {
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+  font-family:
+    -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB',
+    'Microsoft YaHei', sans-serif;
   line-height: 1.5;
   font-weight: 400;
   color-scheme: light;
@@ -63,7 +67,8 @@
   background-color: #0f172a;
 }
 
-html, body {
+html,
+body {
   margin: 0;
   overflow: hidden;
   width: 100%;
@@ -139,7 +144,7 @@ html, body {
 }
 
 .prose code {
-  background: rgba(0,0,0,0.06);
+  background: rgba(0, 0, 0, 0.06);
   padding: 2px 6px;
   border-radius: 4px;
   font-size: 0.9em;
@@ -154,15 +159,15 @@ html, body {
   .btn-primary {
     @apply bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-700 hover:to-indigo-700 text-white font-medium px-4 py-2 rounded-lg transition-all duration-200 shadow-sm hover:shadow-md;
   }
-  
+
   .btn-secondary {
     @apply bg-gray-100 hover:bg-gray-200 text-gray-700 font-medium px-4 py-2 rounded-lg transition-all duration-200;
   }
-  
+
   .input-primary {
     @apply w-full bg-gray-50 border border-gray-200 rounded-lg px-4 py-3 focus:outline-none focus:ring-2 focus:ring-purple-500 focus:border-transparent transition-all duration-200;
   }
-  
+
   .card-hover {
     @apply hover:bg-gray-50 transition-colors duration-200;
   }
@@ -172,11 +177,11 @@ html, body {
   .animate-in {
     animation: animateIn 0.3s ease-out;
   }
-  
+
   .fade-in {
     animation: fadeIn 0.3s ease-out;
   }
-  
+
   .slide-in-from-right-4 {
     animation: slideInRight 0.3s ease-out;
   }
@@ -184,11 +189,11 @@ html, body {
   .slide-in-from-top-4 {
     animation: slideInTop 0.3s ease-out;
   }
-  
+
   .slide-in-from-left-4 {
     animation: slideInLeft 0.3s ease-out;
   }
-  
+
   .zoom-in-95 {
     animation: zoomIn 0.3s ease-out;
   }
@@ -308,12 +313,12 @@ html, body {
   gap: 8px;
   padding: 8px 12px;
   cursor: pointer;
-  transition: background .15s;
+  transition: background 0.15s;
   border-radius: 10px;
   background: #faf5ff;
 }
 .project.active {
-  box-shadow: 0 1px 2px rgba(0, 0, 0, .04);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
 }
 .project .title {
   font-size: 13px;
@@ -349,7 +354,7 @@ html, body {
   margin: 2px 0;
   border-radius: 12px;
   cursor: pointer;
-  transition: background .15s;
+  transition: background 0.15s;
   background: transparent;
   color: #6b7280;
   font-size: 13px;
@@ -362,7 +367,7 @@ html, body {
   background: #f5f3ff;
   color: #6b21a8;
   font-weight: 500;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, .04);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
 }
 .sess .dot {
   width: 7px;
@@ -390,7 +395,7 @@ html, body {
   flex: none;
   margin-left: auto;
   opacity: 0;
-  transition: opacity .15s;
+  transition: opacity 0.15s;
 }
 .sess:hover .actions,
 .sess.active .actions {

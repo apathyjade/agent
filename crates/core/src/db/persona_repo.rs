@@ -44,7 +44,8 @@ impl Database {
             "SELECT id, name, title, emoji, description, system_prompt, temperature, response_style, model_provider, model_name, is_default, created_at, updated_at
              FROM personas ORDER BY name ASC"
         )?;
-        let personas = stmt.query_map([], Self::map_persona_row)?
+        let personas = stmt
+            .query_map([], Self::map_persona_row)?
             .collect::<std::result::Result<Vec<_>, _>>()?;
         Ok(personas)
     }
@@ -55,7 +56,9 @@ impl Database {
             "SELECT id, name, title, emoji, description, system_prompt, temperature, response_style, model_provider, model_name, is_default, created_at, updated_at
              FROM personas WHERE id = ?1"
         )?;
-        let p = stmt.query_row(params![id], Self::map_persona_row).optional()?;
+        let p = stmt
+            .query_row(params![id], Self::map_persona_row)
+            .optional()?;
         Ok(p)
     }
 
@@ -65,7 +68,9 @@ impl Database {
             "SELECT id, name, title, emoji, description, system_prompt, temperature, response_style, model_provider, model_name, is_default, created_at, updated_at
              FROM personas WHERE name = ?1"
         )?;
-        let p = stmt.query_row(params![name], Self::map_persona_row).optional()?;
+        let p = stmt
+            .query_row(params![name], Self::map_persona_row)
+            .optional()?;
         Ok(p)
     }
 
@@ -94,13 +99,17 @@ impl Database {
     /// `persona_memories` / `persona_projects` 依赖外键级联，但本项目默认关闭外键，
     /// 因此关联行需要调用方自行清理。
     pub fn delete_persona(&self, id: &str) -> Result<()> {
-        self.conn.execute("DELETE FROM personas WHERE id = ?1", params![id])?;
+        self.conn
+            .execute("DELETE FROM personas WHERE id = ?1", params![id])?;
         Ok(())
     }
 
     /// 清空所有默认标记，使系统回到“没有默认人格”的状态。
     pub fn clear_persona_default(&self) -> Result<()> {
-        self.conn.execute("UPDATE personas SET is_default = 0 WHERE is_default = 1", [])?;
+        self.conn.execute(
+            "UPDATE personas SET is_default = 0 WHERE is_default = 1",
+            [],
+        )?;
         Ok(())
     }
 
@@ -126,10 +135,11 @@ impl Database {
 
     /// 取人格关联的全部记忆 id，**无序**。
     pub fn get_persona_memory_ids(&self, persona_id: &str) -> Result<Vec<String>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT memory_id FROM persona_memories WHERE persona_id = ?1"
-        )?;
-        let ids = stmt.query_map(params![persona_id], |row| row.get::<_, String>(0))?
+        let mut stmt = self
+            .conn
+            .prepare("SELECT memory_id FROM persona_memories WHERE persona_id = ?1")?;
+        let ids = stmt
+            .query_map(params![persona_id], |row| row.get::<_, String>(0))?
             .collect::<std::result::Result<Vec<_>, _>>()?;
         Ok(ids)
     }
@@ -137,7 +147,12 @@ impl Database {
     // ── 人格与项目的绑定 ──
 
     /// 建立人格与项目路径的绑定；同一 (`persona_id`, `project_path`) 会被覆盖（含 `auto_select`）。
-    pub fn bind_persona_to_project(&self, persona_id: &str, project_path: &str, auto_select: bool) -> Result<()> {
+    pub fn bind_persona_to_project(
+        &self,
+        persona_id: &str,
+        project_path: &str,
+        auto_select: bool,
+    ) -> Result<()> {
         self.conn.execute(
             "INSERT OR REPLACE INTO persona_projects (persona_id, project_path, auto_select) VALUES (?1, ?2, ?3)",
             params![persona_id, project_path, auto_select],
@@ -163,7 +178,8 @@ impl Database {
              WHERE pp.project_path = ?1
              ORDER BY pp.auto_select DESC, p.name ASC"
         )?;
-        let personas = stmt.query_map(params![project_path], Self::map_persona_row)?
+        let personas = stmt
+            .query_map(params![project_path], Self::map_persona_row)?
             .collect::<std::result::Result<Vec<_>, _>>()?;
         Ok(personas)
     }

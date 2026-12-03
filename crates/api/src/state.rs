@@ -6,33 +6,19 @@
 //!
 //! 这里只做依赖装配，不含业务规则。构造顺序有依赖关系，见 [`AppState::new`]。
 
+use chrono::{DateTime, Utc};
+use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex as StdMutex};
-use chrono::{DateTime, Utc};
-use serde_json::{json, Value};
 use tokio::sync::Mutex;
 
 use crate::config::AppConfig;
-use agent_engine::critic::agent::CriticAgent;
 use agent_core::db::repository::Database;
-use agent_features::session::lifecycle::LifecycleManager;
-use agent_llm::embedding::EmbeddingService;
-use agent_llm::intent::classifier::LlmReranker;
-use agent_llm::intent::router::IntentRouter;
-use agent_llm::intent::scope::{CatalogTool, ResourceCatalog};
-use agent_llm::intent::RouterConfig;
-use agent_llm::model::{ModelConfig, ModelProvider};
-use agent_llm::provider::ProviderRegistry;
-use agent_features::mcp::config::on_demand_config;
-use agent_features::mcp::McpServerManager;
-use agent_features::memory::MemoryManager;
+use agent_engine::critic::agent::CriticAgent;
 use agent_engine::orchestrator::agent::OrchestratorAgent;
 use agent_engine::orchestrator::dispatcher::Dispatcher;
 use agent_engine::orchestrator::plan_types::ExecutionHandle;
-use agent_features::persona::PersonaManager;
-use agent_features::skills::SkillsService;
-use agent_runtime::toolchain::RuntimeServices;
 use agent_engine::tools::registry::{ToolRegistry, ToolResolver};
 use agent_engine::workers::code_editor::CodeEditorWorker;
 use agent_engine::workers::code_explorer::CodeExplorerWorker;
@@ -41,6 +27,20 @@ use agent_engine::workers::memory::MemoryWorker;
 use agent_engine::workers::shell::ShellWorker;
 use agent_engine::workers::thinker::ThinkerWorker;
 use agent_engine::workers::web::WebWorker;
+use agent_features::mcp::config::on_demand_config;
+use agent_features::mcp::McpServerManager;
+use agent_features::memory::MemoryManager;
+use agent_features::persona::PersonaManager;
+use agent_features::session::lifecycle::LifecycleManager;
+use agent_features::skills::SkillsService;
+use agent_llm::embedding::EmbeddingService;
+use agent_llm::intent::classifier::LlmReranker;
+use agent_llm::intent::router::IntentRouter;
+use agent_llm::intent::scope::{CatalogTool, ResourceCatalog};
+use agent_llm::intent::RouterConfig;
+use agent_llm::model::{ModelConfig, ModelProvider};
+use agent_llm::provider::ProviderRegistry;
+use agent_runtime::toolchain::RuntimeServices;
 
 /// 装配根需要的三个目录。注入而不是各自去问系统，是为了让 daemon 的
 /// `--data-dir` / `--config-dir` / `--resource-dir` 能真正隔离测试与生产。
@@ -101,9 +101,7 @@ pub struct AppState {
 
 impl AppState {
     /// 资源使用反馈接收端：把运行时上报的样本写入意图路由器。
-    pub fn usage_sink(
-        &self,
-    ) -> Arc<dyn agent_engine::orchestrator::runtime::ScopeUsageSink> {
+    pub fn usage_sink(&self) -> Arc<dyn agent_engine::orchestrator::runtime::ScopeUsageSink> {
         Arc::new(RouterUsageSink {
             router: self.intent_router.clone(),
         })
@@ -131,12 +129,10 @@ impl AppState {
         // 模型都会以空 key 发请求。
         let models = resolved_models(&config.models);
         // 审批服务必须先于 provider 与工具注册表构造：两者都要拿到同一个通道。
-        let approval = Arc::new(
-            agent_engine::tools::approval::ToolApprovalService::new(
-                events.clone(),
-                agent_llm::provider::ToolPolicy::default(),
-            ),
-        );
+        let approval = Arc::new(agent_engine::tools::approval::ToolApprovalService::new(
+            events.clone(),
+            agent_llm::provider::ToolPolicy::default(),
+        ));
         let providers_arc = Arc::new(Mutex::new(ProviderRegistry::new_with_approval(
             &models,
             Some(approval.clone()),
@@ -160,7 +156,8 @@ impl AppState {
         };
         let db_arc = Arc::new(Mutex::new(db));
 
-        let embedding = build_embedding_service(&models, config.intent.embedding_model_id.as_deref());
+        let embedding =
+            build_embedding_service(&models, config.intent.embedding_model_id.as_deref());
         let memory = MemoryManager::new(db_arc.clone(), Some(embedding.clone()));
 
         let intent_router = build_intent_router(
@@ -353,9 +350,7 @@ impl TurnLogBook {
                 level: level.to_string(),
                 title: title.to_string(),
                 summary: summary.to_string(),
-                elapsed_ms: Some(
-                    (now - buffer.started_at).num_milliseconds().max(0) as u64,
-                ),
+                elapsed_ms: Some((now - buffer.started_at).num_milliseconds().max(0) as u64),
                 detail: sanitize_detail(detail),
             };
             let mut event_entry = entry.clone();
@@ -492,7 +487,7 @@ impl TurnLogBook {
                     started_at: buffer.started_at.to_rfc3339(),
                     finished_at: Some(finished_at.to_rfc3339()),
                     total_ms: Some(
-                        (finished_at - buffer.started_at).num_milliseconds().max(0) as u64,
+                        (finished_at - buffer.started_at).num_milliseconds().max(0) as u64
                     ),
                     entry_count: buffer.entries.len() as i64,
                     entries: buffer.entries,
@@ -639,11 +634,7 @@ impl ToolResolver for McpOnDemandResolver {
                 tools.canonical_name(name).is_some()
             }
             Err(e) => {
-                log::warn!(
-                    "On-demand MCP connect failed for '{}': {}",
-                    config.name,
-                    e
-                );
+                log::warn!("On-demand MCP connect failed for '{}': {}", config.name, e);
                 false
             }
         }
@@ -760,15 +751,15 @@ fn build_intent_router(
     ));
 
     // 启动时先用内置工具装配资源目录；MCP 连接/断开后由 manager 再刷新。
-    router.set_catalog(ResourceCatalog::from_tools(
-        builtin_tools
-            .into_iter()
-            .map(|info| {
-                CatalogTool::new(info.name, info.source)
-                    .with_enabled(info.enabled)
-                    .with_cost(agent_llm::prompt::composer::estimate_tokens(&info.description))
-            }),
-    ));
+    router.set_catalog(ResourceCatalog::from_tools(builtin_tools.into_iter().map(
+        |info| {
+            CatalogTool::new(info.name, info.source)
+                .with_enabled(info.enabled)
+                .with_cost(agent_llm::prompt::composer::estimate_tokens(
+                    &info.description,
+                ))
+        },
+    )));
 
     let warm_router = router.clone();
     spawn_detached(async move {
@@ -854,8 +845,7 @@ mod tests {
     // ── 回合日志 ──
 
     use super::{
-        enforce_limits, sanitize_detail, TurnLogBook, TURN_LOG_MAX_ENTRIES,
-        TURN_LOG_MAX_JSON_BYTES,
+        enforce_limits, sanitize_detail, TurnLogBook, TURN_LOG_MAX_ENTRIES, TURN_LOG_MAX_JSON_BYTES,
     };
     use agent_core::db::models::TurnLogEntry;
     use std::sync::Arc;
@@ -887,11 +877,15 @@ mod tests {
     #[test]
     fn enforce_limits_caps_serialized_size() {
         let big = serde_json::json!({ "text": "x".repeat(20_000) });
-        let mut entries: Vec<TurnLogEntry> = (1..=100).map(|seq| entry(seq, Some(big.clone()))).collect();
+        let mut entries: Vec<TurnLogEntry> =
+            (1..=100).map(|seq| entry(seq, Some(big.clone()))).collect();
         enforce_limits(&mut entries);
 
         let size = serde_json::to_vec(&entries).map(|v| v.len()).unwrap_or(0);
-        assert!(size <= TURN_LOG_MAX_JSON_BYTES, "整份 entries_json 必须 ≤512KB");
+        assert!(
+            size <= TURN_LOG_MAX_JSON_BYTES,
+            "整份 entries_json 必须 ≤512KB"
+        );
         assert_eq!(entries.last().expect("至少保留一条").stage, "notice");
     }
 
@@ -913,7 +907,10 @@ mod tests {
         book.push(&turn_id, "answer", "info", "输出回答", "2 字", None);
 
         assert!(book.finish(&db, &turn_id, "completed", "fast").await);
-        assert!(!book.finish(&db, &turn_id, "completed", "fast").await, "重复 finish 必须静默返回");
+        assert!(
+            !book.finish(&db, &turn_id, "completed", "fast").await,
+            "重复 finish 必须静默返回"
+        );
 
         let record = db
             .lock()

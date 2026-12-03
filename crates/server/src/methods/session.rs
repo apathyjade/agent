@@ -57,6 +57,130 @@ pub async fn send_message_stream(state: &AppState, params: &Value) -> Result<Val
     Ok(Value::String(text))
 }
 
+/// 读取单个会话；不存在返回 `null`。
+pub async fn get_session(state: &AppState, params: &Value) -> Result<Value, RpcError> {
+    let session = agent_api::session::get_session(state, required_str(params, "id")?)
+        .await
+        .map_err(internal)?;
+    serde_json::to_value(session).map_err(|error| serialization_failure(&error))
+}
+
+/// 删除会话。
+pub async fn delete_session(state: &AppState, params: &Value) -> Result<Value, RpcError> {
+    agent_api::session::delete_session(state, required_str(params, "id")?)
+        .await
+        .map_err(internal)?;
+    Ok(Value::Null)
+}
+
+/// 归档会话。
+pub async fn archive_session(state: &AppState, params: &Value) -> Result<Value, RpcError> {
+    agent_api::session::archive_session(state, required_str(params, "id")?)
+        .await
+        .map_err(internal)?;
+    Ok(Value::Null)
+}
+
+/// 取消归档。
+pub async fn unarchive_session(state: &AppState, params: &Value) -> Result<Value, RpcError> {
+    agent_api::session::unarchive_session(state, required_str(params, "id")?)
+        .await
+        .map_err(internal)?;
+    Ok(Value::Null)
+}
+
+/// 修改会话标题。
+pub async fn update_session_title(state: &AppState, params: &Value) -> Result<Value, RpcError> {
+    agent_api::session::update_session_title(
+        state,
+        required_str(params, "id")?,
+        required_str(params, "title")?,
+    )
+    .await
+    .map_err(internal)?;
+    Ok(Value::Null)
+}
+
+/// 修改会话模型。
+pub async fn update_session_model(state: &AppState, params: &Value) -> Result<Value, RpcError> {
+    agent_api::session::update_session_model(
+        state,
+        required_str(params, "id")?,
+        required_str(params, "model_id")?,
+    )
+    .await
+    .map_err(internal)?;
+    Ok(Value::Null)
+}
+
+/// 修改会话附加配置。
+pub async fn update_session_config(state: &AppState, params: &Value) -> Result<Value, RpcError> {
+    agent_api::session::update_session_config(
+        state,
+        required_str(params, "id")?,
+        required_str(params, "config")?,
+    )
+    .await
+    .map_err(internal)?;
+    Ok(Value::Null)
+}
+
+/// 清空会话消息。
+pub async fn clear_session(state: &AppState, params: &Value) -> Result<Value, RpcError> {
+    agent_api::session::clear_session(state, required_str(params, "session_id")?)
+        .await
+        .map_err(internal)?;
+    Ok(Value::Null)
+}
+
+/// 同步发送消息并等待完整回合。
+pub async fn send_message(state: &AppState, params: &Value) -> Result<Value, RpcError> {
+    let message = agent_api::session::send_message(
+        state,
+        required_str(params, "session_id")?,
+        required_str(params, "content")?,
+        optional_bool(params, "tools_enabled")?,
+        optional_str(params, "active_persona_id")?,
+    )
+    .await
+    .map_err(internal)?;
+    serde_json::to_value(message).map_err(|error| serialization_failure(&error))
+}
+
+/// 读取会话消息。
+pub async fn get_messages(state: &AppState, params: &Value) -> Result<Value, RpcError> {
+    let messages = agent_api::session::get_messages(state, required_str(params, "session_id")?)
+        .await
+        .map_err(internal)?;
+    serde_json::to_value(messages).map_err(|error| serialization_failure(&error))
+}
+
+/// 读取上一次请求上下文；不存在返回 `null`。
+pub async fn get_request_context(state: &AppState, params: &Value) -> Result<Value, RpcError> {
+    let context =
+        agent_api::session::get_request_context(state, required_str(params, "session_id")?)
+            .await
+            .map_err(internal)?;
+    serde_json::to_value(context).map_err(|error| serialization_failure(&error))
+}
+
+/// 列出会话历史回合。
+pub async fn get_session_turn_logs(state: &AppState, params: &Value) -> Result<Value, RpcError> {
+    let logs =
+        agent_api::session::get_session_turn_logs(state, required_str(params, "session_id")?)
+            .await
+            .map_err(internal)?;
+    serde_json::to_value(logs).map_err(|error| serialization_failure(&error))
+}
+
+/// 读取单个回合日志；不存在返回 `null`。
+pub async fn get_session_turn_log(state: &AppState, params: &Value) -> Result<Value, RpcError> {
+    let log = agent_api::session::get_session_turn_log(state, required_str(params, "turn_id")?)
+        .await
+        .map_err(internal)?;
+    serde_json::to_value(log).map_err(|error| serialization_failure(&error))
+}
+
 /// 取必需字符串参数。
 fn required_str(params: &Value, key: &str) -> Result<String, RpcError> {
     params

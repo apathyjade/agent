@@ -65,9 +65,7 @@ mod tests {
 
     #[test]
     fn renders_four_parseable_lines() {
-        let at = Local
-            .with_ymd_and_hms(2026, 11, 24, 17, 12, 33)
-            .unwrap();
+        let at = Local.with_ymd_and_hms(2026, 11, 24, 17, 12, 33).unwrap();
         let out = render_now(at);
         let expected_utc = at
             .with_timezone(&chrono::Utc)

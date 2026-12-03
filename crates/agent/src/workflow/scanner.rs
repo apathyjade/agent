@@ -5,8 +5,8 @@
 
 use std::path::{Path, PathBuf};
 
-use agent_core::error::Result;
 use crate::workflow::models::{TriggerDef, WorkflowDef, WorkflowInfo};
+use agent_core::error::Result;
 
 /// 相对用户主目录的工作流搜索路径。
 const PIPELINE_DIRS: &[&str] = &[".config/agent/workflows"];
@@ -37,22 +37,14 @@ pub fn scan_workflow_files() -> Result<Vec<(PathBuf, WorkflowDef)>> {
             let content = match std::fs::read_to_string(&path) {
                 Ok(content) => content,
                 Err(e) => {
-                    log::warn!(
-                        "Failed to read workflow file '{}': {}",
-                        path.display(),
-                        e
-                    );
+                    log::warn!("Failed to read workflow file '{}': {}", path.display(), e);
                     continue;
                 }
             };
 
             match serde_yaml::from_str::<WorkflowDef>(&content) {
                 Ok(wf) => results.push((path, wf)),
-                Err(e) => log::warn!(
-                    "Failed to parse workflow YAML '{}': {}",
-                    path.display(),
-                    e
-                ),
+                Err(e) => log::warn!("Failed to parse workflow YAML '{}': {}", path.display(), e),
             }
         }
     }

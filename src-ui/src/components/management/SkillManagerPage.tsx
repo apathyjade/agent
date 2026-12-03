@@ -228,11 +228,7 @@ function MarketSkillCard({
             disabled={installing}
             className="flex items-center gap-1.5 px-3 py-1.5 bg-gradient-to-r from-amber-600 to-orange-600 hover:from-amber-700 hover:to-orange-700 disabled:opacity-50 text-white text-xs font-medium rounded-lg transition-all"
           >
-            {installing ? (
-              <Loader2 size={12} className="animate-spin" />
-            ) : (
-              <Download size={12} />
-            )}
+            {installing ? <Loader2 size={12} className="animate-spin" /> : <Download size={12} />}
             {installing ? '安装中...' : '安装'}
           </button>
         )}
@@ -281,7 +277,9 @@ export function SkillManagerPage() {
     fetchAgents();
     fetchInstalled();
     fetchLegacy();
-    listProjects().then(setProjects).catch(() => setProjects([]));
+    listProjects()
+      .then(setProjects)
+      .catch(() => setProjects([]));
   }, [fetchEnv, fetchAgents, fetchInstalled, fetchLegacy]);
 
   useEffect(() => {
@@ -298,7 +296,7 @@ export function SkillManagerPage() {
 
   const filteredInstalled = useMemo(
     () => filterInstalled(installed, searchQuery, agentFilter),
-    [installed, searchQuery, agentFilter]
+    [installed, searchQuery, agentFilter],
   );
 
   const handleRefresh = () => {
@@ -308,7 +306,9 @@ export function SkillManagerPage() {
     fetchInstalled();
     fetchLegacy();
     if (activeTab === 'market') fetchMarketTopSkills();
-    listProjects().then(setProjects).catch(() => setProjects([]));
+    listProjects()
+      .then(setProjects)
+      .catch(() => setProjects([]));
   };
 
   const handleScopeChange = (next: SkillScope) => {
@@ -379,7 +379,8 @@ export function SkillManagerPage() {
             技能 CLI 不可用
           </h3>
           <p className="text-sm text-gray-500 dark:text-gray-400 max-w-md mb-4">
-            {cliStatus?.error || '无法检测到 skills 命令。请确认已安装 Node ≥ 22.20 并且 npx 可用。'}
+            {cliStatus?.error ||
+              '无法检测到 skills 命令。请确认已安装 Node ≥ 22.20 并且 npx 可用。'}
           </p>
           <button
             onClick={handleRefresh}
@@ -398,9 +399,7 @@ export function SkillManagerPage() {
           <div className="w-14 h-14 rounded-2xl bg-purple-50 dark:bg-purple-900/20 flex items-center justify-center mb-4">
             <FolderKanban size={28} className="text-purple-500" />
           </div>
-          <h3 className="text-base font-medium text-gray-900 dark:text-gray-100 mb-1">
-            选择项目
-          </h3>
+          <h3 className="text-base font-medium text-gray-900 dark:text-gray-100 mb-1">选择项目</h3>
           <p className="text-sm text-gray-500 dark:text-gray-400">
             切换到「项目」范围后，请选择一个项目以查看该项目的技能。
           </p>
@@ -515,7 +514,10 @@ export function SkillManagerPage() {
             className="flex items-center gap-1.5 px-3 py-2 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-600 hover:border-purple-300 dark:hover:border-purple-700 text-gray-700 dark:text-gray-200 rounded-lg text-sm transition-colors disabled:opacity-50"
             title="刷新"
           >
-            <RefreshCw size={14} className={skillLoading || busy === 'market' ? 'animate-spin' : ''} />
+            <RefreshCw
+              size={14}
+              className={skillLoading || busy === 'market' ? 'animate-spin' : ''}
+            />
             刷新
           </button>
           <button
@@ -634,11 +636,7 @@ export function SkillManagerPage() {
       {activeTab === 'installed' && (
         <>
           {legacySkills.length > 0 && (
-            <LegacySkillsBanner
-              skills={legacySkills}
-              agents={agents}
-              onImport={importLegacy}
-            />
+            <LegacySkillsBanner skills={legacySkills} agents={agents} onImport={importLegacy} />
           )}
           {renderInstalledTab()}
         </>

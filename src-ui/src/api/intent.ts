@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core';
+import { rpc } from './rpc';
 
 // ── Intent Types ──
 
@@ -127,18 +127,18 @@ export type IntentInput = Partial<
 // ── Intent Domain Commands ──
 
 export async function listIntentDomains(): Promise<IntentDomainInfo[]> {
-  return invoke('list_intent_domains');
+  return rpc('intent.list_intent_domains');
 }
 
 export async function getActiveIntentDomain(): Promise<IntentDomainInfo | null> {
-  return invoke('get_active_intent_domain');
+  return rpc('intent.get_active_intent_domain');
 }
 
 export async function createIntentDomain(
   name: string,
   description: string,
 ): Promise<IntentDomainInfo> {
-  return invoke('create_intent_domain', { name, description });
+  return rpc('intent.create_intent_domain', { name, description });
 }
 
 export async function updateIntentDomain(
@@ -146,75 +146,69 @@ export async function updateIntentDomain(
   name: string,
   description: string,
 ): Promise<IntentDomainInfo> {
-  return invoke('update_intent_domain', { id, name, description });
+  return rpc('intent.update_intent_domain', { id, name, description });
 }
 
 export async function deleteIntentDomain(id: string): Promise<void> {
-  return invoke('delete_intent_domain', { id });
+  return rpc('intent.delete_intent_domain', { id });
 }
 
 export async function setActiveIntentDomain(id: string): Promise<void> {
-  return invoke('set_active_intent_domain', { id });
+  return rpc('intent.set_active_intent_domain', { id });
 }
 
 // ── Intent Commands ──
 
 export async function listIntents(domainId: string): Promise<IntentInfo[]> {
-  return invoke('list_intents', { domainId });
+  return rpc('intent.list_intents', { domain_id: domainId });
 }
 
 export async function getIntent(id: string): Promise<IntentInfo> {
-  return invoke('get_intent', { id });
+  return rpc('intent.get_intent', { id });
 }
 
-export async function createIntent(
-  domainId: string,
-  intent: IntentInput,
-): Promise<IntentInfo> {
-  return invoke('create_intent', { domainId, intent });
+export async function createIntent(domainId: string, intent: IntentInput): Promise<IntentInfo> {
+  return rpc('intent.create_intent', { domain_id: domainId, intent });
 }
 
 export async function updateIntent(id: string, intent: IntentInput): Promise<IntentInfo> {
-  return invoke('update_intent', { id, intent });
+  return rpc('intent.update_intent', { id, intent });
 }
 
 export async function deleteIntent(id: string): Promise<void> {
-  return invoke('delete_intent', { id });
+  return rpc('intent.delete_intent', { id });
 }
 
 export async function setIntentEnabled(id: string, enabled: boolean): Promise<void> {
-  return invoke('set_intent_enabled', { id, enabled });
+  return rpc('intent.set_intent_enabled', { id, enabled });
 }
 
 // ── Intent Import / Export Commands ──
 
-export async function importIntentDomain(
-  json: string,
-  name: string,
-): Promise<IntentDomainInfo> {
-  return invoke('import_intent_domain', { json, name });
+export async function importIntentDomain(json: string, name: string): Promise<IntentDomainInfo> {
+  return rpc('intent.import_intent_domain', { json, name });
 }
 
 export async function exportIntentDomain(domainId: string): Promise<string> {
-  return invoke('export_intent_domain', { domainId });
+  return rpc('intent.export_intent_domain', { domain_id: domainId });
 }
 
 // ── Session Intent Domain Commands ──
 
 export async function getSessionIntentState(sessionId: string): Promise<SessionIntentState> {
-  return invoke('get_session_intent_state', { sessionId });
+  return rpc('intent.get_session_intent_state', { session_id: sessionId });
 }
 
 export async function setSessionIntentDomain(
   sessionId: string,
   domainId: string | null,
 ): Promise<SessionIntentState> {
-  return invoke('set_session_intent_domain', { sessionId, domainId });
+  return rpc('intent.set_session_intent_domain', { session_id: sessionId, domain_id: domainId });
 }
 
 /** Read the most recent routing decisions (debug panel only). */
 export async function getRecentRouteTraces(): Promise<RouteTrace[]> {
-  return invoke('get_recent_route_traces');
+  return rpc('intent.get_recent_route_traces');
 }
 
 /** 最近轨迹的收窄汇总；空样本时全部为 0。 */
@@ -240,7 +234,7 @@ export interface ScopeMetrics {
 
 /** Read the aggregated scope metrics of the recent traces (debug panel only). */
 export async function getScopeMetrics(): Promise<ScopeMetrics> {
-  return invoke('get_scope_metrics');
+  return rpc('intent.get_scope_metrics');
 }
 
 /** 单个工具的资源使用情况与收缩建议。 */
@@ -253,5 +247,5 @@ export interface ToolUsage {
 
 /** Read the aggregated tool usage feedback (debug panel only). */
 export async function getScopeUsage(): Promise<ToolUsage[]> {
-  return invoke('get_scope_usage');
+  return rpc('intent.get_scope_usage');
 }

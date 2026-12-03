@@ -79,9 +79,7 @@ describe('ProjectFileTree', () => {
 
   it('输入触发防抖搜索，点击结果直接预览', async () => {
     getProjectTree.mockResolvedValue(tree);
-    searchProjectFiles.mockResolvedValue([
-      { path: 'lib/b.ts', name: 'b.ts', is_dir: false },
-    ]);
+    searchProjectFiles.mockResolvedValue([{ path: 'lib/b.ts', name: 'b.ts', is_dir: false }]);
     readProjectFile.mockResolvedValue({
       path: 'lib/b.ts',
       content: 'export const b = 1;',

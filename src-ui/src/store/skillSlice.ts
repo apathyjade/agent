@@ -125,7 +125,10 @@ export const createSkillSlice: StateCreator<SkillSlice, [], [], SkillSlice> = (s
     installSkill: async (params) => {
       set({ busy: 'install', skillError: null });
       try {
-        await api.installSkills({ ...params, projectPath: params.projectPath ?? get().projectPath });
+        await api.installSkills({
+          ...params,
+          projectPath: params.projectPath ?? get().projectPath,
+        });
         await get().fetchInstalled();
       } catch (err) {
         // A failed or timed-out install may still have written a partial

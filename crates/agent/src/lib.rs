@@ -8,5 +8,5 @@ pub mod fast_loop;
 pub mod orchestrator;
 pub mod search;
 pub mod tools;
-pub mod workflow;
 pub mod workers;
+pub mod workflow;

@@ -7,7 +7,8 @@ use super::*;
 use agent_core::error::AppError;
 
 /// `AgentTask` 未指定系统提示词时使用的内置文案。
-const DEFAULT_AGENT_TASK_SYSTEM_PROMPT: &str = "You are an autonomous agent executing a specific task. \
+const DEFAULT_AGENT_TASK_SYSTEM_PROMPT: &str =
+    "You are an autonomous agent executing a specific task. \
     Use the available tools to complete the task step by step. \
     When you are done, provide a clear summary of what you accomplished.";
 
@@ -102,15 +103,12 @@ impl ExecutionRuntime {
         event_tx: mpsc::Sender<PlanProgressEvent>,
         cancel_flag: Arc<AtomicBool>,
     ) -> Result<Value, ExecutionError> {
-        let workflow =
-            crate::orchestrator::pipeline_adapter::PipelineAdapter::load_by_name(name)?;
+        let workflow = crate::orchestrator::pipeline_adapter::PipelineAdapter::load_by_name(name)?;
 
         // 把调用参数作为模板变量传给子计划。
         let vars = params.clone();
         let sub_plan = crate::orchestrator::pipeline_adapter::PipelineAdapter::convert(
-            &workflow,
-            "sub",
-            &vars,
+            &workflow, "sub", &vars,
         );
 
         if sub_plan.steps.is_empty() {
@@ -245,8 +243,7 @@ impl ExecutionRuntime {
 
             let result = match timeout_seconds.filter(|secs| *secs > 0) {
                 Some(secs) => {
-                    match tokio::time::timeout(tokio::time::Duration::from_secs(secs), call).await
-                    {
+                    match tokio::time::timeout(tokio::time::Duration::from_secs(secs), call).await {
                         Ok(result) => result,
                         Err(_) => {
                             return Err(ExecutionError::StepFailed {
@@ -313,18 +310,20 @@ impl ExecutionRuntime {
         let _ = (temperature, max_tokens);
 
         let preamble = system_prompt.as_deref().unwrap_or("");
-        let content = provider
-            .prompt(preamble, prompt)
-            .await
-            .map_err(|e| ExecutionError::StepFailed {
-                step: 0,
-                message: format!("LLM call failed: {}", e),
-            })?;
+        let content =
+            provider
+                .prompt(preamble, prompt)
+                .await
+                .map_err(|e| ExecutionError::StepFailed {
+                    step: 0,
+                    message: format!("LLM call failed: {}", e),
+                })?;
 
         Ok(Value::String(content))
     }
 
     /// 执行一个 `AgentTask` 步骤：先套用运行级策略，再进入带重试的 agent 循环。
+    #[allow(clippy::too_many_arguments)]
     pub(super) async fn execute_agent_task(
         &self,
         instruction: &str,
@@ -400,7 +399,8 @@ impl ExecutionRuntime {
                 instruction.to_string()
             };
 
-            let messages = self.agent_task_messages_with(&final_instruction, system_prompt_appendix);
+            let messages =
+                self.agent_task_messages_with(&final_instruction, system_prompt_appendix);
 
             let agent = ToolLoop::new(self.providers.clone(), self.tools.clone())
                 .with_workspace(self.workspace.clone());
@@ -429,11 +429,7 @@ impl ExecutionRuntime {
                 Err(e) => {
                     return Err(ExecutionError::StepFailed {
                         step: 0,
-                        message: format!(
-                            "Agent task failed after {} attempts: {}",
-                            attempt + 1,
-                            e
-                        ),
+                        message: format!("Agent task failed after {} attempts: {}", attempt + 1, e),
                     });
                 }
             }

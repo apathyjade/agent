@@ -190,7 +190,9 @@ mod tests {
     #[test]
     fn not_ready_index_returns_nothing() {
         let index = IntentVectorIndex::new();
-        assert!(index.top_k(&[1.0, 0.0], &candidate_set(&["a"]), 1).is_empty());
+        assert!(index
+            .top_k(&[1.0, 0.0], &candidate_set(&["a"]), 1)
+            .is_empty());
     }
 
     #[test]

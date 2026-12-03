@@ -17,8 +17,12 @@ const ROWS: RowDef[] = [
   { label: '版本号', key: 'version', format: (v) => v.version },
   { label: '发布日期', key: 'release_date', format: (v) => formatDate(v.release_date) },
   { label: '文件大小', key: 'file_size', format: (v) => formatBytes(v.file_size) },
-  { label: '生命周期', key: 'lts', format: (v) => v.lts ? `LTS ${v.lts}` : (v.is_stable ? '稳定版' : '预览版') },
-  { label: '类型', key: 'is_stable', format: (v) => v.is_stable ? '稳定版' : '预览版' },
+  {
+    label: '生命周期',
+    key: 'lts',
+    format: (v) => (v.lts ? `LTS ${v.lts}` : v.is_stable ? '稳定版' : '预览版'),
+  },
+  { label: '类型', key: 'is_stable', format: (v) => (v.is_stable ? '稳定版' : '预览版') },
 ];
 
 function getLifecycle(v: RuntimeVersion): VersionLifecycle {

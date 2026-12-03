@@ -58,7 +58,13 @@ describe('SessionIntentSelector', () => {
 
   it('lists domains and defaults to the generic option', async () => {
     useStore.setState({
-      currentSession: { id: 'session-1', title: '测试', model_id: 'm1', created_at: '', updated_at: '' },
+      currentSession: {
+        id: 'session-1',
+        title: '测试',
+        model_id: 'm1',
+        created_at: '',
+        updated_at: '',
+      },
       intentDomainMode: 'none',
     });
     listIntentDomainsMock.mockResolvedValue([
@@ -82,7 +88,13 @@ describe('SessionIntentSelector', () => {
   it('selecting a domain calls the command with the right payload', async () => {
     const user = userEvent.setup();
     useStore.setState({
-      currentSession: { id: 'session-1', title: '测试', model_id: 'm1', created_at: '', updated_at: '' },
+      currentSession: {
+        id: 'session-1',
+        title: '测试',
+        model_id: 'm1',
+        created_at: '',
+        updated_at: '',
+      },
       intentDomainMode: 'none',
     });
     listIntentDomainsMock.mockResolvedValue([
@@ -96,20 +108,24 @@ describe('SessionIntentSelector', () => {
     await user.selectOptions(select, 'domain-2');
 
     await waitFor(() =>
-      expect(setSessionIntentDomainMock).toHaveBeenCalledWith('session-1', 'domain-2')
+      expect(setSessionIntentDomainMock).toHaveBeenCalledWith('session-1', 'domain-2'),
     );
   });
 
   it('selecting the generic option sends null to the command', async () => {
     const user = userEvent.setup();
     useStore.setState({
-      currentSession: { id: 'session-1', title: '测试', model_id: 'm1', created_at: '', updated_at: '' },
+      currentSession: {
+        id: 'session-1',
+        title: '测试',
+        model_id: 'm1',
+        created_at: '',
+        updated_at: '',
+      },
       intentDomainId: 'domain-1',
       intentDomainMode: 'pinned',
     });
-    listIntentDomainsMock.mockResolvedValue([
-      makeDomain({ id: 'domain-1', name: '程序开发' }),
-    ]);
+    listIntentDomainsMock.mockResolvedValue([makeDomain({ id: 'domain-1', name: '程序开发' })]);
     setSessionIntentDomainMock.mockResolvedValue({
       domain_id: null,
       domain_name: null,
@@ -121,8 +137,6 @@ describe('SessionIntentSelector', () => {
     const select = await screen.findByLabelText('会话领域');
     await user.selectOptions(select, '');
 
-    await waitFor(() =>
-      expect(setSessionIntentDomainMock).toHaveBeenCalledWith('session-1', null)
-    );
+    await waitFor(() => expect(setSessionIntentDomainMock).toHaveBeenCalledWith('session-1', null));
   });
 });

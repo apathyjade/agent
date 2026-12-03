@@ -59,7 +59,10 @@ export function LegacySkillsBanner({ skills, agents, onImport }: LegacySkillsBan
         setCopy(false);
       }
     } catch (err) {
-      setImportResult({ imported: [], failed: paths.map((path) => ({ path, error: String(err) })) });
+      setImportResult({
+        imported: [],
+        failed: paths.map((path) => ({ path, error: String(err) })),
+      });
     } finally {
       setImporting(false);
     }
@@ -72,9 +75,7 @@ export function LegacySkillsBanner({ skills, agents, onImport }: LegacySkillsBan
           <Archive size={16} className="text-amber-600 dark:text-amber-400" />
         </div>
         <div className="flex-1 min-w-0">
-          <p className="text-sm font-medium text-amber-900 dark:text-amber-200">
-            发现旧版技能数据
-          </p>
+          <p className="text-sm font-medium text-amber-900 dark:text-amber-200">发现旧版技能数据</p>
           <p className="text-xs text-amber-700/80 dark:text-amber-300/70 mt-0.5">
             可导入 {importable.length} 个，不兼容 {incompatible.length} 个。原目录不会被删除。
           </p>
@@ -161,9 +162,7 @@ export function LegacySkillsBanner({ skills, agents, onImport }: LegacySkillsBan
                     {agent.name}
                   </button>
                 ))}
-                {agents.length === 0 && (
-                  <p className="text-xs text-gray-400">暂无可选 agent</p>
-                )}
+                {agents.length === 0 && <p className="text-xs text-gray-400">暂无可选 agent</p>}
               </div>
             </div>
 
@@ -174,7 +173,9 @@ export function LegacySkillsBanner({ skills, agents, onImport }: LegacySkillsBan
                 onChange={(e) => setCopy(e.target.checked)}
                 className="rounded border-amber-300 text-amber-600 focus:ring-amber-500"
               />
-              <span className="text-xs text-amber-900 dark:text-amber-200">复制到目标目录（不移动原文件）</span>
+              <span className="text-xs text-amber-900 dark:text-amber-200">
+                复制到目标目录（不移动原文件）
+              </span>
             </label>
 
             {importResult && (

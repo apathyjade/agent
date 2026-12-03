@@ -129,9 +129,7 @@ impl SkillsService {
         .await?;
 
         let entries = match list::parse_entries(&output.stdout) {
-            Ok(entries) => {
-                accept_listing(output.success, entries, cli_failure_detail(&output))?
-            }
+            Ok(entries) => accept_listing(output.success, entries, cli_failure_detail(&output))?,
             Err(err) => {
                 if output.success {
                     return Err(err);

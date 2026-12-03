@@ -1,5 +1,15 @@
 import { useState, useRef, useEffect } from 'react';
-import { Server, CheckCircle2, Loader2, Download, Trash2, Star, FolderOpen, ChevronDown, ExternalLink } from 'lucide-react';
+import {
+  Server,
+  CheckCircle2,
+  Loader2,
+  Download,
+  Trash2,
+  Star,
+  FolderOpen,
+  ChevronDown,
+  ExternalLink,
+} from 'lucide-react';
 import type { RuntimeInfo, VersionManager } from '../../types';
 import { useStore } from '../../store';
 
@@ -16,8 +26,16 @@ interface RuntimeCardProps {
 }
 
 const RUNTIME_EMOJI: Record<string, string> = {
-  node: '⚡', python: '🐍', docker: '🐳', uv: '🦀', go: '🔷',
-  rust: '🦀', java: '☕', deno: '🦕', bun: '🥟', ruby: '💎',
+  node: '⚡',
+  python: '🐍',
+  docker: '🐳',
+  uv: '🦀',
+  go: '🔷',
+  rust: '🦀',
+  java: '☕',
+  deno: '🦕',
+  bun: '🥟',
+  ruby: '💎',
 };
 
 function ManagerSelector({
@@ -44,12 +62,16 @@ function ManagerSelector({
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
-  const active = managers.find((m) => m.id === activeManager) || managers.find((m) => m.id === 'built-in');
+  const active =
+    managers.find((m) => m.id === activeManager) || managers.find((m) => m.id === 'built-in');
 
   return (
     <div className="relative" ref={ref}>
       <button
-        onClick={(e) => { e.stopPropagation(); setOpen(!open); }}
+        onClick={(e) => {
+          e.stopPropagation();
+          setOpen(!open);
+        }}
         className="flex items-center gap-1 px-2 py-1 text-[11px] rounded-lg bg-gray-100 dark:bg-gray-700 hover:bg-gray-200 dark:hover:bg-gray-600 text-gray-600 dark:text-gray-300 transition-colors"
       >
         <span>{active?.display_name || '管理器'}</span>
@@ -88,7 +110,9 @@ function ManagerSelector({
                     )}
                   </div>
                   {m.installed && m.version && (
-                    <p className="text-[10px] text-gray-400 dark:text-gray-500 mt-0.5 font-mono">{m.version}</p>
+                    <p className="text-[10px] text-gray-400 dark:text-gray-500 mt-0.5 font-mono">
+                      {m.version}
+                    </p>
                   )}
                   {!m.installed && (
                     <p className="text-[10px] text-gray-400 dark:text-gray-500 mt-0.5">
@@ -138,21 +162,29 @@ function ManagerSelector({
 }
 
 export function RuntimeCard({
-  info, isInstalling,
-  onInstall, onSwitch, onUninstall, onOpenDir,
-  availableManagers, activeManager, onSelectManager,
+  info,
+  isInstalling,
+  onInstall,
+  onSwitch,
+  onUninstall,
+  onOpenDir,
+  availableManagers,
+  activeManager,
+  onSelectManager,
 }: RuntimeCardProps) {
   return (
     <div className="bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 overflow-hidden">
       {/* Header */}
       <div className="flex items-center gap-4 p-4">
-        <div className={`w-9 h-9 rounded-lg flex items-center justify-center text-lg ${
-          isInstalling
-            ? 'bg-purple-100 dark:bg-purple-900/30'
-            : info.available
-              ? 'bg-green-100 dark:bg-green-900/30'
-              : 'bg-gray-100 dark:bg-gray-700'
-        }`}>
+        <div
+          className={`w-9 h-9 rounded-lg flex items-center justify-center text-lg ${
+            isInstalling
+              ? 'bg-purple-100 dark:bg-purple-900/30'
+              : info.available
+                ? 'bg-green-100 dark:bg-green-900/30'
+                : 'bg-gray-100 dark:bg-gray-700'
+          }`}
+        >
           {isInstalling ? (
             <Loader2 size={18} className="animate-spin text-purple-500" />
           ) : info.available ? (
@@ -212,29 +244,45 @@ export function RuntimeCard({
           </h4>
           {info.installed_versions && info.installed_versions.length > 0 ? (
             <div className="space-y-1">
-              {info.installed_versions.map(v => (
-                <div key={v.version} className={`flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs ${
-                  v.is_active
-                    ? 'bg-purple-50 dark:bg-purple-900/20 border border-purple-200 dark:border-purple-700'
-                    : 'bg-gray-50 dark:bg-gray-700/50'
-                }`}>
-                  <span className="flex-1 font-mono text-gray-700 dark:text-gray-300">{v.version}</span>
+              {info.installed_versions.map((v) => (
+                <div
+                  key={v.version}
+                  className={`flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs ${
+                    v.is_active
+                      ? 'bg-purple-50 dark:bg-purple-900/20 border border-purple-200 dark:border-purple-700'
+                      : 'bg-gray-50 dark:bg-gray-700/50'
+                  }`}
+                >
+                  <span className="flex-1 font-mono text-gray-700 dark:text-gray-300">
+                    {v.version}
+                  </span>
                   {v.is_active && (
                     <span className="text-[10px] text-purple-600 dark:text-purple-400 flex items-center gap-0.5">
                       <Star size={10} /> 当前
                     </span>
                   )}
                   {!v.is_active && (
-                    <button onClick={() => onSwitch(v.version)} className="text-purple-500 hover:text-purple-600 hover:underline">
+                    <button
+                      onClick={() => onSwitch(v.version)}
+                      className="text-purple-500 hover:text-purple-600 hover:underline"
+                    >
                       切换
                     </button>
                   )}
                   {onOpenDir && (
-                    <button onClick={() => onOpenDir(v.version)} className="p-1 rounded hover:bg-gray-200 dark:hover:bg-gray-600 text-gray-400 hover:text-blue-500 transition-colors" title="打开所在目录">
+                    <button
+                      onClick={() => onOpenDir(v.version)}
+                      className="p-1 rounded hover:bg-gray-200 dark:hover:bg-gray-600 text-gray-400 hover:text-blue-500 transition-colors"
+                      title="打开所在目录"
+                    >
                       <FolderOpen size={12} />
                     </button>
                   )}
-                  <button onClick={() => onUninstall(v.version)} className="p-1 rounded hover:bg-gray-200 dark:hover:bg-gray-600 text-gray-400 hover:text-red-500 transition-colors" title="卸载">
+                  <button
+                    onClick={() => onUninstall(v.version)}
+                    className="p-1 rounded hover:bg-gray-200 dark:hover:bg-gray-600 text-gray-400 hover:text-red-500 transition-colors"
+                    title="卸载"
+                  >
                     <Trash2 size={12} />
                   </button>
                 </div>

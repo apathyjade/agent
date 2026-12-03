@@ -6,11 +6,11 @@
 use async_trait::async_trait;
 use serde::Deserialize;
 
-use agent_core::error::Result;
 use crate::toolchain::http_client::get_http_client;
 use crate::toolchain::platform;
 use crate::toolchain::registry::{RuntimeVersion, VersionSource};
 use crate::toolchain::RuntimeType;
+use agent_core::error::Result;
 
 /// GitHub release API 响应条目。
 #[derive(Debug, Deserialize)]
@@ -33,7 +33,10 @@ impl PythonVersionSource {
     fn build_download_url(&self, version: &str, tag: &str) -> String {
         let platform_label = platform::rust_triple();
         let ext = platform::archive_ext(&RuntimeType::Python);
-        let archive_name = format!("cpython-{}+{}-{}-install_only", version, tag, platform_label);
+        let archive_name = format!(
+            "cpython-{}+{}-{}-install_only",
+            version, tag, platform_label
+        );
         format!(
             "https://github.com/astral-sh/python-build-standalone/releases/download/{}/{}",
             tag, archive_name

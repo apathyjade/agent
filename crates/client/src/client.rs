@@ -190,11 +190,7 @@ async fn read_loop(
     pending.lock().await.clear();
 }
 
-async fn resolve(
-    pending: &Pending,
-    id: u64,
-    outcome: Result<serde_json::Value, RpcError>,
-) {
+async fn resolve(pending: &Pending, id: u64, outcome: Result<serde_json::Value, RpcError>) {
     if let Some(tx) = pending.lock().await.remove(&id) {
         let _ = tx.send(outcome);
     } else {

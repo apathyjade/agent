@@ -53,9 +53,7 @@ describe('DiffViewer', () => {
   });
 
   it('两侧都为空时提示无文本差异', () => {
-    render(
-      <DiffViewer path="src/a.ts" pair={makePair({ old_content: '', new_content: '' })} />,
-    );
+    render(<DiffViewer path="src/a.ts" pair={makePair({ old_content: '', new_content: '' })} />);
 
     expect(screen.getByText('无文本差异')).toBeTruthy();
     expect(screen.queryByTestId('diff-viewer')).toBeNull();

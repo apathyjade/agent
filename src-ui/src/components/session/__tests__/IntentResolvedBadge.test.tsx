@@ -1,9 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { render, screen } from '@testing-library/react';
-import {
-  IntentResolvedBadge,
-  IntentUncertaintyNotice,
-} from '../IntentResolvedBadge';
+import { IntentResolvedBadge, IntentUncertaintyNotice } from '../IntentResolvedBadge';
 import type { DecomposedIntentInfo, IntentResolvedEvent } from '../../../api/intent';
 
 function intentItem(overrides: Partial<DecomposedIntentInfo> = {}): DecomposedIntentInfo {
@@ -17,9 +14,7 @@ function intentItem(overrides: Partial<DecomposedIntentInfo> = {}): DecomposedIn
   };
 }
 
-function makeIntentResolved(
-  overrides: Partial<IntentResolvedEvent> = {},
-): IntentResolvedEvent {
+function makeIntentResolved(overrides: Partial<IntentResolvedEvent> = {}): IntentResolvedEvent {
   return {
     session_id: 'session-1',
     domain_id: 'domain-1',
@@ -67,9 +62,7 @@ describe('IntentResolvedBadge', () => {
 
   it('shows confidence and source in the title', () => {
     render(
-      <IntentResolvedBadge
-        intent={makeIntentResolved({ confidence: 0.82, source: 'llm' })}
-      />,
+      <IntentResolvedBadge intent={makeIntentResolved({ confidence: 0.82, source: 'llm' })} />,
     );
 
     const badge = screen.getByTestId('intent-resolved-badge');
@@ -107,9 +100,21 @@ describe('IntentResolvedBadge', () => {
           confidence: 0.45,
           source: 'embedding',
           candidates: [
-            { intent_id: 'i1', name: '实现功能', domain_id: 'd1', score: 0.45, signal: 'embedding' },
+            {
+              intent_id: 'i1',
+              name: '实现功能',
+              domain_id: 'd1',
+              score: 0.45,
+              signal: 'embedding',
+            },
             { intent_id: 'i2', name: '修复缺陷', domain_id: 'd1', score: 0.3, signal: 'embedding' },
-            { intent_id: 'i3', name: '编写测试', domain_id: 'd1', score: 0.15, signal: 'embedding' },
+            {
+              intent_id: 'i3',
+              name: '编写测试',
+              domain_id: 'd1',
+              score: 0.15,
+              signal: 'embedding',
+            },
           ],
         })}
       />,
@@ -154,9 +159,7 @@ describe('IntentUncertaintyNotice', () => {
     );
 
     const notice = screen.getByTestId('intent-uncertainty-notice');
-    expect(notice.textContent).toBe(
-      '不确定意图，先按「实现功能」继续；可切换领域后重发',
-    );
+    expect(notice.textContent).toBe('不确定意图，先按「实现功能」继续；可切换领域后重发');
   });
 
   it('renders nothing when the current intent is certain', () => {

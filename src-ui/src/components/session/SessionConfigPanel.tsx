@@ -5,7 +5,12 @@ import { useStore } from '../../store';
 import type { ToolInfo } from '../../types';
 
 interface SessionConfigPanelProps {
-  onStart: (config: { modelId: string; personaId: string | null; enabledTools: string[]; workspacePath?: string | null }) => void;
+  onStart: (config: {
+    modelId: string;
+    personaId: string | null;
+    enabledTools: string[];
+    workspacePath?: string | null;
+  }) => void;
   onCancel: () => void;
 }
 
@@ -22,9 +27,9 @@ export function SessionConfigPanel({ onStart, onCancel }: SessionConfigPanelProp
 
   const [selectedModel, setSelectedModel] = useState(defaultModel || '');
   const [selectedPersona, setSelectedPersona] = useState<string | null>(null);
-  const [enabledTools, setEnabledTools] = useState<Set<string>>(new Set(
-    tools.filter(t => t.enabled).map(t => t.name)
-  ));
+  const [enabledTools, setEnabledTools] = useState<Set<string>>(
+    new Set(tools.filter((t) => t.enabled).map((t) => t.name)),
+  );
   const [workspacePath, setWorkspacePath] = useState<string | null>(null);
   const [expandedSection, setExpandedSection] = useState<string | null>(null);
   const [expandedTool, setExpandedTool] = useState<string | null>(null);
@@ -38,7 +43,7 @@ export function SessionConfigPanel({ onStart, onCancel }: SessionConfigPanelProp
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const toggleTool = (name: string) => {
-    setEnabledTools(prev => {
+    setEnabledTools((prev) => {
       const next = new Set(prev);
       if (next.has(name)) next.delete(name);
       else next.add(name);
@@ -46,7 +51,7 @@ export function SessionConfigPanel({ onStart, onCancel }: SessionConfigPanelProp
     });
   };
 
-  const enabledModels = models.filter(m => m.enabled);
+  const enabledModels = models.filter((m) => m.enabled);
 
   return (
     <div className="flex flex-col items-center justify-center p-8 bg-gradient-to-b from-purple-50/50 to-white dark:from-gray-800/50 dark:to-gray-900 h-full overflow-y-auto">
@@ -62,16 +67,18 @@ export function SessionConfigPanel({ onStart, onCancel }: SessionConfigPanelProp
         <div className="space-y-3">
           {/* Model selection */}
           <div className="p-3 bg-white dark:bg-gray-800 rounded-xl border border-gray-100 dark:border-gray-700">
-            <label className="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1.5 uppercase tracking-wider">模型</label>
+            <label className="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1.5 uppercase tracking-wider">
+              模型
+            </label>
             <Select
               value={selectedModel || undefined}
               onChange={setSelectedModel}
               className="w-full"
               placeholder="选择模型..."
               size="small"
-              options={enabledModels.map(m => ({
+              options={enabledModels.map((m) => ({
                 value: m.id,
-                label: `${m.display_name} (${m.provider})`
+                label: `${m.display_name} (${m.provider})`,
               }))}
             />
             {enabledModels.length === 0 && (
@@ -91,15 +98,13 @@ export function SessionConfigPanel({ onStart, onCancel }: SessionConfigPanelProp
               placeholder="不使用虚拟人"
               allowClear
               size="small"
-              options={personas.map(p => ({
+              options={personas.map((p) => ({
                 value: p.id,
-                label: `${p.emoji} ${p.name} — ${p.title}`
+                label: `${p.emoji} ${p.name} — ${p.title}`,
               }))}
             />
             {selectedPersona && (
-              <p className="text-xs text-gray-400 mt-1">
-                虚拟人会覆盖系统提示词和模型选择
-              </p>
+              <p className="text-xs text-gray-400 mt-1">虚拟人会覆盖系统提示词和模型选择</p>
             )}
           </div>
 
@@ -115,7 +120,7 @@ export function SessionConfigPanel({ onStart, onCancel }: SessionConfigPanelProp
             </button>
             {expandedSection === 'tools' && (
               <div className="px-3 pb-2 space-y-1 border-t border-gray-100 dark:border-gray-700 pt-2">
-                {tools.map(tool => (
+                {tools.map((tool) => (
                   <div key={tool.name} className="py-1">
                     <div className="flex items-center justify-between gap-2">
                       <button
@@ -149,11 +154,10 @@ export function SessionConfigPanel({ onStart, onCancel }: SessionConfigPanelProp
                     )}
                   </div>
                 ))}
-                {tools.length === 0 && (
-                  <p className="text-xs text-gray-400 py-2">暂无工具</p>
-                )}
+                {tools.length === 0 && <p className="text-xs text-gray-400 py-2">暂无工具</p>}
                 <p className="text-[10px] text-gray-400 pt-1 border-t border-gray-100 dark:border-gray-700">
-                  未启用可能来自全局开关；MCP 工具由服务器配置决定；意图白名单在每轮路由时生效，无法在此固定。
+                  未启用可能来自全局开关；MCP
+                  工具由服务器配置决定；意图白名单在每轮路由时生效，无法在此固定。
                 </p>
               </div>
             )}
@@ -187,7 +191,11 @@ export function SessionConfigPanel({ onStart, onCancel }: SessionConfigPanelProp
                 onClick={async () => {
                   try {
                     const { open } = await import('@tauri-apps/plugin-dialog');
-                    const selected = await open({ directory: true, multiple: false, title: '选择工作空间目录' });
+                    const selected = await open({
+                      directory: true,
+                      multiple: false,
+                      title: '选择工作空间目录',
+                    });
                     if (selected) setWorkspacePath(selected as string);
                   } catch {
                     workspaceInputRef.current?.focus();
@@ -225,17 +233,30 @@ export function SessionConfigPanel({ onStart, onCancel }: SessionConfigPanelProp
             </button>
             {expandedSection === 'mcp' && (
               <div className="px-3 pb-2 border-t border-gray-100 dark:border-gray-700 pt-2 space-y-2">
-                {mcpConnections.map(conn => (
+                {mcpConnections.map((conn) => (
                   <div key={conn.id}>
                     <div className="flex items-center justify-between py-1">
-                      <span className="text-xs font-medium text-gray-700 dark:text-gray-300">{conn.name}</span>
-                      <span className={`text-[10px] px-1.5 py-0.5 rounded ${
-                        conn.status === 'ready' ? 'bg-green-100 text-green-700' : 'bg-gray-100 text-gray-500'
-                      }`}>{conn.status}</span>
+                      <span className="text-xs font-medium text-gray-700 dark:text-gray-300">
+                        {conn.name}
+                      </span>
+                      <span
+                        className={`text-[10px] px-1.5 py-0.5 rounded ${
+                          conn.status === 'ready'
+                            ? 'bg-green-100 text-green-700'
+                            : 'bg-gray-100 text-gray-500'
+                        }`}
+                      >
+                        {conn.status}
+                      </span>
                     </div>
-                    {conn.tools.map(mcpTool => (
-                      <div key={mcpTool.name} className="flex items-center justify-between py-0.5 pl-3">
-                        <span className="text-[11px] text-gray-500 dark:text-gray-400">{mcpTool.name}</span>
+                    {conn.tools.map((mcpTool) => (
+                      <div
+                        key={mcpTool.name}
+                        className="flex items-center justify-between py-0.5 pl-3"
+                      >
+                        <span className="text-[11px] text-gray-500 dark:text-gray-400">
+                          {mcpTool.name}
+                        </span>
                         <Switch
                           size="small"
                           checked={enabledTools.has(mcpTool.name)}
@@ -261,12 +282,14 @@ export function SessionConfigPanel({ onStart, onCancel }: SessionConfigPanelProp
               取消
             </button>
             <button
-              onClick={() => onStart({
-                modelId: selectedModel,
-                personaId: selectedPersona,
-                enabledTools: Array.from(enabledTools),
-                workspacePath,
-              })}
+              onClick={() =>
+                onStart({
+                  modelId: selectedModel,
+                  personaId: selectedPersona,
+                  enabledTools: Array.from(enabledTools),
+                  workspacePath,
+                })
+              }
               disabled={!selectedModel}
               className="flex-1 px-4 py-2.5 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-700 hover:to-indigo-700 disabled:opacity-40 text-white rounded-xl text-sm font-medium transition-all shadow-sm"
             >

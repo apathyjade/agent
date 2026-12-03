@@ -101,8 +101,16 @@ mod tests {
     #[test]
     fn test_insert_and_search() {
         let mut index = InMemoryVectorIndex::new();
-        index.insert("a".into(), "hello world".into(), make_embedding(vec![1.0, 0.0]));
-        index.insert("b".into(), "goodbye world".into(), make_embedding(vec![0.0, 1.0]));
+        index.insert(
+            "a".into(),
+            "hello world".into(),
+            make_embedding(vec![1.0, 0.0]),
+        );
+        index.insert(
+            "b".into(),
+            "goodbye world".into(),
+            make_embedding(vec![0.0, 1.0]),
+        );
 
         let results = index.search(&make_embedding(vec![1.0, 0.1]), 2);
         assert_eq!(results.len(), 2);

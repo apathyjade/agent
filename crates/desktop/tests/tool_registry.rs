@@ -120,7 +120,11 @@ fn test_active_empty_allowed_means_none() {
     );
     // 内置工具 = rig_tools 提供的条目 + 本项目注册的 shell/fetch/now/toolchain_status。
     let expected = agent_engine::tools::rig_tools::tool_entries().len() + 4;
-    assert_eq!(registry.active(None).len(), expected, "无白名单应返回全部内置工具");
+    assert_eq!(
+        registry.active(None).len(),
+        expected,
+        "无白名单应返回全部内置工具"
+    );
 }
 
 #[tokio::test]
@@ -157,10 +161,7 @@ fn test_builtin_enabled_follows_config_but_mcp_not() {
     registry.apply_builtin_enabled(&["read".to_string()]);
 
     assert!(registry.is_enabled("read"), "配置里的内置工具应启用");
-    assert!(
-        !registry.is_enabled("write"),
-        "不在配置里的内置工具应禁用"
-    );
+    assert!(!registry.is_enabled("write"), "不在配置里的内置工具应禁用");
     assert!(
         registry.is_enabled("srv__custom"),
         "MCP 工具的启用状态不应被内置配置覆盖"

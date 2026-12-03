@@ -246,8 +246,8 @@ mod tests {
     use std::collections::BTreeSet;
 
     use super::*;
-    use agent_core::error::AppError;
     use crate::intent_management::seeds::builtin_software_dev;
+    use agent_core::error::AppError;
 
     const NOW: &str = "2026-11-04T00:00:00Z";
 
@@ -324,19 +324,15 @@ mod tests {
 
     #[test]
     fn rejects_duplicate_names() {
-        let inputs = vec![
-            entry("重复", ""),
-            entry("别的", ""),
-            entry("  重复  ", ""),
-        ];
+        let inputs = vec![entry("重复", ""), entry("别的", ""), entry("  重复  ", "")];
 
         let err = to_records("domain", &inputs, NOW).unwrap_err();
         let msg = invalid_message(err);
-        assert!(msg.contains("第 3 条"), "错误文案应指出第 3 条，实际：{msg}");
         assert!(
-            msg.contains("重复"),
-            "错误文案应说明名称重复，实际：{msg}"
+            msg.contains("第 3 条"),
+            "错误文案应指出第 3 条，实际：{msg}"
         );
+        assert!(msg.contains("重复"), "错误文案应说明名称重复，实际：{msg}");
     }
 
     #[test]
@@ -344,12 +340,18 @@ mod tests {
         let mut too_high = entry("a", "");
         too_high.confidence_threshold = 1.5;
         let msg = invalid_message(to_records("domain", &[too_high], NOW).unwrap_err());
-        assert!(msg.contains("第 1 条"), "错误文案应指出第 1 条，实际：{msg}");
+        assert!(
+            msg.contains("第 1 条"),
+            "错误文案应指出第 1 条，实际：{msg}"
+        );
 
         let mut too_low = entry("b", "");
         too_low.confidence_threshold = -0.1;
         let msg = invalid_message(to_records("domain", &[too_low], NOW).unwrap_err());
-        assert!(msg.contains("第 1 条"), "错误文案应指出第 1 条，实际：{msg}");
+        assert!(
+            msg.contains("第 1 条"),
+            "错误文案应指出第 1 条，实际：{msg}"
+        );
 
         let mut bad_path = entry("c", "");
         bad_path.path = "slow".to_string();
@@ -368,15 +370,14 @@ mod tests {
 
     #[test]
     fn unknown_fallback_names_the_offending_index() {
-        let inputs = vec![
-            entry("a", ""),
-            entry("b", "a"),
-            entry("c", "不存在的意图"),
-        ];
+        let inputs = vec![entry("a", ""), entry("b", "a"), entry("c", "不存在的意图")];
 
         let err = to_records("domain", &inputs, NOW).unwrap_err();
         let msg = invalid_message(err);
-        assert!(msg.contains("第 3 条"), "错误文案应指出第 3 条，实际：{msg}");
+        assert!(
+            msg.contains("第 3 条"),
+            "错误文案应指出第 3 条，实际：{msg}"
+        );
         assert!(
             msg.contains("fallback_intent"),
             "错误文案应说明是 fallback_intent 的问题，实际：{msg}"
@@ -406,8 +407,14 @@ mod tests {
                 record.description, original.description,
                 "第 {at} 条 description 丢失"
             );
-            assert_eq!(record.examples, original.examples, "第 {at} 条 examples 丢失");
-            assert_eq!(record.workflow, original.workflow, "第 {at} 条 workflow 丢失");
+            assert_eq!(
+                record.examples, original.examples,
+                "第 {at} 条 examples 丢失"
+            );
+            assert_eq!(
+                record.workflow, original.workflow,
+                "第 {at} 条 workflow 丢失"
+            );
             assert_eq!(
                 record.allowed_tools, original.allowed_tools,
                 "第 {at} 条 allowed_tools 丢失"
@@ -431,7 +438,10 @@ mod tests {
                 record.system_prompt_appendix, original.system_prompt_appendix,
                 "第 {at} 条 system_prompt_appendix 丢失"
             );
-            assert_eq!(record.model_id, original.model_id, "第 {at} 条 model_id 丢失");
+            assert_eq!(
+                record.model_id, original.model_id,
+                "第 {at} 条 model_id 丢失"
+            );
             assert_eq!(
                 record.max_iterations, original.max_iterations,
                 "第 {at} 条 max_iterations 丢失"
@@ -478,8 +488,7 @@ mod tests {
             "两次导入生成的 id 不得相交"
         );
         assert!(
-            first_ids
-                .is_disjoint(&originals.iter().map(|record| record.id.as_str()).collect()),
+            first_ids.is_disjoint(&originals.iter().map(|record| record.id.as_str()).collect()),
             "导入不得复用导出文件里的 id"
         );
     }

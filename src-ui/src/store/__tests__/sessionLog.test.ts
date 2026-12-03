@@ -58,7 +58,13 @@ describe('sessionSlice 会话日志', () => {
   it('appendLiveLog 追加当前会话条目', () => {
     const store = testStore();
     store.setState({
-      currentSession: { id: 'session-1', title: '测试', model_id: 'm', created_at: '', updated_at: '' },
+      currentSession: {
+        id: 'session-1',
+        title: '测试',
+        model_id: 'm',
+        created_at: '',
+        updated_at: '',
+      },
     });
 
     store.getState().appendLiveLog(event());
@@ -72,7 +78,13 @@ describe('sessionSlice 会话日志', () => {
   it('appendLiveLog 丢弃其他会话的事件', () => {
     const store = testStore();
     store.setState({
-      currentSession: { id: 'session-1', title: '测试', model_id: 'm', created_at: '', updated_at: '' },
+      currentSession: {
+        id: 'session-1',
+        title: '测试',
+        model_id: 'm',
+        created_at: '',
+        updated_at: '',
+      },
     });
 
     store.getState().appendLiveLog(event({ session_id: 'session-2' }));
@@ -98,7 +110,13 @@ describe('sessionSlice 会话日志', () => {
     apiMock.getSessionTurnLogs.mockResolvedValue(logs);
     const store = testStore();
     store.setState({
-      currentSession: { id: 'session-1', title: '测试', model_id: 'm', created_at: '', updated_at: '' },
+      currentSession: {
+        id: 'session-1',
+        title: '测试',
+        model_id: 'm',
+        created_at: '',
+        updated_at: '',
+      },
     });
 
     await store.getState().fetchSessionLogs();

@@ -388,10 +388,7 @@ impl CodebaseIndexer {
             };
 
             if !name.is_empty() && !deps.iter().any(|d: &Dependency| d.name == name) {
-                deps.push(Dependency {
-                    name,
-                    version,
-                });
+                deps.push(Dependency { name, version });
             }
         }
 

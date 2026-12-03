@@ -1,5 +1,19 @@
 import type { StateCreator } from 'zustand';
-import type { RuntimeInfo, RuntimeType, RuntimeVersion, InstallProgress, BoundProject, ProjectScanResult, HealthCheckItem, VersionUpdate, PathConflict, BatchInstallItem, BatchInstallResult, VersionManager, DiskUsageItem } from '../types';
+import type {
+  RuntimeInfo,
+  RuntimeType,
+  RuntimeVersion,
+  InstallProgress,
+  BoundProject,
+  ProjectScanResult,
+  HealthCheckItem,
+  VersionUpdate,
+  PathConflict,
+  BatchInstallItem,
+  BatchInstallResult,
+  VersionManager,
+  DiskUsageItem,
+} from '../types';
 import * as api from '../api/tauri';
 import { listen } from '@tauri-apps/api/event';
 
@@ -84,7 +98,10 @@ export interface RuntimeSlice {
   fetchDiskUsage: () => Promise<void>;
 }
 
-export const createRuntimeSlice: StateCreator<RuntimeSlice, [], [], RuntimeSlice> = (set, _get) => ({
+export const createRuntimeSlice: StateCreator<RuntimeSlice, [], [], RuntimeSlice> = (
+  set,
+  _get,
+) => ({
   runtimes: [],
   runtimeLoading: false,
   runtimeError: null,
@@ -121,7 +138,7 @@ export const createRuntimeSlice: StateCreator<RuntimeSlice, [], [], RuntimeSlice
     try {
       const info = await api.refreshRuntime(rt);
       set((state) => ({
-        runtimes: state.runtimes.map((r) => r.runtime_type === rt ? info : r),
+        runtimes: state.runtimes.map((r) => (r.runtime_type === rt ? info : r)),
       }));
     } catch (err) {
       set({ runtimeError: String(err) });
@@ -196,7 +213,7 @@ export const createRuntimeSlice: StateCreator<RuntimeSlice, [], [], RuntimeSlice
       const info = await api.switchRuntimeVersion(rt, version);
       set((state) => ({
         runtimeLoading: false,
-        runtimes: state.runtimes.map((r) => r.runtime_type === rt ? info : r),
+        runtimes: state.runtimes.map((r) => (r.runtime_type === rt ? info : r)),
       }));
     } catch (err) {
       set({ runtimeError: String(err), runtimeLoading: false });
@@ -209,7 +226,7 @@ export const createRuntimeSlice: StateCreator<RuntimeSlice, [], [], RuntimeSlice
       const info = await api.uninstallRuntimeVersion(rt, version);
       set((state) => ({
         runtimeLoading: false,
-        runtimes: state.runtimes.map((r) => r.runtime_type === rt ? info : r),
+        runtimes: state.runtimes.map((r) => (r.runtime_type === rt ? info : r)),
       }));
     } catch (err) {
       set({ runtimeError: String(err), runtimeLoading: false });
@@ -333,7 +350,7 @@ export const createRuntimeSlice: StateCreator<RuntimeSlice, [], [], RuntimeSlice
   batchInstallAll: async (installs) => {
     set({ batchInstalling: true, batchInstallResults: [] });
     try {
-      const items: BatchInstallItem[] = installs.map(i => ({
+      const items: BatchInstallItem[] = installs.map((i) => ({
         runtime_type: i.runtimeType,
         version: i.version,
       }));
@@ -366,7 +383,18 @@ export const createRuntimeSlice: StateCreator<RuntimeSlice, [], [], RuntimeSlice
   fetchAllManagers: async () => {
     set({ managersLoading: true });
     try {
-      const allRts = ['node', 'python', 'go', 'rust', 'java', 'docker', 'deno', 'bun', 'ruby', 'uv'];
+      const allRts = [
+        'node',
+        'python',
+        'go',
+        'rust',
+        'java',
+        'docker',
+        'deno',
+        'bun',
+        'ruby',
+        'uv',
+      ];
       const results: Record<string, VersionManager[]> = {};
       for (const rt of allRts) {
         results[rt] = await api.getVersionManagers(rt);
@@ -389,14 +417,8 @@ export const createRuntimeSlice: StateCreator<RuntimeSlice, [], [], RuntimeSlice
     }
   },
 
-  installManagerTool: async (managerId, downloadUrl) => {
-    try {
-      const result = await api.installManagerTool(managerId, downloadUrl);
-      return result;
-    } catch (err) {
-      throw err;
-    }
-  },
+  installManagerTool: async (managerId, downloadUrl) =>
+    api.installManagerTool(managerId, downloadUrl),
 
   // ── Disk Usage ──
 

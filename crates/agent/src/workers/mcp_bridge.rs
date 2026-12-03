@@ -11,10 +11,10 @@ use async_trait::async_trait;
 use std::sync::Arc;
 use tokio::sync::Mutex;
 
-use agent_llm::provider::ProviderRegistry;
-use agent_core::error::Result;
 use crate::tools::registry::{ToolRegistry, ToolResolver};
 use crate::workers::{SubTask, WorkerAgent, WorkerKind, WorkerResult};
+use agent_core::error::Result;
+use agent_llm::provider::ProviderRegistry;
 
 const MCP_SYSTEM_PROMPT: &str = r#"You are an MCP (Model Context Protocol) bridge agent. Your job is to
 help users interact with tools exposed by connected MCP servers.
@@ -37,10 +37,7 @@ pub struct MCPBridgeWorker {
 
 impl MCPBridgeWorker {
     /// 用共享的 provider 注册表与工具注册表构�?worker�?
-    pub fn new(
-        providers: Arc<Mutex<ProviderRegistry>>,
-        tools: Arc<Mutex<ToolRegistry>>,
-    ) -> Self {
+    pub fn new(providers: Arc<Mutex<ProviderRegistry>>, tools: Arc<Mutex<ToolRegistry>>) -> Self {
         Self {
             providers,
             tools,
@@ -62,9 +59,7 @@ impl MCPBridgeWorker {
         let tools: Vec<_> = registry
             .catalog()
             .into_iter()
-            .filter(|tool| {
-                allowed.map_or(true, |list| registry.allowed_in_scope(&tool.name, list))
-            })
+            .filter(|tool| allowed.map_or(true, |list| registry.allowed_in_scope(&tool.name, list)))
             .collect();
         out.push_str("## Available Tools\n");
         for tool in &tools {
@@ -101,9 +96,7 @@ impl MCPBridgeWorker {
                 }
             }
         } else {
-            out.push_str(
-                "Invalid @@call syntax: expected @@call(\"tool_name\", {...})\n",
-            );
+            out.push_str("Invalid @@call syntax: expected @@call(\"tool_name\", {...})\n");
         }
     }
 
@@ -149,11 +142,8 @@ impl MCPBridgeWorker {
         }
 
         let registry = self.tools.lock().await;
-        let value = registry
-            .execute_with_policy(name, params, allowed)
-            .await?;
-        Ok(serde_json::to_string_pretty(&value)
-            .unwrap_or_else(|_| format!("{:?}", value)))
+        let value = registry.execute_with_policy(name, params, allowed).await?;
+        Ok(serde_json::to_string_pretty(&value).unwrap_or_else(|_| format!("{:?}", value)))
     }
 }
 
@@ -214,9 +204,7 @@ impl WorkerAgent for MCPBridgeWorker {
             }
         );
 
-        let content = provider
-            .prompt(&system_prompt, &task.instruction)
-            .await?;
+        let content = provider.prompt(&system_prompt, &task.instruction).await?;
 
         Ok(WorkerResult {
             worker: WorkerKind::McpBridge,
@@ -234,9 +222,7 @@ mod tests {
 
     #[test]
     fn test_mcp_bridge_kind() {
-        let providers = Arc::new(Mutex::new(
-            agent_llm::provider::ProviderRegistry::new(&[]),
-        ));
+        let providers = Arc::new(Mutex::new(agent_llm::provider::ProviderRegistry::new(&[])));
         let tools = Arc::new(Mutex::new(ToolRegistry::new()));
         let worker = MCPBridgeWorker::new(providers, tools);
         assert_eq!(worker.kind(), WorkerKind::McpBridge);
@@ -245,74 +231,80 @@ mod tests {
 
     #[tokio::test]
     async fn test_execute_tools_list() {
-        let providers = Arc::new(Mutex::new(
-            agent_llm::provider::ProviderRegistry::new(&[]),
-        ));
+        let providers = Arc::new(Mutex::new(agent_llm::provider::ProviderRegistry::new(&[])));
         let tools = Arc::new(Mutex::new(ToolRegistry::new()));
         let worker = MCPBridgeWorker::new(providers, tools);
 
         let result = worker.execute_tools("@@list_tools", None).await;
         assert!(result.contains("Available Tools"), "should list tools");
         // 内置工具应已注册�?
-        assert!(result.contains("read") || result.contains("write"),
-            "should contain some registered tools, got: {}", result);
+        assert!(
+            result.contains("read") || result.contains("write"),
+            "should contain some registered tools, got: {}",
+            result
+        );
     }
 
     #[tokio::test]
     async fn test_execute_tools_list_with_server() {
-        let providers = Arc::new(Mutex::new(
-            agent_llm::provider::ProviderRegistry::new(&[]),
-        ));
+        let providers = Arc::new(Mutex::new(agent_llm::provider::ProviderRegistry::new(&[])));
         let tools = Arc::new(Mutex::new(ToolRegistry::new()));
         let worker = MCPBridgeWorker::new(providers, tools);
 
-        let result = worker.execute_tools("@@list_tools(\"my_server\")", None).await;
+        let result = worker
+            .execute_tools("@@list_tools(\"my_server\")", None)
+            .await;
         assert!(result.contains("Available Tools"), "should list tools");
     }
 
     #[tokio::test]
     async fn test_execute_tools_call_invalid_syntax() {
-        let providers = Arc::new(Mutex::new(
-            agent_llm::provider::ProviderRegistry::new(&[]),
-        ));
+        let providers = Arc::new(Mutex::new(agent_llm::provider::ProviderRegistry::new(&[])));
         let tools = Arc::new(Mutex::new(ToolRegistry::new()));
         let worker = MCPBridgeWorker::new(providers, tools);
 
         // 缺少工具名与参数之间的逗号�?
         let result = worker.execute_tools("@@call(\"bad_syntax\")", None).await;
-        assert!(result.contains("Invalid @@call syntax"), "should report syntax error");
+        assert!(
+            result.contains("Invalid @@call syntax"),
+            "should report syntax error"
+        );
     }
 
     #[tokio::test]
     async fn test_execute_tools_no_commands() {
-        let providers = Arc::new(Mutex::new(
-            agent_llm::provider::ProviderRegistry::new(&[]),
-        ));
+        let providers = Arc::new(Mutex::new(agent_llm::provider::ProviderRegistry::new(&[])));
         let tools = Arc::new(Mutex::new(ToolRegistry::new()));
         let worker = MCPBridgeWorker::new(providers, tools);
 
-        let result = worker.execute_tools("Just a plain instruction.", None).await;
+        let result = worker
+            .execute_tools("Just a plain instruction.", None)
+            .await;
         assert!(result.is_empty(), "should return empty when no @@ commands");
     }
 
     #[tokio::test]
     async fn test_execute_tools_call_unknown_tool() {
-        let providers = Arc::new(Mutex::new(
-            agent_llm::provider::ProviderRegistry::new(&[]),
-        ));
+        let providers = Arc::new(Mutex::new(agent_llm::provider::ProviderRegistry::new(&[])));
         let tools = Arc::new(Mutex::new(ToolRegistry::new()));
         let worker = MCPBridgeWorker::new(providers, tools);
 
-        let result = worker.execute_tools("@@call(\"nonexistent_tool\", {})", None).await;
-        assert!(result.contains("Tool Call Error"), "should report error for unknown tool");
-        assert!(result.contains("nonexistent_tool"), "should mention tool name");
+        let result = worker
+            .execute_tools("@@call(\"nonexistent_tool\", {})", None)
+            .await;
+        assert!(
+            result.contains("Tool Call Error"),
+            "should report error for unknown tool"
+        );
+        assert!(
+            result.contains("nonexistent_tool"),
+            "should mention tool name"
+        );
     }
 
     #[tokio::test]
     async fn test_execute_tools_rejects_out_of_scope_call() {
-        let providers = Arc::new(Mutex::new(
-            agent_llm::provider::ProviderRegistry::new(&[]),
-        ));
+        let providers = Arc::new(Mutex::new(agent_llm::provider::ProviderRegistry::new(&[])));
         let tools = Arc::new(Mutex::new(ToolRegistry::new()));
         let worker = MCPBridgeWorker::new(providers, tools);
 
@@ -330,18 +322,17 @@ mod tests {
 
     #[tokio::test]
     async fn test_list_tools_respects_scope() {
-        let providers = Arc::new(Mutex::new(
-            agent_llm::provider::ProviderRegistry::new(&[]),
-        ));
+        let providers = Arc::new(Mutex::new(agent_llm::provider::ProviderRegistry::new(&[])));
         let tools = Arc::new(Mutex::new(ToolRegistry::new()));
         let worker = MCPBridgeWorker::new(providers, tools);
 
         let allowed = vec!["read".to_string()];
-        let result = worker
-            .execute_tools("@@list_tools", Some(&allowed))
-            .await;
+        let result = worker.execute_tools("@@list_tools", Some(&allowed)).await;
 
         assert!(result.contains("**read**"), "should list in-scope tool");
-        assert!(!result.contains("**write**"), "should hide out-of-scope tool");
+        assert!(
+            !result.contains("**write**"),
+            "should hide out-of-scope tool"
+        );
     }
 }

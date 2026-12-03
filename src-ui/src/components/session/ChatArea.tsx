@@ -20,11 +20,7 @@ import { ToolApprovalDialog } from './ToolApprovalDialog';
 import { SessionLogDrawer } from './SessionLogDrawer';
 import type { Message } from '../../types';
 
-const StreamingMessage = memo(function StreamingMessage({
-  content,
-}: {
-  content: string;
-}) {
+const StreamingMessage = memo(function StreamingMessage({ content }: { content: string }) {
   return (
     <div className="group">
       <hr className="tui-divider" />
@@ -52,18 +48,11 @@ const SummaryDivider = memo(function SummaryDivider({
   return (
     <div className="group">
       <hr className="tui-divider" />
-      <div
-        className="tui-header cursor-pointer select-none"
-        onClick={() => setExpanded(!expanded)}
-      >
+      <div className="tui-header cursor-pointer select-none" onClick={() => setExpanded(!expanded)}>
         <FileText size={12} className="text-amber-500" />
-        <span className="text-amber-600 dark:text-amber-400 font-medium">
-          Summary
-        </span>
+        <span className="text-amber-600 dark:text-amber-400 font-medium">Summary</span>
         <span className="text-gray-400">{messageCount} messages compressed</span>
-        <span className="ml-auto text-gray-400">
-          {expanded ? 'hide' : 'show'}
-        </span>
+        <span className="ml-auto text-gray-400">{expanded ? 'hide' : 'show'}</span>
       </div>
       {expanded && (
         <div className="text-xs text-gray-500 dark:text-gray-400 leading-relaxed px-1 py-2">
@@ -74,11 +63,7 @@ const SummaryDivider = memo(function SummaryDivider({
   );
 });
 
-const MessageList = memo(function MessageList({
-  messages,
-}: {
-  messages: Message[];
-}) {
+const MessageList = memo(function MessageList({ messages }: { messages: Message[] }) {
   return (
     <>
       {messages.map((msg) => (
@@ -123,14 +108,11 @@ export function ChatArea() {
   const messagesContainerRef = useRef<HTMLDivElement>(null);
   const autoScrollTimeoutRef = useRef<number | null>(null);
 
-  const scrollToBottom = useCallback(
-    (behavior: ScrollBehavior = 'smooth') => {
-      if (messagesEndRef.current) {
-        messagesEndRef.current.scrollIntoView({ behavior });
-      }
-    },
-    [],
-  );
+  const scrollToBottom = useCallback((behavior: ScrollBehavior = 'smooth') => {
+    if (messagesEndRef.current) {
+      messagesEndRef.current.scrollIntoView({ behavior });
+    }
+  }, []);
 
   const handleScroll = useCallback(() => {
     const container = messagesContainerRef.current;
@@ -139,37 +121,22 @@ export function ChatArea() {
     const distanceFromBottom = scrollHeight - scrollTop - clientHeight;
     const wasNearBottom = distanceFromBottom < 200;
     setIsNearBottom(wasNearBottom);
-    setShowScrollButton(
-      !wasNearBottom && (isStreaming || messages.length > 5),
-    );
+    setShowScrollButton(!wasNearBottom && (isStreaming || messages.length > 5));
   }, [isStreaming, messages.length]);
 
   useEffect(() => {
     if (isNearBottom && (messages.length > 0 || streamingContent)) {
-      if (autoScrollTimeoutRef.current)
-        clearTimeout(autoScrollTimeoutRef.current);
-      autoScrollTimeoutRef.current = window.setTimeout(
-        () => scrollToBottom('auto'),
-        50,
-      );
+      if (autoScrollTimeoutRef.current) clearTimeout(autoScrollTimeoutRef.current);
+      autoScrollTimeoutRef.current = window.setTimeout(() => scrollToBottom('auto'), 50);
     }
     return () => {
-      if (autoScrollTimeoutRef.current)
-        clearTimeout(autoScrollTimeoutRef.current);
+      if (autoScrollTimeoutRef.current) clearTimeout(autoScrollTimeoutRef.current);
     };
-  }, [
-    messages.length,
-    streamingContent,
-    activeToolCalls.length,
-    isNearBottom,
-    scrollToBottom,
-  ]);
+  }, [messages.length, streamingContent, activeToolCalls.length, isNearBottom, scrollToBottom]);
 
   useEffect(() => {
     if (currentSession?.id) fetchSummaries(currentSession.id);
   }, [currentSession?.id]); // eslint-disable-line react-hooks/exhaustive-deps
-
-
 
   // Esc key to cancel autonomous execution
   useEffect(() => {
@@ -185,20 +152,17 @@ export function ChatArea() {
     return () => document.removeEventListener('keydown', handleKeyDown);
   }, []);
 
-  const handleChatSend = useCallback(
-    async (content: string) => {
-      setIsNearBottom(true);
-      setShowScrollButton(false);
-      const state = useStore.getState();
-      const pid = state.activePersonaId;
-      // 先拆解：有意图则弹确认卡（消息暂不发送），零意图直接走普通聊天。
-      const outcome = await state.requestPlan(content);
-      if (outcome === 'chat') {
-        await state.sendMessageStream(content, undefined, pid ?? undefined);
-      }
-    },
-    [],
-  );
+  const handleChatSend = useCallback(async (content: string) => {
+    setIsNearBottom(true);
+    setShowScrollButton(false);
+    const state = useStore.getState();
+    const pid = state.activePersonaId;
+    // 先拆解：有意图则弹确认卡（消息暂不发送），零意图直接走普通聊天。
+    const outcome = await state.requestPlan(content);
+    if (outcome === 'chat') {
+      await state.sendMessageStream(content, undefined, pid ?? undefined);
+    }
+  }, []);
 
   const handleRetry = useCallback(() => setError(null), [setError]);
 
@@ -218,7 +182,7 @@ export function ChatArea() {
           )}
           {(() => {
             const sessionPersona = currentSession.persona_id
-              ? personas.find(p => p.id === currentSession.persona_id)
+              ? personas.find((p) => p.id === currentSession.persona_id)
               : null;
             return sessionPersona ? (
               <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-purple-50 dark:bg-purple-900/30 text-purple-600 dark:text-purple-400 text-[11px] rounded-md leading-relaxed whitespace-nowrap">
@@ -260,12 +224,8 @@ export function ChatArea() {
           {messages.length === 0 && !isStreaming && (
             <div className="flex flex-col items-center justify-center py-24 text-center select-none">
               <Sparkles size={28} className="text-gray-300 dark:text-gray-600 mb-4" />
-              <p className="text-sm text-gray-400 dark:text-gray-500 mb-1">
-                暂无消息
-              </p>
-              <p className="text-xs text-gray-300 dark:text-gray-600">
-                输入消息开始对话
-              </p>
+              <p className="text-sm text-gray-400 dark:text-gray-500 mb-1">暂无消息</p>
+              <p className="text-xs text-gray-300 dark:text-gray-600">输入消息开始对话</p>
             </div>
           )}
 
@@ -278,10 +238,7 @@ export function ChatArea() {
                 <SummaryDivider
                   key={s.id}
                   summary={s.summary}
-                  messageCount={Math.max(
-                    3,
-                    Math.round(s.original_token_count / 30),
-                  )}
+                  messageCount={Math.max(3, Math.round(s.original_token_count / 30))}
                 />
               ))}
             </div>
@@ -299,7 +256,14 @@ export function ChatArea() {
                 {currentPhase === 'waiting_confirmation' && '等待确认工具调用...'}
                 {currentPhase === 'processing_result' && '正在处理结果...'}
                 {currentPhase === 'completed' && '完成'}
-                {!['classifying','building_context','thinking','executing_tool','processing_result','completed'].includes(currentPhase) && currentPhase}
+                {![
+                  'classifying',
+                  'building_context',
+                  'thinking',
+                  'executing_tool',
+                  'processing_result',
+                  'completed',
+                ].includes(currentPhase) && currentPhase}
               </span>
             </div>
           )}
@@ -312,9 +276,26 @@ export function ChatArea() {
                 <div className="group">
                   <hr className="tui-divider" />
                   <div className="tui-header">
-                    {currentPhase === 'classifying' && <><Loader2 size={12} className="animate-spin text-purple-500" /><span className="text-purple-600 dark:text-purple-400">正在分析意图...</span></>}
-                    {currentPhase === 'building_context' && <><Loader2 size={12} className="animate-spin text-blue-500" /><span className="text-blue-600 dark:text-blue-400">正在构建上下文...</span></>}
-                    {currentPhase === 'thinking' && <><Loader2 size={12} className="animate-spin text-amber-500" /><span className="text-amber-600 dark:text-amber-400">思考中...</span></>}
+                    {currentPhase === 'classifying' && (
+                      <>
+                        <Loader2 size={12} className="animate-spin text-purple-500" />
+                        <span className="text-purple-600 dark:text-purple-400">
+                          正在分析意图...
+                        </span>
+                      </>
+                    )}
+                    {currentPhase === 'building_context' && (
+                      <>
+                        <Loader2 size={12} className="animate-spin text-blue-500" />
+                        <span className="text-blue-600 dark:text-blue-400">正在构建上下文...</span>
+                      </>
+                    )}
+                    {currentPhase === 'thinking' && (
+                      <>
+                        <Loader2 size={12} className="animate-spin text-amber-500" />
+                        <span className="text-amber-600 dark:text-amber-400">思考中...</span>
+                      </>
+                    )}
                   </div>
                 </div>
               )}
@@ -324,16 +305,39 @@ export function ChatArea() {
                 <div key={tc.id} className="group">
                   <hr className="tui-divider" />
                   <div className="tui-header">
-                    {tc.status === 'calling' && <><Loader2 size={12} className="animate-spin text-orange-500" /><span className="text-orange-600 dark:text-orange-400 font-medium">正在执行: {tc.name.replace(/_/g, ' ')}</span></>}
-                    {tc.status === 'completed' && <><CheckCircle size={12} className="text-green-500" /><span className="text-green-600 dark:text-green-400 font-medium">已完成: {tc.name.replace(/_/g, ' ')}</span></>}
-                    {tc.status === 'failed' && <><XCircle size={12} className="text-red-500" /><span className="text-red-600 dark:text-red-400 font-medium">执行失败: {tc.name.replace(/_/g, ' ')}</span></>}
+                    {tc.status === 'calling' && (
+                      <>
+                        <Loader2 size={12} className="animate-spin text-orange-500" />
+                        <span className="text-orange-600 dark:text-orange-400 font-medium">
+                          正在执行: {tc.name.replace(/_/g, ' ')}
+                        </span>
+                      </>
+                    )}
+                    {tc.status === 'completed' && (
+                      <>
+                        <CheckCircle size={12} className="text-green-500" />
+                        <span className="text-green-600 dark:text-green-400 font-medium">
+                          已完成: {tc.name.replace(/_/g, ' ')}
+                        </span>
+                      </>
+                    )}
+                    {tc.status === 'failed' && (
+                      <>
+                        <XCircle size={12} className="text-red-500" />
+                        <span className="text-red-600 dark:text-red-400 font-medium">
+                          执行失败: {tc.name.replace(/_/g, ' ')}
+                        </span>
+                      </>
+                    )}
                   </div>
                   {(tc.status === 'completed' || tc.status === 'failed') && tc.result && (
-                    <div className={`mx-1 my-1.5 p-2 rounded-lg text-xs font-mono whitespace-pre-wrap max-h-48 overflow-y-auto ${
-                      tc.status === 'failed'
-                        ? 'bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 text-red-700 dark:text-red-300'
-                        : 'bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-gray-600 dark:text-gray-400'
-                    }`}>
+                    <div
+                      className={`mx-1 my-1.5 p-2 rounded-lg text-xs font-mono whitespace-pre-wrap max-h-48 overflow-y-auto ${
+                        tc.status === 'failed'
+                          ? 'bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 text-red-700 dark:text-red-300'
+                          : 'bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-gray-600 dark:text-gray-400'
+                      }`}
+                    >
                       {tc.status === 'failed'
                         ? tc.result.replace(/^Tool execution error: /, '')
                         : (() => {
@@ -345,8 +349,7 @@ export function ChatArea() {
                                 ? tc.result.substring(0, 500) + '...'
                                 : tc.result;
                             }
-                          })()
-                      }
+                          })()}
                     </div>
                   )}
                 </div>
@@ -355,9 +358,7 @@ export function ChatArea() {
           )}
 
           {/* Streaming content */}
-          {isStreaming && streamingContent && (
-            <StreamingMessage content={streamingContent} />
-          )}
+          {isStreaming && streamingContent && <StreamingMessage content={streamingContent} />}
 
           {/* Loading */}
           {loading && !isStreaming && (

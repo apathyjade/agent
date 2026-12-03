@@ -29,8 +29,7 @@ export function IntentResolvedBadge({ intent }: IntentResolvedBadgeProps) {
       .filter((item) => item.uncertain)
       .map((item) => item.intent_name);
     const possible = uncertainNames.length > 0 ? uncertainNames : names;
-    const suffix =
-      names.length > possible.length ? ` 等 ${names.length} 个意图` : '';
+    const suffix = names.length > possible.length ? ` 等 ${names.length} 个意图` : '';
 
     return (
       <span
@@ -46,8 +45,7 @@ export function IntentResolvedBadge({ intent }: IntentResolvedBadgeProps) {
     );
   }
 
-  const summary =
-    names.length === 1 ? names[0] : `${names.length} 个意图：${names.join('、')}`;
+  const summary = names.length === 1 ? names[0] : `${names.length} 个意图：${names.join('、')}`;
 
   return (
     <span

@@ -45,7 +45,8 @@ function metrics(overrides: Partial<ScopeMetrics> = {}): ScopeMetrics {
   };
 }
 
-function trace(overrides: Partial<RouteTrace> = {}): RouteTrace {  return {
+function trace(overrides: Partial<RouteTrace> = {}): RouteTrace {
+  return {
     at: '2026-11-14T02:00:00Z',
     session_id: 'session-1',
     message_excerpt: '帮我导出 CSV',

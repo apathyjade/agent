@@ -330,7 +330,10 @@ impl ExternalNodeManager {
                     .status()
                     .await
                     .map_err(|e| {
-                        agent_core::error::AppError::InvalidInput(format!("fnm install 失败: {}", e))
+                        agent_core::error::AppError::InvalidInput(format!(
+                            "fnm install 失败: {}",
+                            e
+                        ))
                     })?;
                 if !status.success() {
                     return Err(agent_core::error::AppError::InvalidInput(
@@ -347,7 +350,10 @@ impl ExternalNodeManager {
                     .status()
                     .await
                     .map_err(|e| {
-                        agent_core::error::AppError::InvalidInput(format!("volta install 失败: {}", e))
+                        agent_core::error::AppError::InvalidInput(format!(
+                            "volta install 失败: {}",
+                            e
+                        ))
                     })?;
                 if !status.success() {
                     return Err(agent_core::error::AppError::InvalidInput(
@@ -363,7 +369,10 @@ impl ExternalNodeManager {
                     .status()
                     .await
                     .map_err(|e| {
-                        agent_core::error::AppError::InvalidInput(format!("nvm install 失败: {}", e))
+                        agent_core::error::AppError::InvalidInput(format!(
+                            "nvm install 失败: {}",
+                            e
+                        ))
                     })?;
                 if !status.success() {
                     return Err(agent_core::error::AppError::InvalidInput(
@@ -379,7 +388,10 @@ impl ExternalNodeManager {
                     .status()
                     .await
                     .map_err(|e| {
-                        agent_core::error::AppError::InvalidInput(format!("nvm install 失败: {}", e))
+                        agent_core::error::AppError::InvalidInput(format!(
+                            "nvm install 失败: {}",
+                            e
+                        ))
                     })?;
                 if !status.success() {
                     return Err(agent_core::error::AppError::InvalidInput(

@@ -23,6 +23,7 @@ fn compatibility_checks_protocol_version() {
     let mut result = InitializeResult {
         protocol_version: PROTOCOL_VERSION,
         server_version: "x".into(),
+        pid: 0,
         busy: false,
         last_seq: 0,
     };

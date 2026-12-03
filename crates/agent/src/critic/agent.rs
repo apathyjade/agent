@@ -8,10 +8,10 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use tokio::sync::Mutex;
 
+use crate::workers::{SubTask, WorkerResult};
+use agent_core::error::Result;
 use agent_llm::provider::ProviderRegistry;
 use agent_llm::util::extract_json;
-use agent_core::error::Result;
-use crate::workers::{SubTask, WorkerResult};
 
 /// 评审结论。
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -95,11 +95,17 @@ Evaluate the worker output against the instruction and provide your critique."#,
             instruction = original_task.instruction,
             content = worker_result.content,
         );
-        let res = { let registry = self.providers.lock().await; registry.get(&mid) };
+        let res = {
+            let registry = self.providers.lock().await;
+            registry.get(&mid)
+        };
         let provider = match res {
             Ok(p) => p,
             Err(e) => {
-                log::warn!("Critic provider not available ({}), returning default Go", e);
+                log::warn!(
+                    "Critic provider not available ({}), returning default Go",
+                    e
+                );
                 return Ok(self.default_go_critique());
             }
         };
@@ -136,7 +142,10 @@ Evaluate the worker output against the instruction and provide your critique."#,
     /// 不调用 LLM 的规则快审。
     ///
     /// 没有发现明显问题时返回 `None`。
-    pub fn quick_review(_original_task: &SubTask, worker_result: &WorkerResult) -> Option<Critique> {
+    pub fn quick_review(
+        _original_task: &SubTask,
+        worker_result: &WorkerResult,
+    ) -> Option<Critique> {
         let content = worker_result.content.trim();
 
         if content.is_empty() {
@@ -161,7 +170,10 @@ Evaluate the worker output against the instruction and provide your critique."#,
         }
 
         let lower = content.to_lowercase();
-        if lower.contains("i cannot") || lower.contains("i'm not able") || lower.contains("i am not able") {
+        if lower.contains("i cannot")
+            || lower.contains("i'm not able")
+            || lower.contains("i am not able")
+        {
             return Some(Critique {
                 decision: CritiqueDecision::Revise,
                 issues: vec!["Worker refused to complete the task".into()],

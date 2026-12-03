@@ -76,11 +76,10 @@ export function SkillDetailPanel({ skill, onClose }: SkillDetailPanelProps) {
     }
   };
 
-  const loading = skillLoading || busy === 'content' || busy === 'remove' || busy === 'install' || localBusy;
+  const loading =
+    skillLoading || busy === 'content' || busy === 'remove' || busy === 'install' || localBusy;
 
-  const sourceLink = skill.source
-    ? `https://skills.sh/${skill.source}`
-    : skill.source_url || null;
+  const sourceLink = skill.source ? `https://skills.sh/${skill.source}` : skill.source_url || null;
 
   return (
     <div className="fixed inset-y-0 right-0 w-full max-w-lg bg-white dark:bg-gray-800 shadow-2xl z-50 flex flex-col border-l border-gray-200 dark:border-gray-700 animate-in slide-in-from-right duration-200">
@@ -90,9 +89,7 @@ export function SkillDetailPanel({ skill, onClose }: SkillDetailPanelProps) {
             {skill.name}
           </h2>
           {skill.version && (
-            <p className="text-xs text-gray-400 dark:text-gray-500 mt-0.5">
-              版本 {skill.version}
-            </p>
+            <p className="text-xs text-gray-400 dark:text-gray-500 mt-0.5">版本 {skill.version}</p>
           )}
         </div>
         <button
@@ -160,9 +157,7 @@ export function SkillDetailPanel({ skill, onClose }: SkillDetailPanelProps) {
 
         {!isMissing && (
           <div className="border-t border-gray-100 dark:border-gray-700 pt-4">
-            <h3 className="text-xs font-medium text-gray-500 dark:text-gray-400 mb-2">
-              SKILL.md
-            </h3>
+            <h3 className="text-xs font-medium text-gray-500 dark:text-gray-400 mb-2">SKILL.md</h3>
             {loading && !skillContent ? (
               <div className="flex items-center justify-center py-12 text-gray-400 dark:text-gray-500">
                 <Loader2 size={20} className="animate-spin text-purple-500 mr-2" />
@@ -253,7 +248,7 @@ export function SkillDetailPanel({ skill, onClose }: SkillDetailPanelProps) {
         {isMissing ? (
           <button
             onClick={handleReinstall}
-            disabled={loading || !skill.source_url && !skill.source}
+            disabled={loading || (!skill.source_url && !skill.source)}
             className="flex items-center gap-1.5 px-4 py-2 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-700 hover:to-indigo-700 disabled:opacity-50 text-white rounded-lg text-sm transition-all"
           >
             {loading ? <Loader2 size={14} className="animate-spin" /> : <RotateCcw size={14} />}

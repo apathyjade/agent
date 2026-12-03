@@ -45,9 +45,7 @@ export const createLifecycleSlice: StateCreator<any, [], [], LifecycleSlice> = (
       const isCurrent = get().currentSession?.id === id;
       // Update local state: mark as archived instead of removing
       set((state: any) => ({
-        sessions: state.sessions.map((s: any) =>
-          s.id === id ? { ...s, archived: true } : s
-        ),
+        sessions: state.sessions.map((s: any) => (s.id === id ? { ...s, archived: true } : s)),
       }));
       if (isCurrent) {
         // 删除/归档当前会话后切换到会话初始页
@@ -63,9 +61,7 @@ export const createLifecycleSlice: StateCreator<any, [], [], LifecycleSlice> = (
       await api.unarchiveSession(id);
       // Update local state: mark as not archived
       set((state: any) => ({
-        sessions: state.sessions.map((s: any) =>
-          s.id === id ? { ...s, archived: false } : s
-        ),
+        sessions: state.sessions.map((s: any) => (s.id === id ? { ...s, archived: false } : s)),
       }));
     } catch (err) {
       console.error('Failed to unarchive session:', err);

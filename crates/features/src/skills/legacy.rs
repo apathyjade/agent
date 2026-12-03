@@ -129,11 +129,7 @@ pub fn build_import_args(path: &str, agents: &[String], copy: bool) -> Result<Ve
         }
     }
 
-    let mut args = vec![
-        "add".to_string(),
-        path.trim().to_string(),
-        "-a".to_string(),
-    ];
+    let mut args = vec!["add".to_string(), path.trim().to_string(), "-a".to_string()];
     args.extend(agents.iter().map(|agent| agent.trim().to_string()));
     args.push("-g".to_string());
     args.push("-y".to_string());
@@ -290,7 +286,10 @@ mod tests {
     #[test]
     fn builds_global_import_args() {
         let args = build_import_args("/tmp/good", &["opencode".into()], true).unwrap();
-        assert_eq!(args, vec!["add", "/tmp/good", "-a", "opencode", "-g", "-y", "--copy"]);
+        assert_eq!(
+            args,
+            vec!["add", "/tmp/good", "-a", "opencode", "-g", "-y", "--copy"]
+        );
     }
 
     #[test]

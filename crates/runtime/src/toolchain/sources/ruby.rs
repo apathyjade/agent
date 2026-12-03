@@ -7,9 +7,9 @@
 
 use async_trait::async_trait;
 
-use agent_core::error::Result;
 use crate::toolchain::registry::{RuntimeVersion, VersionSource};
 use crate::toolchain::RuntimeType;
+use agent_core::error::Result;
 
 /// Ruby 版本源：返回人工维护的稳定版本列表。
 pub struct RubyVersionSource;

@@ -11,11 +11,7 @@ export function SessionLogDrawer() {
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end">
-      <div
-        className="absolute inset-0 bg-black/30"
-        onClick={closeSessionLog}
-        aria-hidden="true"
-      />
+      <div className="absolute inset-0 bg-black/30" onClick={closeSessionLog} aria-hidden="true" />
       <aside className="relative w-[480px] max-w-full h-full flex flex-col bg-white dark:bg-gray-900 border-l border-gray-200 dark:border-gray-700 shadow-xl transition-colors">
         <div className="flex items-center justify-between px-4 py-3 border-b border-gray-100 dark:border-gray-700 flex-shrink-0">
           <div className="flex items-center gap-2 text-sm font-medium text-gray-700 dark:text-gray-200">

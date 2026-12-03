@@ -76,11 +76,7 @@ mod tests {
 
     #[test]
     fn sort_orders_versions_descending() {
-        let mut versions = vec![
-            version("20.9.0"),
-            version("20.18.3"),
-            version("18.20.7"),
-        ];
+        let mut versions = vec![version("20.9.0"), version("20.18.3"), version("18.20.7")];
         sort_versions_desc(&mut versions);
         let ordered: Vec<&str> = versions.iter().map(|v| v.version.as_str()).collect();
         assert_eq!(ordered, vec!["20.18.3", "20.9.0", "18.20.7"]);

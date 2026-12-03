@@ -6,8 +6,8 @@
 
 #![allow(clippy::disallowed_methods)]
 
-use agent_llm::rig::create_rig_provider;
 use agent_llm::model::{ModelConfig, ModelProvider};
+use agent_llm::rig::create_rig_provider;
 
 fn model_config(provider: ModelProvider, name: &str, base_url: Option<&str>) -> ModelConfig {
     ModelConfig {
@@ -60,6 +60,7 @@ fn builds_openai_compatible_provider_from_a_full_chat_completions_url() {
 fn builds_openai_compatible_provider_without_a_config_path() {
     let config = model_config(ModelProvider::LMStudio, "local-model", None);
 
-    let built = create_rig_provider(&config).expect("default openai-compatible provider should build");
+    let built =
+        create_rig_provider(&config).expect("default openai-compatible provider should build");
     assert_eq!(built.model_id(), "local-model");
 }

@@ -66,46 +66,50 @@ describe('plan api', () => {
     invokeMock.mockResolvedValue(undefined);
   });
 
-  it('decomposeMessage sends sessionId and content', async () => {
+  it('decomposeMessage sends session_id and content', async () => {
     invokeMock.mockResolvedValue({ plan_id: null, intents: [], confidence: 0, uncertain: false });
 
     await decomposeMessage('session-1', '你好');
 
-    expect(invokeMock).toHaveBeenCalledWith('decompose_message', {
-      sessionId: 'session-1',
-      content: '你好',
+    expect(invokeMock).toHaveBeenCalledWith('rpc', {
+      method: 'intent_plan.decompose_message',
+      params: { session_id: 'session-1', content: '你好', turn_id: null },
     });
   });
 
-  it('updatePlanStep sends planId / stepId / instruction', async () => {
+  it('updatePlanStep sends plan_id / step_id / instruction', async () => {
     await updatePlanStep('plan-1', 'step-1', '改成别的');
 
-    expect(invokeMock).toHaveBeenCalledWith('update_plan_step', {
-      planId: 'plan-1',
-      stepId: 'step-1',
-      instruction: '改成别的',
+    expect(invokeMock).toHaveBeenCalledWith('rpc', {
+      method: 'intent_plan.update_plan_step',
+      params: { plan_id: 'plan-1', step_id: 'step-1', instruction: '改成别的' },
     });
   });
 
-  it('removePlanStep sends planId and stepId', async () => {
+  it('removePlanStep sends plan_id and step_id', async () => {
     await removePlanStep('plan-1', 'step-1');
 
-    expect(invokeMock).toHaveBeenCalledWith('remove_plan_step', {
-      planId: 'plan-1',
-      stepId: 'step-1',
+    expect(invokeMock).toHaveBeenCalledWith('rpc', {
+      method: 'intent_plan.remove_plan_step',
+      params: { plan_id: 'plan-1', step_id: 'step-1' },
     });
   });
 
-  it('cancelPlan sends planId', async () => {
+  it('cancelPlan sends plan_id', async () => {
     await cancelPlan('plan-1');
 
-    expect(invokeMock).toHaveBeenCalledWith('cancel_plan', { planId: 'plan-1' });
+    expect(invokeMock).toHaveBeenCalledWith('rpc', {
+      method: 'intent_plan.cancel_plan',
+      params: { plan_id: 'plan-1' },
+    });
   });
 });
 
 describe('buildPlanConfirmIntents', () => {
   it('maps plan steps and enriches them with the decompose payload', () => {
-    const intents = buildPlanConfirmIntents(planWith(), [payload({ probe_evidence: 'README 提到导出' })]);
+    const intents = buildPlanConfirmIntents(planWith(), [
+      payload({ probe_evidence: 'README 提到导出' }),
+    ]);
 
     expect(intents).toHaveLength(1);
     expect(intents[0]).toEqual({

@@ -129,7 +129,8 @@ pub fn converts_html(content_type: &str, format: &str) -> bool {
 fn block_regex() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
-        Regex::new(r"(?is)<(script|style|noscript)\b[^>]*>.*?</(script|style|noscript)\s*>").unwrap()
+        Regex::new(r"(?is)<(script|style|noscript)\b[^>]*>.*?</(script|style|noscript)\s*>")
+            .unwrap()
     })
 }
 
@@ -171,7 +172,7 @@ pub fn html_to_text(html: &str) -> String {
 fn decode_entities(text: &str) -> String {
     let numeric = numeric_entity_regex().replace_all(text, |caps: &regex::Captures| {
         let code = if let Some(dec) = caps.get(1) {
-            u32::from_str_radix(dec.as_str(), 10).ok()
+            dec.as_str().parse::<u32>().ok()
         } else {
             caps.get(2)
                 .and_then(|hex| u32::from_str_radix(hex.as_str(), 16).ok())

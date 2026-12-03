@@ -29,7 +29,7 @@ export function agentIdsFromNames(names: string[], agents: AgentOption[]): strin
     .map((name) => {
       const lower = name.toLowerCase();
       const match = agents.find(
-        (a) => a.name.toLowerCase() === lower || a.id.toLowerCase() === lower
+        (a) => a.name.toLowerCase() === lower || a.id.toLowerCase() === lower,
       );
       return match ? match.id : lower;
     })

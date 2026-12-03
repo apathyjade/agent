@@ -48,50 +48,62 @@ export function ChatInput({ onSend, disabled, placeholder }: ChatInputProps) {
     inputRef.current?.focus();
   }, [input, disabled, onSend]);
 
-  const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
-    if (e.key === 'Enter' && !e.shiftKey) {
-      e.preventDefault();
-      handleSend();
-    }
-  }, [handleSend]);
-
-  const filteredPersonas = personas.filter((p) =>
-    !mentionQuery || p.name.toLowerCase().includes(mentionQuery.toLowerCase()),
+  const handleKeyDown = useCallback(
+    (e: React.KeyboardEvent) => {
+      if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault();
+        handleSend();
+      }
+    },
+    [handleSend],
   );
 
-  const handleInputChange = useCallback((e: React.ChangeEvent<HTMLTextAreaElement>) => {
-    const value = e.target.value;
-    setInput(value);
+  const filteredPersonas = personas.filter(
+    (p) => !mentionQuery || p.name.toLowerCase().includes(mentionQuery.toLowerCase()),
+  );
 
-    const atIndex = value.lastIndexOf('@');
-    if (atIndex >= 0) {
-      const query = value.slice(atIndex + 1);
-      if (!query.includes(' ') && !query.includes('\n')) {
-        setMentionQuery(query);
-        setMentionOpen(true);
-        if (personas.length === 0) fetchPersonas();
-        return;
+  const handleInputChange = useCallback(
+    (e: React.ChangeEvent<HTMLTextAreaElement>) => {
+      const value = e.target.value;
+      setInput(value);
+
+      const atIndex = value.lastIndexOf('@');
+      if (atIndex >= 0) {
+        const query = value.slice(atIndex + 1);
+        if (!query.includes(' ') && !query.includes('\n')) {
+          setMentionQuery(query);
+          setMentionOpen(true);
+          if (personas.length === 0) fetchPersonas();
+          return;
+        }
       }
-    }
-    setMentionOpen(false);
-  }, [personas.length, fetchPersonas]);
+      setMentionOpen(false);
+    },
+    [personas.length, fetchPersonas],
+  );
 
-  const handleSelectPersona = useCallback((persona: PersonaInfo) => {
-    const atIndex = input.lastIndexOf('@');
-    if (atIndex >= 0) setInput(input.slice(0, atIndex));
-    setActivePersona(persona);
-    setMentionOpen(false);
-    inputRef.current?.focus();
-  }, [input, setActivePersona]);
+  const handleSelectPersona = useCallback(
+    (persona: PersonaInfo) => {
+      const atIndex = input.lastIndexOf('@');
+      if (atIndex >= 0) setInput(input.slice(0, atIndex));
+      setActivePersona(persona);
+      setMentionOpen(false);
+      inputRef.current?.focus();
+    },
+    [input, setActivePersona],
+  );
 
-  const handleModelChange = useCallback(async (value: string) => {
-    setSelectedModel(value);
-    if (currentSession) {
-      await updateSessionModel(currentSession.id, value);
-    }
-  }, [currentSession, updateSessionModel]);
+  const handleModelChange = useCallback(
+    async (value: string) => {
+      setSelectedModel(value);
+      if (currentSession) {
+        await updateSessionModel(currentSession.id, value);
+      }
+    },
+    [currentSession, updateSessionModel],
+  );
 
-  const enabledModels = models.filter(m => m.enabled);
+  const enabledModels = models.filter((m) => m.enabled);
 
   return (
     <div>
@@ -100,7 +112,9 @@ export function ChatInput({ onSend, disabled, placeholder }: ChatInputProps) {
           <span className="text-xs text-gray-400 dark:text-gray-500">persona:</span>
           <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-purple-50 dark:bg-purple-900/30 border border-purple-200 dark:border-purple-800 text-sm">
             <span>{activePersonaInfo.emoji}</span>
-            <span className="font-medium text-purple-700 dark:text-purple-300">{activePersonaInfo.name}</span>
+            <span className="font-medium text-purple-700 dark:text-purple-300">
+              {activePersonaInfo.name}
+            </span>
             <button
               onClick={() => setActivePersona(null)}
               className="ml-1 p-0.5 rounded hover:bg-purple-200 dark:hover:bg-purple-800 transition-colors"
@@ -123,7 +137,9 @@ export function ChatInput({ onSend, disabled, placeholder }: ChatInputProps) {
                   <div className="flex items-center gap-2">
                     <span className="font-medium text-sm">{p.name}</span>
                     {p.is_default && (
-                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-purple-100 dark:bg-purple-900/40 text-purple-600 dark:text-purple-400 leading-normal">默认</span>
+                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-purple-100 dark:bg-purple-900/40 text-purple-600 dark:text-purple-400 leading-normal">
+                        默认
+                      </span>
                     )}
                   </div>
                   <div className="text-xs text-gray-400 truncate">{p.title}</div>
@@ -138,7 +154,9 @@ export function ChatInput({ onSend, disabled, placeholder }: ChatInputProps) {
         trigger={[]}
       >
         <div className="flex items-start gap-3 bg-gray-50 dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 focus-within:border-purple-400 dark:focus-within:border-purple-500 focus-within:ring-2 focus-within:ring-purple-100 dark:focus-within:ring-purple-900/50 transition-all px-4 py-3">
-          <span className="text-gray-400 dark:text-gray-500 font-mono text-sm leading-6 flex-shrink-0 select-none">&gt;</span>
+          <span className="text-gray-400 dark:text-gray-500 font-mono text-sm leading-6 flex-shrink-0 select-none">
+            &gt;
+          </span>
           <textarea
             ref={inputRef}
             value={input}

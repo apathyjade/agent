@@ -102,12 +102,7 @@ export function RouteTracePanel() {
       >
         <Activity size={14} /> 路由调试
       </button>
-      <Drawer
-        title="路由调试"
-        open={open}
-        onClose={() => setOpen(false)}
-        width={720}
-      >
+      <Drawer title="路由调试" open={open} onClose={() => setOpen(false)} width={720}>
         <div className="flex items-center justify-between mb-3">
           <p className="text-xs text-gray-400 dark:text-gray-500">
             只读快照：最近的路由决策与资源收窄结果，不参与执行。
@@ -135,7 +130,10 @@ export function RouteTracePanel() {
               {metricItems(metrics).map((item) => (
                 <span key={item.testid} className="text-gray-600 dark:text-gray-300">
                   {item.label}{' '}
-                  <span data-testid={item.testid} className="font-medium text-gray-800 dark:text-gray-100">
+                  <span
+                    data-testid={item.testid}
+                    className="font-medium text-gray-800 dark:text-gray-100"
+                  >
                     {item.value}
                   </span>
                 </span>
@@ -208,7 +206,10 @@ export function RouteTracePanel() {
                     : '无（普通聊天）'}
                 </div>
                 {summary && (
-                  <div data-testid="route-trace-scope" className="text-purple-600 dark:text-purple-400">
+                  <div
+                    data-testid="route-trace-scope"
+                    className="text-purple-600 dark:text-purple-400"
+                  >
                     {summary}
                   </div>
                 )}

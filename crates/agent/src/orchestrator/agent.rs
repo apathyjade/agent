@@ -8,10 +8,10 @@ use std::time::Instant;
 use tokio::sync::Mutex;
 
 use crate::critic::{CriticAgent, CritiqueDecision};
-use agent_core::error::{AppError, Result};
 use crate::orchestrator::dispatcher::Dispatcher;
 use crate::orchestrator::task_graph::{NodeStatus, TaskGraph};
 use crate::workers::WorkerKind;
+use agent_core::error::{AppError, Result};
 
 /// 节点结果摘要的最大字符数。
 const NODE_SUMMARY_CHARS: usize = 120;
@@ -119,8 +119,10 @@ impl OrchestratorAgent {
     /// 3. 发出 `Synthesizing` 阶段，汇总结果并发出 `SynthesizedOutput`；
     /// 4. 返回汇总文本。
     pub async fn execute_graph(&self, graph: &mut TaskGraph) -> Result<String> {
-        self.emit(OrchestrationEvent::PhaseChanged(OrchestrationPhase::Planning))
-            .await;
+        self.emit(OrchestrationEvent::PhaseChanged(
+            OrchestrationPhase::Planning,
+        ))
+        .await;
 
         loop {
             // 失败优先：一次性报出所有失败节点，避免逐个重试。
@@ -147,8 +149,10 @@ impl OrchestratorAgent {
             }
         }
 
-        self.emit(OrchestrationEvent::PhaseChanged(OrchestrationPhase::Synthesizing))
-            .await;
+        self.emit(OrchestrationEvent::PhaseChanged(
+            OrchestrationPhase::Synthesizing,
+        ))
+        .await;
 
         let synthesized = self.synthesize_results(graph).await?;
 
@@ -246,8 +250,10 @@ impl OrchestratorAgent {
 
         for round in 0..self.max_critique_rounds {
             if round > 0 {
-                self.emit(OrchestrationEvent::PhaseChanged(OrchestrationPhase::Reflecting))
-                    .await;
+                self.emit(OrchestrationEvent::PhaseChanged(
+                    OrchestrationPhase::Reflecting,
+                ))
+                .await;
             }
 
             // 指令中已经包含上一轮追加的反馈。
@@ -255,10 +261,14 @@ impl OrchestratorAgent {
 
             // 规则快审：成本低，能在明显问题时省掉一次 LLM 调用。
             if let Some(quick) = CriticAgent::quick_review(&current_task, &worker_result) {
-                if quick.decision == CritiqueDecision::Revise && round + 1 < self.max_critique_rounds
+                if quick.decision == CritiqueDecision::Revise
+                    && round + 1 < self.max_critique_rounds
                 {
-                    current_task.instruction =
-                        build_retry_instruction(&node.instruction, &quick.issues, &quick.suggestions);
+                    current_task.instruction = build_retry_instruction(
+                        &node.instruction,
+                        &quick.issues,
+                        &quick.suggestions,
+                    );
                     self.emit_critique(node_id, CritiqueDecision::Revise, quick.issues.clone())
                         .await;
                     continue;
@@ -276,8 +286,10 @@ impl OrchestratorAgent {
 
             match critique.decision {
                 CritiqueDecision::Go => {
-                    self.emit(OrchestrationEvent::PhaseChanged(OrchestrationPhase::Executing))
-                        .await;
+                    self.emit(OrchestrationEvent::PhaseChanged(
+                        OrchestrationPhase::Executing,
+                    ))
+                    .await;
                     return Ok(worker_result.content);
                 }
                 CritiqueDecision::Revise if round + 1 < self.max_critique_rounds => {
@@ -315,12 +327,7 @@ impl OrchestratorAgent {
     }
 
     /// 上报一条 critic 评审结果。
-    async fn emit_critique(
-        &self,
-        node_id: &str,
-        decision: CritiqueDecision,
-        issues: Vec<String>,
-    ) {
+    async fn emit_critique(&self, node_id: &str, decision: CritiqueDecision, issues: Vec<String>) {
         self.emit(OrchestrationEvent::CritiqueReceived {
             task_id: node_id.to_string(),
             decision,
@@ -337,10 +344,7 @@ impl OrchestratorAgent {
         for node in &graph.nodes {
             match &node.status {
                 NodeStatus::Completed => {
-                    let summary = node
-                        .result_summary
-                        .as_deref()
-                        .unwrap_or("(no summary)");
+                    let summary = node.result_summary.as_deref().unwrap_or("(no summary)");
                     let duration = node
                         .duration_ms
                         .map(|ms| format!("{}ms", ms))
@@ -357,10 +361,7 @@ impl OrchestratorAgent {
                     ));
                 }
                 NodeStatus::Skipped => {
-                    output.push_str(&format!(
-                        "## {} — {}\n- _Skipped_\n\n",
-                        node.id, node.label
-                    ));
+                    output.push_str(&format!("## {} — {}\n- _Skipped_\n\n", node.id, node.label));
                 }
                 NodeStatus::Pending | NodeStatus::Running => {
                     output.push_str(&format!(
@@ -522,9 +523,7 @@ mod tests {
     #[tokio::test]
     async fn test_orchestrator_empty_graph() {
         let dispatcher = Dispatcher::new();
-        let providers = Arc::new(Mutex::new(
-            agent_llm::provider::ProviderRegistry::new(&[]),
-        ));
+        let providers = Arc::new(Mutex::new(agent_llm::provider::ProviderRegistry::new(&[])));
         let critic = Arc::new(CriticAgent::new(providers));
         let orchestrator = OrchestratorAgent::new(dispatcher, critic);
         let mut graph = TaskGraph::new("g1".into(), "empty test".into());
@@ -541,9 +540,7 @@ mod tests {
     async fn test_orchestrator_single_task() {
         let mut dispatcher = Dispatcher::new();
         dispatcher.register(Box::new(MockWorker(WorkerKind::Thinker)));
-        let providers = Arc::new(Mutex::new(
-            agent_llm::provider::ProviderRegistry::new(&[]),
-        ));
+        let providers = Arc::new(Mutex::new(agent_llm::provider::ProviderRegistry::new(&[])));
         let critic = Arc::new(CriticAgent::new(providers));
         let orchestrator = OrchestratorAgent::new(dispatcher, critic);
         let mut graph = TaskGraph::new("g2".into(), "single task test".into());
@@ -555,14 +552,14 @@ mod tests {
         ));
         let result = orchestrator.execute_graph(&mut graph).await.unwrap();
         assert!(result.contains("Test step"));
-        assert_eq!(
-            graph.get_node("s1").unwrap().status,
-            NodeStatus::Completed
-        );
+        assert_eq!(graph.get_node("s1").unwrap().status, NodeStatus::Completed);
     }
 
     #[test]
     fn test_orchestration_phase_ordering() {
-        assert_ne!(OrchestrationPhase::Idle as u8, OrchestrationPhase::Done as u8);
+        assert_ne!(
+            OrchestrationPhase::Idle as u8,
+            OrchestrationPhase::Done as u8
+        );
     }
 }

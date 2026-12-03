@@ -2,10 +2,12 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use serde_json::json;
-use tokio::io::{duplex, AsyncBufReadExt, AsyncWriteExt, BufReader, DuplexStream, ReadHalf, WriteHalf};
+use tokio::io::{
+    duplex, AsyncBufReadExt, AsyncWriteExt, BufReader, DuplexStream, ReadHalf, WriteHalf,
+};
 
 use agent_client::{Client, ClientError, Transport, TransportRead, TransportWrite};
-use agent_protocol::jsonrpc::{decode, encode, codes, EventFrame, Message, RpcError};
+use agent_protocol::jsonrpc::{codes, decode, encode, EventFrame, Message, RpcError};
 
 struct TestTransport(DuplexStream);
 
@@ -15,10 +17,7 @@ impl Transport for TestTransport {
 
     fn split(self) -> (Self::Read, Self::Write) {
         let (read, write) = tokio::io::split(self.0);
-        (
-            TestReader(BufReader::new(read)),
-            TestWriter(write),
-        )
+        (TestReader(BufReader::new(read)), TestWriter(write))
     }
 }
 
@@ -133,10 +132,7 @@ async fn request_response_and_events_are_demultiplexed() {
     let client = Client::spawn(TestTransport(client_half));
     let mut events = client.subscribe();
 
-    let v = client
-        .request("initialize", json!({}))
-        .await
-        .unwrap();
+    let v = client.request("initialize", json!({})).await.unwrap();
     assert_eq!(v["protocol_version"], 1);
 
     let v = client

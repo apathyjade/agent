@@ -30,31 +30,33 @@ impl Database {
         let mut stmt = self.conn.prepare(
             "SELECT id, title, model_id, system_prompt, persona_id, config, title_source, archived, created_at, updated_at, mode, execution_status, active_plan_id, project_id, intent_domain_id, intent_domain_mode FROM sessions ORDER BY updated_at DESC",
         )?;
-        let sessions = stmt.query_map([], |row| {
-            let intent_domain_id: Option<String> = row.get(14)?;
-            let stored_mode: String = row.get(15)?;
-            Ok(Session {
-                id: row.get(0)?,
-                title: row.get(1)?,
-                model_id: row.get(2)?,
-                system_prompt: row.get(3)?,
-                persona_id: row.get(4)?,
-                config: row.get(5)?,
-                title_source: row.get(6)?,
-                archived: row.get::<_, i32>(7)? != 0,
-                created_at: row.get(8)?,
-                updated_at: row.get(9)?,
-                mode: row.get(10)?,
-                execution_status: row.get(11)?,
-                active_plan_id: row.get(12)?,
-                project_id: row.get(13)?,
-                intent_domain_mode: normalize_intent_domain_mode(
-                    intent_domain_id.as_deref(),
-                    &stored_mode,
-                ),
-                intent_domain_id,
-            })
-        })?.collect::<std::result::Result<Vec<_>, _>>()?;
+        let sessions = stmt
+            .query_map([], |row| {
+                let intent_domain_id: Option<String> = row.get(14)?;
+                let stored_mode: String = row.get(15)?;
+                Ok(Session {
+                    id: row.get(0)?,
+                    title: row.get(1)?,
+                    model_id: row.get(2)?,
+                    system_prompt: row.get(3)?,
+                    persona_id: row.get(4)?,
+                    config: row.get(5)?,
+                    title_source: row.get(6)?,
+                    archived: row.get::<_, i32>(7)? != 0,
+                    created_at: row.get(8)?,
+                    updated_at: row.get(9)?,
+                    mode: row.get(10)?,
+                    execution_status: row.get(11)?,
+                    active_plan_id: row.get(12)?,
+                    project_id: row.get(13)?,
+                    intent_domain_mode: normalize_intent_domain_mode(
+                        intent_domain_id.as_deref(),
+                        &stored_mode,
+                    ),
+                    intent_domain_id,
+                })
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
         Ok(sessions)
     }
 
@@ -63,31 +65,33 @@ impl Database {
         let mut stmt = self.conn.prepare(
             "SELECT id, title, model_id, system_prompt, persona_id, config, title_source, archived, created_at, updated_at, mode, execution_status, active_plan_id, project_id, intent_domain_id, intent_domain_mode FROM sessions WHERE id = ?1",
         )?;
-        let sess = stmt.query_row(params![id], |row| {
-            let intent_domain_id: Option<String> = row.get(14)?;
-            let stored_mode: String = row.get(15)?;
-            Ok(Session {
-                id: row.get(0)?,
-                title: row.get(1)?,
-                model_id: row.get(2)?,
-                system_prompt: row.get(3)?,
-                persona_id: row.get(4)?,
-                config: row.get(5)?,
-                title_source: row.get(6)?,
-                archived: row.get::<_, i32>(7)? != 0,
-                created_at: row.get(8)?,
-                updated_at: row.get(9)?,
-                mode: row.get(10)?,
-                execution_status: row.get(11)?,
-                active_plan_id: row.get(12)?,
-                project_id: row.get(13)?,
-                intent_domain_mode: normalize_intent_domain_mode(
-                    intent_domain_id.as_deref(),
-                    &stored_mode,
-                ),
-                intent_domain_id,
+        let sess = stmt
+            .query_row(params![id], |row| {
+                let intent_domain_id: Option<String> = row.get(14)?;
+                let stored_mode: String = row.get(15)?;
+                Ok(Session {
+                    id: row.get(0)?,
+                    title: row.get(1)?,
+                    model_id: row.get(2)?,
+                    system_prompt: row.get(3)?,
+                    persona_id: row.get(4)?,
+                    config: row.get(5)?,
+                    title_source: row.get(6)?,
+                    archived: row.get::<_, i32>(7)? != 0,
+                    created_at: row.get(8)?,
+                    updated_at: row.get(9)?,
+                    mode: row.get(10)?,
+                    execution_status: row.get(11)?,
+                    active_plan_id: row.get(12)?,
+                    project_id: row.get(13)?,
+                    intent_domain_mode: normalize_intent_domain_mode(
+                        intent_domain_id.as_deref(),
+                        &stored_mode,
+                    ),
+                    intent_domain_id,
+                })
             })
-        }).optional()?;
+            .optional()?;
         Ok(sess)
     }
 
@@ -95,35 +99,58 @@ impl Database {
     ///
     /// 四条 DELETE 语句**没有包在事务中**：极端失败情况下可能只删掉一部分。
     pub fn delete_session(&self, id: &str) -> Result<()> {
-        self.conn.execute("DELETE FROM session_turn_logs WHERE session_id = ?1", params![id])?;
-        self.conn.execute("DELETE FROM session_summaries WHERE session_id = ?1", params![id])?;
-        self.conn.execute("DELETE FROM messages WHERE session_id = ?1", params![id])?;
-        self.conn.execute("DELETE FROM sessions WHERE id = ?1", params![id])?;
-        self.conn.execute("DELETE FROM settings WHERE key = ?1", params![format!("request_ctx:{}", id)])?;
+        self.conn.execute(
+            "DELETE FROM session_turn_logs WHERE session_id = ?1",
+            params![id],
+        )?;
+        self.conn.execute(
+            "DELETE FROM session_summaries WHERE session_id = ?1",
+            params![id],
+        )?;
+        self.conn
+            .execute("DELETE FROM messages WHERE session_id = ?1", params![id])?;
+        self.conn
+            .execute("DELETE FROM sessions WHERE id = ?1", params![id])?;
+        self.conn.execute(
+            "DELETE FROM settings WHERE key = ?1",
+            params![format!("request_ctx:{}", id)],
+        )?;
         Ok(())
     }
 
     /// 更新标题，并把 `updated_at` 刷新为当前时间。
     pub fn update_session_title(&self, id: &str, title: &str) -> Result<()> {
-        self.conn.execute("UPDATE sessions SET title = ?1, updated_at = datetime('now') WHERE id = ?2", params![title, id])?;
+        self.conn.execute(
+            "UPDATE sessions SET title = ?1, updated_at = datetime('now') WHERE id = ?2",
+            params![title, id],
+        )?;
         Ok(())
     }
 
     /// 更新模型 id，并把 `updated_at` 刷新为当前时间。
     pub fn update_session_model(&self, id: &str, model_id: &str) -> Result<()> {
-        self.conn.execute("UPDATE sessions SET model_id = ?1, updated_at = datetime('now') WHERE id = ?2", params![model_id, id])?;
+        self.conn.execute(
+            "UPDATE sessions SET model_id = ?1, updated_at = datetime('now') WHERE id = ?2",
+            params![model_id, id],
+        )?;
         Ok(())
     }
 
     /// 更新会话级系统提示词，并把 `updated_at` 刷新为当前时间。
     pub fn update_session_system_prompt(&self, id: &str, system_prompt: &str) -> Result<()> {
-        self.conn.execute("UPDATE sessions SET system_prompt = ?1, updated_at = datetime('now') WHERE id = ?2", params![system_prompt, id])?;
+        self.conn.execute(
+            "UPDATE sessions SET system_prompt = ?1, updated_at = datetime('now') WHERE id = ?2",
+            params![system_prompt, id],
+        )?;
         Ok(())
     }
 
     /// 更新会话配置 JSON 字符串，并把 `updated_at` 刷新为当前时间。
     pub fn update_session_config(&self, id: &str, config: &str) -> Result<()> {
-        self.conn.execute("UPDATE sessions SET config = ?1, updated_at = datetime('now') WHERE id = ?2", params![config, id])?;
+        self.conn.execute(
+            "UPDATE sessions SET config = ?1, updated_at = datetime('now') WHERE id = ?2",
+            params![config, id],
+        )?;
         Ok(())
     }
 
@@ -147,7 +174,10 @@ impl Database {
     ///
     /// 项目内 `PRAGMA foreign_keys` 为 OFF，领域删除时必须显式调用本方法；
     /// 传入事务连接可与删除操作保持原子。
-    pub(crate) fn clear_intent_domain_references_on(conn: &Connection, domain_id: &str) -> Result<()> {
+    pub(crate) fn clear_intent_domain_references_on(
+        conn: &Connection,
+        domain_id: &str,
+    ) -> Result<()> {
         conn.execute(
             "UPDATE sessions SET intent_domain_id = NULL, intent_domain_mode = 'none' WHERE intent_domain_id = ?1",
             params![domain_id],
@@ -162,8 +192,14 @@ impl Database {
 
     /// 清空会话的全部消息，并把会话的 `updated_at` 刷新为当前时间。
     pub fn clear_messages(&self, session_id: &str) -> Result<()> {
-        self.conn.execute("DELETE FROM messages WHERE session_id = ?1", params![session_id])?;
-        self.conn.execute("UPDATE sessions SET updated_at = datetime('now') WHERE id = ?1", params![session_id])?;
+        self.conn.execute(
+            "DELETE FROM messages WHERE session_id = ?1",
+            params![session_id],
+        )?;
+        self.conn.execute(
+            "UPDATE sessions SET updated_at = datetime('now') WHERE id = ?1",
+            params![session_id],
+        )?;
         Ok(())
     }
 
@@ -185,20 +221,22 @@ impl Database {
             "SELECT id, session_id, message_start_id, message_end_id, summary, key_points, original_token_count, summary_token_count, model_used, created_at
              FROM session_summaries WHERE session_id = ?1 ORDER BY created_at ASC",
         )?;
-        let summaries = stmt.query_map(params![session_id], |row| {
-            Ok(SessionSummary {
-                id: row.get(0)?,
-                session_id: row.get(1)?,
-                message_start_id: row.get(2)?,
-                message_end_id: row.get(3)?,
-                summary: row.get(4)?,
-                key_points: row.get(5)?,
-                original_token_count: row.get(6)?,
-                summary_token_count: row.get(7)?,
-                model_used: row.get(8)?,
-                created_at: row.get(9)?,
-            })
-        })?.collect::<std::result::Result<Vec<_>, _>>()?;
+        let summaries = stmt
+            .query_map(params![session_id], |row| {
+                Ok(SessionSummary {
+                    id: row.get(0)?,
+                    session_id: row.get(1)?,
+                    message_start_id: row.get(2)?,
+                    message_end_id: row.get(3)?,
+                    summary: row.get(4)?,
+                    key_points: row.get(5)?,
+                    original_token_count: row.get(6)?,
+                    summary_token_count: row.get(7)?,
+                    model_used: row.get(8)?,
+                    created_at: row.get(9)?,
+                })
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
         Ok(summaries)
     }
 
@@ -207,7 +245,9 @@ impl Database {
         let mut stmt = self.conn.prepare(
             "SELECT message_end_id FROM session_summaries WHERE session_id = ?1 ORDER BY created_at DESC LIMIT 1",
         )?;
-        let id = stmt.query_row(params![session_id], |row| row.get(0)).optional()?;
+        let id = stmt
+            .query_row(params![session_id], |row| row.get(0))
+            .optional()?;
         Ok(id)
     }
 
@@ -217,19 +257,28 @@ impl Database {
             "SELECT id FROM sessions WHERE archived = 0 AND updated_at < datetime('now', ?1)",
         )?;
         let since = format!("-{} days", archive_after_days);
-        let ids = stmt.query_map(params![since], |row| row.get::<_, String>(0))?
+        let ids = stmt
+            .query_map(params![since], |row| row.get::<_, String>(0))?
             .collect::<std::result::Result<Vec<_>, _>>()?;
         Ok(ids)
     }
 
     /// 设置归档标记；不刷新 `updated_at`。
     pub fn set_session_archived(&self, id: &str, archived: bool) -> Result<()> {
-        self.conn.execute("UPDATE sessions SET archived = ?1 WHERE id = ?2", params![archived as i32, id])?;
+        self.conn.execute(
+            "UPDATE sessions SET archived = ?1 WHERE id = ?2",
+            params![archived as i32, id],
+        )?;
         Ok(())
     }
 
     /// 同时更新标题与标题来源（`title_source`），并刷新 `updated_at`。
-    pub fn update_session_title_with_source(&self, id: &str, title: &str, source: &str) -> Result<()> {
+    pub fn update_session_title_with_source(
+        &self,
+        id: &str,
+        title: &str,
+        source: &str,
+    ) -> Result<()> {
         self.conn.execute(
             "UPDATE sessions SET title = ?1, title_source = ?2, updated_at = datetime('now') WHERE id = ?3",
             params![title, source, id],
@@ -245,7 +294,10 @@ impl Database {
             "INSERT INTO messages (id, session_id, role, content, tool_calls, tool_call_id, tool_name, tokens, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
             params![msg.id, msg.session_id, msg.role, msg.content, msg.tool_calls, msg.tool_call_id, msg.tool_name, msg.tokens, msg.created_at],
         )?;
-        self.conn.execute("UPDATE sessions SET updated_at = datetime('now') WHERE id = ?1", params![msg.session_id])?;
+        self.conn.execute(
+            "UPDATE sessions SET updated_at = datetime('now') WHERE id = ?1",
+            params![msg.session_id],
+        )?;
         Ok(())
     }
 
@@ -254,9 +306,21 @@ impl Database {
         let mut stmt = self.conn.prepare(
             "SELECT id, session_id, role, content, tool_calls, tool_call_id, tool_name, tokens, created_at FROM messages WHERE session_id = ?1 ORDER BY created_at ASC",
         )?;
-        let messages = stmt.query_map(params![session_id], |row| {
-            Ok(Message { id: row.get(0)?, session_id: row.get(1)?, role: row.get(2)?, content: row.get(3)?, tool_calls: row.get(4)?, tool_call_id: row.get(5)?, tool_name: row.get(6)?, tokens: row.get(7)?, created_at: row.get(8)? })
-        })?.collect::<std::result::Result<Vec<_>, _>>()?;
+        let messages = stmt
+            .query_map(params![session_id], |row| {
+                Ok(Message {
+                    id: row.get(0)?,
+                    session_id: row.get(1)?,
+                    role: row.get(2)?,
+                    content: row.get(3)?,
+                    tool_calls: row.get(4)?,
+                    tool_call_id: row.get(5)?,
+                    tool_name: row.get(6)?,
+                    tokens: row.get(7)?,
+                    created_at: row.get(8)?,
+                })
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
         Ok(messages)
     }
 
@@ -268,7 +332,9 @@ impl Database {
 
     /// 读取设置；键不存在返回 `None`。
     pub fn get_setting(&self, key: &str) -> Result<Option<String>> {
-        let mut stmt = self.conn.prepare("SELECT value FROM settings WHERE key = ?1")?;
+        let mut stmt = self
+            .conn
+            .prepare("SELECT value FROM settings WHERE key = ?1")?;
         let value = stmt.query_row(params![key], |row| row.get(0)).optional()?;
         Ok(value)
     }
@@ -276,14 +342,22 @@ impl Database {
     /// 读取全部设置，**无序**：调用方不应依赖返回顺序。
     pub fn get_all_settings(&self) -> Result<Vec<Setting>> {
         let mut stmt = self.conn.prepare("SELECT key, value FROM settings")?;
-        let settings = stmt.query_map([], |row| Ok(Setting { key: row.get(0)?, value: row.get(1)? }))?.collect::<std::result::Result<Vec<_>, _>>()?;
+        let settings = stmt
+            .query_map([], |row| {
+                Ok(Setting {
+                    key: row.get(0)?,
+                    value: row.get(1)?,
+                })
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
         Ok(settings)
     }
 
     /// 插入系统提示词。若 `is_default` 为真，先清空其他默认标记；两条语句未包事务。
     pub fn create_system_prompt(&self, prompt: &SystemPrompt) -> Result<()> {
         if prompt.is_default {
-            self.conn.execute("UPDATE system_prompts SET is_default = 0", [])?;
+            self.conn
+                .execute("UPDATE system_prompts SET is_default = 0", [])?;
         }
         self.conn.execute(
             "INSERT INTO system_prompts (id, name, content, is_default, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
@@ -295,24 +369,43 @@ impl Database {
     /// 列出全部提示词，按 `created_at` 倒序。
     pub fn list_system_prompts(&self) -> Result<Vec<SystemPrompt>> {
         let mut stmt = self.conn.prepare("SELECT id, name, content, is_default, created_at FROM system_prompts ORDER BY created_at DESC")?;
-        let prompts = stmt.query_map([], |row| {
-            Ok(SystemPrompt { id: row.get(0)?, name: row.get(1)?, content: row.get(2)?, is_default: row.get::<_, i32>(3)? != 0, created_at: row.get(4)? })
-        })?.collect::<std::result::Result<Vec<_>, _>>()?;
+        let prompts = stmt
+            .query_map([], |row| {
+                Ok(SystemPrompt {
+                    id: row.get(0)?,
+                    name: row.get(1)?,
+                    content: row.get(2)?,
+                    is_default: row.get::<_, i32>(3)? != 0,
+                    created_at: row.get(4)?,
+                })
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
         Ok(prompts)
     }
 
     /// 按 id 取提示词；不存在返回 `None`。
     pub fn get_system_prompt(&self, id: &str) -> Result<Option<SystemPrompt>> {
-        let mut stmt = self.conn.prepare("SELECT id, name, content, is_default, created_at FROM system_prompts WHERE id = ?1")?;
-        let prompt = stmt.query_row(params![id], |row| {
-            Ok(SystemPrompt { id: row.get(0)?, name: row.get(1)?, content: row.get(2)?, is_default: row.get::<_, i32>(3)? != 0, created_at: row.get(4)? })
-        }).optional()?;
+        let mut stmt = self.conn.prepare(
+            "SELECT id, name, content, is_default, created_at FROM system_prompts WHERE id = ?1",
+        )?;
+        let prompt = stmt
+            .query_row(params![id], |row| {
+                Ok(SystemPrompt {
+                    id: row.get(0)?,
+                    name: row.get(1)?,
+                    content: row.get(2)?,
+                    is_default: row.get::<_, i32>(3)? != 0,
+                    created_at: row.get(4)?,
+                })
+            })
+            .optional()?;
         Ok(prompt)
     }
 
     /// 删除提示词；不存在时静默成功。
     pub fn delete_system_prompt(&self, id: &str) -> Result<()> {
-        self.conn.execute("DELETE FROM system_prompts WHERE id = ?1", params![id])?;
+        self.conn
+            .execute("DELETE FROM system_prompts WHERE id = ?1", params![id])?;
         Ok(())
     }
 
@@ -320,17 +413,29 @@ impl Database {
     ///
     /// id 不存在时不会留下任何默认项，也不报错。
     pub fn set_default_system_prompt(&self, id: &str) -> Result<()> {
-        self.conn.execute("UPDATE system_prompts SET is_default = 0", [])?;
-        self.conn.execute("UPDATE system_prompts SET is_default = 1 WHERE id = ?1", params![id])?;
+        self.conn
+            .execute("UPDATE system_prompts SET is_default = 0", [])?;
+        self.conn.execute(
+            "UPDATE system_prompts SET is_default = 1 WHERE id = ?1",
+            params![id],
+        )?;
         Ok(())
     }
 
     /// 取默认提示词；没有默认项时返回 `None`。
     pub fn get_default_system_prompt(&self) -> Result<Option<SystemPrompt>> {
         let mut stmt = self.conn.prepare("SELECT id, name, content, is_default, created_at FROM system_prompts WHERE is_default = 1 LIMIT 1")?;
-        let prompt = stmt.query_row([], |row| {
-            Ok(SystemPrompt { id: row.get(0)?, name: row.get(1)?, content: row.get(2)?, is_default: row.get::<_, i32>(3)? != 0, created_at: row.get(4)? })
-        }).optional()?;
+        let prompt = stmt
+            .query_row([], |row| {
+                Ok(SystemPrompt {
+                    id: row.get(0)?,
+                    name: row.get(1)?,
+                    content: row.get(2)?,
+                    is_default: row.get::<_, i32>(3)? != 0,
+                    created_at: row.get(4)?,
+                })
+            })
+            .optional()?;
         Ok(prompt)
     }
 
@@ -338,7 +443,11 @@ impl Database {
 
     /// 只更新会话的 `execution_status`（JSON 字符串），不刷新 `updated_at`。
     /// 只更新会话的 `execution_status`（JSON 字符串），不刷新 `updated_at`。
-    pub fn update_session_execution_status(&self, session_id: &str, status_json: &str) -> Result<()> {
+    pub fn update_session_execution_status(
+        &self,
+        session_id: &str,
+        status_json: &str,
+    ) -> Result<()> {
         self.conn.execute(
             "UPDATE sessions SET execution_status = ?1 WHERE id = ?2",
             params![status_json, session_id],
@@ -347,7 +456,13 @@ impl Database {
     }
 
     /// 一次性更新会话的运行模式、执行状态与活跃计划 id；`active_plan_id` 为 `None` 表示清空。
-    pub fn update_session_execution(&self, session_id: &str, mode: &str, status_json: &str, active_plan_id: Option<&str>) -> Result<()> {
+    pub fn update_session_execution(
+        &self,
+        session_id: &str,
+        mode: &str,
+        status_json: &str,
+        active_plan_id: Option<&str>,
+    ) -> Result<()> {
         self.conn.execute(
             "UPDATE sessions SET mode = ?1, execution_status = ?2, active_plan_id = ?3 WHERE id = ?4",
             params![mode, status_json, active_plan_id, session_id],

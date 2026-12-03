@@ -7,9 +7,9 @@ use async_trait::async_trait;
 use std::sync::Arc;
 use tokio::sync::Mutex;
 
-use agent_llm::provider::ProviderRegistry;
-use agent_core::error::Result;
 use crate::workers::{SubTask, WorkerAgent, WorkerKind, WorkerResult};
+use agent_core::error::Result;
+use agent_llm::provider::ProviderRegistry;
 
 const COT_SYSTEM_PROMPT: &str = r#"You are a deep thinking module. Structure your reasoning in these phases:
 
@@ -56,7 +56,11 @@ impl WorkerAgent for ThinkerWorker {
         let start = std::time::Instant::now();
 
         let system_prompt = if let Some(ctx) = &task.context {
-            format!("{}\n\nAdditional context:\n{}", COT_SYSTEM_PROMPT, serde_json::to_string_pretty(ctx).unwrap_or_default())
+            format!(
+                "{}\n\nAdditional context:\n{}",
+                COT_SYSTEM_PROMPT,
+                serde_json::to_string_pretty(ctx).unwrap_or_default()
+            )
         } else {
             COT_SYSTEM_PROMPT.to_string()
         };
@@ -83,9 +87,7 @@ mod tests {
 
     #[test]
     fn test_thinker_kind() {
-        let providers = Arc::new(Mutex::new(
-            agent_llm::provider::ProviderRegistry::new(&[]),
-        ));
+        let providers = Arc::new(Mutex::new(agent_llm::provider::ProviderRegistry::new(&[])));
         let worker = ThinkerWorker::new(providers);
         assert_eq!(worker.kind(), WorkerKind::Thinker);
         assert!(!worker.description().is_empty());

@@ -86,7 +86,9 @@ export function ProjectSessionInfo() {
           {rows.map((row) => (
             <div key={row.label} className="flex gap-2 text-xs">
               <dt className="w-14 flex-shrink-0 text-gray-400 dark:text-gray-500">{row.label}</dt>
-              <dd className="min-w-0 flex-1 text-gray-700 dark:text-gray-200 break-words">{row.value}</dd>
+              <dd className="min-w-0 flex-1 text-gray-700 dark:text-gray-200 break-words">
+                {row.value}
+              </dd>
             </div>
           ))}
         </dl>
@@ -113,16 +115,23 @@ export function ProjectSessionInfo() {
             <div className="text-gray-700 dark:text-gray-200">不可得</div>
           </div>
         </div>
-        <p className="text-[10px] text-gray-400 dark:text-gray-500">当前链路无稳定 usage 数据，Token 用量不可得。</p>
+        <p className="text-[10px] text-gray-400 dark:text-gray-500">
+          当前链路无稳定 usage 数据，Token 用量不可得。
+        </p>
       </div>
 
       {/* 模型分布 Top 3 */}
       {models.length > 0 && (
         <div className="space-y-1">
-          <span className="text-xs font-medium text-gray-700 dark:text-gray-200">模型分布（Top 3）</span>
+          <span className="text-xs font-medium text-gray-700 dark:text-gray-200">
+            模型分布（Top 3）
+          </span>
           <ul className="space-y-0.5">
             {models.map(({ model, count }) => (
-              <li key={model} className="flex justify-between text-[11px] text-gray-600 dark:text-gray-300">
+              <li
+                key={model}
+                className="flex justify-between text-[11px] text-gray-600 dark:text-gray-300"
+              >
                 <span className="min-w-0 truncate">{model}</span>
                 <span className="text-gray-400 dark:text-gray-500 flex-shrink-0">{`×${count}`}</span>
               </li>

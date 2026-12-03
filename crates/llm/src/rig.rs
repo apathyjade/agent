@@ -43,10 +43,10 @@ use rig::driver::DynModel;
 use rig::operation::Completion;
 use rig::streaming::{Item, StreamEvent};
 
-use crate::tool_policy::{shared_state, InvalidCallHook, SharedPolicyState, ToolPolicyHook};
-use agent_core::error::{AppError, Result};
 use crate::model::{ModelConfig, ModelProvider};
 use crate::provider::{ApprovalGate, ProviderBox, ToolRuntime, TurnOutcome};
+use crate::tool_policy::{shared_state, InvalidCallHook, SharedPolicyState, ToolPolicyHook};
+use agent_core::error::{AppError, Result};
 
 // ---------------------------------------------------------------------------
 // RigProvider —— 对 Rig completion model 的包装
@@ -87,7 +87,12 @@ impl RigProvider {
         AgentBuilder::new(self.model.clone()).preamble(preamble)
     }
 
-    fn agent_with_tools(&self, preamble: &str, runtime: ToolRuntime, state: SharedPolicyState) -> AgentBuilder {
+    fn agent_with_tools(
+        &self,
+        preamble: &str,
+        runtime: ToolRuntime,
+        state: SharedPolicyState,
+    ) -> AgentBuilder {
         // hook 必须挂在 builder 上：审批与终态记录都发生在 Rig 的 dispatch
         // 边界，挂到 runner 上会漏掉流式路径之外的重试。
         let builder = self
@@ -252,7 +257,8 @@ pub(crate) fn turn_outcome(
 fn box_stream(stream: rig::agent::StreamingResult) -> BoxStream<'static, Result<String>> {
     Box::pin(stream.map(|item| match item {
         Ok(MultiTurnStreamItem::StreamAssistantItem(Item::Event(StreamEvent::Text {
-            text, ..
+            text,
+            ..
         }))) => Ok(text),
         Ok(MultiTurnStreamItem::FinalResponse(response)) => Ok(response.output()),
         Ok(_) => Ok(String::new()),
@@ -398,7 +404,8 @@ pub fn create_rig_provider_with_approval(
             if has_custom_base {
                 log::info!(
                     "Using OpenAI-compatible Rig client for '{}' with base_url: {}",
-                    model.id, api_base
+                    model.id,
+                    api_base
                 );
             }
 
@@ -451,8 +458,8 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tool_policy::shared_state;
     use crate::provider::ToolCallStatus;
+    use crate::tool_policy::shared_state;
     use rig::completion::Message;
     use rig::run::PromptResponse;
 
@@ -479,7 +486,10 @@ mod tests {
             outcome.decisions.get("call_1"),
             Some(&ToolCallStatus::Completed)
         );
-        assert_eq!(outcome.decisions.get("call_2"), Some(&ToolCallStatus::Failed));
+        assert_eq!(
+            outcome.decisions.get("call_2"),
+            Some(&ToolCallStatus::Failed)
+        );
     }
 
     #[test]
@@ -494,5 +504,3 @@ mod tests {
         assert!(outcome.decisions.is_empty());
     }
 }
-
-

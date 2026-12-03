@@ -4,8 +4,8 @@
 
 use async_trait::async_trait;
 
-use agent_core::error::Result;
 use crate::workers::{SubTask, WorkerAgent, WorkerKind, WorkerResult};
+use agent_core::error::Result;
 
 /// 网页搜索与抓取 worker。
 pub struct WebWorker;
@@ -39,13 +39,9 @@ impl WebWorker {
                                 query, preview
                             ));
                         }
-                        Err(e) => {
-                            result.push_str(&format!("Search error reading body: {}\n", e))
-                        }
+                        Err(e) => result.push_str(&format!("Search error reading body: {}\n", e)),
                     },
-                    Err(e) => {
-                        result.push_str(&format!("Search error connecting: {}\n", e))
-                    }
+                    Err(e) => result.push_str(&format!("Search error connecting: {}\n", e)),
                 }
             } else if trimmed.starts_with("@@fetch(") && trimmed.ends_with(')') {
                 let url = trimmed[8..trimmed.len() - 1].trim().trim_matches('"');
@@ -56,13 +52,9 @@ impl WebWorker {
                             let preview: String = text.chars().take(2000).collect();
                             result.push_str(&format!("Content from {}:\n{}\n", url, preview));
                         }
-                        Err(e) => {
-                            result.push_str(&format!("Fetch error reading body: {}\n", e))
-                        }
+                        Err(e) => result.push_str(&format!("Fetch error reading body: {}\n", e)),
                     },
-                    Err(e) => {
-                        result.push_str(&format!("Fetch error connecting: {}\n", e))
-                    }
+                    Err(e) => result.push_str(&format!("Fetch error connecting: {}\n", e)),
                 }
             }
         }

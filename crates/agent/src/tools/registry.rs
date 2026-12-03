@@ -13,10 +13,10 @@ use std::sync::Arc;
 
 use serde_json::Value;
 
-use agent_core::error::{AppError, Result};
 use crate::tools::base::{category_of, ToolInfo};
 use crate::tools::convert::{into_dynamic, ToolEntry};
 use crate::tools::rig_tools;
+use agent_core::error::{AppError, Result};
 use agent_llm::provider::{
     apply_workspace_trust, decide, ApprovalDecision, ApprovalGate, ToolPolicyMeta, ToolRuntime,
 };
@@ -97,7 +97,11 @@ impl ToolRegistry {
         }
 
         // 本地跨平台/网络/时间工具。
-        registry.register("shell", into_dynamic(crate::tools::shell::Shell::default()), true);
+        registry.register(
+            "shell",
+            into_dynamic(crate::tools::shell::Shell::default()),
+            true,
+        );
         registry.register("fetch", into_dynamic(crate::tools::fetch::Fetch), true);
         registry.register("now", into_dynamic(crate::tools::now::Now), true);
         registry.register(
@@ -147,7 +151,10 @@ impl ToolRegistry {
 
     /// 是否为内置工具（来源标记为 `builtin`）。
     pub fn is_builtin(&self, name: &str) -> bool {
-        self.sources.get(name).map(|s| s == "builtin").unwrap_or(false)
+        self.sources
+            .get(name)
+            .map(|s| s == "builtin")
+            .unwrap_or(false)
     }
 
     /// 出厂是否默认启用；MCP 工具在注册时记为 true，重置不覆盖。
@@ -231,7 +238,9 @@ impl ToolRegistry {
                         .and_then(|c| c.as_str())
                         .map(crate::tools::shell::extract_abs_paths)
                         .filter(|p| !p.is_empty())
-                        .map(|p| rig::__core::tool::Touches::Writes(rig::__core::tool::Scope::Paths(p)))
+                        .map(|p| {
+                            rig::__core::tool::Touches::Writes(rig::__core::tool::Scope::Paths(p))
+                        })
                 }));
             }
             meta.insert(name, policy_meta);
@@ -339,7 +348,11 @@ impl ToolRegistry {
     ///
     /// 返回 JSON 的工具直接解析；返回纯文本的工具则原样包成字符串。
     /// 不做「解析失败即报错」——工具输出形态本来就允许是文本。
-    pub fn execute(&self, name: &str, input: Value) -> impl Future<Output = Result<Value>> + Send + '_ {
+    pub fn execute(
+        &self,
+        name: &str,
+        input: Value,
+    ) -> impl Future<Output = Result<Value>> + Send + '_ {
         self.execute_with_policy(name, input, None)
     }
 
@@ -364,7 +377,7 @@ impl ToolRegistry {
         allowed: Option<&[String]>,
         base: Option<&Path>,
     ) -> impl Future<Output = Result<Value>> + Send + '_ {
-        let denied = allowed.map_or(false, |list| !self.allowed_in_scope(name, list));
+        let denied = allowed.is_some_and(|list| !self.allowed_in_scope(name, list));
         let name_owned = name.to_string();
         let base_owned = base.map(Path::to_path_buf);
         async move {
@@ -374,7 +387,8 @@ impl ToolRegistry {
                     name_owned
                 )));
             }
-            self.run_entry(&name_owned, input, base_owned.as_deref()).await
+            self.run_entry(&name_owned, input, base_owned.as_deref())
+                .await
         }
     }
 
@@ -394,10 +408,10 @@ impl ToolRegistry {
             let definition = entry.tool.definition();
             match apply_workspace_trust(
                 decide(
-                gate.policy(),
-                definition.name.as_str(),
-                &definition.annotations,
-                footprint.as_ref(),
+                    gate.policy(),
+                    definition.name.as_str(),
+                    &definition.annotations,
+                    footprint.as_ref(),
                 ),
                 gate.policy(),
                 definition.name.as_str(),
@@ -513,7 +527,9 @@ mod tests {
             "测试工具",
             json!({ "type": "object", "properties": {} }),
             move |_args: Value| {
-                Box::pin(async move { Ok::<ToolOutput, ToolExecutionError>(ToolOutput::text("ok")) })
+                Box::pin(
+                    async move { Ok::<ToolOutput, ToolExecutionError>(ToolOutput::text("ok")) },
+                )
             },
         );
         ToolEntry::from_dynamic(dynamic)

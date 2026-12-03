@@ -57,7 +57,10 @@ async fn create_session_then_list_roundtrip() {
         .iter()
         .filter_map(|s| s["id"].as_str())
         .collect();
-    assert!(ids.contains(&id.as_str()), "created session missing: {listed}");
+    assert!(
+        ids.contains(&id.as_str()),
+        "created session missing: {listed}"
+    );
 }
 
 /// 缺失必填参数返回 `-32602`。

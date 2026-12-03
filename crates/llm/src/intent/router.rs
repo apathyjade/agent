@@ -5,27 +5,23 @@ use std::time::{Duration, Instant};
 use chrono::Utc;
 use tokio::sync::{Mutex, RwLock};
 
-use agent_core::db::models::IntentRecord;
-use agent_core::db::repository::Database;
 use crate::embedding::EmbeddingService;
 use crate::intent::classifier::{DecomposeOutcome, IntentDecomposer};
 use crate::intent::index::{intent_units, IntentVectorIndex};
 use crate::intent::probe::probe;
-use crate::intent::scope::{
-    self, CatalogTool, IntentScopeV1, ResourceCatalog, ScopeDraft,
-};
+use crate::intent::scope::{self, CatalogTool, IntentScopeV1, ResourceCatalog, ScopeDraft};
 use crate::intent::usage::{self, UsageSample};
 use crate::intent::{
     DecisionEvidence, DecisionSource, DecomposedIntent, Decomposition, IntentCandidate,
     IntentConfig, IntentResult, PathSelection, RouteContext, RouteTrace, RouterConfig, ScopeStatus,
     ScopeTrace, TraceIntent,
 };
+use agent_core::db::models::IntentRecord;
+use agent_core::db::repository::Database;
 
 /// 不参与拆解的意图：闲聊的配方等价于普通聊天，澄清是模型占位意图。
-const EXCLUDED_INTENT_IDS: [&str; 2] = [
-    "builtin.software_dev.chat",
-    "builtin.software_dev.clarify",
-];
+const EXCLUDED_INTENT_IDS: [&str; 2] =
+    ["builtin.software_dev.chat", "builtin.software_dev.clarify"];
 
 /// 进程内保留的路由轨迹条数。
 const TRACE_LIMIT: usize = 50;
@@ -204,21 +200,16 @@ impl IntentRouter {
         for item in &decomposition.intents {
             let stored = {
                 let db = self.db.lock().await;
-                db.get_scope(
-                    agent_core::db::scope_repo::OWNER_INTENT,
-                    &item.intent.id,
-                )
-                .ok()
-                .flatten()
+                db.get_scope(agent_core::db::scope_repo::OWNER_INTENT, &item.intent.id)
+                    .ok()
+                    .flatten()
             };
             let scope = stored
                 .and_then(|json| serde_json::from_str::<IntentScopeV1>(&json).ok())
                 .or_else(|| {
-                    item.intent
-                        .config
-                        .enabled_tools
-                        .as_ref()
-                        .map(|tools| IntentScopeV1::allow_exact(&normalize_tool_names(tools.clone())))
+                    item.intent.config.enabled_tools.as_ref().map(|tools| {
+                        IntentScopeV1::allow_exact(&normalize_tool_names(tools.clone()))
+                    })
                 });
             if let Some(scope) = scope {
                 scopes.push(scope);
@@ -251,7 +242,8 @@ impl IntentRouter {
     pub async fn decompose(&self, ctx: RouteContext<'_>) -> Decomposition {
         let started = Instant::now();
         let mut decomposition = self.decompose_inner(&ctx).await;
-        self.apply_scope_draft(&ctx, &mut decomposition, started).await;
+        self.apply_scope_draft(&ctx, &mut decomposition, started)
+            .await;
         self.resolve_scope(&ctx, &mut decomposition).await;
         decomposition.evidence.elapsed_ms = started.elapsed().as_millis() as u64;
         self.record_trace(&decomposition, &ctx).await;
@@ -345,7 +337,8 @@ impl IntentRouter {
         let Some(draft) = outcome else {
             decomposition.scope_status = ScopeStatus::SkippedUnavailable;
             return;
-        };        let selected = draft.tools.as_ref().map_or(0, |tools| tools.len());
+        };
+        let selected = draft.tools.as_ref().map_or(0, |tools| tools.len());
         decomposition.scope_status = ScopeStatus::Applied {
             selected,
             catalog_size,
@@ -388,7 +381,7 @@ impl IntentRouter {
             );
         }
 
-        let Some(candidates) = Self::select_candidates(&data, &ctx) else {
+        let Some(candidates) = Self::select_candidates(&data, ctx) else {
             return Self::finish_zero(
                 DecisionSource::Fallback,
                 Vec::new(),
@@ -492,14 +485,11 @@ impl IntentRouter {
         // 只读探针：只为不确定项附加项目证据，不重排、不改置信度。
         if self.config.probe_enabled && intents.iter().any(|item| item.uncertain) {
             if let Some(project_root) = ctx.project_root {
-                for index in 0..intents.len() {
-                    if !intents[index].uncertain {
+                for item in intents.iter_mut() {
+                    if !item.uncertain {
                         continue;
                     }
-                    let Some(record) = by_id
-                        .get(intents[index].intent.id.as_str())
-                        .copied()
-                    else {
+                    let Some(record) = by_id.get(item.intent.id.as_str()).copied() else {
                         continue;
                     };
                     let wait = budget_left(started, self.config.routing_budget_ms)
@@ -509,20 +499,16 @@ impl IntentRouter {
                     }
                     evidence.probe_used = true;
                     if let Some(text) = probe(record, project_root, wait).await {
-                        intents[index].probe_evidence = Some(text.clone());
-                        intents[index].instruction =
-                            format!("Project evidence:\n{text}\n\n{}", intents[index].instruction);
+                        item.probe_evidence = Some(text.clone());
+                        item.instruction =
+                            format!("Project evidence:\n{text}\n\n{}", item.instruction);
                     }
                 }
             }
         }
 
-        let mut decomposition = Decomposition::from_intents(
-            intents,
-            DecisionSource::Llm,
-            candidates_meta,
-            evidence,
-        );
+        let mut decomposition =
+            Decomposition::from_intents(intents, DecisionSource::Llm, candidates_meta, evidence);
         decomposition.evidence.elapsed_ms = started.elapsed().as_millis() as u64;
         decomposition
     }
@@ -532,7 +518,7 @@ impl IntentRouter {
     /// 领域是硬过滤：没有绑定、领域已不存在或领域内没有启用意图都返回 `None`，
     /// 调用方据此走普通聊天兜底。不存在 `auto`（全领域）分支。
     fn select_candidates(data: &RoutingData, ctx: &RouteContext<'_>) -> Option<Vec<IntentRecord>> {
-        let Some(domain_id) = ctx.prior_domain.filter(|id| {
+        let domain_id = ctx.prior_domain.filter(|id| {
             let exists = data.domain_names.contains_key(*id);
             if !exists {
                 log::warn!(
@@ -541,9 +527,7 @@ impl IntentRouter {
                 );
             }
             exists
-        }) else {
-            return None;
-        };
+        })?;
 
         let candidates: Vec<IntentRecord> = data
             .intents
@@ -578,7 +562,6 @@ impl IntentRouter {
         evidence.elapsed_ms = started.elapsed().as_millis() as u64;
         Decomposition::zero_intent(source, candidates, evidence)
     }
-
 
     /// 一次性读出领域名映射与所有启用意图；任一查询失败都返回 `None`（降级为
     /// 合成闲聊），不向调用方抛错。
@@ -624,7 +607,8 @@ impl IntentRouter {
             .read()
             .map(|guard| guard.clone())
             .unwrap_or_default();
-        let enabled: Vec<&CatalogTool> = catalog.tools().iter().filter(|tool| tool.enabled).collect();
+        let enabled: Vec<&CatalogTool> =
+            catalog.tools().iter().filter(|tool| tool.enabled).collect();
         let catalog_tokens = enabled.iter().map(|tool| tool.est_tokens).sum::<usize>();
         let selected_tokens = match &draft.tools {
             // `None` 表示不限制，等于全量可见，没有节省。
@@ -760,7 +744,6 @@ impl IntentRouter {
 
         self.resolve_tools(session_tools, Some(&union))
     }
-
 }
 
 impl RoutingData {
@@ -876,9 +859,9 @@ fn push_unique_tool(list: &mut Vec<String>, name: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use agent_core::db::models::{IntentDomainRecord, Message};
     use crate::embedding::TextEmbedder;
     use crate::intent::classifier::parse_decompose_reply;
+    use agent_core::db::models::{IntentDomainRecord, Message};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     const TS: &str = "2026-11-05T00:00:00Z";
@@ -1137,10 +1120,8 @@ mod tests {
                 &[mk_intent("alpha", "test.domain", "fast")],
             );
         }
-        let decomposer = ScriptedDecomposer::with_scope(
-            &reply(&[("alpha", "do it", 0.9)]),
-            &["tool_0"],
-        );
+        let decomposer =
+            ScriptedDecomposer::with_scope(&reply(&[("alpha", "do it", 0.9)]), &["tool_0"]);
         let router = router(db, None, decomposer.clone(), config());
         router.set_catalog(ResourceCatalog::from_tools(
             (0..12).map(|index| CatalogTool::new(format!("tool_{index}"), "builtin")),
@@ -1291,10 +1272,8 @@ mod tests {
                 ],
             );
         }
-        let decomposer = ScriptedDecomposer::parsed(&reply(&[
-            ("test.b", "do b", 0.8),
-            ("test.a", "do a", 0.9),
-        ]));
+        let decomposer =
+            ScriptedDecomposer::parsed(&reply(&[("test.b", "do b", 0.8), ("test.a", "do a", 0.9)]));
         let router = router(db, None, decomposer.clone(), config());
 
         let decomposition = router
@@ -1366,7 +1345,10 @@ mod tests {
             DecisionSource::Fallback,
             "模型明确返回空数组是合法零意图"
         );
-        assert_eq!(decomposition.evidence.llm_calls, 1, "零意图仍是一次真实调用");
+        assert_eq!(
+            decomposition.evidence.llm_calls, 1,
+            "零意图仍是一次真实调用"
+        );
         assert_eq!(decomposer.calls(), 1);
     }
 
@@ -1474,10 +1456,8 @@ mod tests {
                 &[uncertain, mk_intent("test.b", "test.domain", "fast")],
             );
         }
-        let decomposer = ScriptedDecomposer::parsed(&reply(&[
-            ("test.a", "do a", 0.2),
-            ("test.b", "do b", 0.9),
-        ]));
+        let decomposer =
+            ScriptedDecomposer::parsed(&reply(&[("test.a", "do a", 0.2), ("test.b", "do b", 0.9)]));
         let router = router(db, None, decomposer, config());
 
         let decomposition = router
@@ -1501,20 +1481,15 @@ mod tests {
             b.confidence_threshold = 0.9;
             seed_domain(&guard, "test.domain", &[a, b]);
         }
-        let decomposer = ScriptedDecomposer::parsed(&reply(&[
-            ("test.a", "do a", 0.2),
-            ("test.b", "do b", 0.3),
-        ]));
+        let decomposer =
+            ScriptedDecomposer::parsed(&reply(&[("test.a", "do a", 0.2), ("test.b", "do b", 0.3)]));
         let router = router(db, None, decomposer, config());
 
         let decomposition = router
             .decompose(ctx("alpha", Some("test.domain"), None))
             .await;
 
-        assert!(
-            decomposition.is_empty(),
-            "全部低置信必须整体视同零意图"
-        );
+        assert!(decomposition.is_empty(), "全部低置信必须整体视同零意图");
         assert_eq!(decomposition.source, DecisionSource::Fallback);
     }
 
@@ -1535,10 +1510,8 @@ mod tests {
                 &[uncertain, mk_intent("test.b", "test.domain", "fast")],
             );
         }
-        let decomposer = ScriptedDecomposer::parsed(&reply(&[
-            ("test.a", "do a", 0.2),
-            ("test.b", "do b", 0.9),
-        ]));
+        let decomposer =
+            ScriptedDecomposer::parsed(&reply(&[("test.a", "do a", 0.2), ("test.b", "do b", 0.9)]));
         let router = router(
             db,
             None,
@@ -1579,10 +1552,8 @@ mod tests {
                 &[uncertain, mk_intent("test.b", "test.domain", "fast")],
             );
         }
-        let decomposer = ScriptedDecomposer::parsed(&reply(&[
-            ("test.a", "do a", 0.2),
-            ("test.b", "do b", 0.9),
-        ]));
+        let decomposer =
+            ScriptedDecomposer::parsed(&reply(&[("test.a", "do a", 0.2), ("test.b", "do b", 0.9)]));
         let router = router(
             db,
             None,
@@ -1647,10 +1618,8 @@ mod tests {
                 ],
             );
         }
-        let decomposer = ScriptedDecomposer::parsed(&reply(&[
-            ("test.b", "do b", 0.8),
-            ("test.a", "do a", 0.9),
-        ]));
+        let decomposer =
+            ScriptedDecomposer::parsed(&reply(&[("test.b", "do b", 0.8), ("test.a", "do a", 0.9)]));
         let router = router(db, None, decomposer, config());
 
         router
@@ -1699,12 +1668,8 @@ mod tests {
 
     #[test]
     fn resolve_tools_intersects_session_and_intent_tools() {
-        let router = IntentRouter::new(
-            test_db(),
-            None,
-            ScriptedDecomposer::unavailable(),
-            config(),
-        );
+        let router =
+            IntentRouter::new(test_db(), None, ScriptedDecomposer::unavailable(), config());
         let session = Some(vec![
             "calculator".to_string(),
             "code_executor".to_string(),
@@ -1720,12 +1685,8 @@ mod tests {
 
     #[test]
     fn resolve_tools_maps_legacy_names_to_rig_tools() {
-        let router = IntentRouter::new(
-            test_db(),
-            None,
-            ScriptedDecomposer::unavailable(),
-            config(),
-        );
+        let router =
+            IntentRouter::new(test_db(), None, ScriptedDecomposer::unavailable(), config());
 
         let resolved = router
             .resolve_tools(Some(vec!["file_system".to_string()]), None)
@@ -1738,12 +1699,8 @@ mod tests {
 
     #[test]
     fn empty_intent_tool_list_permits_no_tools() {
-        let router = IntentRouter::new(
-            test_db(),
-            None,
-            ScriptedDecomposer::unavailable(),
-            config(),
-        );
+        let router =
+            IntentRouter::new(test_db(), None, ScriptedDecomposer::unavailable(), config());
         let session = Some(vec!["file_system".to_string(), "web_search".to_string()]);
         let intent: Vec<String> = Vec::new();
 
@@ -1755,12 +1712,8 @@ mod tests {
 
     #[test]
     fn union_tools_takes_the_union_then_intersects_the_session() {
-        let router = IntentRouter::new(
-            test_db(),
-            None,
-            ScriptedDecomposer::unavailable(),
-            config(),
-        );
+        let router =
+            IntentRouter::new(test_db(), None, ScriptedDecomposer::unavailable(), config());
         let session = Some(vec!["read".to_string(), "shell".to_string()]);
         let intents = [
             Some(vec!["read".to_string()]),
@@ -1777,12 +1730,8 @@ mod tests {
 
     #[test]
     fn union_tools_stays_empty_when_no_intent_allows_any_tool() {
-        let router = IntentRouter::new(
-            test_db(),
-            None,
-            ScriptedDecomposer::unavailable(),
-            config(),
-        );
+        let router =
+            IntentRouter::new(test_db(), None, ScriptedDecomposer::unavailable(), config());
         let session = Some(vec!["read".to_string()]);
         let intents = [Some(Vec::new()), Some(Vec::new())];
 

@@ -7,10 +7,10 @@ use chrono::Utc;
 use std::sync::Arc;
 use tokio::sync::Mutex;
 
+use crate::workers::{SubTask, WorkerAgent, WorkerKind, WorkerResult};
 use agent_core::db::models::MemoryRecord;
 use agent_core::db::repository::Database;
 use agent_core::error::Result;
-use crate::workers::{SubTask, WorkerAgent, WorkerKind, WorkerResult};
 
 /// 直接通过 SQLite 存取记忆的 worker。
 ///
@@ -46,11 +46,14 @@ impl MemoryWorker {
             }
 
             if trimmed.starts_with("@@store(") && trimmed.ends_with(')') {
-                self.handle_store(&trimmed[8..trimmed.len() - 1], &mut result).await;
+                self.handle_store(&trimmed[8..trimmed.len() - 1], &mut result)
+                    .await;
             } else if trimmed.starts_with("@@search(") && trimmed.ends_with(')') {
-                self.handle_search(&trimmed[9..trimmed.len() - 1], &mut result).await;
+                self.handle_search(&trimmed[9..trimmed.len() - 1], &mut result)
+                    .await;
             } else if trimmed.starts_with("@@list") && trimmed.ends_with(')') {
-                self.handle_list(&trimmed[7..trimmed.len() - 1], &mut result).await;
+                self.handle_list(&trimmed[7..trimmed.len() - 1], &mut result)
+                    .await;
             }
         }
 
@@ -258,7 +261,9 @@ mod tests {
     #[tokio::test]
     async fn test_store_and_search() {
         let worker = MemoryWorker::new(create_test_db());
-        worker.execute_tools("@@store(\"rust is fast and safe\")\n").await;
+        worker
+            .execute_tools("@@store(\"rust is fast and safe\")\n")
+            .await;
         let result = worker.execute_tools("@@search(\"rust\")\n").await;
         assert!(
             result.contains("rust is fast"),
@@ -270,7 +275,9 @@ mod tests {
     #[tokio::test]
     async fn test_store_with_tags() {
         let worker = MemoryWorker::new(create_test_db());
-        worker.execute_tools("@@store(\"tagged memory\", \"test,example\")\n").await;
+        worker
+            .execute_tools("@@store(\"tagged memory\", \"test,example\")\n")
+            .await;
         let result = worker.execute_tools("@@search(\"tagged\")\n").await;
         assert!(
             result.contains("tagged memory"),

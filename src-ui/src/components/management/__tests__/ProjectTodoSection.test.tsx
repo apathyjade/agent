@@ -13,8 +13,19 @@ function plan(): ExecutionPlan {
     status: 'running',
     created_at: '2026-01-01T10:00:00Z',
     steps: [
-      { id: 's1', label: '读取代码', execution: { type: 'llm_call', prompt: 'x' }, status: 'completed', duration_ms: 1200 },
-      { id: 's2', label: '写入测试', execution: { type: 'llm_call', prompt: 'x' }, status: 'running' },
+      {
+        id: 's1',
+        label: '读取代码',
+        execution: { type: 'llm_call', prompt: 'x' },
+        status: 'completed',
+        duration_ms: 1200,
+      },
+      {
+        id: 's2',
+        label: '写入测试',
+        execution: { type: 'llm_call', prompt: 'x' },
+        status: 'running',
+      },
     ],
   };
 }

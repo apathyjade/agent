@@ -37,9 +37,7 @@ export function PlanTimeline() {
         ) : (
           <ChevronDown size={14} className="text-gray-400 flex-shrink-0" />
         )}
-        <span className="text-xs font-medium text-gray-600 dark:text-gray-400">
-          执行计划
-        </span>
+        <span className="text-xs font-medium text-gray-600 dark:text-gray-400">执行计划</span>
         <span className="text-xs text-gray-400 dark:text-gray-500">
           {completedSteps}/{totalSteps} 步
         </span>
@@ -86,10 +84,22 @@ export function PlanTimeline() {
 
               let icon = '○';
               let color = 'text-gray-400';
-              if (isDone) { icon = '●'; color = 'text-green-500'; }
-              if (isCurrent) { icon = '◉'; color = 'text-blue-500'; }
-              if (isFailed) { icon = '✕'; color = 'text-red-500'; }
-              if (isSkipped) { icon = '—'; color = 'text-gray-300'; }
+              if (isDone) {
+                icon = '●';
+                color = 'text-green-500';
+              }
+              if (isCurrent) {
+                icon = '◉';
+                color = 'text-blue-500';
+              }
+              if (isFailed) {
+                icon = '✕';
+                color = 'text-red-500';
+              }
+              if (isSkipped) {
+                icon = '—';
+                color = 'text-gray-300';
+              }
 
               return (
                 <div key={step.id} className="flex items-center gap-2 text-xs">

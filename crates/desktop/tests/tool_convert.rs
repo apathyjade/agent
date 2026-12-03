@@ -137,7 +137,9 @@ fn test_into_dynamic_keeps_definition() {
     let parameters = &definition.parameters;
     assert_eq!(parameters["type"], "object");
     assert_eq!(parameters["properties"]["message"]["type"], "string");
-    let required = parameters["required"].as_array().expect("required 应为数组");
+    let required = parameters["required"]
+        .as_array()
+        .expect("required 应为数组");
     assert!(required.iter().any(|v| v == "message"));
 }
 
@@ -182,11 +184,7 @@ fn test_footprint_is_none_when_args_invalid() {
 async fn test_error_is_not_redacted() {
     let entry = into_dynamic(BrokenTool);
 
-    let error = entry
-        .tool
-        .run(json!({}))
-        .await
-        .expect_err("工具应失败");
+    let error = entry.tool.run(json!({})).await.expect_err("工具应失败");
     assert_eq!(error.model_output().as_text(), Some("disk exploded"));
 }
 
@@ -233,4 +231,3 @@ fn test_rig_tools_write_is_destructive_and_writes_path() {
         other => panic!("write 应为 Writes(Paths)，实际 {:?}", other),
     }
 }
-

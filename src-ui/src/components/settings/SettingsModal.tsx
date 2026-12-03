@@ -1,5 +1,19 @@
 import { useState, useEffect } from 'react';
-import { X, Eye, EyeOff, Check, FileText, Cpu, ChevronRight, Star, Trash2, Plus, Sparkles, Server, FolderOpen } from 'lucide-react';
+import {
+  X,
+  Eye,
+  EyeOff,
+  Check,
+  FileText,
+  Cpu,
+  ChevronRight,
+  Star,
+  Trash2,
+  Plus,
+  Sparkles,
+  Server,
+  FolderOpen,
+} from 'lucide-react';
 import { Select } from 'antd';
 import { useStore } from '../../store';
 import { DirectoryPicker } from '../common/DirectoryPicker';
@@ -12,9 +26,19 @@ interface SettingsModalProps {
 export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
   const [activeTab, setActiveTab] = useState<'providers' | 'prompts' | 'runtime'>('providers');
   const {
-    providers, fetchProviders, setupProvider, updateProviderConfig, removeProvider,
-    systemPrompts, fetchSystemPrompts, deleteSystemPrompt, setDefaultSystemPrompt,
-    models, fetchModels, defaultModel, setDefaultModel,
+    providers,
+    fetchProviders,
+    setupProvider,
+    updateProviderConfig,
+    removeProvider,
+    systemPrompts,
+    fetchSystemPrompts,
+    deleteSystemPrompt,
+    setDefaultSystemPrompt,
+    models,
+    fetchModels,
+    defaultModel,
+    setDefaultModel,
   } = useStore();
 
   const [selectedProvider, setSelectedProvider] = useState<string | null>(null);
@@ -45,9 +69,9 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
     }
   }, [isOpen]);
 
-  const selected = providers.find(p => p.id === selectedProvider);
+  const selected = providers.find((p) => p.id === selectedProvider);
 
-  const handleSelectProvider = (provider: typeof providers[0]) => {
+  const handleSelectProvider = (provider: (typeof providers)[0]) => {
     setSelectedProvider(provider.id);
     setIsEditing(false);
     setShowAddForm(false);
@@ -96,20 +120,20 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
     }
   };
 
-  const handleStartSetup = (provider: typeof providers[0]) => {
+  const handleStartSetup = (provider: (typeof providers)[0]) => {
     setSelectedProvider(provider.id);
     setShowAddForm(true);
     setIsEditing(false);
     setNewApiKey('');
     setNewBaseUrl(provider.configured ? provider.base_url || '' : '');
-    setNewModels(provider.available_models.map(m => m.id));
+    setNewModels(provider.available_models.map((m) => m.id));
   };
 
   const toggleModel = (modelId: string, checked: boolean) => {
     if (isEditing) {
-      setNewModels(prev => checked ? [...prev, modelId] : prev.filter(m => m !== modelId));
+      setNewModels((prev) => (checked ? [...prev, modelId] : prev.filter((m) => m !== modelId)));
     } else if (showAddForm) {
-      setNewModels(prev => checked ? [...prev, modelId] : prev.filter(m => m !== modelId));
+      setNewModels((prev) => (checked ? [...prev, modelId] : prev.filter((m) => m !== modelId)));
     }
   };
 
@@ -142,7 +166,10 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
       <div className="bg-white dark:bg-gray-800 rounded-2xl w-[800px] max-h-[85vh] flex flex-col shadow-2xl">
         <div className="flex items-center justify-between p-5 border-b border-gray-100 dark:border-gray-700">
           <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100">设置</h2>
-          <button onClick={onClose} className="p-1 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors text-gray-400 hover:text-gray-600 dark:hover:text-gray-300">
+          <button
+            onClick={onClose}
+            className="p-1 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors text-gray-400 hover:text-gray-600 dark:hover:text-gray-300"
+          >
             <X size={20} />
           </button>
         </div>
@@ -170,282 +197,344 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
               <div className="mb-4 p-4 bg-purple-50 border border-purple-100 rounded-xl">
                 <div className="flex items-center gap-2 mb-3">
                   <Sparkles size={16} className="text-purple-600" />
-                  <h3 className="text-sm font-medium text-purple-900 dark:text-purple-300">默认模型</h3>
+                  <h3 className="text-sm font-medium text-purple-900 dark:text-purple-300">
+                    默认模型
+                  </h3>
                 </div>
-                  <div className="flex items-center gap-3">
+                <div className="flex items-center gap-3">
                   <Select
                     value={defaultModel || undefined}
-                    onChange={(v) => { if (v) setDefaultModel(v); }}
+                    onChange={(v) => {
+                      if (v) setDefaultModel(v);
+                    }}
                     className="flex-1"
                     placeholder="选择默认模型..."
-                    options={models.filter(m => m.enabled).map(m => ({
-                      value: m.id,
-                      label: `${m.display_name} (${m.provider})`
-                    }))}
+                    options={models
+                      .filter((m) => m.enabled)
+                      .map((m) => ({
+                        value: m.id,
+                        label: `${m.display_name} (${m.provider})`,
+                      }))}
                   />
                   {defaultModel && (
                     <span className="text-xs bg-purple-100 dark:bg-purple-900/40 text-purple-600 dark:text-purple-400 px-2 py-1 rounded-full whitespace-nowrap">
-                      当前: {models.find(m => m.id === defaultModel)?.display_name || defaultModel}
+                      当前:{' '}
+                      {models.find((m) => m.id === defaultModel)?.display_name || defaultModel}
                     </span>
                   )}
                 </div>
-                {models.filter(m => m.enabled).length === 0 && (
+                {models.filter((m) => m.enabled).length === 0 && (
                   <p className="text-xs text-red-500 mt-2">请先配置模型提供商并启用至少一个模型</p>
                 )}
               </div>
               <div className="flex gap-4">
-              {/* Provider list */}
-              <div className="w-64 space-y-1">
-                {providers.map((provider) => (
-                  <button
-                    key={provider.id}
-                    onClick={() => handleSelectProvider(provider)}
-                    className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-left transition-all ${
-                      selectedProvider === provider.id
-                        ? 'bg-purple-50 dark:bg-purple-900/30 text-purple-700 dark:text-purple-300'
-                        : 'hover:bg-gray-50 dark:hover:bg-gray-700/50 text-gray-700 dark:text-gray-300'
-                    }`}
-                  >
-                    <span className={`text-xs px-2 py-0.5 rounded-full ${getProviderColor(provider.id)}`}>
-                      {provider.name}
-                    </span>
-                    <div className="flex-1" />
-                    {provider.configured ? (
-                      <Check size={14} className="text-green-500" />
-                    ) : (
-                      <ChevronRight size={14} className="text-gray-400" />
-                    )}
-                  </button>
-                ))}
-              </div>
-
-              {/* Provider detail */}
-              <div className="flex-1">
-                {selected && !showAddForm && !isEditing && (
-                  <div className="space-y-4">
-                    <div className="flex items-center gap-3">
-                      <span className={`text-sm px-3 py-1 rounded-full ${getProviderColor(selected.id)}`}>
-                        {selected.name}
+                {/* Provider list */}
+                <div className="w-64 space-y-1">
+                  {providers.map((provider) => (
+                    <button
+                      key={provider.id}
+                      onClick={() => handleSelectProvider(provider)}
+                      className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-left transition-all ${
+                        selectedProvider === provider.id
+                          ? 'bg-purple-50 dark:bg-purple-900/30 text-purple-700 dark:text-purple-300'
+                          : 'hover:bg-gray-50 dark:hover:bg-gray-700/50 text-gray-700 dark:text-gray-300'
+                      }`}
+                    >
+                      <span
+                        className={`text-xs px-2 py-0.5 rounded-full ${getProviderColor(provider.id)}`}
+                      >
+                        {provider.name}
                       </span>
-                      {selected.configured ? (
-                        <span className="text-xs bg-green-100 dark:bg-green-900/40 text-green-600 dark:text-green-400 px-2 py-0.5 rounded-full">已配置</span>
+                      <div className="flex-1" />
+                      {provider.configured ? (
+                        <Check size={14} className="text-green-500" />
                       ) : (
-                        <span className="text-xs bg-gray-100 dark:bg-gray-700 text-gray-500 dark:text-gray-400 px-2 py-0.5 rounded-full">未配置</span>
+                        <ChevronRight size={14} className="text-gray-400" />
+                      )}
+                    </button>
+                  ))}
+                </div>
+
+                {/* Provider detail */}
+                <div className="flex-1">
+                  {selected && !showAddForm && !isEditing && (
+                    <div className="space-y-4">
+                      <div className="flex items-center gap-3">
+                        <span
+                          className={`text-sm px-3 py-1 rounded-full ${getProviderColor(selected.id)}`}
+                        >
+                          {selected.name}
+                        </span>
+                        {selected.configured ? (
+                          <span className="text-xs bg-green-100 dark:bg-green-900/40 text-green-600 dark:text-green-400 px-2 py-0.5 rounded-full">
+                            已配置
+                          </span>
+                        ) : (
+                          <span className="text-xs bg-gray-100 dark:bg-gray-700 text-gray-500 dark:text-gray-400 px-2 py-0.5 rounded-full">
+                            未配置
+                          </span>
+                        )}
+                      </div>
+
+                      {selected.configured && (
+                        <>
+                          <div>
+                            <label className="text-xs text-gray-500 dark:text-gray-400 mb-1 block">
+                              已启用模型
+                            </label>
+                            <div className="space-y-1">
+                              {selected.available_models.map((model) => (
+                                <div
+                                  key={model.id}
+                                  className="flex items-center gap-2 px-3 py-1.5 rounded bg-gray-50 dark:bg-gray-700/50"
+                                >
+                                  <Check
+                                    size={14}
+                                    className={`flex-shrink-0 ${selected.enabled_models.includes(model.id) ? 'text-green-500' : 'text-gray-300 dark:text-gray-600'}`}
+                                  />
+                                  <span className="text-sm text-gray-700 dark:text-gray-300">
+                                    {model.name}
+                                  </span>
+                                  <span className="text-xs text-gray-400 dark:text-gray-500 ml-auto">
+                                    {model.id}
+                                  </span>
+                                  {model.context_window && (
+                                    <span className="text-xs text-gray-400">
+                                      {(model.context_window / 1000).toFixed(0)}K
+                                    </span>
+                                  )}
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                          <div className="flex gap-2 pt-2">
+                            <button
+                              onClick={() => {
+                                setIsEditing(true);
+                                setNewApiKey('');
+                                setNewBaseUrl(selected.base_url || '');
+                                setNewModels(selected.available_models.map((m) => m.id));
+                              }}
+                              className="flex-1 bg-purple-600 hover:bg-purple-700 text-white px-4 py-2 rounded-lg text-sm transition-colors"
+                            >
+                              编辑配置
+                            </button>
+                            <button
+                              onClick={() => removeProvider(selected.id)}
+                              className="px-4 py-2 bg-red-50 hover:bg-red-100 text-red-600 rounded-lg text-sm transition-colors"
+                            >
+                              移除
+                            </button>
+                          </div>
+                        </>
+                      )}
+
+                      {!selected.configured && (
+                        <button
+                          onClick={() => handleStartSetup(selected)}
+                          className="w-full bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-700 hover:to-indigo-700 text-white px-4 py-2.5 rounded-lg text-sm transition-all"
+                        >
+                          配置此提供商
+                        </button>
                       )}
                     </div>
+                  )}
 
-                    {selected.configured && (
-                      <>
+                  {selected && showAddForm && (
+                    <div className="space-y-3">
+                      <h3 className="text-sm font-medium text-gray-900 dark:text-gray-100">
+                        配置 {selected.name}
+                      </h3>
+
+                      {selected.requires_api_key && (
                         <div>
-                          <label className="text-xs text-gray-500 dark:text-gray-400 mb-1 block">已启用模型</label>
-                          <div className="space-y-1">
-                            {selected.available_models.map((model) => (
-                              <div key={model.id} className="flex items-center gap-2 px-3 py-1.5 rounded bg-gray-50 dark:bg-gray-700/50">
-                                <Check size={14} className={`flex-shrink-0 ${selected.enabled_models.includes(model.id) ? 'text-green-500' : 'text-gray-300 dark:text-gray-600'}`} />
-                                <span className="text-sm text-gray-700 dark:text-gray-300">{model.name}</span>
-                                <span className="text-xs text-gray-400 dark:text-gray-500 ml-auto">{model.id}</span>
-                                {model.context_window && (
-                                  <span className="text-xs text-gray-400">{(model.context_window / 1000).toFixed(0)}K</span>
-                                )}
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-                        <div className="flex gap-2 pt-2">
-                          <button
-                            onClick={() => {
-                              setIsEditing(true);
-                              setNewApiKey('');
-                              setNewBaseUrl(selected.base_url || '');
-                              setNewModels(selected.available_models.map(m => m.id));
-                            }}
-                            className="flex-1 bg-purple-600 hover:bg-purple-700 text-white px-4 py-2 rounded-lg text-sm transition-colors"
-                          >
-                            编辑配置
-                          </button>
-                          <button
-                            onClick={() => removeProvider(selected.id)}
-                            className="px-4 py-2 bg-red-50 hover:bg-red-100 text-red-600 rounded-lg text-sm transition-colors"
-                          >
-                            移除
-                          </button>
-                        </div>
-                      </>
-                    )}
-
-                    {!selected.configured && (
-                      <button
-                        onClick={() => handleStartSetup(selected)}
-                        className="w-full bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-700 hover:to-indigo-700 text-white px-4 py-2.5 rounded-lg text-sm transition-all"
-                      >
-                        配置此提供商
-                      </button>
-                    )}
-                  </div>
-                )}
-
-                {selected && showAddForm && (
-                  <div className="space-y-3">
-                    <h3 className="text-sm font-medium text-gray-900 dark:text-gray-100">配置 {selected.name}</h3>
-
-                    {selected.requires_api_key && (
-                      <div>
-                        <label className="text-xs text-gray-500 dark:text-gray-400 mb-1 block">API Key</label>
-                        <div className="relative">
-                          <input
-                            type={showApiKey ? 'text' : 'password'}
-                            value={newApiKey}
-                            onChange={(e) => setNewApiKey(e.target.value)}
-                            placeholder="sk-..."
-                            className="w-full bg-white dark:bg-gray-700 border border-gray-200 dark:border-gray-600 rounded-lg px-3 py-2 pr-10 text-sm focus:outline-none focus:ring-2 focus:ring-purple-500 dark:text-gray-100 dark:placeholder-gray-400"
-                          />
-                          <button
-                            onClick={() => setShowApiKey(!showApiKey)}
-                            className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
-                          >
-                            {showApiKey ? <EyeOff size={14} /> : <Eye size={14} />}
-                          </button>
-                        </div>
-                      </div>
-                    )}
-
-                    <div>
-                      <label className="text-xs text-gray-500 dark:text-gray-400 mb-1 block">Base URL (可选)</label>
-                      <input
-                        type="text"
-                        value={newBaseUrl}
-                        onChange={(e) => setNewBaseUrl(e.target.value)}
-                        placeholder={selected.base_url || '使用默认地址'}
-                        className="w-full bg-white dark:bg-gray-700 border border-gray-200 dark:border-gray-600 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-purple-500 dark:text-gray-100 dark:placeholder-gray-400"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="text-xs text-gray-500 dark:text-gray-400 mb-1 block">选择模型</label>
-                      <div className="space-y-1 max-h-48 overflow-y-auto">
-                        {selected.available_models.map((model) => (
-                          <label key={model.id} className="flex items-center gap-2 px-3 py-1.5 rounded hover:bg-gray-50 dark:hover:bg-gray-700/50 cursor-pointer">
-                            <input
-                              type="checkbox"
-                              checked={newModels.includes(model.id)}
-                              onChange={(e) => toggleModel(model.id, e.target.checked)}
-                              className="rounded border-gray-300 dark:border-gray-600 text-purple-600 focus:ring-purple-500"
-                            />
-                            <span className="text-sm text-gray-700 dark:text-gray-300">{model.name}</span>
-                            <span className="text-xs text-gray-400 dark:text-gray-500 ml-auto">{model.id}</span>
+                          <label className="text-xs text-gray-500 dark:text-gray-400 mb-1 block">
+                            API Key
                           </label>
-                        ))}
-                      </div>
-                    </div>
-
-                    {saveError && (
-                      <div className="p-3 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700">
-                        {saveError}
-                      </div>
-                    )}
-                    <div className="flex gap-2 pt-2">
-                      <button
-                        onClick={handleSetupProvider}
-                        disabled={selected.requires_api_key && !newApiKey.trim() || newModels.length === 0}
-                        className="flex-1 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-700 hover:to-indigo-700 disabled:opacity-50 text-white px-4 py-2 rounded-lg text-sm transition-all"
-                      >
-                        保存配置
-                      </button>
-                      <button
-                        onClick={() => {
-                          setShowAddForm(false);
-                          setSelectedProvider(null);
-                          setSaveError(null);
-                        }}
-                        className="px-4 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-lg text-sm transition-colors"
-                      >
-                        取消
-                      </button>
-                    </div>
-                  </div>
-                )}
-
-                {selected && isEditing && (
-                  <div className="space-y-3">
-                    <h3 className="text-sm font-medium text-gray-900 dark:text-gray-100">编辑 {selected.name}</h3>
-
-                    {selected.requires_api_key && (
-                      <div>
-                        <label className="text-xs text-gray-500 dark:text-gray-400 mb-1 block">API Key (留空保持不变)</label>
-                        <div className="relative">
-                          <input
-                            type={showApiKey ? 'text' : 'password'}
-                            value={newApiKey}
-                            onChange={(e) => setNewApiKey(e.target.value)}
-                            placeholder="留空保持不变"
-                            className="w-full bg-white dark:bg-gray-700 border border-gray-200 dark:border-gray-600 rounded-lg px-3 py-2 pr-10 text-sm focus:outline-none focus:ring-2 focus:ring-purple-500 dark:text-gray-100 dark:placeholder-gray-400"
-                          />
-                          {newApiKey && (
+                          <div className="relative">
+                            <input
+                              type={showApiKey ? 'text' : 'password'}
+                              value={newApiKey}
+                              onChange={(e) => setNewApiKey(e.target.value)}
+                              placeholder="sk-..."
+                              className="w-full bg-white dark:bg-gray-700 border border-gray-200 dark:border-gray-600 rounded-lg px-3 py-2 pr-10 text-sm focus:outline-none focus:ring-2 focus:ring-purple-500 dark:text-gray-100 dark:placeholder-gray-400"
+                            />
                             <button
                               onClick={() => setShowApiKey(!showApiKey)}
                               className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
                             >
                               {showApiKey ? <EyeOff size={14} /> : <Eye size={14} />}
                             </button>
-                          )}
+                          </div>
+                        </div>
+                      )}
+
+                      <div>
+                        <label className="text-xs text-gray-500 dark:text-gray-400 mb-1 block">
+                          Base URL (可选)
+                        </label>
+                        <input
+                          type="text"
+                          value={newBaseUrl}
+                          onChange={(e) => setNewBaseUrl(e.target.value)}
+                          placeholder={selected.base_url || '使用默认地址'}
+                          className="w-full bg-white dark:bg-gray-700 border border-gray-200 dark:border-gray-600 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-purple-500 dark:text-gray-100 dark:placeholder-gray-400"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="text-xs text-gray-500 dark:text-gray-400 mb-1 block">
+                          选择模型
+                        </label>
+                        <div className="space-y-1 max-h-48 overflow-y-auto">
+                          {selected.available_models.map((model) => (
+                            <label
+                              key={model.id}
+                              className="flex items-center gap-2 px-3 py-1.5 rounded hover:bg-gray-50 dark:hover:bg-gray-700/50 cursor-pointer"
+                            >
+                              <input
+                                type="checkbox"
+                                checked={newModels.includes(model.id)}
+                                onChange={(e) => toggleModel(model.id, e.target.checked)}
+                                className="rounded border-gray-300 dark:border-gray-600 text-purple-600 focus:ring-purple-500"
+                              />
+                              <span className="text-sm text-gray-700 dark:text-gray-300">
+                                {model.name}
+                              </span>
+                              <span className="text-xs text-gray-400 dark:text-gray-500 ml-auto">
+                                {model.id}
+                              </span>
+                            </label>
+                          ))}
                         </div>
                       </div>
-                    )}
 
-                    <div>
-                      <label className="text-xs text-gray-500 dark:text-gray-400 mb-1 block">Base URL (可选)</label>
-                      <input
-                        type="text"
-                        value={newBaseUrl}
-                        onChange={(e) => setNewBaseUrl(e.target.value)}
-                        placeholder="使用默认地址"
-                        className="w-full bg-white dark:bg-gray-700 border border-gray-200 dark:border-gray-600 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-purple-500 dark:text-gray-100 dark:placeholder-gray-400"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="text-xs text-gray-500 dark:text-gray-400 mb-1 block">选择模型</label>
-                      <div className="space-y-1 max-h-48 overflow-y-auto">
-                        {selected.available_models.map((model) => (
-                          <label key={model.id} className="flex items-center gap-2 px-3 py-1.5 rounded hover:bg-gray-50 dark:hover:bg-gray-700/50 cursor-pointer">
-                            <input
-                              type="checkbox"
-                              checked={newModels.includes(model.id)}
-                              onChange={(e) => toggleModel(model.id, e.target.checked)}
-                              className="rounded border-gray-300 dark:border-gray-600 text-purple-600 focus:ring-purple-500"
-                            />
-                            <span className="text-sm text-gray-700 dark:text-gray-300">{model.name}</span>
-                            <span className="text-xs text-gray-400 dark:text-gray-500 ml-auto">{model.id}</span>
-                          </label>
-                        ))}
+                      {saveError && (
+                        <div className="p-3 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700">
+                          {saveError}
+                        </div>
+                      )}
+                      <div className="flex gap-2 pt-2">
+                        <button
+                          onClick={handleSetupProvider}
+                          disabled={
+                            (selected.requires_api_key && !newApiKey.trim()) ||
+                            newModels.length === 0
+                          }
+                          className="flex-1 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-700 hover:to-indigo-700 disabled:opacity-50 text-white px-4 py-2 rounded-lg text-sm transition-all"
+                        >
+                          保存配置
+                        </button>
+                        <button
+                          onClick={() => {
+                            setShowAddForm(false);
+                            setSelectedProvider(null);
+                            setSaveError(null);
+                          }}
+                          className="px-4 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-lg text-sm transition-colors"
+                        >
+                          取消
+                        </button>
                       </div>
                     </div>
+                  )}
 
-                    <div className="flex gap-2 pt-2">
-                      <button
-                        onClick={handleSaveEdit}
-                        disabled={newModels.length === 0}
-                        className="flex-1 bg-purple-600 hover:bg-purple-700 disabled:opacity-50 text-white px-4 py-2 rounded-lg text-sm transition-colors"
-                      >
-                        保存
-                      </button>
-                      <button
-                        onClick={() => setIsEditing(false)}
-                        className="px-4 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-lg text-sm transition-colors"
-                      >
-                        取消
-                      </button>
+                  {selected && isEditing && (
+                    <div className="space-y-3">
+                      <h3 className="text-sm font-medium text-gray-900 dark:text-gray-100">
+                        编辑 {selected.name}
+                      </h3>
+
+                      {selected.requires_api_key && (
+                        <div>
+                          <label className="text-xs text-gray-500 dark:text-gray-400 mb-1 block">
+                            API Key (留空保持不变)
+                          </label>
+                          <div className="relative">
+                            <input
+                              type={showApiKey ? 'text' : 'password'}
+                              value={newApiKey}
+                              onChange={(e) => setNewApiKey(e.target.value)}
+                              placeholder="留空保持不变"
+                              className="w-full bg-white dark:bg-gray-700 border border-gray-200 dark:border-gray-600 rounded-lg px-3 py-2 pr-10 text-sm focus:outline-none focus:ring-2 focus:ring-purple-500 dark:text-gray-100 dark:placeholder-gray-400"
+                            />
+                            {newApiKey && (
+                              <button
+                                onClick={() => setShowApiKey(!showApiKey)}
+                                className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
+                              >
+                                {showApiKey ? <EyeOff size={14} /> : <Eye size={14} />}
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      )}
+
+                      <div>
+                        <label className="text-xs text-gray-500 dark:text-gray-400 mb-1 block">
+                          Base URL (可选)
+                        </label>
+                        <input
+                          type="text"
+                          value={newBaseUrl}
+                          onChange={(e) => setNewBaseUrl(e.target.value)}
+                          placeholder="使用默认地址"
+                          className="w-full bg-white dark:bg-gray-700 border border-gray-200 dark:border-gray-600 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-purple-500 dark:text-gray-100 dark:placeholder-gray-400"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="text-xs text-gray-500 dark:text-gray-400 mb-1 block">
+                          选择模型
+                        </label>
+                        <div className="space-y-1 max-h-48 overflow-y-auto">
+                          {selected.available_models.map((model) => (
+                            <label
+                              key={model.id}
+                              className="flex items-center gap-2 px-3 py-1.5 rounded hover:bg-gray-50 dark:hover:bg-gray-700/50 cursor-pointer"
+                            >
+                              <input
+                                type="checkbox"
+                                checked={newModels.includes(model.id)}
+                                onChange={(e) => toggleModel(model.id, e.target.checked)}
+                                className="rounded border-gray-300 dark:border-gray-600 text-purple-600 focus:ring-purple-500"
+                              />
+                              <span className="text-sm text-gray-700 dark:text-gray-300">
+                                {model.name}
+                              </span>
+                              <span className="text-xs text-gray-400 dark:text-gray-500 ml-auto">
+                                {model.id}
+                              </span>
+                            </label>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="flex gap-2 pt-2">
+                        <button
+                          onClick={handleSaveEdit}
+                          disabled={newModels.length === 0}
+                          className="flex-1 bg-purple-600 hover:bg-purple-700 disabled:opacity-50 text-white px-4 py-2 rounded-lg text-sm transition-colors"
+                        >
+                          保存
+                        </button>
+                        <button
+                          onClick={() => setIsEditing(false)}
+                          className="px-4 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-lg text-sm transition-colors"
+                        >
+                          取消
+                        </button>
+                      </div>
                     </div>
-                  </div>
-                )}
+                  )}
 
-                {!selected && (
-                  <div className="flex items-center justify-center h-48 text-gray-400 dark:text-gray-500 text-sm">
-                    选择左侧的模型提供商进行配置
-                  </div>
-                )}
+                  {!selected && (
+                    <div className="flex items-center justify-center h-48 text-gray-400 dark:text-gray-500 text-sm">
+                      选择左侧的模型提供商进行配置
+                    </div>
+                  )}
+                </div>
               </div>
-            </div>
             </>
           )}
 
@@ -454,15 +543,24 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
               <PromptForm />
               <div className="space-y-2">
                 {systemPrompts.map((prompt) => (
-                  <div key={prompt.id} className="p-4 bg-gray-50 dark:bg-gray-700/50 rounded-xl border border-gray-100 dark:border-gray-700 flex items-start gap-3">
+                  <div
+                    key={prompt.id}
+                    className="p-4 bg-gray-50 dark:bg-gray-700/50 rounded-xl border border-gray-100 dark:border-gray-700 flex items-start gap-3"
+                  >
                     <div className="flex-1">
                       <div className="flex items-center gap-2">
-                        <h4 className="text-sm font-medium text-gray-900 dark:text-gray-100">{prompt.name}</h4>
+                        <h4 className="text-sm font-medium text-gray-900 dark:text-gray-100">
+                          {prompt.name}
+                        </h4>
                         {prompt.is_default && (
-                          <span className="text-xs bg-purple-100 dark:bg-purple-900/40 text-purple-600 dark:text-purple-400 px-2 py-0.5 rounded-full">默认</span>
+                          <span className="text-xs bg-purple-100 dark:bg-purple-900/40 text-purple-600 dark:text-purple-400 px-2 py-0.5 rounded-full">
+                            默认
+                          </span>
                         )}
                       </div>
-                      <p className="text-xs text-gray-500 dark:text-gray-400 mt-1 line-clamp-2">{prompt.content}</p>
+                      <p className="text-xs text-gray-500 dark:text-gray-400 mt-1 line-clamp-2">
+                        {prompt.content}
+                      </p>
                     </div>
                     <div className="flex items-center gap-1">
                       {!prompt.is_default && (
@@ -493,7 +591,9 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
               <div className="p-4 bg-gray-50 dark:bg-gray-700/50 rounded-xl border border-gray-100 dark:border-gray-700">
                 <div className="flex items-center gap-2 mb-3">
                   <FolderOpen size={16} className="text-gray-400" />
-                  <h3 className="text-sm font-medium text-gray-900 dark:text-gray-100">运行时安装目录</h3>
+                  <h3 className="text-sm font-medium text-gray-900 dark:text-gray-100">
+                    运行时安装目录
+                  </h3>
                 </div>
 
                 {editingDir ? (
@@ -527,7 +627,10 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
                       {installDir || '加载中...'}
                     </span>
                     <button
-                      onClick={() => { setDirValue(installDir); setEditingDir(true); }}
+                      onClick={() => {
+                        setDirValue(installDir);
+                        setEditingDir(true);
+                      }}
                       className="text-xs text-purple-500 hover:text-purple-600 hover:underline"
                     >
                       修改
@@ -542,11 +645,9 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
           )}
         </div>
       </div>
-
     </div>
   );
 }
-
 
 function PromptForm() {
   const { createSystemPrompt } = useStore();

@@ -21,33 +21,34 @@ import { useStore } from '../../store';
 import { ManagerPageLayout } from '../common/ManagerPageLayout';
 import type { MemoryInfo, CreateMemoryParams, UpdateMemoryParams } from '../../types';
 
-const MEMORY_TYPE_CONFIG: Record<string, { label: string; icon: React.ReactNode; color: string }> = {
-  fact: {
-    label: '事实',
-    icon: <BookOpen size={14} />,
-    color: 'bg-blue-100 text-blue-600 dark:bg-blue-900/40 dark:text-blue-400',
-  },
-  preference: {
-    label: '偏好',
-    icon: <Star size={14} />,
-    color: 'bg-amber-100 text-amber-600 dark:bg-amber-900/40 dark:text-amber-400',
-  },
-  project_context: {
-    label: '项目',
-    icon: <Folder size={14} />,
-    color: 'bg-emerald-100 text-emerald-600 dark:bg-emerald-900/40 dark:text-emerald-400',
-  },
-  user_info: {
-    label: '用户',
-    icon: <User size={14} />,
-    color: 'bg-purple-100 text-purple-600 dark:bg-purple-900/40 dark:text-purple-400',
-  },
-  conversation_summary: {
-    label: '对话摘要',
-    icon: <MessageSquare size={14} />,
-    color: 'bg-rose-100 text-rose-600 dark:bg-rose-900/40 dark:text-rose-400',
-  },
-};
+const MEMORY_TYPE_CONFIG: Record<string, { label: string; icon: React.ReactNode; color: string }> =
+  {
+    fact: {
+      label: '事实',
+      icon: <BookOpen size={14} />,
+      color: 'bg-blue-100 text-blue-600 dark:bg-blue-900/40 dark:text-blue-400',
+    },
+    preference: {
+      label: '偏好',
+      icon: <Star size={14} />,
+      color: 'bg-amber-100 text-amber-600 dark:bg-amber-900/40 dark:text-amber-400',
+    },
+    project_context: {
+      label: '项目',
+      icon: <Folder size={14} />,
+      color: 'bg-emerald-100 text-emerald-600 dark:bg-emerald-900/40 dark:text-emerald-400',
+    },
+    user_info: {
+      label: '用户',
+      icon: <User size={14} />,
+      color: 'bg-purple-100 text-purple-600 dark:bg-purple-900/40 dark:text-purple-400',
+    },
+    conversation_summary: {
+      label: '对话摘要',
+      icon: <MessageSquare size={14} />,
+      color: 'bg-rose-100 text-rose-600 dark:bg-rose-900/40 dark:text-rose-400',
+    },
+  };
 
 const MEMORY_TYPES = [
   { value: '', label: '全部类型' },
@@ -80,7 +81,9 @@ function MemoryCard({
           </div>
           <div className="flex-1 min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
-              <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-medium ${config.color}`}>
+              <span
+                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-medium ${config.color}`}
+              >
                 {config.icon}
                 {config.label}
               </span>
@@ -92,7 +95,10 @@ function MemoryCard({
               {memory.tags && memory.tags.length > 0 && (
                 <div className="flex gap-1 flex-wrap">
                   {memory.tags.slice(0, 3).map((tag) => (
-                    <span key={tag} className="text-[11px] text-gray-400 dark:text-gray-500 bg-gray-100 dark:bg-gray-700/60 px-1.5 py-0.5 rounded">
+                    <span
+                      key={tag}
+                      className="text-[11px] text-gray-400 dark:text-gray-500 bg-gray-100 dark:bg-gray-700/60 px-1.5 py-0.5 rounded"
+                    >
                       #{tag}
                     </span>
                   ))}
@@ -108,7 +114,9 @@ function MemoryCard({
                 style={{ width: `${Math.round(memory.relevance * 100)}%` }}
               />
             </div>
-            <span className="text-[11px] text-gray-400 w-7 text-right font-mono">{Math.round(memory.relevance * 100)}%</span>
+            <span className="text-[11px] text-gray-400 w-7 text-right font-mono">
+              {Math.round(memory.relevance * 100)}%
+            </span>
           </div>
         </div>
 
@@ -133,7 +141,10 @@ function MemoryCard({
             {confirmDelete ? (
               <div className="flex items-center gap-1">
                 <button
-                  onClick={() => { onDelete(); setConfirmDelete(false); }}
+                  onClick={() => {
+                    onDelete();
+                    setConfirmDelete(false);
+                  }}
                   className="p-1.5 rounded-md text-red-500 hover:bg-red-50 dark:hover:bg-red-900/30 transition-all"
                   title="确认删除"
                 >
@@ -184,7 +195,12 @@ function CreateMemoryDialog({ onClose }: { onClose: () => void }) {
         content: content.trim(),
         memory_type: memoryType,
         relevance: relevance / 100,
-        tags: tags.trim() ? tags.split(',').map((t) => t.trim()).filter(Boolean) : undefined,
+        tags: tags.trim()
+          ? tags
+              .split(',')
+              .map((t) => t.trim())
+              .filter(Boolean)
+          : undefined,
       };
       await createMemory(params);
       onClose();
@@ -215,7 +231,9 @@ function CreateMemoryDialog({ onClose }: { onClose: () => void }) {
         {/* Form */}
         <div className="p-5 space-y-4">
           <div>
-            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1.5">内容 *</label>
+            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1.5">
+              内容 *
+            </label>
             <textarea
               value={content}
               onChange={(e) => setContent(e.target.value)}
@@ -227,19 +245,25 @@ function CreateMemoryDialog({ onClose }: { onClose: () => void }) {
 
           <div className="grid grid-cols-2 gap-4">
             <div>
-              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1.5">类型</label>
+              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1.5">
+                类型
+              </label>
               <select
                 value={memoryType}
                 onChange={(e) => setMemoryType(e.target.value)}
                 className="w-full px-3 py-2 rounded-lg border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-700 text-sm text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-purple-500"
               >
                 {MEMORY_TYPES.filter((t) => t.value).map((t) => (
-                  <option key={t.value} value={t.value}>{t.label}</option>
+                  <option key={t.value} value={t.value}>
+                    {t.label}
+                  </option>
                 ))}
               </select>
             </div>
             <div>
-              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1.5">相关度</label>
+              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1.5">
+                相关度
+              </label>
               <div className="flex items-center gap-2">
                 <input
                   type="range"
@@ -255,7 +279,9 @@ function CreateMemoryDialog({ onClose }: { onClose: () => void }) {
           </div>
 
           <div>
-            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1.5">标签（逗号分隔）</label>
+            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1.5">
+              标签（逗号分隔）
+            </label>
             <input
               value={tags}
               onChange={(e) => setTags(e.target.value)}
@@ -295,13 +321,7 @@ function CreateMemoryDialog({ onClose }: { onClose: () => void }) {
   );
 }
 
-function EditMemoryDialog({
-  memory,
-  onClose,
-}: {
-  memory: MemoryInfo;
-  onClose: () => void;
-}) {
+function EditMemoryDialog({ memory, onClose }: { memory: MemoryInfo; onClose: () => void }) {
   const { updateMemory } = useStore();
   const [content, setContent] = useState(memory.content);
   const [memoryType, setMemoryType] = useState<string>(memory.memory_type);
@@ -322,7 +342,12 @@ function EditMemoryDialog({
         content: content.trim(),
         memory_type: memoryType,
         relevance: relevance / 100,
-        tags: tags.trim() ? tags.split(',').map((t) => t.trim()).filter(Boolean) : [],
+        tags: tags.trim()
+          ? tags
+              .split(',')
+              .map((t) => t.trim())
+              .filter(Boolean)
+          : [],
       };
       await updateMemory(memory.id, params);
       onClose();
@@ -341,14 +366,19 @@ function EditMemoryDialog({
             <Edit3 size={18} className="text-purple-600" />
             <h2 className="text-base font-semibold text-gray-900 dark:text-gray-100">编辑记忆</h2>
           </div>
-          <button onClick={onClose} className="p-1.5 rounded-lg text-gray-400 hover:text-gray-600 hover:bg-gray-100 dark:hover:bg-gray-700 transition-all">
+          <button
+            onClick={onClose}
+            className="p-1.5 rounded-lg text-gray-400 hover:text-gray-600 hover:bg-gray-100 dark:hover:bg-gray-700 transition-all"
+          >
             <X size={16} />
           </button>
         </div>
 
         <div className="p-5 space-y-4">
           <div>
-            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1.5">内容 *</label>
+            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1.5">
+              内容 *
+            </label>
             <textarea
               value={content}
               onChange={(e) => setContent(e.target.value)}
@@ -359,19 +389,25 @@ function EditMemoryDialog({
 
           <div className="grid grid-cols-2 gap-4">
             <div>
-              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1.5">类型</label>
+              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1.5">
+                类型
+              </label>
               <select
                 value={memoryType}
                 onChange={(e) => setMemoryType(e.target.value)}
                 className="w-full px-3 py-2 rounded-lg border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-700 text-sm text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-purple-500"
               >
                 {MEMORY_TYPES.filter((t) => t.value).map((t) => (
-                  <option key={t.value} value={t.value}>{t.label}</option>
+                  <option key={t.value} value={t.value}>
+                    {t.label}
+                  </option>
                 ))}
               </select>
             </div>
             <div>
-              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1.5">相关度</label>
+              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1.5">
+                相关度
+              </label>
               <div className="flex items-center gap-2">
                 <input
                   type="range"
@@ -387,7 +423,9 @@ function EditMemoryDialog({
           </div>
 
           <div>
-            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1.5">标签（逗号分隔）</label>
+            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1.5">
+              标签（逗号分隔）
+            </label>
             <input
               value={tags}
               onChange={(e) => setTags(e.target.value)}
@@ -404,7 +442,10 @@ function EditMemoryDialog({
         </div>
 
         <div className="flex justify-end gap-2 px-5 py-4 border-t border-gray-100 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/50">
-          <button onClick={onClose} className="px-4 py-2 text-sm font-medium text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-lg transition-all">
+          <button
+            onClick={onClose}
+            className="px-4 py-2 text-sm font-medium text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-lg transition-all"
+          >
             取消
           </button>
           <button
@@ -424,8 +465,17 @@ function EditMemoryDialog({
 
 export function MemoryManagerPage() {
   const {
-    memories, memoryLoading, memoryError, memorySearchQuery, memoryFilterType,
-    fetchMemories, searchMemories, deleteMemory, setMemorySearchQuery, setMemoryFilterType, clearMemoryError,
+    memories,
+    memoryLoading,
+    memoryError,
+    memorySearchQuery,
+    memoryFilterType,
+    fetchMemories,
+    searchMemories,
+    deleteMemory,
+    setMemorySearchQuery,
+    setMemoryFilterType,
+    clearMemoryError,
   } = useStore();
 
   const [showCreate, setShowCreate] = useState(false);
@@ -503,7 +553,9 @@ export function MemoryManagerPage() {
           className="px-3 py-2 rounded-lg border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-700 text-sm text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-purple-500"
         >
           {MEMORY_TYPES.map((t) => (
-            <option key={t.value} value={t.value}>{t.label}</option>
+            <option key={t.value} value={t.value}>
+              {t.label}
+            </option>
           ))}
         </select>
         {memorySearchQuery && (
@@ -538,12 +590,14 @@ export function MemoryManagerPage() {
         )}
         {memories.filter((m) => m.memory_type === 'user_info').length > 0 && (
           <span className="flex items-center gap-1">
-            <User size={12} /> {memories.filter((m) => m.memory_type === 'user_info').length} 用户信息
+            <User size={12} /> {memories.filter((m) => m.memory_type === 'user_info').length}{' '}
+            用户信息
           </span>
         )}
         {memories.filter((m) => m.memory_type === 'project_context').length > 0 && (
           <span className="flex items-center gap-1">
-            <Folder size={12} /> {memories.filter((m) => m.memory_type === 'project_context').length} 项目
+            <Folder size={12} />{' '}
+            {memories.filter((m) => m.memory_type === 'project_context').length} 项目
           </span>
         )}
       </div>
@@ -553,7 +607,10 @@ export function MemoryManagerPage() {
         <div className="flex items-center gap-2 text-sm text-red-500 bg-red-50 dark:bg-red-900/20 px-4 py-3 rounded-xl mb-4">
           <AlertTriangle size={16} />
           {memoryError}
-          <button onClick={clearMemoryError} className="ml-auto p-1 hover:bg-red-100 dark:hover:bg-red-900/40 rounded">
+          <button
+            onClick={clearMemoryError}
+            className="ml-auto p-1 hover:bg-red-100 dark:hover:bg-red-900/40 rounded"
+          >
             <X size={14} />
           </button>
         </div>
@@ -568,7 +625,7 @@ export function MemoryManagerPage() {
         <div className="flex flex-col items-center justify-center py-20 text-gray-400">
           <Brain size={40} className="mb-3 opacity-30" />
           <p className="text-sm">还没有记忆</p>
-          <p className="text-xs mt-1">点击"新建记忆"添加 Agent 应该记住的信息</p>
+          <p className="text-xs mt-1">点击&quot;新建记忆&quot;添加 Agent 应该记住的信息</p>
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">

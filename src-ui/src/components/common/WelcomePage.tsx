@@ -37,18 +37,19 @@ export function WelcomePage() {
           <div className="w-16 h-16 mx-auto mb-4 rounded-2xl bg-gradient-to-br from-purple-600 to-indigo-600 flex items-center justify-center shadow-lg">
             <Sparkles size={32} className="text-white" />
           </div>
-          <h1 className="text-3xl font-bold text-gray-900 dark:text-gray-100 mb-2">你好，我是 Agent</h1>
+          <h1 className="text-3xl font-bold text-gray-900 dark:text-gray-100 mb-2">
+            你好，我是 Agent
+          </h1>
           <p className="text-gray-500 dark:text-gray-400">你的 AI 智能助手，随时为你提供帮助</p>
           {pendingProjectId && (
-            <p className="text-xs text-purple-500 dark:text-purple-400 mt-2">会话将创建在当前项目下</p>
+            <p className="text-xs text-purple-500 dark:text-purple-400 mt-2">
+              会话将创建在当前项目下
+            </p>
           )}
         </div>
 
         <div className="mb-8">
-          <ChatInput
-            onSend={handleQuickStart}
-            placeholder="有什么可以帮你的？"
-          />
+          <ChatInput onSend={handleQuickStart} placeholder="有什么可以帮你的？" />
         </div>
 
         <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
@@ -65,7 +66,9 @@ export function WelcomePage() {
                   </div>
                 </Row.Item>
                 <Row.Item $scale={1}>
-                  <h3 className="text-sm font-medium text-gray-900 dark:text-gray-100">{feature.title}</h3>
+                  <h3 className="text-sm font-medium text-gray-900 dark:text-gray-100">
+                    {feature.title}
+                  </h3>
                   <p className="text-xs text-gray-500 dark:text-gray-400">{feature.desc}</p>
                 </Row.Item>
               </Row>

@@ -30,7 +30,10 @@ export interface WorkflowSlice {
   setGenerateDescription: (desc: string) => void;
 }
 
-export const createWorkflowSlice: StateCreator<WorkflowSlice, [], [], WorkflowSlice> = (set, get) => ({
+export const createWorkflowSlice: StateCreator<WorkflowSlice, [], [], WorkflowSlice> = (
+  set,
+  get,
+) => ({
   workflows: [],
   workflowRuns: [],
   workflowLoading: false,
@@ -95,13 +98,17 @@ export const createWorkflowSlice: StateCreator<WorkflowSlice, [], [], WorkflowSl
     try {
       const vars = await api.listWorkflowVars();
       set({ workflowVars: vars });
-    } catch (err) { console.error('workflowSlice error:', err); }
+    } catch (err) {
+      console.error('workflowSlice error:', err);
+    }
   },
   fetchWorkflowSecretKeys: async () => {
     try {
       const keys = await api.listWorkflowSecrets();
       set({ workflowSecretKeys: keys });
-    } catch (err) { console.error('workflowSlice error:', err); }
+    } catch (err) {
+      console.error('workflowSlice error:', err);
+    }
   },
   setWorkflowVar: async (key, value) => {
     await api.setWorkflowVar(key, value);

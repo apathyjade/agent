@@ -52,8 +52,7 @@ pub fn aggregate(samples: &[UsageSample]) -> Vec<ToolUsage> {
         .into_iter()
         .map(|(tool, scoped_times)| {
             let used_times = used.get(&tool).copied().unwrap_or(0);
-            let suggested_removal =
-                scoped_times >= MIN_SAMPLES_FOR_SUGGESTION && used_times == 0;
+            let suggested_removal = scoped_times >= MIN_SAMPLES_FOR_SUGGESTION && used_times == 0;
             ToolUsage {
                 tool,
                 scoped_times,
@@ -141,7 +140,10 @@ mod tests {
     fn sorts_by_scope_frequency_then_name() {
         let samples = vec![sample(&["b", "a", "c"], &[])];
 
-        let tools: Vec<String> = aggregate(&samples).into_iter().map(|row| row.tool).collect();
+        let tools: Vec<String> = aggregate(&samples)
+            .into_iter()
+            .map(|row| row.tool)
+            .collect();
 
         assert_eq!(tools, vec!["a", "b", "c"]);
     }

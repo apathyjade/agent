@@ -13,10 +13,10 @@ use std::path::Path;
 use std::sync::Arc;
 use tokio::sync::Mutex;
 
-use agent_llm::provider::ProviderRegistry;
-use agent_core::error::Result;
-use crate::workers::{SubTask, WorkerAgent, WorkerKind, WorkerResult};
 use crate::search::SearchEngine;
+use crate::workers::{SubTask, WorkerAgent, WorkerKind, WorkerResult};
+use agent_core::error::Result;
+use agent_llm::provider::ProviderRegistry;
 
 /// 单次搜索最多展示的匹配条数。
 const SEARCH_RESULT_LIMIT: usize = 50;
@@ -150,10 +150,7 @@ impl CodeExplorerWorker {
 
     /// 处理 `@@tree_view(depth)`：按层级输出目录树。
     fn handle_tree_view(root: &Path, arg: &str, out: &mut String) {
-        let depth: usize = arg
-            .trim()
-            .parse()
-            .unwrap_or(DEFAULT_TREE_DEPTH);
+        let depth: usize = arg.trim().parse().unwrap_or(DEFAULT_TREE_DEPTH);
 
         match SearchEngine::tree(root, depth) {
             Ok(entries) => {
@@ -245,9 +242,7 @@ mod tests {
 
     #[test]
     fn test_explorer_kind() {
-        let providers = Arc::new(Mutex::new(
-            agent_llm::provider::ProviderRegistry::new(&[]),
-        ));
+        let providers = Arc::new(Mutex::new(agent_llm::provider::ProviderRegistry::new(&[])));
         let worker = CodeExplorerWorker::new(providers);
         assert_eq!(worker.kind(), WorkerKind::CodeExplorer);
     }
@@ -272,7 +267,10 @@ mod tests {
         let hello_path = dir.path().join("hello.txt");
         let instruction = format!("@@read_file(\"{}\")", hello_path.display());
         let result = CodeExplorerWorker::execute_tools(&instruction, dir.path()).await;
-        assert!(result.contains("hello world"), "result should contain file content");
+        assert!(
+            result.contains("hello world"),
+            "result should contain file content"
+        );
     }
 
     #[tokio::test]
@@ -284,7 +282,10 @@ mod tests {
 
         let result = CodeExplorerWorker::execute_tools("@@tree_view(3)", dir.path()).await;
         assert!(result.contains("a.txt"), "result should contain a.txt");
-        assert!(result.contains("sub"), "result should contain sub directory");
+        assert!(
+            result.contains("sub"),
+            "result should contain sub directory"
+        );
     }
 
     #[tokio::test]
@@ -305,7 +306,10 @@ mod tests {
 
         let instruction = "@@search_code(\"hello\")\n";
         let result = CodeExplorerWorker::execute_tools(instruction, dir.path()).await;
-        assert!(result.contains("hello"), "result should contain matched pattern");
+        assert!(
+            result.contains("hello"),
+            "result should contain matched pattern"
+        );
     }
 
     #[tokio::test]

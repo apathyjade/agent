@@ -21,7 +21,12 @@ function getLifecycle(v: RuntimeVersion): VersionLifecycle {
 }
 
 export function VersionSelector({
-  runtimeType, selectedVersion, onSelect, onInstall, onClose, isInstalling,
+  runtimeType,
+  selectedVersion,
+  onSelect,
+  onInstall,
+  onClose,
+  isInstalling,
 }: VersionSelectorProps) {
   const { availableVersions, availableVersionsLoading, fetchAvailableVersions } = useStore();
   const [search, setSearch] = useState('');
@@ -33,19 +38,19 @@ export function VersionSelector({
   const filtered = useMemo(() => {
     if (!availableVersions.length) return [];
     const list = availableVersions as RuntimeVersion[];
-    return list.filter(v =>
-      v.version.includes(search) ||
-      v.display_name.toLowerCase().includes(search.toLowerCase())
+    return list.filter(
+      (v) =>
+        v.version.includes(search) || v.display_name.toLowerCase().includes(search.toLowerCase()),
     );
   }, [availableVersions, search]);
 
   const recommended = useMemo(() => {
     const list = filtered as RuntimeVersion[];
-    return list.filter(v => v.lts || !v.is_stable).slice(0, 3);
+    return list.filter((v) => v.lts || !v.is_stable).slice(0, 3);
   }, [filtered]);
 
   const allVersions = useMemo(() => {
-    return filtered.filter(v => !recommended.includes(v as never));
+    return filtered.filter((v) => !recommended.includes(v as never));
   }, [filtered, recommended]);
 
   return (
@@ -53,9 +58,7 @@ export function VersionSelector({
       <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-2xl border border-gray-200 dark:border-gray-700 w-[560px] max-h-[650px] flex flex-col">
         {/* Header */}
         <div className="p-6 pb-4 border-b border-gray-100 dark:border-gray-700">
-          <h3 className="text-sm font-semibold text-gray-900 dark:text-gray-100 mb-3">
-            选择版本
-          </h3>
+          <h3 className="text-sm font-semibold text-gray-900 dark:text-gray-100 mb-3">选择版本</h3>
           {/* Search */}
           <div className="relative">
             <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
@@ -88,7 +91,7 @@ export function VersionSelector({
                   <p className="text-[10px] font-medium text-gray-400 uppercase tracking-wider px-3 py-1.5">
                     推荐
                   </p>
-                  {recommended.map(v => {
+                  {recommended.map((v) => {
                     const lc = getLifecycle(v as RuntimeVersion);
                     return (
                       <button
@@ -125,7 +128,7 @@ export function VersionSelector({
                   <p className="text-[10px] font-medium text-gray-400 uppercase tracking-wider px-3 py-1.5">
                     全部版本
                   </p>
-                  {allVersions.map(v => (
+                  {allVersions.map((v) => (
                     <button
                       key={(v as RuntimeVersion).version}
                       onClick={() => onSelect((v as RuntimeVersion).version)}
@@ -159,7 +162,10 @@ export function VersionSelector({
             刷新
           </button>
           <div className="flex gap-2">
-            <button onClick={onClose} className="px-4 py-2 text-sm text-gray-600 dark:text-gray-400 hover:text-gray-800 dark:hover:text-gray-200">
+            <button
+              onClick={onClose}
+              className="px-4 py-2 text-sm text-gray-600 dark:text-gray-400 hover:text-gray-800 dark:hover:text-gray-200"
+            >
               取消
             </button>
             <button
@@ -167,7 +173,11 @@ export function VersionSelector({
               disabled={isInstalling || !selectedVersion}
               className="flex items-center gap-1.5 px-4 py-2 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-700 hover:to-indigo-700 disabled:opacity-50 text-white rounded-lg text-sm font-medium transition-all"
             >
-              {isInstalling ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
+              {isInstalling ? (
+                <Loader2 size={14} className="animate-spin" />
+              ) : (
+                <Download size={14} />
+              )}
               {isInstalling ? '安装中...' : '安装'}
             </button>
           </div>

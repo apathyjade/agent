@@ -86,8 +86,10 @@ mod tests {
     #[test]
     fn set_scope_upserts() {
         let db = db();
-        db.set_scope(OWNER_INTENT, "intent-1", "{\"v\":1}", "t0").unwrap();
-        db.set_scope(OWNER_INTENT, "intent-1", "{\"v\":2}", "t1").unwrap();
+        db.set_scope(OWNER_INTENT, "intent-1", "{\"v\":1}", "t0")
+            .unwrap();
+        db.set_scope(OWNER_INTENT, "intent-1", "{\"v\":2}", "t1")
+            .unwrap();
         assert_eq!(
             db.get_scope(OWNER_INTENT, "intent-1").unwrap().as_deref(),
             Some("{\"v\":2}")

@@ -39,7 +39,12 @@ impl Database {
     }
 
     /// 更新计划状态与完成时间；`finished_at` 为 `None` 表示尚未完成（写入 NULL）。
-    pub fn update_execution_plan_status(&self, id: &str, status: &str, finished_at: Option<&str>) -> Result<()> {
+    pub fn update_execution_plan_status(
+        &self,
+        id: &str,
+        status: &str,
+        finished_at: Option<&str>,
+    ) -> Result<()> {
         self.conn.execute(
             "UPDATE execution_plans SET status = ?2, finished_at = ?3 WHERE id = ?1",
             params![id, status, finished_at],
@@ -53,18 +58,20 @@ impl Database {
             "SELECT id, session_id, source, goal, plan_json, status, created_at, finished_at
              FROM execution_plans WHERE id = ?1",
         )?;
-        let plan = stmt.query_row(params![id], |row| {
-            Ok(ExecutionPlanRecord {
-                id: row.get(0)?,
-                session_id: row.get(1)?,
-                source: row.get(2)?,
-                goal: row.get(3)?,
-                plan_json: row.get(4)?,
-                status: row.get(5)?,
-                created_at: row.get(6)?,
-                finished_at: row.get(7)?,
+        let plan = stmt
+            .query_row(params![id], |row| {
+                Ok(ExecutionPlanRecord {
+                    id: row.get(0)?,
+                    session_id: row.get(1)?,
+                    source: row.get(2)?,
+                    goal: row.get(3)?,
+                    plan_json: row.get(4)?,
+                    status: row.get(5)?,
+                    created_at: row.get(6)?,
+                    finished_at: row.get(7)?,
+                })
             })
-        }).optional()?;
+            .optional()?;
         Ok(plan)
     }
 
@@ -74,18 +81,20 @@ impl Database {
             "SELECT id, session_id, source, goal, plan_json, status, created_at, finished_at
              FROM execution_plans WHERE session_id = ?1 ORDER BY created_at DESC",
         )?;
-        let plans = stmt.query_map(params![session_id], |row| {
-            Ok(ExecutionPlanRecord {
-                id: row.get(0)?,
-                session_id: row.get(1)?,
-                source: row.get(2)?,
-                goal: row.get(3)?,
-                plan_json: row.get(4)?,
-                status: row.get(5)?,
-                created_at: row.get(6)?,
-                finished_at: row.get(7)?,
-            })
-        })?.collect::<std::result::Result<Vec<_>, _>>()?;
+        let plans = stmt
+            .query_map(params![session_id], |row| {
+                Ok(ExecutionPlanRecord {
+                    id: row.get(0)?,
+                    session_id: row.get(1)?,
+                    source: row.get(2)?,
+                    goal: row.get(3)?,
+                    plan_json: row.get(4)?,
+                    status: row.get(5)?,
+                    created_at: row.get(6)?,
+                    finished_at: row.get(7)?,
+                })
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
         Ok(plans)
     }
 
@@ -144,20 +153,22 @@ impl Database {
             "SELECT id, plan_id, step_index, label, step_type, status, result_json, error, started_at, duration_ms
              FROM execution_plan_steps WHERE plan_id = ?1 ORDER BY step_index ASC",
         )?;
-        let steps = stmt.query_map(params![plan_id], |row| {
-            Ok(PlanStepRecord {
-                id: row.get(0)?,
-                plan_id: row.get(1)?,
-                step_index: row.get(2)?,
-                label: row.get(3)?,
-                step_type: row.get(4)?,
-                status: row.get(5)?,
-                result_json: row.get(6)?,
-                error: row.get(7)?,
-                started_at: row.get(8)?,
-                duration_ms: row.get(9)?,
-            })
-        })?.collect::<std::result::Result<Vec<_>, _>>()?;
+        let steps = stmt
+            .query_map(params![plan_id], |row| {
+                Ok(PlanStepRecord {
+                    id: row.get(0)?,
+                    plan_id: row.get(1)?,
+                    step_index: row.get(2)?,
+                    label: row.get(3)?,
+                    step_type: row.get(4)?,
+                    status: row.get(5)?,
+                    result_json: row.get(6)?,
+                    error: row.get(7)?,
+                    started_at: row.get(8)?,
+                    duration_ms: row.get(9)?,
+                })
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
         Ok(steps)
     }
 }

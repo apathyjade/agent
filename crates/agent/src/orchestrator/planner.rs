@@ -10,12 +10,12 @@ use std::sync::Arc;
 use chrono::Utc;
 use tokio::sync::Mutex;
 
-use agent_core::util::truncate_chars;
-use agent_llm::provider::ProviderRegistry;
-use agent_llm::util::extract_json;
 use crate::orchestrator::plan_error::ExecutionError;
 use crate::orchestrator::plan_types::*;
 use crate::tools::registry::ToolRegistry;
+use agent_core::util::truncate_chars;
+use agent_llm::provider::ProviderRegistry;
+use agent_llm::util::extract_json;
 
 /// 规划器失败时回显的原始响应长度上限（按字符计）。
 const RAW_RESPONSE_PREVIEW_CHARS: usize = 200;
@@ -28,10 +28,7 @@ pub struct LlmPlanner {
 
 impl LlmPlanner {
     /// 用共享的 provider 与工具注册表构造规划器。
-    pub fn new(
-        providers: Arc<Mutex<ProviderRegistry>>,
-        tools: Arc<Mutex<ToolRegistry>>,
-    ) -> Self {
+    pub fn new(providers: Arc<Mutex<ProviderRegistry>>, tools: Arc<Mutex<ToolRegistry>>) -> Self {
         Self { providers, tools }
     }
 
@@ -60,7 +57,9 @@ impl LlmPlanner {
         tools_enabled: bool,
         context: Option<&str>,
     ) -> Result<ExecutionPlan, ExecutionError> {
-        let tool_lines = self.collect_tool_catalog(allowed_tools, tools_enabled).await;
+        let tool_lines = self
+            .collect_tool_catalog(allowed_tools, tools_enabled)
+            .await;
 
         let (mid, content) = self
             .call_planner(model_id, &tool_lines, tools_enabled, goal, context)
@@ -243,7 +242,9 @@ fn parse_step_execution(
                 .unwrap_or("");
             if tool_name.is_empty() {
                 // 工具名为空时回落到 AgentTask，避免生成无法执行的步骤。
-                log::warn!("Planner generated tool_call with empty tool name, falling back to agent_task");
+                log::warn!(
+                    "Planner generated tool_call with empty tool name, falling back to agent_task"
+                );
                 agent_task_step(label, Some(10))
             } else {
                 ExecStep::ToolCall {

@@ -4,10 +4,10 @@ use std::sync::Arc;
 
 use semver::{Version, VersionReq};
 
-use agent_core::error::{AppError, Result};
 use crate::toolchain::registry::RuntimeRegistry;
 use crate::toolchain::version::compare_versions;
 use crate::toolchain::RuntimeType;
+use agent_core::error::{AppError, Result};
 
 /// 把版本规格（如 "20"、">=18"、"lts"、"stable"）解析为确切版本。
 pub struct VersionResolver {

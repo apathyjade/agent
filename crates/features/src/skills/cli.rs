@@ -186,9 +186,7 @@ pub async fn probe(command: &CliCommand) -> CliStatus {
 
     if !node_parsed.map(|v| v >= MIN_NODE_VERSION).unwrap_or(false) {
         status.error = Some(match &node_version {
-            Some(found) => format!(
-                "Node.js 版本过低（{found}）：需要 Node.js ≥ 22.20。"
-            ),
+            Some(found) => format!("Node.js 版本过低（{found}）：需要 Node.js ≥ 22.20。"),
             None => "未检测到 Node.js：需要 Node.js ≥ 22.20 与 npx（npm）。".to_string(),
         });
         return status;

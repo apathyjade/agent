@@ -87,10 +87,12 @@ impl std::str::FromStr for RuntimeType {
             "deno" => RuntimeType::Deno,
             "bun" => RuntimeType::Bun,
             "ruby" | "irb" | "gem" | "bundler" => RuntimeType::Ruby,
-            _ => return Err(agent_core::error::AppError::InvalidInput(format!(
+            _ => {
+                return Err(agent_core::error::AppError::InvalidInput(format!(
                 "未知运行时: {}. 支持: node, python, docker, uv, go, rust, java, deno, bun, ruby",
                 s
-            ))),
+            )))
+            }
         };
         Ok(runtime)
     }

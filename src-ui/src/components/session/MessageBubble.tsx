@@ -62,9 +62,7 @@ const AssistantMessage = memo(function AssistantMessage({ message }: MessageBubb
         <Sparkles size={12} className="text-purple-500" />
         <span className="text-purple-600 dark:text-purple-400 font-semibold">Agent</span>
         <span>{formatTime(message.created_at)}</span>
-        {message.tokens && (
-          <span className="ml-auto text-gray-400">{message.tokens} tokens</span>
-        )}
+        {message.tokens && <span className="ml-auto text-gray-400">{message.tokens} tokens</span>}
       </div>
       <div className="tui-content">
         <ReactMarkdown
@@ -76,9 +74,7 @@ const AssistantMessage = memo(function AssistantMessage({ message }: MessageBubb
                 children?: React.ReactNode;
               }>;
               if (child?.type === 'code' && child?.props?.className) {
-                const match = /language-(\w+)/.exec(
-                  String(child.props.className),
-                );
+                const match = /language-(\w+)/.exec(String(child.props.className));
                 if (match) {
                   return (
                     <CodeBlock
@@ -159,7 +155,9 @@ const ToolMessage = memo(function ToolMessage({ message }: MessageBubbleProps) {
   try {
     const json = JSON.parse(prettyResult);
     prettyResult = JSON.stringify(json, null, 2);
-  } catch { /* not JSON, use as-is */ }
+  } catch {
+    /* not JSON, use as-is */
+  }
 
   let prettyArgs = displayArgs;
   try {
@@ -167,12 +165,12 @@ const ToolMessage = memo(function ToolMessage({ message }: MessageBubbleProps) {
       const json = JSON.parse(displayArgs);
       prettyArgs = JSON.stringify(json, null, 2);
     }
-  } catch { /* not JSON */ }
+  } catch {
+    /* not JSON */
+  }
 
   const truncated =
-    prettyResult.length > 120
-      ? prettyResult.substring(0, 120) + '...'
-      : prettyResult;
+    prettyResult.length > 120 ? prettyResult.substring(0, 120) + '...' : prettyResult;
 
   const handleCopy = useCallback(async () => {
     await navigator.clipboard.writeText(prettyResult);
@@ -183,10 +181,7 @@ const ToolMessage = memo(function ToolMessage({ message }: MessageBubbleProps) {
   return (
     <div className="group">
       <hr className="tui-divider" />
-      <div
-        className="tui-header cursor-pointer select-none"
-        onClick={() => setExpanded(!expanded)}
-      >
+      <div className="tui-header cursor-pointer select-none" onClick={() => setExpanded(!expanded)}>
         <Wrench size={12} className="text-orange-500" />
         <span className="text-orange-600 dark:text-orange-400 capitalize font-medium">
           {toolName}
@@ -207,7 +202,9 @@ const ToolMessage = memo(function ToolMessage({ message }: MessageBubbleProps) {
         <div className="py-1 space-y-2">
           {prettyArgs && (
             <div>
-              <div className="text-[11px] text-gray-400 dark:text-gray-500 mb-1 font-mono">args</div>
+              <div className="text-[11px] text-gray-400 dark:text-gray-500 mb-1 font-mono">
+                args
+              </div>
               <pre className="bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg p-3 overflow-x-auto text-xs font-mono text-gray-700 dark:text-gray-300">
                 {prettyArgs}
               </pre>

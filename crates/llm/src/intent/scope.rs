@@ -361,9 +361,23 @@ pub fn resolve(catalog: &ResourceCatalog, layers: ScopeLayers<'_>) -> ResolvedSc
         }
     }
     if let Some(union) = intent_allow {
-        remove_where(&mut allowed, &union, false, ScopeStage::Intent, "not allowed by intent", &mut removals);
+        remove_where(
+            &mut allowed,
+            &union,
+            false,
+            ScopeStage::Intent,
+            "not allowed by intent",
+            &mut removals,
+        );
     }
-    remove_where(&mut allowed, &intent_deny, true, ScopeStage::Intent, "denied by intent", &mut removals);
+    remove_where(
+        &mut allowed,
+        &intent_deny,
+        true,
+        ScopeStage::Intent,
+        "denied by intent",
+        &mut removals,
+    );
 
     // 意图层的 MCP server 白名单与工具选择器独立生效。
     let intent_servers: Vec<&String> = layers
@@ -397,7 +411,14 @@ pub fn resolve(catalog: &ResourceCatalog, layers: ScopeLayers<'_>) -> ResolvedSc
     if let Some(draft) = layers.draft {
         if let Some(draft_tools) = &draft.tools {
             let keep: BTreeSet<String> = draft_tools.iter().cloned().collect();
-            remove_where(&mut allowed, &keep, false, ScopeStage::Draft, "not selected by route draft", &mut removals);
+            remove_where(
+                &mut allowed,
+                &keep,
+                false,
+                ScopeStage::Draft,
+                "not selected by route draft",
+                &mut removals,
+            );
         }
     }
 
@@ -467,10 +488,9 @@ pub fn resolve(catalog: &ResourceCatalog, layers: ScopeLayers<'_>) -> ResolvedSc
         let left = by_id.get(a.as_str());
         let right = by_id.get(b.as_str());
         match (left, right) {
-            (Some(left), Some(right)) => left
-                .source
-                .cmp(&right.source)
-                .then(left.id.cmp(&right.id)),
+            (Some(left), Some(right)) => {
+                left.source.cmp(&right.source).then(left.id.cmp(&right.id))
+            }
             _ => a.cmp(b),
         }
     });
@@ -514,7 +534,11 @@ fn matching_ids(catalog: &ResourceCatalog, selectors: &[String]) -> BTreeSet<Str
     catalog
         .tools
         .iter()
-        .filter(|tool| selectors.iter().any(|selector| selector_matches(selector, tool)))
+        .filter(|tool| {
+            selectors
+                .iter()
+                .any(|selector| selector_matches(selector, tool))
+        })
         .map(|tool| tool.id.clone())
         .collect()
 }
@@ -530,7 +554,14 @@ fn apply_tool_scope(
         ScopeMode::Unrestricted => {}
         ScopeMode::Allow => {
             let keep = matching_ids(catalog, &scope.selectors);
-            remove_where(allowed, &keep, false, stage, "not allowed by scope", removals);
+            remove_where(
+                allowed,
+                &keep,
+                false,
+                stage,
+                "not allowed by scope",
+                removals,
+            );
         }
         ScopeMode::Deny => {
             let deny = matching_ids(catalog, &scope.selectors);
@@ -552,7 +583,14 @@ fn apply_tool_scope(
             })
             .map(|tool| tool.id.clone())
             .collect();
-        remove_where(allowed, &keep, false, stage, "mcp server not allowed", removals);
+        remove_where(
+            allowed,
+            &keep,
+            false,
+            stage,
+            "mcp server not allowed",
+            removals,
+        );
     }
 }
 
@@ -638,7 +676,13 @@ impl ResourceCatalog {
     pub fn signature(&self) -> u64 {
         let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
         for tool in &self.tools {
-            for byte in tool.source.as_bytes().iter().chain(b"/").chain(tool.id.as_bytes()) {
+            for byte in tool
+                .source
+                .as_bytes()
+                .iter()
+                .chain(b"/")
+                .chain(tool.id.as_bytes())
+            {
                 hash ^= *byte as u64;
                 hash = hash.wrapping_mul(0x1000_0000_01b3);
             }
@@ -704,8 +748,12 @@ mod tests {
 
     fn sample_catalog() -> ResourceCatalog {
         ResourceCatalog::from_tools([
-            CatalogTool::new("read", "builtin").with_tags(&["filesystem"]).with_cost(40),
-            CatalogTool::new("write", "builtin").with_tags(&["filesystem"]).with_cost(80),
+            CatalogTool::new("read", "builtin")
+                .with_tags(&["filesystem"])
+                .with_cost(40),
+            CatalogTool::new("write", "builtin")
+                .with_tags(&["filesystem"])
+                .with_cost(80),
             CatalogTool::new("shell", "builtin").with_cost(120),
             CatalogTool::new("create_issue", "mcp:linear").with_cost(60),
             CatalogTool::new("delete_issue", "mcp:linear").with_cost(60),
@@ -865,7 +913,10 @@ mod tests {
             intents: &[&intent],
             ..ScopeLayers::default()
         });
-        assert_eq!(resolved.tools, vec!["read".to_string(), "write".to_string()]);
+        assert_eq!(
+            resolved.tools,
+            vec!["read".to_string(), "write".to_string()]
+        );
     }
 
     #[test]
@@ -876,7 +927,10 @@ mod tests {
             intents: &[&first, &second],
             ..ScopeLayers::default()
         });
-        assert_eq!(resolved.tools, vec!["read".to_string(), "write".to_string()]);
+        assert_eq!(
+            resolved.tools,
+            vec!["read".to_string(), "write".to_string()]
+        );
     }
 
     #[test]
@@ -1169,8 +1223,7 @@ mod scope_prompt_tests {
 
     #[test]
     fn drops_unknown_and_duplicate_ids() {
-        let draft =
-            parse_scope_reply(r#"["read","read","not_a_tool"]"#, &resources()).unwrap();
+        let draft = parse_scope_reply(r#"["read","read","not_a_tool"]"#, &resources()).unwrap();
         assert_eq!(draft.tools, Some(vec!["read".to_string()]));
     }
 

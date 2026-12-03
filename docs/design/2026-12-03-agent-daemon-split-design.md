@@ -307,14 +307,17 @@ daemon；`last_seq` 是当前事件流末尾序号。不匹配时的策略：
 
 **规则：同一时刻只有一个进程是所有者。**
 
-`desktop` 有一个 `AgentMode`：
+`desktop` 曾有一个 `AgentMode` 开关：
 
 | 模式 | 含义 | 什么时候用 |
 |---|---|---|
-| `Local` | 进程内构造 `AppState`，行为与今天完全一致 | 步骤 1–4 |
+| `Local` | 进程内构造 `AppState`，行为与拆分前一致 | 步骤 1–4 |
 | `Remote` | 只构造 `Client`，全部走协议 | 步骤 6 起 |
 
-默认 `Local`，全量切换时改成 `Remote`，**然后删除 `Local` 路径**。不允许出现「一半本地一半远程」的运行态。
+B3 把默认翻成 `Remote`，B4 已删除 `Local`：`crates/desktop` 不再构造或引用
+`AppState`，也不再注册业务 `#[tauri::command]`（只留 `rpc` 与
+`set_window_position`）。非 Windows 平台没有命名管道实现，启动时直接报错，
+不再静默退回进程内运行——回退会变成双所有者。
 
 这样 group-by-group 的迁移是**纯服务端增量**（在 `agent-server` 里把方法一个个实现出来），`desktop` 侧不需要按组改代码 —— 因为代理是通用的 `rpc(method, params)`。切换是一次性的。
 
@@ -336,6 +339,16 @@ agent-server --data-dir <…> --config-dir <…> --resource-dir <…> --pipe \\.
 - 事件由 Rust 侧订阅后转 `app.emit`，前端 `listen()` 的用法完全不变
 - 真正要改的只有 `src-ui/src/api/` 下五个文件：`session.ts`、`config.ts`、`management.ts`、`intent.ts`、`plan.ts`
 
+**落地形态（B3 已实现）**：
+
+- `src-ui/src/api/rpc.ts` 统一封装：`rpc(method, params) = invoke('rpc', { method, params })`。
+- 五个 api 文件导出的函数签名与类型不变，仅实现改为 `rpc('<domain>.<method>', { snake_case params })`；
+  `undefined` 参数由 JSON 序列化自动丢弃。
+- `window.*` 方法（如 `set_window_position`）由 `desktop` 的 `rpc` 命令本地拦截处理，不转发 daemon。
+- Rust 侧实现集中在 `crates/desktop/src/app/remote.rs`：模式判断、daemon 拉起、握手替换旧进程、
+  事件泵（`Client::subscribe()` → `app.emit(topic, payload)`）、错误映射（`Busy` → 1001）。
+- 命令实现在 `crates/api`（tauri-free），协议包装在 `crates/server`；`desktop` 不再直接调用业务层（B4 已删除全部业务命令薄包装）。
+
 ## 9. 迁移路径
 
 | 步 | 内容 | 完成判据 |
@@ -346,8 +359,8 @@ agent-server --data-dir <…> --config-dir <…> --resource-dir <…> --pipe \\.
 | 3 | 拆 `core` / `runtime` / `llm` / `agent` / `features`；`desktop` 暂时仍直接依赖它们 | `cargo test -p <crate>` 逐个通过；红线第 2 条注释掉 |
 | 4 | 建 `crates/client` + `crates/server`，先只做 stdio 传输，跑通 `initialize` + 一次 `session.send` 往返 | `agent-server` 能独立启动完成一次会话；集成测试用 stdio 驱动 |
 | 5 | 加命名管道传输 + 单例选举 + 事件订阅 / 重连 / 补发 + 版本握手 | 两个客户端能同时附着同一会话 |
-| 6 | `desktop` 加 `rpc` 代理 + 事件泵；前端 `api/*.ts` 切到代理；`AgentMode` 翻成 `Remote` | 桌面端功能与改造前等价 |
-| 7 | 删除 `AgentMode::Local` 与 `desktop` 对业务层的依赖；打开红线第 2 条 | 红线全绿，`AppState` 从 `desktop` 消失 |
+| 6 | `desktop` 加 `rpc` 代理 + 事件泵；前端 `api/*.ts` 切到代理；`AgentMode` 翻成 `Remote` | 桌面端功能与改造前等价（B3 已完成） |
+| 7 | 删除 `AgentMode::Local` 与 `desktop` 对业务层的依赖；打开红线第 2 条 | 红线全绿，`AppState` 从 `desktop` 消失（B4 已完成：命令层与 `AppState` 已删除；`cli` 与集成测试仍直接依赖 runtime/llm/engine/features） |
 
 步骤 4 先做 stdio 是有意的：管道和 stdio 共用协议层，先用最简单的传输验证协议形状，避免同时在协议和传输上调试。stdio 也是集成测试唯一不需要起守护进程的驱动方式。
 
@@ -370,6 +383,10 @@ agent-server --data-dir <…> --config-dir <…> --resource-dir <…> --pipe \\.
 **坑 7：目录搬迁和 crate 拆分不能同一次提交。** 两者都会造成大面积路径改动，混在一起后编译错误无法归因。
 
 **坑 8：Tauri 路径 API 散落在业务层。** 除了 §8.7 的 `resource_dir()`，拆 crate 时要全仓搜 `app_handle` / `Manager` / `path()`，任何一处漏掉都会让 `server` 编译不过 —— 这反而是好事，编译期就能发现。
+
+**坑 9：命名管道是 Windows 专有。** `agent-client` / `agent-server` 的 `--pipe` 底层是
+`\\.\pipe\agent-<user>`。非 Windows 平台当前直接报错退出，不做静默回退（回退等于双所有者）。
+Unix domain socket 传输需要改传输层，本机无法验证，留独立 change（见 `docs/plans/2026-12-03-daemon-cleanup.md` 的「不做」）。
 
 ## 11. 留给实现者的决定
 

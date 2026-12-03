@@ -9,9 +9,9 @@ use std::sync::Arc;
 
 use tokio::sync::Mutex;
 
-use agent_core::db::models::{IntentRecord, Message};
 use crate::intent::scope::{build_scope_prompt, parse_scope_reply, CatalogTool, ScopeDraft};
 use crate::provider::ProviderRegistry;
+use agent_core::db::models::{IntentRecord, Message};
 
 /// 拆解输入携带的最近消息条数（与 `ROUTE_HISTORY_LIMIT` 的 6 条保持一致）。
 const DECOMPOSE_HISTORY_LIMIT: usize = 6;
@@ -104,7 +104,12 @@ impl LlmReranker {
             return RerankOutcome::Unavailable;
         }
 
-        let Ok(provider) = self.providers.lock().await.resolve(self.model_id.as_deref()) else {
+        let Ok(provider) = self
+            .providers
+            .lock()
+            .await
+            .resolve(self.model_id.as_deref())
+        else {
             return RerankOutcome::Unavailable;
         };
 
@@ -144,7 +149,12 @@ impl LlmReranker {
             return DecomposeOutcome::Unavailable;
         }
 
-        let Ok(provider) = self.providers.lock().await.resolve(self.model_id.as_deref()) else {
+        let Ok(provider) = self
+            .providers
+            .lock()
+            .await
+            .resolve(self.model_id.as_deref())
+        else {
             return DecomposeOutcome::Unavailable;
         };
 
@@ -168,7 +178,12 @@ impl LlmReranker {
         if resources.is_empty() {
             return None;
         }
-        let Ok(provider) = self.providers.lock().await.resolve(self.model_id.as_deref()) else {
+        let Ok(provider) = self
+            .providers
+            .lock()
+            .await
+            .resolve(self.model_id.as_deref())
+        else {
             return None;
         };
         let preamble = build_scope_prompt(resources);
@@ -305,7 +320,9 @@ pub fn build_decompose_prompt(candidates: &[IntentRecord]) -> String {
 
 /// 渲染拆解的输入：最近对话（最多 [`DECOMPOSE_HISTORY_LIMIT`] 条）与当前消息。
 pub fn build_decompose_input(message: &str, recent_messages: &[Message]) -> String {
-    let start = recent_messages.len().saturating_sub(DECOMPOSE_HISTORY_LIMIT);
+    let start = recent_messages
+        .len()
+        .saturating_sub(DECOMPOSE_HISTORY_LIMIT);
     build_rerank_input(message, &recent_messages[start..])
 }
 
@@ -674,13 +691,19 @@ mod tests {
     #[test]
     fn explicit_none_is_a_match_failure_not_an_error() {
         let reply = "{\"intent\": \"none\", \"confidence\": 0.0}";
-        assert_eq!(parse_rerank_reply(reply, &fixtures()), RerankOutcome::NoMatch);
+        assert_eq!(
+            parse_rerank_reply(reply, &fixtures()),
+            RerankOutcome::NoMatch
+        );
     }
 
     #[test]
     fn none_without_confidence_is_still_a_match_failure() {
         let reply = "{\"intent\": \"none\"}";
-        assert_eq!(parse_rerank_reply(reply, &fixtures()), RerankOutcome::NoMatch);
+        assert_eq!(
+            parse_rerank_reply(reply, &fixtures()),
+            RerankOutcome::NoMatch
+        );
     }
 
     #[test]

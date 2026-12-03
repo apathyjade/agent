@@ -9,8 +9,11 @@ const SERVICE_NAME: &str = "agent-ai-client";
 
 /// 把某个模型的 API Key 写入操作系统钥匙串，覆盖同名旧值。
 pub fn store_api_key(model_id: &str, api_key: &str) -> Result<(), String> {
-    let entry = Entry::new(SERVICE_NAME, model_id).map_err(|e| format!("Failed to create keychain entry: {e}"))?;
-    entry.set_password(api_key).map_err(|e| format!("Failed to store API key: {e}"))
+    let entry = Entry::new(SERVICE_NAME, model_id)
+        .map_err(|e| format!("Failed to create keychain entry: {e}"))?;
+    entry
+        .set_password(api_key)
+        .map_err(|e| format!("Failed to store API key: {e}"))
 }
 
 /// 从操作系统钥匙串读取 API Key。
@@ -34,7 +37,9 @@ pub fn delete_api_key(model_id: &str) -> Result<(), String> {
         Ok(e) => e,
         Err(_) => return Ok(()), // 没有可删除的内容
     };
-    entry.delete_credential().map_err(|e| format!("Failed to delete API key: {e}"))
+    entry
+        .delete_credential()
+        .map_err(|e| format!("Failed to delete API key: {e}"))
 }
 
 /// 解析某个模型最终使用的 API Key。

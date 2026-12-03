@@ -7,23 +7,23 @@
 //!
 //! 约束：进度事件字段与写入 DB 的状态取值是前端与断点续跑的依据，不可随意改动。
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::Instant;
 
 use chrono::Utc;
 use serde_json::Value;
-use tokio::sync::{Mutex, mpsc};
+use tokio::sync::{mpsc, Mutex};
 
-use agent_core::events::emit_serde;
 use crate::fast_loop::ToolLoop;
-use agent_core::util::truncate_chars;
-use agent_llm::provider::ProviderRegistry;
-use rig::completion::Message;
-use agent_core::db::repository::Database;
 use crate::orchestrator::plan_error::ExecutionError;
 use crate::orchestrator::plan_types::*;
 use crate::tools::registry::ToolRegistry;
+use agent_core::db::repository::Database;
+use agent_core::events::emit_serde;
+use agent_core::util::truncate_chars;
+use agent_llm::provider::ProviderRegistry;
+use rig::completion::Message;
 
 mod executor;
 
@@ -49,7 +49,8 @@ pub struct ExecutionRuntime {
     providers: Arc<Mutex<ProviderRegistry>>,
     tools: Arc<Mutex<ToolRegistry>>,
     db: Arc<Mutex<Database>>,
-    events: Option<Arc<dyn agent_core::events::EventSink>>,    /// 运行级工具白名单；`None` 表示不限制。
+    events: Option<Arc<dyn agent_core::events::EventSink>>,
+    /// 运行级工具白名单；`None` 表示不限制。
     allowed_tools: Option<Vec<String>>,
     /// 运行级工具总开关。
     tools_enabled: bool,
@@ -169,10 +170,16 @@ impl ExecutionRuntime {
         cancel_flag: Arc<AtomicBool>,
         pause_flag: Arc<AtomicBool>,
     ) -> Result<(), ExecutionError> {
-        self.run(plan, event_tx, cancel_flag, pause_flag, PlanRunMode::Autonomous)
-            .await
-            .map(|_| ())
-            .map_err(|failure| failure.to_execution_error())
+        self.run(
+            plan,
+            event_tx,
+            cancel_flag,
+            pause_flag,
+            PlanRunMode::Autonomous,
+        )
+        .await
+        .map(|_| ())
+        .map_err(|failure| failure.to_execution_error())
     }
 
     /// 执行一个 Plan，并在失败时保留已经完成的部分进度。
@@ -210,8 +217,8 @@ impl ExecutionRuntime {
             let completed_steps = completed.len();
 
             if cancel_flag.load(Ordering::Relaxed) {
-                return Err(
-                    self.abort_cancelled(
+                return Err(self
+                    .abort_cancelled(
                         &plan_id,
                         &session_id,
                         i,
@@ -221,8 +228,7 @@ impl ExecutionRuntime {
                         writes_session_state,
                         &event_tx,
                     )
-                    .await,
-                );
+                    .await);
             }
 
             // 暂停期间自旋等待，每 200ms 检查一次取消标记。
@@ -239,8 +245,8 @@ impl ExecutionRuntime {
                 }
                 tokio::time::sleep(tokio::time::Duration::from_millis(200)).await;
                 if cancel_flag.load(Ordering::Relaxed) {
-                    return Err(
-                        self.abort_cancelled(
+                    return Err(self
+                        .abort_cancelled(
                             &plan_id,
                             &session_id,
                             i,
@@ -250,8 +256,7 @@ impl ExecutionRuntime {
                             writes_session_state,
                             &event_tx,
                         )
-                        .await,
-                    );
+                        .await);
                 }
             }
 
@@ -277,7 +282,12 @@ impl ExecutionRuntime {
 
             let step_start = Instant::now();
             let result = self
-                .execute_step(&step.execution, &step.id, cancel_flag.clone(), event_tx.clone())
+                .execute_step(
+                    &step.execution,
+                    &step.id,
+                    cancel_flag.clone(),
+                    event_tx.clone(),
+                )
                 .await;
 
             match result {
@@ -351,8 +361,12 @@ impl ExecutionRuntime {
                     )
                     .await;
 
-                    self.set_plan_status(&plan_id, PlanStatus::Failed, Some(&Utc::now().to_rfc3339()))
-                        .await;
+                    self.set_plan_status(
+                        &plan_id,
+                        PlanStatus::Failed,
+                        Some(&Utc::now().to_rfc3339()),
+                    )
+                    .await;
                     if writes_session_state {
                         self.set_session_status(
                             &session_id,
@@ -656,10 +670,7 @@ impl ExecutionRuntime {
     }
 
     /// 发送进度事件；接收端已关闭时静默忽略。
-    async fn send_progress(
-        event_tx: &mpsc::Sender<PlanProgressEvent>,
-        event: PlanProgressEvent,
-    ) {
+    async fn send_progress(event_tx: &mpsc::Sender<PlanProgressEvent>, event: PlanProgressEvent) {
         let _ = event_tx.send(event).await;
     }
 
@@ -874,7 +885,10 @@ mod tests {
     }
 
     fn flags() -> (Arc<AtomicBool>, Arc<AtomicBool>) {
-        (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)))
+        (
+            Arc::new(AtomicBool::new(false)),
+            Arc::new(AtomicBool::new(false)),
+        )
     }
 
     #[tokio::test]
@@ -887,13 +901,7 @@ mod tests {
         let (tx, _rx) = mpsc::channel(32);
         let (cf, pf) = flags();
         runtime
-            .run(
-                interactive_plan,
-                tx,
-                cf,
-                pf,
-                PlanRunMode::Interactive,
-            )
+            .run(interactive_plan, tx, cf, pf, PlanRunMode::Interactive)
             .await
             .expect("interactive run should succeed");
 
@@ -915,13 +923,7 @@ mod tests {
         let (tx, _rx) = mpsc::channel(32);
         let (cf, pf) = flags();
         runtime
-            .run(
-                autonomous_plan,
-                tx,
-                cf,
-                pf,
-                PlanRunMode::Autonomous,
-            )
+            .run(autonomous_plan, tx, cf, pf, PlanRunMode::Autonomous)
             .await
             .expect("autonomous run should succeed");
 
@@ -960,8 +962,7 @@ mod tests {
     #[tokio::test]
     async fn tool_outside_whitelist_is_rejected() {
         let (runtime, db) = test_runtime();
-        let runtime =
-            runtime.with_tool_policy(Some(vec!["calculator".to_string()]), true);
+        let runtime = runtime.with_tool_policy(Some(vec!["calculator".to_string()]), true);
         insert_session(&db, "s1").await;
 
         let plan = build_plan("s1", vec![tool_step("web_search")]);
@@ -1122,7 +1123,8 @@ mod tests {
     }
 
     #[test]
-    fn status_as_str_matches_serde_values() {        // 落库字符串必须与序列化取值一致，否则历史数据无法反序列化。
+    fn status_as_str_matches_serde_values() {
+        // 落库字符串必须与序列化取值一致，否则历史数据无法反序列化。
         for status in [
             PlanStatus::Pending,
             PlanStatus::Running,
@@ -1181,11 +1183,7 @@ mod tests {
     fn runtime_with_slow_tool() -> ExecutionRuntime {
         let providers = Arc::new(Mutex::new(ProviderRegistry::new(&[])));
         let mut registry = ToolRegistry::new();
-        registry.register(
-            "slow",
-            crate::tools::convert::into_dynamic(SlowTool),
-            true,
-        );
+        registry.register("slow", crate::tools::convert::into_dynamic(SlowTool), true);
         let tools = Arc::new(Mutex::new(registry));
         let db = Arc::new(Mutex::new(Database::new_test().expect("in-memory db")));
         ExecutionRuntime::new(providers, tools, db)
@@ -1210,7 +1208,10 @@ mod tests {
             .expect("read 应经注册表执行成功");
 
         assert!(
-            value.as_str().unwrap_or_default().contains("hello from rig-tools"),
+            value
+                .as_str()
+                .unwrap_or_default()
+                .contains("hello from rig-tools"),
             "read 应返回文件内容: {:?}",
             value
         );
@@ -1242,4 +1243,3 @@ mod tests {
         assert_eq!(runtime.effective_allowed_tools(&None), None);
     }
 }
-

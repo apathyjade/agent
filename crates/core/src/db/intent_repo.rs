@@ -582,9 +582,11 @@ impl Database {
     /// 测试辅助：统计某张表的列数，查询失败返回 -1。
     pub fn count_columns(&self, table: &str) -> i64 {
         self.conn
-            .query_row(&format!("SELECT COUNT(*) FROM pragma_table_info('{table}')"), [], |r| {
-                r.get(0)
-            })
+            .query_row(
+                &format!("SELECT COUNT(*) FROM pragma_table_info('{table}')"),
+                [],
+                |r| r.get(0),
+            )
             .unwrap_or(-1)
     }
 }
@@ -710,7 +712,10 @@ mod tests {
         db.insert_intent_domain(&domain).unwrap();
 
         let stored = db.get_intent_domain("forced-active").unwrap().unwrap();
-        assert!(!stored.is_active, "insert_intent_domain 必须强制写入 is_active = 0");
+        assert!(
+            !stored.is_active,
+            "insert_intent_domain 必须强制写入 is_active = 0"
+        );
         assert!(db.get_active_intent_domain().unwrap().is_none());
     }
 
@@ -848,7 +853,10 @@ mod tests {
 
         db.delete_intent("intent-a").unwrap();
 
-        assert!(db.get_intent("intent-a").unwrap().is_none(), "被删除的行必须消失");
+        assert!(
+            db.get_intent("intent-a").unwrap().is_none(),
+            "被删除的行必须消失"
+        );
         assert_eq!(db.count_enabled_intents("guard-domain").unwrap(), 1);
     }
 
@@ -896,7 +904,9 @@ mod tests {
             .unwrap();
         insert_enabled_intent(&db, "only-intent", "guard-domain", true);
 
-        let err = db.set_intent_enabled("only-intent", false, TEST_TS).unwrap_err();
+        let err = db
+            .set_intent_enabled("only-intent", false, TEST_TS)
+            .unwrap_err();
         match err {
             AppError::InvalidInput(msg) => assert_eq!(msg, "不能停用领域内最后一个启用的意图"),
             other => panic!("expected InvalidInput, got {other:?}"),
@@ -953,7 +963,10 @@ mod tests {
 
         let mut intent = mk_intent("versioned-intent", "guard-domain", "版本意图");
         db.insert_intent(&intent).unwrap();
-        assert_eq!(db.get_intent("versioned-intent").unwrap().unwrap().version, 1);
+        assert_eq!(
+            db.get_intent("versioned-intent").unwrap().unwrap().version,
+            1
+        );
 
         intent.name = "改名意图".to_string();
         intent.version = 99; // 调用方传入的版本必须被忽略
@@ -976,7 +989,13 @@ mod tests {
                 "INSERT INTO intents
                      (id, domain_id, name, examples, allowed_tools, created_at, updated_at)
                  VALUES (?1, ?2, ?3, 'not-json', 'not-json', ?4, ?5)",
-                rusqlite::params!["broken-intent", "json-domain", "坏数据意图", TEST_TS, TEST_TS],
+                rusqlite::params![
+                    "broken-intent",
+                    "json-domain",
+                    "坏数据意图",
+                    TEST_TS,
+                    TEST_TS
+                ],
             )
             .unwrap();
 
@@ -1015,7 +1034,9 @@ mod tests {
             mk_intent("rollback-b", "rollback-domain", "重复意图"),
         ];
 
-        let err = db.insert_intent_domain_atomic(&domain, &intents).unwrap_err();
+        let err = db
+            .insert_intent_domain_atomic(&domain, &intents)
+            .unwrap_err();
         assert!(
             matches!(err, AppError::Database(_)),
             "重复名称必须以数据库错误返回，实际：{err:?}"
@@ -1069,8 +1090,12 @@ mod tests {
         insert_enabled_intent(&db, "doomed-intent", "doomed-domain", true);
         insert_enabled_intent(&db, "kept-intent", "kept-domain", true);
 
-        db.create_session(&mk_session("pinned-session", Some("doomed-domain"), "pinned"))
-            .unwrap();
+        db.create_session(&mk_session(
+            "pinned-session",
+            Some("doomed-domain"),
+            "pinned",
+        ))
+        .unwrap();
         db.create_session(&mk_session("auto-session", Some("doomed-domain"), "auto"))
             .unwrap();
         db.create_session(&mk_session("kept-session", Some("kept-domain"), "pinned"))

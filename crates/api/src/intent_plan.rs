@@ -9,19 +9,19 @@
 
 use serde::Serialize;
 
-use agent_engine::orchestrator::plan_types::{
-    exec_step_type_name, ExecutionPlan, ExecStep, PlanSource, PlanStatus, PlanStep, StepStatus,
-};
-use agent_engine::orchestrator::planner::LlmPlanner;
 use crate::session::{emit_intent_resolved, session_enabled_tools, zero_decomposition};
 use crate::state::AppState;
 use agent_core::db::models::{ExecutionPlanRecord, PlanStepRecord};
 use agent_core::db::repository::Database;
 use agent_core::error::{AppError, Result};
+use agent_engine::orchestrator::plan_types::{
+    exec_step_type_name, ExecStep, ExecutionPlan, PlanSource, PlanStatus, PlanStep, StepStatus,
+};
+use agent_engine::orchestrator::planner::LlmPlanner;
 use agent_llm::intent::router::{intersect_tools, IntentRouter};
 use agent_llm::intent::{
-    DecisionEvidence, DecisionSource, DecomposedIntent, Decomposition, IntentPolicy,
-    IntentResult, PathSelection, ScopeStatus,
+    DecisionEvidence, DecisionSource, DecomposedIntent, Decomposition, IntentPolicy, IntentResult,
+    PathSelection, ScopeStatus,
 };
 
 /// 深意图展开为子步骤的边界；可在测试中注入替身。
@@ -159,7 +159,9 @@ fn deep_sub_steps(
     let mut out = Vec::new();
 
     for (index, step) in sub_plan.steps.into_iter().enumerate() {
-        let agent_engine::orchestrator::plan_types::PlanStep { label, execution, .. } = step;
+        let agent_engine::orchestrator::plan_types::PlanStep {
+            label, execution, ..
+        } = step;
 
         // 意图白名单是硬约束：越界的工具调用步骤直接丢弃。
         if let ExecStep::ToolCall { tool, .. } = &execution {
@@ -560,11 +562,7 @@ pub(crate) fn cancel_pending_plan(db: &Database, plan_id: &str) -> Result<()> {
     }
 
     let finished_at = chrono::Utc::now().to_rfc3339();
-    db.update_execution_plan_status(
-        plan_id,
-        PlanStatus::Cancelled.as_str(),
-        Some(&finished_at),
-    )?;
+    db.update_execution_plan_status(plan_id, PlanStatus::Cancelled.as_str(), Some(&finished_at))?;
 
     if let Some(session) = db.get_session(&record.session_id)? {
         if session.active_plan_id.as_deref() == Some(plan_id) {
@@ -896,7 +894,12 @@ mod tests {
     }
 
     fn decomposition(items: Vec<DecomposedIntent>) -> Decomposition {
-        Decomposition::from_intents(items, DecisionSource::Llm, Vec::new(), DecisionEvidence::default())
+        Decomposition::from_intents(
+            items,
+            DecisionSource::Llm,
+            Vec::new(),
+            DecisionEvidence::default(),
+        )
     }
 
     fn ctx<'a>(session_tools: Option<Vec<String>>) -> PlanAssemblyContext<'a> {
@@ -1120,10 +1123,17 @@ mod tests {
     async fn deep_intent_expands_into_sub_steps_with_narrowed_tools() {
         let mut deep = intent("test.deep", PathSelection::Deep);
         deep.config.enabled_tools = Some(vec!["read".to_string()]);
-        let decomposition = decomposition(vec![DecomposedIntent::new(deep, "重构模块", 0.7, false)]);
+        let decomposition =
+            decomposition(vec![DecomposedIntent::new(deep, "重构模块", 0.7, false)]);
 
         let expander = FixedExpander::ok(vec![
-            sub_step("1", sub_agent("先读文件", Some(vec!["read".to_string(), "write".to_string()]))),
+            sub_step(
+                "1",
+                sub_agent(
+                    "先读文件",
+                    Some(vec!["read".to_string(), "write".to_string()]),
+                ),
+            ),
             sub_step(
                 "2",
                 ExecStep::ToolCall {
@@ -1345,7 +1355,10 @@ mod tests {
 
         cancel_pending_plan(&db, &plan.id).unwrap();
 
-        let record = db.get_execution_plan(&plan.id).unwrap().expect("history kept");
+        let record = db
+            .get_execution_plan(&plan.id)
+            .unwrap()
+            .expect("history kept");
         assert_eq!(record.status, PlanStatus::Cancelled.as_str());
         let session = db.get_session("session-1").unwrap().expect("session");
         assert!(session.active_plan_id.is_none());
@@ -1389,8 +1402,8 @@ mod tests {
         plan.steps.clear();
         persist_pending_plan(&db, &plan).unwrap();
 
-        let rebuilt = decomposition_from_plan(&db, "session-1", &plan.id)
-            .expect("0 步计划仍是可用的缓存");
+        let rebuilt =
+            decomposition_from_plan(&db, "session-1", &plan.id).expect("0 步计划仍是可用的缓存");
 
         assert!(rebuilt.is_empty());
     }
@@ -1504,16 +1517,11 @@ mod tests {
             DecisionEvidence::default(),
         );
 
-        let cached = cache_decomposition_plan(
-            &db,
-            "session-1",
-            &zero,
-            None,
-            &FixedExpander::failing(),
-        )
-        .await
-        .expect("cache zero intent")
-        .expect("合法零意图必须落缓存");
+        let cached =
+            cache_decomposition_plan(&db, "session-1", &zero, None, &FixedExpander::failing())
+                .await
+                .expect("cache zero intent")
+                .expect("合法零意图必须落缓存");
 
         assert!(cached.steps.is_empty(), "零意图缓存是 0 步计划");
         let guard = db.lock().await;

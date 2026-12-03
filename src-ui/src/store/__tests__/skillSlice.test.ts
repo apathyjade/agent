@@ -4,7 +4,14 @@ import { create } from 'zustand';
 vi.mock('../../api/tauri', () => ({
   getSkillsEnv: vi.fn().mockResolvedValue({ available: true }),
   listInstalledSkills: vi.fn().mockResolvedValue([
-    { name: 'x', description: '', agents: [], status: 'tracked', scope: 'global', has_skill_md: true },
+    {
+      name: 'x',
+      description: '',
+      agents: [],
+      status: 'tracked',
+      scope: 'global',
+      has_skill_md: true,
+    },
   ]),
   listSkillAgents: vi.fn().mockResolvedValue([]),
   listMarketTopSkills: vi.fn().mockResolvedValue([]),
@@ -12,7 +19,9 @@ vi.mock('../../api/tauri', () => ({
   installSkills: vi.fn().mockResolvedValue('ok'),
   removeSkill: vi.fn().mockResolvedValue('ok'),
   getSkillContent: vi.fn().mockResolvedValue('# skill'),
-  checkSkillUpdates: vi.fn().mockResolvedValue({ has_updates: false, has_failures: false, output: '' }),
+  checkSkillUpdates: vi
+    .fn()
+    .mockResolvedValue({ has_updates: false, has_failures: false, output: '' }),
   updateSkills: vi.fn().mockResolvedValue('ok'),
   detectLegacySkills: vi.fn().mockResolvedValue([]),
   importLegacySkills: vi.fn().mockResolvedValue({ imported: [], failed: [] }),
@@ -42,7 +51,11 @@ describe('skillSlice', () => {
   it('refreshes after install', async () => {
     const store = testStore();
     await store.getState().installSkill({
-      source: 'o/r', skills: ['x'], agents: ['opencode'], scope: 'global', copy: false,
+      source: 'o/r',
+      skills: ['x'],
+      agents: ['opencode'],
+      scope: 'global',
+      copy: false,
     });
     expect(api.installSkills).toHaveBeenCalled();
     expect(api.listInstalledSkills).toHaveBeenCalled();
@@ -107,7 +120,11 @@ describe('skillSlice', () => {
     const store = testStore();
     await expect(
       store.getState().installSkill({
-        source: 'o/r', skills: ['x'], agents: ['opencode'], scope: 'global', copy: false,
+        source: 'o/r',
+        skills: ['x'],
+        agents: ['opencode'],
+        scope: 'global',
+        copy: false,
       }),
     ).rejects.toThrow('install failed');
     expect(store.getState().busy).toBeNull();
@@ -119,7 +136,11 @@ describe('skillSlice', () => {
     const store = testStore();
     await expect(
       store.getState().installSkill({
-        source: 'o/r', skills: ['x'], agents: ['opencode'], scope: 'global', copy: false,
+        source: 'o/r',
+        skills: ['x'],
+        agents: ['opencode'],
+        scope: 'global',
+        copy: false,
       }),
     ).rejects.toThrow('install failed');
     expect(api.listInstalledSkills).toHaveBeenCalled();

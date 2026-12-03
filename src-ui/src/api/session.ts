@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core';
+import { rpc } from './rpc';
 import { listen } from '@tauri-apps/api/event';
 import type { Session, SessionSummary, Message, StreamChunk, PlanDetail } from '../types';
 
@@ -9,39 +9,58 @@ export async function createSession(
   personaId?: string,
   projectId?: string,
 ): Promise<Session> {
-  return invoke('create_session', { title, modelId, systemPrompt, personaId, projectId });
+  return rpc('session.create_session', {
+    title,
+    model_id: modelId,
+    system_prompt: systemPrompt,
+    persona_id: personaId,
+    project_id: projectId,
+  });
 }
 
-export async function listSessions(includeArchived?: boolean, projectId?: string): Promise<Session[]> {
-  return invoke('list_sessions', { includeArchived, projectId });
+export async function listSessions(
+  includeArchived?: boolean,
+  projectId?: string,
+): Promise<Session[]> {
+  return rpc('session.list_sessions', { include_archived: includeArchived, project_id: projectId });
 }
 
 export async function getSession(id: string): Promise<Session | null> {
-  return invoke('get_session', { id });
+  return rpc('session.get_session', { id });
 }
 
 export async function deleteSession(id: string): Promise<void> {
-  return invoke('delete_session', { id });
+  return rpc('session.delete_session', { id });
 }
 
 export async function updateSessionTitle(id: string, title: string): Promise<void> {
-  return invoke('update_session_title', { id, title });
+  return rpc('session.update_session_title', { id, title });
 }
 
 export async function updateSessionModel(id: string, modelId: string): Promise<void> {
-  return invoke('update_session_model', { id, modelId });
+  return rpc('session.update_session_model', { id, model_id: modelId });
 }
 
 export async function clearSession(sessionId: string): Promise<void> {
-  return invoke('clear_session', { sessionId });
+  return rpc('session.clear_session', { session_id: sessionId });
 }
 
 export async function updateSessionConfig(id: string, config: string): Promise<void> {
-  return invoke('update_session_config', { id, config });
+  return rpc('session.update_session_config', { id, config });
 }
 
-export async function sendMessage(sessionId: string, content: string, toolsEnabled?: boolean, activePersonaId?: string): Promise<Message> {
-  return invoke('send_message', { sessionId, content, toolsEnabled, activePersonaId: activePersonaId ?? null });
+export async function sendMessage(
+  sessionId: string,
+  content: string,
+  toolsEnabled?: boolean,
+  activePersonaId?: string,
+): Promise<Message> {
+  return rpc('session.send_message', {
+    session_id: sessionId,
+    content,
+    tools_enabled: toolsEnabled,
+    active_persona_id: activePersonaId ?? null,
+  });
 }
 
 export async function sendMessageStream(
@@ -58,13 +77,13 @@ export async function sendMessageStream(
   });
 
   try {
-    const result = await invoke<string>('send_message_stream', {
-      sessionId,
+    const result = await rpc<string>('session.send_message_stream', {
+      session_id: sessionId,
       content,
-      toolsEnabled,
-      activePersonaId: activePersonaId ?? null,
-      planId: planId ?? null,
-      turnId: turnId ?? null,
+      tools_enabled: toolsEnabled,
+      active_persona_id: activePersonaId ?? null,
+      plan_id: planId ?? null,
+      turn_id: turnId ?? null,
     });
     return result;
   } finally {
@@ -73,53 +92,61 @@ export async function sendMessageStream(
 }
 
 export async function getMessages(sessionId: string): Promise<Message[]> {
-  return invoke('get_messages', { sessionId });
+  return rpc('session.get_messages', { session_id: sessionId });
 }
 
 export async function getRequestContext(sessionId: string): Promise<string | null> {
-  return invoke('get_request_context', { sessionId });
+  return rpc('session.get_request_context', { session_id: sessionId });
 }
 
 export async function getSessionSummaries(sessionId: string): Promise<SessionSummary[]> {
-  return invoke('get_session_summaries', { sessionId });
+  return rpc('lifecycle.get_session_summaries', { session_id: sessionId });
 }
 
 export async function forceGenerateSummary(sessionId: string): Promise<void> {
-  return invoke('force_generate_summary', { sessionId });
+  return rpc('lifecycle.force_generate_summary', { session_id: sessionId });
 }
 
 export async function archiveSession(id: string): Promise<void> {
-  return invoke('archive_session', { id });
+  return rpc('session.archive_session', { id });
 }
 
 export async function unarchiveSession(id: string): Promise<void> {
-  return invoke('unarchive_session', { id });
+  return rpc('session.unarchive_session', { id });
 }
 
 // ── Execution Commands ──
 
-export async function executePlan(sessionId: string, planJson: string, turnId?: string): Promise<void> {
-  return invoke('execute_plan', { sessionId, planJson, turnId: turnId ?? null });
+export async function executePlan(
+  sessionId: string,
+  planJson: string,
+  turnId?: string,
+): Promise<void> {
+  return rpc('execution.execute_plan', {
+    session_id: sessionId,
+    plan_json: planJson,
+    turn_id: turnId ?? null,
+  });
 }
 
 export async function pauseExecution(sessionId: string): Promise<void> {
-  return invoke('pause_execution', { sessionId });
+  return rpc('execution.pause_execution', { session_id: sessionId });
 }
 
 export async function resumeExecution(sessionId: string): Promise<void> {
-  return invoke('resume_execution', { sessionId });
+  return rpc('execution.resume_execution', { session_id: sessionId });
 }
 
 export async function cancelExecution(sessionId: string): Promise<void> {
-  return invoke('cancel_execution', { sessionId });
+  return rpc('execution.cancel_execution', { session_id: sessionId });
 }
 
 export async function getExecutionStatus(sessionId: string): Promise<string | null> {
-  return invoke('get_execution_status', { sessionId });
+  return rpc('execution.get_execution_status', { session_id: sessionId });
 }
 
 export async function getPlanDetail(planId: string): Promise<PlanDetail | null> {
-  return invoke('get_plan_detail', { planId });
+  return rpc('execution.get_plan_detail', { plan_id: planId });
 }
 
 // ── Turn log ──
@@ -182,9 +209,9 @@ export interface SessionLogDoneEvent {
 }
 
 export async function getSessionTurnLogs(sessionId: string): Promise<TurnLogSummary[]> {
-  return invoke('get_session_turn_logs', { sessionId });
+  return rpc('session.get_session_turn_logs', { session_id: sessionId });
 }
 
 export async function getSessionTurnLog(turnId: string): Promise<TurnLogRecord | null> {
-  return invoke('get_session_turn_log', { turnId });
+  return rpc('session.get_session_turn_log', { turn_id: turnId });
 }

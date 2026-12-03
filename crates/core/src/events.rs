@@ -7,12 +7,7 @@
 use std::sync::Mutex;
 
 /// 一条待投递的事件。
-pub type SinkEvent = (
-    String,
-    Option<String>,
-    Option<String>,
-    serde_json::Value,
-);
+pub type SinkEvent = (String, Option<String>, Option<String>, serde_json::Value);
 
 /// 事件出口。
 ///

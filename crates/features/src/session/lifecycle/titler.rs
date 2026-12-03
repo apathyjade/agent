@@ -1,5 +1,5 @@
-use agent_core::error::Result;
 use crate::session::lifecycle::LifecycleManager;
+use agent_core::error::Result;
 
 /// 满足以下条件时为会话生成标题：
 /// 1. `title_source != 'manual'`
@@ -15,13 +15,17 @@ pub async fn maybe_generate_title(
         return Ok(());
     }
     // 使用配置的标题模型，否则沿用会话模型
-    let actual_model = cfg.title_model.clone().unwrap_or_else(|| model_id.to_string());
+    let actual_model = cfg
+        .title_model
+        .clone()
+        .unwrap_or_else(|| model_id.to_string());
     drop(cfg);
 
     let db = lifecycle.db.lock().await;
 
     // 仅当 title_source == 'manual'（默认值）时才生成
-    let sess = db.get_session(session_id)?
+    let sess = db
+        .get_session(session_id)?
         .ok_or_else(|| agent_core::error::AppError::NotFound("Session gone".to_string()))?;
 
     // 已自动生成或手动设置过则跳过

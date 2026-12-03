@@ -20,24 +20,30 @@ describe('intent api', () => {
     invokeMock.mockResolvedValue(undefined);
   });
 
-  it('setActiveIntentDomain invokes the right command', async () => {
+  it('setActiveIntentDomain calls intent.set_active_intent_domain', async () => {
     await setActiveIntentDomain('domain-1');
 
-    expect(invokeMock).toHaveBeenCalledWith('set_active_intent_domain', { id: 'domain-1' });
+    expect(invokeMock).toHaveBeenCalledWith('rpc', {
+      method: 'intent.set_active_intent_domain',
+      params: { id: 'domain-1' },
+    });
   });
 
-  it('listIntents sends domainId as a camelCase command argument', async () => {
+  it('listIntents sends domain_id as a snake_case param', async () => {
     await listIntents('domain-1');
 
-    expect(invokeMock).toHaveBeenCalledWith('list_intents', { domainId: 'domain-1' });
+    expect(invokeMock).toHaveBeenCalledWith('rpc', {
+      method: 'intent.list_intents',
+      params: { domain_id: 'domain-1' },
+    });
   });
 
   it('importIntentDomain passes json and name', async () => {
     await importIntentDomain('[]', '导入领域');
 
-    expect(invokeMock).toHaveBeenCalledWith('import_intent_domain', {
-      json: '[]',
-      name: '导入领域',
+    expect(invokeMock).toHaveBeenCalledWith('rpc', {
+      method: 'intent.import_intent_domain',
+      params: { json: '[]', name: '导入领域' },
     });
   });
 
@@ -46,23 +52,26 @@ describe('intent api', () => {
 
     await updateIntent('intent-1', payload);
 
-    expect(invokeMock).toHaveBeenCalledWith('update_intent', {
-      id: 'intent-1',
-      intent: payload,
+    expect(invokeMock).toHaveBeenCalledWith('rpc', {
+      method: 'intent.update_intent',
+      params: { id: 'intent-1', intent: payload },
     });
-    expect(invokeMock.mock.calls[0][1]).toEqual({ id: 'intent-1', intent: payload });
+    expect(invokeMock.mock.calls[0][1]).toEqual({
+      method: 'intent.update_intent',
+      params: { id: 'intent-1', intent: payload },
+    });
   });
 
   it('updateIntent keeps explicit nulls so the backend clears a value', async () => {
     await updateIntent('intent-1', { max_iterations: null, examples: [] });
 
-    expect(invokeMock).toHaveBeenCalledWith('update_intent', {
-      id: 'intent-1',
-      intent: { max_iterations: null, examples: [] },
+    expect(invokeMock).toHaveBeenCalledWith('rpc', {
+      method: 'intent.update_intent',
+      params: { id: 'intent-1', intent: { max_iterations: null, examples: [] } },
     });
   });
 
-  it('getSessionIntentState invokes the right command', async () => {
+  it('getSessionIntentState calls intent.get_session_intent_state', async () => {
     invokeMock.mockResolvedValue({
       domain_id: 'domain-1',
       domain_name: '程序开发',
@@ -71,7 +80,10 @@ describe('intent api', () => {
 
     const result = await getSessionIntentState('session-1');
 
-    expect(invokeMock).toHaveBeenCalledWith('get_session_intent_state', { sessionId: 'session-1' });
+    expect(invokeMock).toHaveBeenCalledWith('rpc', {
+      method: 'intent.get_session_intent_state',
+      params: { session_id: 'session-1' },
+    });
     expect(result).toEqual({
       domain_id: 'domain-1',
       domain_name: '程序开发',
@@ -88,9 +100,9 @@ describe('intent api', () => {
 
     const result = await setSessionIntentDomain('session-1', null);
 
-    expect(invokeMock).toHaveBeenCalledWith('set_session_intent_domain', {
-      sessionId: 'session-1',
-      domainId: null,
+    expect(invokeMock).toHaveBeenCalledWith('rpc', {
+      method: 'intent.set_session_intent_domain',
+      params: { session_id: 'session-1', domain_id: null },
     });
     expect(result.mode).toBe('none');
   });
@@ -104,9 +116,9 @@ describe('intent api', () => {
 
     const result = await setSessionIntentDomain('session-1', 'domain-1');
 
-    expect(invokeMock).toHaveBeenCalledWith('set_session_intent_domain', {
-      sessionId: 'session-1',
-      domainId: 'domain-1',
+    expect(invokeMock).toHaveBeenCalledWith('rpc', {
+      method: 'intent.set_session_intent_domain',
+      params: { session_id: 'session-1', domain_id: 'domain-1' },
     });
     expect(result.mode).toBe('pinned');
   });

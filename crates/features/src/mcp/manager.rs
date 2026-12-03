@@ -10,11 +10,11 @@ use std::sync::Arc;
 use std::sync::Mutex as StdMutex;
 use std::time::Instant;
 
+use rig::message::ToolName;
+use rig::tool::DynamicTool;
 use rmcp::model::Tool as McpTool;
 use rmcp::service::{RoleClient, RunningService, ServiceExt};
 use rmcp::transport::TokioChildProcess;
-use rig::message::ToolName;
-use rig::tool::DynamicTool;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use tokio::io::{AsyncBufReadExt, BufReader};
@@ -24,10 +24,10 @@ use tokio::time::{sleep, Duration};
 
 use agent_engine::tools::convert::ToolEntry;
 
-use agent_core::error::{AppError, Result};
 use crate::mcp::config::{ConfirmationMode, ConnectionStatus, McpServerConfig};
-use agent_runtime::toolchain::RuntimeManager;
+use agent_core::error::{AppError, Result};
 use agent_engine::tools::registry::ToolRegistry;
+use agent_runtime::toolchain::RuntimeManager;
 
 /// stderr 环形缓冲区的最大行数。
 const STDERR_BUFFER_LINES: usize = 1000;
@@ -210,9 +210,7 @@ impl McpServerManager {
         }
 
         let status = Arc::new(StdMutex::new(ConnectionStatus::Starting));
-        let stderr_buffer = Arc::new(StdMutex::new(VecDeque::with_capacity(
-            STDERR_BUFFER_LINES,
-        )));
+        let stderr_buffer = Arc::new(StdMutex::new(VecDeque::with_capacity(STDERR_BUFFER_LINES)));
 
         self.validate_runtime(config, &status).await?;
 
@@ -291,7 +289,10 @@ impl McpServerManager {
             self.connections.clone(),
             conn_id,
             config.name.clone(),
-            config.startup.health_check_interval_ms.max(MIN_HEALTH_INTERVAL_MS),
+            config
+                .startup
+                .health_check_interval_ms
+                .max(MIN_HEALTH_INTERVAL_MS),
         );
 
         log::info!(
@@ -511,8 +512,7 @@ impl McpServerManager {
                 if conn.running.is_closed() {
                     if Self::status_snapshot(&conn.status).is_active() {
                         let error_msg =
-                            "Connection closed unexpectedly (process may have crashed)"
-                                .to_string();
+                            "Connection closed unexpectedly (process may have crashed)".to_string();
                         if let Ok(mut last) = conn.stats.last_error.lock() {
                             *last = Some(error_msg.clone());
                         }
@@ -753,11 +753,7 @@ impl McpServerManager {
         priorities.sort_unstable();
         priorities
             .into_iter()
-            .filter_map(|priority| {
-                groups
-                    .remove(&priority)
-                    .map(|cfgs| (priority, cfgs))
-            })
+            .filter_map(|priority| groups.remove(&priority).map(|cfgs| (priority, cfgs)))
             .collect()
     }
 
@@ -845,7 +841,9 @@ impl McpToolWrapper {
                 .with_open_world(true),
         };
 
-        Ok(ToolEntry::from_dynamic(dynamic.with_annotations(annotations)))
+        Ok(ToolEntry::from_dynamic(
+            dynamic.with_annotations(annotations),
+        ))
     }
 
     /// 真正发起 MCP 调用，并保留 `is_error` 语义。
@@ -938,8 +936,9 @@ impl McpToolWrapper {
             Value::Array(items)
         };
 
-        let text = serde_json::to_string(&result_value)
-            .map_err(|e| ToolExecutionError::other(format!("failed to serialize MCP result: {}", e)))?;
+        let text = serde_json::to_string(&result_value).map_err(|e| {
+            ToolExecutionError::other(format!("failed to serialize MCP result: {}", e))
+        })?;
 
         // 服务器声明失败时按工具错误返回，不能把错误文本当成功结果。
         if result.is_error.unwrap_or(false) {
@@ -993,12 +992,9 @@ mod tests {
 
     #[test]
     fn render_result_keeps_single_text() {
-        let value = McpToolWrapper::render_result(&result(
-            vec![Content::text("hello")],
-            None,
-            false,
-        ))
-        .expect("成功结果应可渲染");
+        let value =
+            McpToolWrapper::render_result(&result(vec![Content::text("hello")], None, false))
+                .expect("成功结果应可渲染");
 
         // 单个文本结果会先序列化成 JSON 字符串，因此渲染带引号。
         assert_eq!(value.render(), "\"hello\"");

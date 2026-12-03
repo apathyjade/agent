@@ -34,7 +34,9 @@ async fn send_on_busy_session_is_rejected() {
     .expect("session");
 
     // 直接登记一个进行中的回合，模拟上一轮尚未结束。
-    let turn_id = state.turn_logs.begin(&session.id, Some("turn-1"), "hi", true);
+    let turn_id = state
+        .turn_logs
+        .begin(&session.id, Some("turn-1"), "hi", true);
     assert_eq!(
         state.turn_logs.turn_for_session(&session.id).as_deref(),
         Some(turn_id.as_str())

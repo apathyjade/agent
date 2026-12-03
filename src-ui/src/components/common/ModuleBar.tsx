@@ -1,10 +1,24 @@
-import { Kanban, BrainCircuit, PlugZap, Workflow, Settings, Sun, Moon, Server, BookOpen, Users, Target, Wrench } from 'lucide-react';
+import {
+  Kanban,
+  BrainCircuit,
+  PlugZap,
+  Workflow,
+  Settings,
+  Sun,
+  Moon,
+  Server,
+  BookOpen,
+  Users,
+  Target,
+  Wrench,
+} from 'lucide-react';
 import { Tooltip } from 'antd';
 import { Col } from '@jelper/component';
 import { useStore } from '../../store';
 
 export function ModuleBar() {
-  const { currentView, setCurrentView, sidebarOpen, setSidebarOpen, darkMode, toggleDarkMode } = useStore();
+  const { currentView, setCurrentView, sidebarOpen, setSidebarOpen, darkMode, toggleDarkMode } =
+    useStore();
 
   const handleChatClick = () => {
     if (currentView === 'chat') {
@@ -68,7 +82,9 @@ export function ModuleBar() {
     }`;
 
   const activeIndicator = (active: boolean) =>
-    active ? <div className="absolute left-0 top-1/2 -translate-y-1/2 w-[2.5px] h-5 bg-purple-500 rounded-r-full" /> : null;
+    active ? (
+      <div className="absolute left-0 top-1/2 -translate-y-1/2 w-[2.5px] h-5 bg-purple-500 rounded-r-full" />
+    ) : null;
 
   return (
     <div className="w-[50px] h-full bg-white dark:bg-gray-800 border-r border-gray-200 dark:border-gray-700 select-none">
@@ -83,7 +99,10 @@ export function ModuleBar() {
               </button>
             </Tooltip>
             <Tooltip title="技能管理" placement="right">
-              <button onClick={handleSkillsClick} className={btnClass(currentView === 'skill-manager')}>
+              <button
+                onClick={handleSkillsClick}
+                className={btnClass(currentView === 'skill-manager')}
+              >
                 {activeIndicator(currentView === 'skill-manager')}
                 <BrainCircuit size={18} />
               </button>
@@ -95,37 +114,55 @@ export function ModuleBar() {
               </button>
             </Tooltip>
             <Tooltip title="工具管理" placement="right">
-              <button onClick={handleToolsClick} className={btnClass(currentView === 'tool-manager')}>
+              <button
+                onClick={handleToolsClick}
+                className={btnClass(currentView === 'tool-manager')}
+              >
                 {activeIndicator(currentView === 'tool-manager')}
                 <Wrench size={18} />
               </button>
             </Tooltip>
             <Tooltip title="记忆系统" placement="right">
-              <button onClick={handleMemoryClick} className={btnClass(currentView === 'memory-manager')}>
+              <button
+                onClick={handleMemoryClick}
+                className={btnClass(currentView === 'memory-manager')}
+              >
                 {activeIndicator(currentView === 'memory-manager')}
                 <BookOpen size={18} />
               </button>
             </Tooltip>
             <Tooltip title="虚拟人管理" placement="right">
-              <button onClick={handlePersonaClick} className={btnClass(currentView === 'persona-manager')}>
+              <button
+                onClick={handlePersonaClick}
+                className={btnClass(currentView === 'persona-manager')}
+              >
                 {activeIndicator(currentView === 'persona-manager')}
                 <Users size={18} />
               </button>
             </Tooltip>
             <Tooltip title="意图管理" placement="right">
-              <button onClick={handleIntentClick} className={btnClass(currentView === 'intent-manager')}>
+              <button
+                onClick={handleIntentClick}
+                className={btnClass(currentView === 'intent-manager')}
+              >
                 {activeIndicator(currentView === 'intent-manager')}
                 <Target size={18} />
               </button>
             </Tooltip>
             <Tooltip title="运行时管理" placement="right">
-              <button onClick={handleRuntimeClick} className={btnClass(currentView === 'runtime-manager')}>
+              <button
+                onClick={handleRuntimeClick}
+                className={btnClass(currentView === 'runtime-manager')}
+              >
                 {activeIndicator(currentView === 'runtime-manager')}
                 <Server size={18} />
               </button>
             </Tooltip>
             <Tooltip title="工作流" placement="right">
-              <button onClick={handleWorkflowsClick} className={btnClass(currentView === 'workflows')}>
+              <button
+                onClick={handleWorkflowsClick}
+                className={btnClass(currentView === 'workflows')}
+              >
                 {activeIndicator(currentView === 'workflows')}
                 <Workflow size={18} />
               </button>

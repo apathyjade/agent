@@ -124,8 +124,7 @@ mod tests {
 
     #[tokio::test]
     async fn injected_embedder_is_used() {
-        let service =
-            EmbeddingService::with_embedder(Arc::new(FakeEmbedder { fail: false }));
+        let service = EmbeddingService::with_embedder(Arc::new(FakeEmbedder { fail: false }));
         assert!(service.available());
         assert_eq!(service.embed("hello").await, Some(vec![5.0, 1.0]));
     }
@@ -138,8 +137,7 @@ mod tests {
 
     #[tokio::test]
     async fn blank_text_is_skipped() {
-        let service =
-            EmbeddingService::with_embedder(Arc::new(FakeEmbedder { fail: false }));
+        let service = EmbeddingService::with_embedder(Arc::new(FakeEmbedder { fail: false }));
         assert_eq!(service.embed("   ").await, None);
     }
 }

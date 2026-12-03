@@ -28,7 +28,9 @@ fn dependencies(name: &str) -> Vec<String> {
 
 #[test]
 fn only_desktop_may_depend_on_tauri() {
-    for name in ["protocol", "core", "runtime", "llm", "agent", "features", "api", "client", "server"] {
+    for name in [
+        "protocol", "core", "runtime", "llm", "agent", "features", "api", "client", "server",
+    ] {
         for dep in dependencies(name) {
             assert!(
                 dep != "tauri" && !dep.starts_with("tauri-"),

@@ -1,7 +1,7 @@
-use rig::completion::message::{AssistantContent, UserContent};
-use rig::completion::Message as ApiMessage;
 use agent_core::db::repository::Database;
 use agent_core::error::Result;
+use rig::completion::message::{AssistantContent, UserContent};
+use rig::completion::Message as ApiMessage;
 
 /// 从消息中提取纯文本，用于估算 token。
 fn message_text(msg: &ApiMessage) -> String {

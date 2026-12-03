@@ -6,12 +6,12 @@
 use async_trait::async_trait;
 use serde::Deserialize;
 
-use agent_core::error::Result;
 use crate::toolchain::http_client::get_http_client;
 use crate::toolchain::platform;
 use crate::toolchain::registry::{RuntimeVersion, VersionSource};
 use crate::toolchain::version::sort_versions_desc;
 use crate::toolchain::RuntimeType;
+use agent_core::error::Result;
 
 /// GitHub release 条目。
 #[derive(Debug, Deserialize)]
@@ -24,7 +24,6 @@ struct GitHubRelease {
 
 /// Bun 版本源：从 GitHub Releases 拉取稳定版本。
 pub struct BunVersionSource;
-
 
 #[async_trait]
 impl VersionSource for BunVersionSource {

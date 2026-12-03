@@ -60,7 +60,11 @@ impl RunPolicyState {
     }
 
     /// 登记一次已放行调用的 footprint。
-    pub fn register_footprint(&mut self, call_id: impl Into<String>, footprint: rig::__core::tool::Touches) {
+    pub fn register_footprint(
+        &mut self,
+        call_id: impl Into<String>,
+        footprint: rig::__core::tool::Touches,
+    ) {
         self.footprints.push((call_id.into(), footprint));
     }
 
@@ -70,7 +74,11 @@ impl RunPolicyState {
             return;
         };
         for path in agent_core::util::extract_abs_paths(command) {
-            let line = format!("{}  {}\n", chrono::Local::now().format("%Y-%m-%d %H:%M:%S"), path.display());
+            let line = format!(
+                "{}  {}\n",
+                chrono::Local::now().format("%Y-%m-%d %H:%M:%S"),
+                path.display()
+            );
             self.abs_writes.push(path.display().to_string());
             if let Ok(mut file) = std::fs::OpenOptions::new()
                 .create(true)
@@ -192,7 +200,10 @@ impl AgentHook for ToolPolicyHook {
                 }
                 ApprovalDecision::Allow => {
                     if tool_name == "shell" {
-                        state.lock().map(|mut s| s.note_shell_abs_writes(&args)).ok();
+                        state
+                            .lock()
+                            .map(|mut s| s.note_shell_abs_writes(&args))
+                            .ok();
                     }
                     if let Some(footprint) = footprint {
                         if !reserve_or_wait(&state, &call_id, footprint).await {
@@ -233,7 +244,10 @@ impl AgentHook for ToolPolicyHook {
 
                     if approved {
                         if tool_name == "shell" {
-                            state.lock().map(|mut s| s.note_shell_abs_writes(&args)).ok();
+                            state
+                                .lock()
+                                .map(|mut s| s.note_shell_abs_writes(&args))
+                                .ok();
                         }
                         DispatchAction::Proceed
                     } else {
@@ -440,7 +454,10 @@ mod tests {
             async move { reserve_or_wait(&state, "second", writes()).await }
         });
         tokio::task::yield_now().await;
-        assert!(!waiter.is_finished(), "冲突调用必须等待，而不是立即放行或跳过");
+        assert!(
+            !waiter.is_finished(),
+            "冲突调用必须等待，而不是立即放行或跳过"
+        );
 
         {
             let mut guard = state.lock().expect("锁不应中毒");
@@ -448,7 +465,10 @@ mod tests {
             guard.released.notify_waiters();
         }
 
-        assert!(waiter.await.expect("等待任务不应 panic"), "先行调用结束后应能占位");
+        assert!(
+            waiter.await.expect("等待任务不应 panic"),
+            "先行调用结束后应能占位"
+        );
     }
 
     #[test]
