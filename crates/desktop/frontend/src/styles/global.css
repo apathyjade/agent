@@ -306,7 +306,7 @@ body {
   scrollbar-color: rgba(255, 255, 255, 0.15) transparent;
 }
 
-/* ── 会话/项目列表样式（与 mockup-session-list.html 一致） ── */
+/* ── 会话/项目列表样式 ── */
 .project {
   display: flex;
   align-items: center;

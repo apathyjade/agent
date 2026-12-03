@@ -90,7 +90,7 @@
       "type": "chrome",
       "request": "launch",
       "url": "http://localhost:1420",
-      "webRoot": "${workspaceFolder}/src-ui",
+      "webRoot": "${workspaceFolder}/crates/desktop/frontend",
       "preLaunchTask": "ui: dev"
     },
     {
@@ -98,7 +98,7 @@
       "type": "msedge",
       "request": "launch",
       "url": "http://localhost:1420",
-      "webRoot": "${workspaceFolder}/src-ui",
+      "webRoot": "${workspaceFolder}/crates/desktop/frontend",
       "preLaunchTask": "ui: dev"
     }
   ]

@@ -3,7 +3,7 @@
 target/
 
 # Node
-# 前端目录名历史上有 src-ui / ui 等变体，用通配避免重命名时漏改
+# 前端目录名历史上有过 src-ui / ui 等变体，用通配避免重命名时漏改
 **/node_modules
 **/dist
 
@@ -29,8 +29,7 @@ Thumbs.db
 openspec/
 **/capture_errors.mjs
 # 仅忽略前端截图产物；crates/desktop/icons/ 的应用图标必须保持跟踪
-src-ui/*.png
-ui/*.png
+crates/desktop/frontend/*.png
 
 # Lint / format cache
 **/.eslintcache

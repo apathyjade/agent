@@ -5,22 +5,22 @@
   "[rust]": {
     "editor.defaultFormatter": "rust-lang.rust-analyzer"
   },
-  "typescript.tsdk": "src-ui/node_modules/typescript/lib",
+  "typescript.tsdk": "crates/desktop/frontend/node_modules/typescript/lib",
   "eslint.workingDirectories": [
     {
-      "directory": "src-ui",
+      "directory": "crates/desktop/frontend",
       "changeProcessCWD": true
     }
   ],
   "files.exclude": {
     "**/target": true,
-    "src-ui/node_modules": true,
-    "src-ui/dist": true
+    "crates/desktop/frontend/node_modules": true,
+    "crates/desktop/frontend/dist": true
   },
   "search.exclude": {
     "**/target": true,
-    "src-ui/node_modules": true,
-    "src-ui/dist": true,
-    "src-ui/pnpm-lock.yaml": true
+    "crates/desktop/frontend/node_modules": true,
+    "crates/desktop/frontend/dist": true,
+    "crates/desktop/frontend/pnpm-lock.yaml": true
   }
 }

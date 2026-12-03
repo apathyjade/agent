@@ -19,7 +19,7 @@
 ## 项目配置
 
 - **CSP 限制**：`connect-src` 白名单在 `crates/desktop/tauri.conf.json` 中——新增 provider 或修改 base URL 需同步添加
-- **`beforeDevCommand` 的 cwd 由配置显式给出**：现在写成 `{ "script": "npm run dev", "cwd": "../../src-ui" }`，不再依赖 `dirs.frontend` 推断。改回字符串形式会退回「在 `crates/desktop` 下执行」的旧行为，vite 起不来且报错指向 npm
+- **`beforeDevCommand` 的 cwd 由配置显式给出**：现在写成 `{ "script": "npm run dev", "cwd": "./frontend" }`，不再依赖 `dirs.frontend` 推断。改回字符串形式会退回「在 `crates/desktop` 下执行」的旧行为，vite 起不来且报错指向 npm
 - **双 Cargo.lock**：`crates/desktop/Cargo.lock` 已提交，而根目录 `.gitignore` 有 `Cargo.lock` 条目。在仓库根执行 `cargo` 命令会生成过时的根 `Cargo.lock`。workspace 建立后统一只保留根锁（见构建文档）
 
 ## 消息流

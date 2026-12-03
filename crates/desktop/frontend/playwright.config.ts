@@ -14,9 +14,10 @@ export default defineConfig({
   },
   // For Tauri E2E testing, run the app with `cargo tauri dev` first
   // Then point tests to the webview URL (default: http://localhost:1420)
+  // webServer.command 默认在配置文件所在目录执行，无需再写相对路径
   webServer: process.env.CI
     ? {
-        command: 'cd ../src-ui && npm run dev',
+        command: 'npm run dev',
         url: 'http://localhost:1420',
         reuseExistingServer: !process.env.CI,
       }

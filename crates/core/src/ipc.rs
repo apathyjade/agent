@@ -8,7 +8,7 @@ use serde_json::Value;
 
 /// 流式响应的一个增量片段。
 ///
-/// 前端 `src-ui/src/types/index.ts` 中的 `StreamChunk` 与之对应。
+/// 前端 `crates/desktop/frontend/src/types/index.ts` 中的 `StreamChunk` 与之对应。
 #[derive(Clone, Serialize, Deserialize)]
 pub struct StreamChunk {
     /// 本片段的文本内容；纯事件通知时为空串。

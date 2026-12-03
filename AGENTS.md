@@ -63,11 +63,11 @@
 # 开发（推荐：一条命令，自动拉起 Vite + Tauri 窗口）
 cargo make tauri-dev
 
-# 等价手动方式：beforeDevCommand 的 cwd 由 tauri.conf.json 显式指定为 ../../src-ui
+# 等价手动方式：beforeDevCommand 的 cwd 由 tauri.conf.json 显式指定为 ./frontend
 cd crates/desktop && cargo tauri dev
 
 # 生产构建（cargo make tauri-build 等价，含前端构建）
-cd src-ui && npm run build    # 执行 tsc && vite build
+cd crates/desktop/frontend && npm run build    # 执行 tsc && vite build
 cd crates/desktop && cargo tauri build
 ```
 
@@ -86,7 +86,7 @@ cd crates/desktop && cargo tauri build
 | 场景 | 命令或位置 |
 |------|-----------|
 | 构建检查 | `cd crates/desktop && cargo check` |
-| 前端类型检查 | `cd src-ui && npx tsc --noEmit` |
+| 前端类型检查 | `cd crates/desktop/frontend && npx tsc --noEmit` |
 | 添加 IPC 命令 | `app/commands/` 下新建文件，在 `lib.rs` 注册 handler |
 | 添加工具 | `agent/tools/` 下实现 `AgentTool` trait，`ToolRegistry::new()` 注册 |
 | 添加 provider | `llm/model.rs` 的 `ModelProvider` 加枚举值，`llm/provider.rs` 注册 |

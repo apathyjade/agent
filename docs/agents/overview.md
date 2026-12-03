@@ -75,15 +75,15 @@ agent/
 │   │       ├── cli/                 # CLI 入口（toolchain 子命令，独立于桌面应用）
 │   │       └── commands/            # IPC 命令，按功能拆分
 │   ├── tests/                       # 集成测试
+│   ├── frontend/                    # React 前端（Tauri 项目自包含）
+│   │   ├── src/
+│   │   │   ├── api/tauri.ts             # IPC invoke() 封装
+│   │   │   ├── store/                   # Zustand slices
+│   │   │   ├── types/index.ts           # TS 接口定义（严格模式）
+│   │   │   └── components/              # ~30 个组件
+│   │   └── package.json + 构建配置
 │   ├── Cargo.toml
 │   └── tauri.conf.json              # CSP 白名单配置
-├── src-ui/                          # React 前端
-│   ├── src/
-│   │   ├── api/tauri.ts             # IPC invoke() 封装
-│   │   ├── store/                   # Zustand slices
-│   │   ├── types/index.ts           # TS 接口定义（严格模式）
-│   │   └── components/              # ~30 个组件
-│   └── package.json + 构建配置
 ├── scripts/                         # AI 工作流脚本
 └── docs/                            # 项目文档
 ```
@@ -141,7 +141,7 @@ Rust 后端（`crates/desktop/`）的注释统一使用**简体中文**：
 
 ## 意图管理
 
-意图是**可管理的数据**，不是代码常量：两张表（`intent_domains` / `intents`）落在 `core/db`，仓库方法在 `core/db/intent_repo.rs`，内置模板与导入导出在 `features/intent_management/`，IPC 在 `app/commands/intent.rs`，界面是 `src-ui/src/components/management/IntentManagerPage.tsx`。
+意图是**可管理的数据**，不是代码常量：两张表（`intent_domains` / `intents`）落在 `core/db`，仓库方法在 `core/db/intent_repo.rs`，内置模板与导入导出在 `features/intent_management/`，IPC 在 `app/commands/intent.rs`，界面是 `crates/desktop/frontend/src/components/management/IntentManagerPage.tsx`。
 
 - **领域（domain）是一套可切换的工作集**，同一时刻恰好一个活跃；路由只读活跃领域里**启用**的意图。
 - **首次启动播种**内置的「程序开发」领域（12 条意图），成功后写 `settings` 的 `intent.seeded` 标记，之后永不重播——用户删掉内置领域也不会复活。整段播种在一个事务里完成，进程中途崩溃不会留下半成品。

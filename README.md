@@ -1,4 +1,4 @@
-﻿# Agent - Cross-platform AI Agent Client
+# Agent - Cross-platform AI Agent Client
 
 A cross-platform AI agent client built with Rust and Tauri 2.x, supporting multiple LLM backends and extensible tool system.
 
@@ -27,7 +27,7 @@ A cross-platform AI agent client built with Rust and Tauri 2.x, supporting multi
 
 ```
 agent/
-├── crates/desktop/         # Tauri Rust 后端
+├── crates/desktop/         # Tauri Rust 后端 + 前端（自包含）
 │   ├── src/
 │   │   ├── agent/          # Agent 执行循环
 │   │   ├── api/            # LLM API 客户端
@@ -35,13 +35,13 @@ agent/
 │   │   ├── db/             # SQLite 存储
 │   │   ├── tools/          # 工具系统
 │   │   └── ...
-│   └── Cargo.toml
-├── src-ui/                 # React 前端
-│   ├── src/
-│   │   ├── components/     # UI 组件
-│   │   ├── store/          # Zustand 状态
+│   ├── frontend/           # React 前端
+│   │   ├── src/
+│   │   │   ├── components/     # UI 组件
+│   │   │   ├── store/          # Zustand 状态
+│   │   │   └── ...
 │   │   └── ...
-│   └── ...
+│   └── Cargo.toml
 ├── docs/                   # 项目文档（见 AGENTS.md）
 └── scripts/                # AI 工作流脚本
 ```
@@ -58,7 +58,7 @@ agent/
 
 ```bash
 # Install frontend dependencies
-cd src-ui
+cd crates/desktop/frontend
 npm install
 
 # Run desktop development
@@ -84,7 +84,7 @@ cargo tauri ios dev
 | `Tauri: Debug (MSVC, Windows)` | Windows 下改用 MSVC 调试器（需 C/C++ 扩展） |
 | `UI: Chrome (Vite)` / `UI: Edge (Vite)` | 调试 React 前端 |
 
-Rust 断点直接打在 `crates/desktop/src/**/*.rs`；前端断点打在 `src-ui/src/**/*.ts(x)`。
+Rust 断点直接打在 `crates/desktop/src/**/*.rs`；前端断点打在 `crates/desktop/frontend/src/**/*.ts(x)`。
 调试构建会加载 `http://localhost:1420`（见 `crates/desktop/tauri.conf.json` 的 `devUrl`）。
 
 ### Production Build

@@ -9,7 +9,7 @@
       "command": "npm",
       "args": ["run", "dev"],
       "options": {
-        "cwd": "${workspaceFolder}/src-ui"
+        "cwd": "${workspaceFolder}/crates/desktop/frontend"
       },
       "isBackground": true,
       "problemMatcher": {
@@ -35,7 +35,7 @@
       "command": "npm",
       "args": ["run", "build"],
       "options": {
-        "cwd": "${workspaceFolder}/src-ui"
+        "cwd": "${workspaceFolder}/crates/desktop/frontend"
       },
       "group": "build",
       "problemMatcher": []

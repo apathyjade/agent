@@ -80,39 +80,39 @@ dependencies = ["rust-fmt", "rust-clippy", "rust-test"]
 # ─────────────────────────── 前端 ───────────────────────────
 
 [tasks.ui-install]
-description = "安装前端依赖（npm ci）"
+description = "安装前端依赖（pnpm install --frozen-lockfile）"
 category = "ui"
-script = ["cd src-ui && npm ci"]
+script = ["cd crates/desktop/frontend && pnpm install --frozen-lockfile"]
 
 [tasks.ui-dev]
 description = "启动前端开发服务器（Vite，端口 1420）"
 category = "ui"
-script = ["cd src-ui && npm run dev"]
+script = ["cd crates/desktop/frontend && npm run dev"]
 
 [tasks.ui-typecheck]
 description = "前端类型检查（tsc --noEmit）"
 category = "ui"
-script = ["cd src-ui && npx tsc --noEmit"]
+script = ["cd crates/desktop/frontend && npx tsc --noEmit"]
 
 [tasks.ui-lint]
 description = "前端 ESLint 检查"
 category = "ui"
-script = ["cd src-ui && npm run lint"]
+script = ["cd crates/desktop/frontend && npm run lint"]
 
 [tasks.ui-format]
 description = "前端 Prettier 格式检查"
 category = "ui"
-script = ["cd src-ui && npm run format"]
+script = ["cd crates/desktop/frontend && npm run format"]
 
 [tasks.ui-test]
 description = "前端单元测试（vitest run）"
 category = "ui"
-script = ["cd src-ui && npm test"]
+script = ["cd crates/desktop/frontend && npm test"]
 
 [tasks.ui-build]
 description = "前端生产构建（tsc && vite build）"
 category = "ui"
-script = ["cd src-ui && npm run build"]
+script = ["cd crates/desktop/frontend && npm run build"]
 
 [tasks.ui-verify]
 description = "前端侧全部检查：typecheck + lint + test"

@@ -134,7 +134,7 @@ pub fn default_seed_memories() -> Vec<MemoryRecord> {
         },
         MemoryRecord {
             id: Uuid::new_v4().to_string(),
-            content: "Tauri 项目结构：src-tauri/ 是 Rust 后端，src-ui/ 是 React + TypeScript 前端。构建桌面应用使用 cargo tauri build，前端开发服务器使用 npm run dev。".to_string(),
+            content: "Tauri 项目结构：crates/desktop/ 是 Rust 后端，crates/desktop/frontend/ 是 React + TypeScript 前端。构建桌面应用使用 cargo tauri build，前端开发服务器使用 npm run dev。".to_string(),
             memory_type: "fact".to_string(),
             scope: "global".to_string(),
             source: "builtin".to_string(),
