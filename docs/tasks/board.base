@@ -1,0 +1,35 @@
+filters:
+  and:
+    - note.type == "task"
+views:
+  - type: kanban
+    name: 看板
+    groupBy:
+      property: status
+      direction: ASC
+    groupOrder:
+      - 待办
+      - 进行中
+      - 待验收
+      - 已完成
+    order:
+      - file.name
+      - change
+      - progress
+  - type: table
+    name: 全部任务
+    filters:
+      and:
+        - note.status != "已归档"
+    order:
+      - file.name
+      - status
+      - req
+      - change
+      - progress
+      - dep
+    sort:
+      - property: status
+        direction: ASC
+      - property: file.name
+        direction: ASC

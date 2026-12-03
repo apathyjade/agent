@@ -1,55 +1,46 @@
-// board-archive 的单元测试：已完成卡片搬出看板并追加到归档。
+// board-archive 的单元测试：挑选已完成任务、月份归属、归档改写。
 // 运行：node --test scripts/board-archive.test.mjs
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { splitCompleted, mergeArchive } from './board-archive.mjs';
+import { readTaskFile } from './board-check.mjs';
+import { selectArchivable, archiveMonthOf, markArchived } from './board-archive.mjs';
 
-const COLUMNS = `
-## 待办
-- [ ] 待做 — [req](../prd/x.md)
-## 进行中
-## 待验收
-## 已完成（本周）
-- [x] 做完了 — [req](../prd/x.md) — id:x#1 — change:b5 — 7/7
-`;
+function mk(lines, file = 'docs/tasks/items/a.md') {
+  return readTaskFile(file, ['---', ...lines, '---', '# 卡面', ''].join('\n'));
+}
 
-test('无已勾选卡片时看板不变', () => {
-  const text = COLUMNS.replace('- [x] 做完了', '- [ ] 做完了');
-  const result = splitCompleted(text, '2026-12-04');
-  assert.deepEqual(result.archivedLines, []);
-  assert.equal(result.board, text);
+test('只挑 status=已完成 的任务', () => {
+  const items = [
+    mk(['type: task', 'status: 已完成', 'req: "[[prd/x]]"'], 'a.md'),
+    mk(['type: task', 'status: 进行中', 'req: "[[prd/x]]"'], 'b.md'),
+    mk(['type: task', 'status: 待验收', 'req: "[[prd/x]]"'], 'c.md'),
+  ];
+  assert.deepEqual(
+    selectArchivable(items).map((item) => item.file),
+    ['a.md'],
+  );
 });
 
-test('已勾选卡片从看板移除并进入归档行', () => {
-  const result = splitCompleted(COLUMNS, '2026-12-04');
-  assert.equal(result.board.includes('做完了'), false);
-  assert.equal(result.archivedLines.length, 1);
-  assert.match(result.archivedLines[0], /^- \[x\] 做完了 — \[req\]\(..\/prd\/x\.md\)/);
+test('归档月份优先取 completed', () => {
+  assert.equal(archiveMonthOf(mk(['completed: 2026-11-30']), '2026-12'), '2026-11');
 });
 
-test('未勾选的卡片留在看板', () => {
-  const result = splitCompleted(COLUMNS, '2026-12-04');
-  assert.equal(result.board.includes('待做'), true);
+test('没有 completed 时用当月', () => {
+  assert.equal(archiveMonthOf(mk(['status: 已完成']), '2026-12'), '2026-12');
 });
 
-test('归档行保留 id / change，进度改为冻结写法', () => {
-  const [line] = splitCompleted(COLUMNS, '2026-12-04').archivedLines;
-  assert.match(line, /id:x#1/);
-  assert.match(line, /change:b5 \(7\/7\)/);
-  assert.match(line, /归档 2026-12-04/);
+test('归档把 status 改为已归档并补 completed', () => {
+  const text = ['---', 'type: task', 'status: 已完成', 'req: "[[prd/x]]"', '---', '# 卡'].join('\n');
+  const result = markArchived(text, '2026-12-04');
+  assert.equal(result.changed, true);
+  assert.match(result.text, /status: 已归档/);
+  assert.match(result.text, /completed: 2026-12-04/);
 });
 
-test('归档文件不存在时写入月份标题', () => {
-  const merged = mergeArchive('', ['- [x] 甲 — [req](../prd/x.md)'], '2026-12');
-  assert.match(merged, /^# 任务归档 2026-12/);
-  assert.match(merged, /- \[x\] 甲/);
-});
-
-test('归档文件已有内容时追加且不重复标题', () => {
-  const existing = '# 任务归档 2026-12\n\n- [x] 旧卡 — [req](../prd/y.md)\n';
-  const merged = mergeArchive(existing, ['- [x] 新卡 — [req](../prd/x.md)'], '2026-12');
-  assert.equal((merged.match(/# 任务归档/g) ?? []).length, 1);
-  assert.equal(merged.indexOf('旧卡') < merged.indexOf('新卡'), true);
+test('已有 completed 时归档不覆盖日期', () => {
+  const text = ['---', 'status: 已完成', 'completed: 2026-11-30', '---', ''].join('\n');
+  const result = markArchived(text, '2026-12-04');
+  assert.match(result.text, /completed: 2026-11-30/);
 });

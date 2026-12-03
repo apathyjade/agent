@@ -1,193 +1,184 @@
-// 任务看板校验：列/勾选/字段/链接/依赖/change 进度。
+// 任务看板校验：一任务一文件（docs/tasks/items/*.md）+ Obsidian Bases 视图。
 // 用法：node scripts/board-check.mjs [--fix-progress]
 //
-// 看板：docs/tasks/BOARD.md，相对链接以该文件所在目录为基准。
+// 约定：vault 根 = 仓库的 docs/，因此 req 写 [[prd/<slug>]] 能同时被 Obsidian 与脚本解析。
 // 退出码：有 error 时为 1；warning 不影响退出码。
 
 import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 
-export const COLUMNS = ['待办', '进行中', '待验收', '已完成（本周）'];
-export const DONE_COLUMN = COLUMNS[COLUMNS.length - 1];
+export const STATUSES = ['待办', '进行中', '待验收', '已完成', '已归档'];
+export const TASK_TYPE = 'task';
 
-const CARD_RE = /^(\s*)- \[([ xX])\] (.+?)\s*$/;
-const COLUMN_RE = /^##\s+(.+?)\s*$/;
-const FIELD_SEP = ' — ';
-const PROGRESS_RE = /^(\d+)\/(\d+)$/;
+// ── frontmatter ─────────────────────────────────────────────
 
-// ── 解析 ────────────────────────────────────────────────────
+function parseValue(raw) {
+  const value = raw.trim();
+  if (value === '') return '';
+  if (value.startsWith('"') && value.endsWith('"') && value.length > 1) {
+    return value.slice(1, -1).replace(/\\"/g, '"');
+  }
+  if (value.startsWith("'") && value.endsWith("'") && value.length > 1) {
+    return value.slice(1, -1);
+  }
+  if (value.startsWith('[') && value.endsWith(']')) {
+    return value
+      .slice(1, -1)
+      .split(',')
+      .map((part) => parseValue(part))
+      .filter((part) => part !== '');
+  }
+  return value;
+}
 
 /**
- * 把看板文本解析为列与卡片。
- * 无法识别的字段记在 card.unknownFields，交给校验环节报错。
+ * 解析最小 YAML 子集：`key: value` / 内联数组 / 引号标量。
+ * 不支持的写法（嵌套、块数组、行内注释）记入 issues，交由校验报错。
  */
-export function parseBoard(text) {
-  const columns = [];
-  let current = null;
+export function parseFrontmatter(text) {
+  const lines = text.split(/\r?\n/);
+  if ((lines[0] ?? '').trim() !== '---') {
+    return { data: null, issues: [{ lineNo: 1, message: '缺少 frontmatter（文件必须以下列 --- 开头并闭合）' }] };
+  }
+
+  const end = lines.findIndex((line, index) => index > 0 && line.trim() === '---');
+  if (end < 0) {
+    return { data: null, issues: [{ lineNo: 1, message: 'frontmatter 未闭合，找不到结尾的 ---' }] };
+  }
+
+  const data = {};
   const issues = [];
 
-  text.split(/\r?\n/).forEach((line, index) => {
-    const lineNo = index + 1;
+  for (let index = 1; index < end; index += 1) {
+    const raw = lines[index];
+    if (raw.trim() === '' || raw.trimStart().startsWith('#')) continue;
 
-    const columnMatch = COLUMN_RE.exec(line);
-    if (columnMatch) {
-      current = { name: columnMatch[1], lineNo, cards: [] };
-      columns.push(current);
-      return;
+    const match = /^([A-Za-z_][\w-]*):\s*(.*)$/.exec(raw);
+    if (!match) {
+      issues.push({ lineNo: index + 1, message: `无法解析的 frontmatter 行「${raw}」` });
+      continue;
     }
+    data[match[1]] = parseValue(match[2]);
+  }
 
-    const cardMatch = CARD_RE.exec(line);
-    if (!cardMatch) return;
+  return { data, issues };
+}
 
-    const [, indentText, mark, body] = cardMatch;
-    const parts = body.split(FIELD_SEP);
-    const card = {
-      lineNo,
-      title: parts[0].trim(),
-      checked: mark.toLowerCase() === 'x',
-      indent: indentText.length > 0,
-      req: null,
-      id: null,
-      deps: [],
-      change: null,
-      progress: null,
-      unknownFields: [],
-    };
+/** 读取并解析一个任务文件。 */
+export function readTaskFile(file, text) {
+  const { data, issues } = parseFrontmatter(text);
+  return { file, text, data: data ?? {}, issues };
+}
 
-    for (const raw of parts.slice(1)) {
-      const field = raw.trim();
+// ── 写入 frontmatter 字段 ───────────────────────────────────
 
-      const req = /^\[req\]\((.+)\)$/.exec(field);
-      if (req) {
-        card.req = req[1];
-        continue;
-      }
-      const id = /^id:(\S+)$/.exec(field);
-      if (id) {
-        card.id = id[1];
-        continue;
-      }
-      const dep = /^dep:(\S.*)$/.exec(field);
-      if (dep) {
-        card.deps = dep[1]
-          .split(',')
-          .map((d) => d.trim())
-          .filter(Boolean);
-        continue;
-      }
-      const change = /^change:(\S+)$/.exec(field);
-      if (change) {
-        card.change = change[1];
-        continue;
-      }
-      const progress = PROGRESS_RE.exec(field);
-      if (progress) {
-        card.progress = field;
-        continue;
-      }
-      if (field) card.unknownFields.push(field);
-    }
+/**
+ * 改写（或插入）第一个 frontmatter 字段，保留其余行与行尾风格。
+ * 值里出现 `#`（如 docs-index#1）不会被视为注释——本文件不支持行内注释。
+ */
+export function setFrontmatterField(text, key, value) {
+  const lines = text.split(/\r?\n/);
+  const end = lines.findIndex((line, index) => index > 0 && line.trim() === '---');
+  if (end < 0) return { text, changed: false };
 
-    if (!current) {
-      issues.push({ lineNo, message: '卡片出现在任何列标题之前' });
-      return;
-    }
-    current.cards.push(card);
-  });
+  const next = `${key}: ${value}`;
+  const at = lines.findIndex((line, index) => index > 0 && index < end && line.startsWith(`${key}:`));
 
-  return { columns, issues };
+  if (at >= 0) {
+    if (lines[at] === next) return { text, changed: false };
+    lines[at] = next;
+    return { text: lines.join('\n'), changed: true };
+  }
+
+  lines.splice(end, 0, next);
+  return { text: lines.join('\n'), changed: true };
+}
+
+/** 把一个 frontmatter 内联数组解析为字符串数组。 */
+export function asList(value) {
+  if (Array.isArray(value)) return value;
+  if (typeof value === 'string' && value !== '') return [value];
+  return [];
 }
 
 // ── 校验 ────────────────────────────────────────────────────
 
 /**
  * io 由调用方注入，便于测试：
- *   linkExists(target)  相对 BOARD.md 的链接是否存在
- *   changeExists(name)  openspec/changes/<name> 是否存在
- *   archivedChange(n)   已归档的 change
- *   archivedItem(id)    id 是否出现在归档文件里
+ *   reqExists(item, req)   req 指向的文件是否存在
+ *   changeExists(name)     openspec/changes/<name> 是否存在
+ *   archivedChange(name)   该 change 是否已归档
+ *   archivedItem(id)       该 id 是否出现在归档任务里
  */
-export function validateBoard(board, io) {
+export function validateTasks(items, io) {
   const errors = [];
   const warnings = [];
-  const allCards = board.columns.flatMap((column) => column.cards.map((card) => ({ column, card })));
-
-  for (const issue of board.issues) errors.push(issue);
-
-  const names = board.columns.map((column) => column.name);
-  for (const expected of COLUMNS) {
-    if (!names.includes(expected)) {
-      errors.push({ lineNo: 0, message: `缺少列：${expected}` });
-    }
-  }
-  for (const name of names) {
-    if (!COLUMNS.includes(name)) {
-      errors.push({ lineNo: 0, message: `未知列：${name}` });
-    }
-  }
-
   const byId = new Map();
-  for (const { column, card } of allCards) {
-    const where = `${column.name} · ${card.title}`;
+  const statusById = new Map();
 
-    if (card.indent) {
-      errors.push({ lineNo: card.lineNo, message: `${where}：看板只允许一级卡片，禁止子项缩进` });
+  for (const item of items) {
+    const at = (message) => errors.push({ file: item.file, message });
+    const warn = (message) => warnings.push({ file: item.file, message });
+
+    for (const issue of item.issues) at(issue.message);
+
+    const { data } = item;
+    if (data.type !== TASK_TYPE) {
+      at(`type 必须为 ${TASK_TYPE}（Bases 视图按它筛选）`);
     }
-    if (card.checked && column.name !== DONE_COLUMN) {
-      errors.push({ lineNo: card.lineNo, message: `${where}：只有「${DONE_COLUMN}」列可以勾选` });
+    if (!STATUSES.includes(data.status)) {
+      at(`status 必须是 ${STATUSES.join(' / ')}，当前为「${data.status ?? '空'}」`);
     }
-    if (!card.checked && column.name === DONE_COLUMN) {
-      errors.push({ lineNo: card.lineNo, message: `${where}：已完成列的卡片未勾选（需 - [x]）` });
+    if (!data.req) {
+      at('缺少 req（指向需求文档）');
+    } else if (!io.reqExists(item, data.req)) {
+      at(`req 无法解析：${data.req}`);
     }
-    if (!card.req) {
-      errors.push({ lineNo: card.lineNo, message: `${where}：缺少 [req](…) 链接` });
-    } else if (!io.linkExists(card.req.split('#')[0])) {
-      errors.push({ lineNo: card.lineNo, message: `${where}：req 链接不存在（${card.req}）` });
+    if (data.progress !== undefined && !/^\d+\/\d+$/.test(String(data.progress))) {
+      at(`progress 必须是 n/m，当前为「${data.progress}」`);
     }
-    for (const field of card.unknownFields) {
-      errors.push({ lineNo: card.lineNo, message: `${where}：无法识别的字段「${field}」` });
+    if (data.change && !io.changeExists(data.change) && !io.archivedChange(data.change)) {
+      at(`change 不存在：${data.change}`);
+    }
+    if (data.status === '已完成' && !data.completed) {
+      warn('已完成但缺 completed 日期（归档时按当天月份）');
+    }
+    if (data.completed !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(String(data.completed))) {
+      at(`completed 必须是 YYYY-MM-DD，当前为「${data.completed}」`);
     }
 
-    if (card.id) {
-      if (byId.has(card.id)) {
-        errors.push({ lineNo: card.lineNo, message: `${where}：id 重复（${card.id}）` });
+    if (data.id) {
+      if (byId.has(data.id)) {
+        at(`id 重复：${data.id}`);
       } else {
-        byId.set(card.id, { column, card });
+        byId.set(data.id, item.file);
+        statusById.set(data.id, data.status);
       }
     }
-
-    if (card.change && !io.changeExists(card.change) && !io.archivedChange(card.change)) {
-      errors.push({ lineNo: card.lineNo, message: `${where}：change 不存在（${card.change}）` });
-    }
   }
 
-  for (const { column, card } of allCards) {
-    for (const dep of card.deps) {
-      const target = byId.get(dep);
-      if (target) {
-        if (!target.card.checked) {
-          warnings.push({
-            lineNo: card.lineNo,
-            message: `${column.name} · ${card.title}：依赖 ${dep} 尚未完成`,
-          });
+  for (const item of items) {
+    for (const dep of asList(item.data.dep)) {
+      if (byId.has(dep)) {
+        if (statusById.get(dep) !== '已完成') {
+          warnings.push({ file: item.file, message: `依赖 ${dep} 尚未完成` });
         }
         continue;
       }
       if (io.archivedItem(dep)) continue;
-      errors.push({ lineNo: card.lineNo, message: `${column.name} · ${card.title}：dep 指向不存在的 id（${dep}）` });
+      errors.push({ file: item.file, message: `dep 指向不存在的 id：${dep}` });
     }
   }
 
   return { errors, warnings };
 }
 
-// ── 进度回写 ────────────────────────────────────────────────
+// ── tasks.md 进度 ──────────────────────────────────────────
 
-function countTasks(tasksText) {
-  const lines = tasksText.split(/\r?\n/);
+export function countTasks(tasksText) {
   let total = 0;
   let done = 0;
-  for (const line of lines) {
+  for (const line of tasksText.split(/\r?\n/)) {
     const match = /^\s*- \[([ xX])\]/.exec(line);
     if (!match) continue;
     total += 1;
@@ -196,100 +187,98 @@ function countTasks(tasksText) {
   return { total, done };
 }
 
-/**
- * 按 changes/<name>/tasks.md 的勾选数回写卡片进度。
- * readTasks 返回 null 时保留原进度，避免把进度清零。
- */
-export function syncProgress(text, readTasks) {
-  let changed = false;
-  const lines = text.split(/\r?\n/).map((line) => {
-    const match = CARD_RE.exec(line);
-    if (!match) return line;
-
-    const body = match[3];
-    const changeField = /(?:^| — )change:(\S+)/.exec(body);
-    if (!changeField) return line;
-
-    const tasks = readTasks(changeField[1]);
-    if (!tasks) return line;
-
-    const { total, done } = countTasks(tasks);
-    if (total === 0) return line;
-
-    const next = `${done}/${total}`;
-    const current = /(?:^| — )(\d+\/\d+)$/.exec(body);
-    if (current && current[1] === next) return line;
-
-    const updated = current
-      ? line.slice(0, line.length - current[1].length) + next
-      : `${line}${FIELD_SEP}${next}`;
-    changed = true;
-    return updated;
-  });
-
-  return { text: lines.join('\n'), changed };
+/** 按 tasks.md 勾选数回写 progress；没有可数的任务时不动。 */
+export function syncProgress(text, tasksText) {
+  const { total, done } = countTasks(tasksText);
+  if (total === 0) return { text, changed: false };
+  return setFrontmatterField(text, 'progress', `${done}/${total}`);
 }
 
-// ── CLI ─────────────────────────────────────────────────────
+// ── 文件系统接线 ────────────────────────────────────────────
 
-function walkFiles(dir, out = []) {
+function walk(dir, out = []) {
   if (!existsSync(dir)) return out;
   for (const entry of readdirSync(dir)) {
     const full = join(dir, entry);
-    if (statSync(full).isDirectory()) walkFiles(full, out);
-    else out.push(full);
+    if (statSync(full).isDirectory()) walk(full, out);
+    else if (full.endsWith('.md')) out.push(full);
   }
   return out;
 }
 
 function main() {
-  const boardPath = resolve('docs/tasks/BOARD.md');
-  if (!existsSync(boardPath)) {
-    console.error(`找不到任务看板：${boardPath}`);
+  const itemsDir = resolve('docs/tasks/items');
+  const archiveDir = resolve('docs/tasks/archive');
+  const docsRoot = resolve('docs');
+  const changesDir = resolve('openspec/changes');
+  const fixProgress = process.argv.includes('--fix-progress');
+
+  if (!existsSync(itemsDir)) {
+    console.error(`找不到任务目录：${itemsDir}`);
     process.exitCode = 1;
     return;
   }
 
-  const baseDir = dirname(boardPath);
-  const changesDir = resolve('openspec/changes');
-  const archiveDir = resolve('docs/tasks/archive');
-  const fixProgress = process.argv.includes('--fix-progress');
-
+  const files = walk(itemsDir);
   const readTasks = (name) => {
     const file = join(changesDir, name, 'tasks.md');
     return existsSync(file) ? readFileSync(file, 'utf8') : null;
   };
-  const archivedChangeFiles = walkFiles(join(changesDir, 'archive'));
-  const archivedBoard = walkFiles(archiveDir)
-    .filter((p) => p.endsWith('.md'))
-    .map((p) => readFileSync(p, 'utf8'))
-    .join('\n');
 
-  let text = readFileSync(boardPath, 'utf8');
+  const items = files.map((file) => readTaskFile(file, readFileSync(file, 'utf8')));
 
   if (fixProgress) {
-    const synced = syncProgress(text, readTasks);
-    if (synced.changed) {
-      writeFileSync(boardPath, synced.text, 'utf8');
-      text = synced.text;
-      console.log('已回写 tasks.md 进度');
+    for (const item of items) {
+      const change = item.data.change;
+      if (!change) continue;
+      const tasks = readTasks(change);
+      if (!tasks) continue;
+      const synced = syncProgress(item.text, tasks);
+      if (!synced.changed) continue;
+      writeFileSync(item.file, synced.text, 'utf8');
+      item.text = synced.text;
+      item.data = readTaskFile(item.file, synced.text).data;
+      console.log(`已回写进度：${item.file}`);
     }
   }
 
-  const board = parseBoard(text);
-  const { errors, warnings } = validateBoard(board, {
-    linkExists: (target) => existsSync(resolve(baseDir, target)),
+  const archived = walk(archiveDir).map((file) => readFileSync(file, 'utf8'));
+  const archivedIds = new Set();
+  for (const text of archived) {
+    const id = readTaskFile('(archive)', text).data.id;
+    if (id) archivedIds.add(id);
+  }
+  const archivedChanges = new Set();
+  for (const text of archived) {
+    const change = readTaskFile('(archive)', text).data.change;
+    if (change) archivedChanges.add(change);
+  }
+
+  const reqExists = (item, req) => {
+    const wiki = /^\[\[([^\]|]+)(\|[^\]]*)?\]\]$/.exec(req);
+    if (wiki) {
+      const target = wiki[1].endsWith('.md') ? wiki[1] : `${wiki[1]}.md`;
+      return existsSync(resolve(docsRoot, target));
+    }
+    return existsSync(resolve(dirname(item.file), req));
+  };
+
+  const { errors, warnings } = validateTasks(items, {
+    reqExists,
     changeExists: (name) => existsSync(join(changesDir, name)),
-    archivedChange: (name) => archivedChangeFiles.some((p) => p.includes(`/${name}/`) || p.endsWith(`${name}/tasks.md`)),
-    archivedItem: (id) => archivedBoard.includes(`id:${id}`),
+    archivedChange: (name) => archivedChanges.has(name),
+    archivedItem: (id) => archivedIds.has(id),
   });
 
-  const totalCards = board.columns.reduce((n, column) => n + column.cards.length, 0);
-  for (const { lineNo, message } of errors) console.error(`错误 L${lineNo}: ${message}`);
-  for (const { lineNo, message } of warnings) console.warn(`警告 L${lineNo}: ${message}`);
-  console.log(`任务看板：${totalCards} 张卡片，${errors.length} 个错误，${warnings.length} 个警告`);
+  for (const { file, message } of errors) console.error(`错误 ${relative(file)}: ${message}`);
+  for (const { file, message } of warnings) console.warn(`警告 ${relative(file)}: ${message}`);
+  console.log(`任务：${items.length} 个，${errors.length} 个错误，${warnings.length} 个警告`);
 
   if (errors.length > 0) process.exitCode = 1;
+}
+
+function relative(file) {
+  return file.startsWith('(archive)') ? file : file.replace(`${resolve('.')}\\`, '').replace(`${resolve('.')}/`, '');
 }
 
 if (process.argv[1] && process.argv[1].endsWith('board-check.mjs')) {

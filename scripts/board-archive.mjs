@@ -1,84 +1,57 @@
-// 任务看板归档：把「已完成（本周）」的卡片移入按月归档文件。
+// 任务归档：把 status=已完成 的任务文件移入 docs/tasks/archive/YYYY-MM/。
 // 用法：node scripts/board-archive.mjs [--month YYYY-MM] [--date YYYY-MM-DD]
 //
-// 归档行把进度冻结为 `change:<name> (n/m)`，因为 opsx-archive 后 changes/ 会消失。
+// 归档 = 移动文件 + 把 status 改为「已归档」，Bases 看板按 groupOrder 自动隐藏该列。
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { basename, join, resolve } from 'node:path';
 
-import { DONE_COLUMN } from './board-check.mjs';
+import { readTaskFile, setFrontmatterField } from './board-check.mjs';
 
-const COLUMN_RE = /^##\s+(.+?)\s*$/;
-const CARD_RE = /^- \[([ xX])\] (.+?)\s*$/;
-const FIELD_SEP = ' — ';
-const TRAILING_PROGRESS_RE = /(\d+\/\d+)$/;
+/** 挑出 status=已完成 的任务。 */
+export function selectArchivable(items) {
+  return items.filter((item) => item.data.status === '已完成');
+}
 
-/**
- * 把卡片体内的进度改写为冻结写法：
- *   `change:b5 — 7/7` → `change:b5 (7/7)`
- *   `… — 7/7`        → `… — (7/7)`
- * 已冻结的写法保持不变。
- */
-export function freezeProgress(body) {
-  const withChange = /(change:\S+) — (\d+\/\d+)$/.exec(body);
-  if (withChange) {
-    return `${body.slice(0, withChange.index)}${withChange[1]} (${withChange[2]})`;
-  }
-  const bare = TRAILING_PROGRESS_RE.exec(body);
-  if (bare && !body.endsWith(`(${bare[1]})`)) {
-    return `${body.slice(0, bare.index)}(${bare[1]})`;
-  }
-  return body;
+/** 归档月份：优先 completed 的月份，否则用 fallback（当前月）。 */
+export function archiveMonthOf(item, fallback) {
+  const completed = String(item.data.completed ?? '');
+  return /^\d{4}-\d{2}-\d{2}$/.test(completed) ? completed.slice(0, 7) : fallback;
 }
 
 /**
- * 从看板文本中取走「已完成」列里已勾选的卡片。
- * 返回剩余看板文本、被取走的卡片行（原始）、归档行（带日期与冻结进度）。
+ * 归档文本：status 改为「已归档」；缺 completed 时补上归档日期。
+ * 返回 { text, changed }。
  */
-export function splitCompleted(text, date) {
-  const board = [];
-  const archivedLines = [];
-  let inDone = false;
+export function markArchived(text, date) {
+  let current = text;
+  let changed = false;
 
-  for (const line of text.split(/\r?\n/)) {
-    const column = COLUMN_RE.exec(line);
-    if (column) {
-      inDone = column[1] === DONE_COLUMN;
-      board.push(line);
-      continue;
-    }
+  const status = setFrontmatterField(current, 'status', '已归档');
+  current = status.text;
+  changed ||= status.changed;
 
-    const card = CARD_RE.exec(line);
-    if (inDone && card && card[1].toLowerCase() === 'x') {
-      const body = freezeProgress(card[2]);
-      archivedLines.push(`- [x] ${body}${FIELD_SEP}归档 ${date}`);
-      continue;
-    }
-
-    board.push(line);
+  const { data } = readTaskFile('(item)', current);
+  if (!data.completed) {
+    const completed = setFrontmatterField(current, 'completed', date);
+    current = completed.text;
+    changed ||= completed.changed;
   }
 
-  return { board: board.join('\n'), archivedLines };
+  return { text: current, changed };
 }
 
-/**
- * 把归档行并入当月归档文件内容。
- * 文件不存在（空串）时生成月份标题；已有内容时追加到末尾，不重复标题。
- */
-export function mergeArchive(existing, lines, month) {
-  const header = `# 任务归档 ${month}`;
-  const fresh = lines.filter((line) => !existing.includes(line));
+// ── 文件系统接线 ────────────────────────────────────────────
 
-  if (existing.trim() === '') {
-    return `${header}\n\n${fresh.join('\n')}\n`;
+function walk(dir, out = []) {
+  if (!existsSync(dir)) return out;
+  for (const entry of readdirSync(dir)) {
+    const full = join(dir, entry);
+    if (statSync(full).isDirectory()) walk(full, out);
+    else if (full.endsWith('.md')) out.push(full);
   }
-
-  const body = existing.replace(/\s+$/, '');
-  if (fresh.length === 0) return `${body}\n`;
-  return `${body}\n${fresh.join('\n')}\n`;
+  return out;
 }
-
-// ── CLI ─────────────────────────────────────────────────────
 
 function argValue(name, fallback) {
   const index = process.argv.indexOf(name);
@@ -92,32 +65,38 @@ function today() {
 }
 
 function main() {
-  const boardPath = resolve('docs/tasks/BOARD.md');
-  if (!existsSync(boardPath)) {
-    console.error(`找不到任务看板：${boardPath}`);
+  const itemsDir = resolve('docs/tasks/items');
+  const archiveRoot = resolve('docs/tasks/archive');
+
+  if (!existsSync(itemsDir)) {
+    console.error(`找不到任务目录：${itemsDir}`);
     process.exitCode = 1;
     return;
   }
 
   const date = argValue('--date', today());
-  const month = argValue('--month', date.slice(0, 7));
-  const archiveDir = resolve('docs/tasks/archive');
-  const archivePath = join(archiveDir, `${month}.md`);
+  const fallbackMonth = argValue('--month', date.slice(0, 7));
 
-  const text = readFileSync(boardPath, 'utf8');
-  const { board, archivedLines } = splitCompleted(text, date);
+  const items = walk(itemsDir).map((file) => readTaskFile(file, readFileSync(file, 'utf8')));
+  const archivable = selectArchivable(items);
 
-  if (archivedLines.length === 0) {
-    console.log('无已完成卡片');
+  if (archivable.length === 0) {
+    console.log('无已完成任务');
     return;
   }
 
-  mkdirSync(archiveDir, { recursive: true });
-  const existing = existsSync(archivePath) ? readFileSync(archivePath, 'utf8') : '';
+  for (const item of archivable) {
+    const month = archiveMonthOf(item, fallbackMonth);
+    const targetDir = join(archiveRoot, month);
+    mkdirSync(targetDir, { recursive: true });
 
-  writeFileSync(boardPath, board, 'utf8');
-  writeFileSync(archivePath, mergeArchive(existing, archivedLines, month), 'utf8');
-  console.log(`已归档 ${archivedLines.length} 张卡片到 ${archivePath}`);
+    const target = join(targetDir, basename(item.file));
+    writeFileSync(target, markArchived(item.text, date).text, 'utf8');
+    unlinkSync(item.file);
+    console.log(`已归档 ${basename(item.file)} → docs/tasks/archive/${month}/`);
+  }
+
+  console.log(`共归档 ${archivable.length} 个任务`);
 }
 
 if (process.argv[1] && process.argv[1].endsWith('board-archive.mjs')) {

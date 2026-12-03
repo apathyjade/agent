@@ -56,14 +56,15 @@ OpenSpec 管「做什么」（需求→实施），branch-per-session 管「如�
 
 ## 任务看板
 
-`docs/tasks/BOARD.md` 是**未归档任务**的唯一库；`openspec/changes/<name>/tasks.md` 只保留单个 change 的执行细节，不进看板。设计见 `docs/design/2026-12-04-task-board-design.md`。
+任务库是 **一任务一文件**：`docs/tasks/items/<slug>.md`，看板视图由 `docs/tasks/board.base`（Obsidian Bases）定义，按 `status` 分列。`openspec/changes/<name>/tasks.md` 只保留单个 change 的执行细节，不进看板。字段与命令见 `docs/tasks/README.md`，设计见 `docs/design/2026-12-04-task-board-design.md`。
 
-流程：`docs/prd/<slug>.md`（含「任务拆分」表：id / 任务 / 预估 / 依赖）→ 评审后搬入看板「待办」→ 开工时 `/opsx-propose`，卡上加 `change:<name>` → 进行中 → 待验收 → 已完成（本周）→ `/opsx-archive` 同时 `cargo make board-archive`。
+流程：`docs/prd/<slug>.md`（含「任务拆分」表：id / 任务 / 预估 / 依赖）→ 评审后为每条拆项建一个 `items/*.md`（`status: 待办`）→ 开工时 `/opsx-propose`，卡上加 `change:<name>` → 进行中 → 待验收 → 已完成 → `/opsx-archive` 同时 `cargo make board-archive`（移入 `archive/YYYY-MM/`）。
 
 - 一卡一 change；卡名写交付物（动词 + 对象），代号只放 `change:` 字段。
-- `n/m` 由脚本从 `tasks.md` 数勾生成，不手写；进「待验收」由人判断，不看进度是否满。
-- 归档行冻结进度为 `change:<name> (n/m)`，按月落到 `docs/tasks/archive/YYYY-MM.md`。
+- `progress` 由脚本按 `tasks.md` 勾数生成，不手写；进「待验收」由人判断，不看进度是否满。
+- `status` 由 Obsidian 拖动写入，人只在建卡与验收时改。
 - 校验：`cargo make board-check`（已并入 `docs-check`）；归档：`cargo make board-archive`。
+- Bases 的 Kanban 布局需要 Obsidian ≥ 1.14；`req` 用 `[[prd/<slug>]]`（vault 根 = `docs/`）。
 
 ## 文档所有权与流程裁决
 

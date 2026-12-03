@@ -11,6 +11,7 @@
 **Spec:** `docs/design/2026-12-04-task-board-design.md`
 
 > 实施记录（2026-12-04）：全部步骤完成，验证通过；提交合并为 `eb6646b`。
+> 后续变更：同日改为「一任务一文件 + Obsidian Bases」，本计划的单文件 `BOARD.md` 方案已被 v2 取代，见 `docs/design/2026-12-04-task-board-design.md`。
 
 ## Global Constraints
 
