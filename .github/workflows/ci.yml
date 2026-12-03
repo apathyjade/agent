@@ -55,7 +55,7 @@ jobs:
         run: cargo clippy -- -D warnings
 
       - name: Install pnpm
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@v6
 
       - name: Install Node.js
         uses: actions/setup-node@v4
@@ -112,7 +112,7 @@ jobs:
         run: cargo test
 
       - name: Install pnpm
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@v6
 
       - name: Install Node.js
         uses: actions/setup-node@v4
