@@ -1,15 +1,20 @@
-# AGENTS.md — Agent（Tauri AI 客户端）
+# 项目 AI 协作规范 (AGENTS.md)
 
-> 深入文档：`docs/agents/`（[overview](docs/agents/overview.md) 技术栈与 Rig 框架 · [workflow](docs/agents/workflow.md) · [openspec-workflow](docs/agents/openspec-workflow.md) · [traps](docs/agents/traps.md) · [safety](docs/agents/safety.md)）
+> 本文件是**始终加载**的硬约束层：只放「动代码前必须知道」的规则。细节按需加载，见第 4 段。
+> 深入文档：`docs/agents/`（architecture · code-style · business · references · traps）。
 
-## 仓库形态
+## 1. 技术栈与架构约束
+
+**技术栈**：Tauri 2.x 桌面壳 + Rust（Tokio / reqwest / rusqlite）+ **Rig v0.46**（AI 层）+ React 19 / TypeScript / Vite 5 + Zustand + antd 6 + TailwindCSS 3。架构细节见 [architecture.md](docs/agents/architecture.md)。
+
+### 仓库形态
 
 - Cargo workspace 根在仓库根，但**根目录没有包**：`Cargo.toml` 只有 `members = ["crates/*"]` 和 `[profile.dev.package."*"]` / `[profile.test.package."*"]` 的 `debug = false`（规避本机 MSVC 14.44 的 D8050 C 依赖编译失败，**勿删**）。
-- 桌面应用是 `crates/desktop/`：包名 `agent`，lib 名 `agent_lib`。**Rust 命令在 `crates/desktop` 下执行**，与 CI 一致。
+- 桌面应用是 `crates/desktop/`：包名 `agent`，lib 名 `agent_lib`。`cargo make` 的 Rust 任务已切到该目录执行，与 CI 一致。
 - 目录名 ≠ 包名：`crates/agent` = `agent-engine`，`crates/desktop` = `agent`，`crates/server` = `agent-server`。`cargo -p` 用包名，`cargo test --test` 用文件名。
 - 只有根目录一个 `Cargo.lock`；在子目录跑 cargo 不要让它另生成锁文件。
 
-## crate 分层（只允许上层依赖下层）
+### crate 分层（只允许上层依赖下层）
 
 ```
 core、protocol            叶层，无内部依赖
@@ -25,38 +30,75 @@ client (agent-client)     → protocol
 - 跨层加依赖前先确认方向；反向引用会破坏编译与分层。`client` 只依赖 `protocol`，`server` 不依赖 `desktop`。
 - `crates/protocol` / `api` / `client` / `server` 来自 2026-12 的 daemon 拆分，设计见 `docs/design/2026-12-03-agent-daemon-split-design.md`。
 
-## 命令（cargo-make 是统一入口）
+### 命令（cargo-make 是唯一入口）
+
+**一律用 `cargo make <task>`，不要直接写 `cargo` / `pnpm` / `npx` 裸命令**——任务已封装好 cwd、参数与 CI 一致性。任务定义在根 `Makefile.toml`，缺命令就**先加任务**再用。
 
 | 目的 | 命令 |
 |------|------|
-| 查看全部任务 | `cargo make --list-all-steps` |
+| 查看全部任务 | `cargo make`（= `--list-all-steps`） |
 | 本地复现 CI | `cargo make ci`（fmt + clippy + tsc + rust test + ui build） |
-| Rust 检查 | `cd crates/desktop && cargo check` |
-| Rust 测试 | `cd crates/desktop && cargo test` |
-| 单个 Rust 测试 | `cd crates/desktop && cargo test -p agent-engine <test_name>` |
-| server 集成测试 | `cargo test -p agent-server`（workspace 根） |
-| 前端类型检查 | `cd crates/desktop/frontend && npx tsc --noEmit` |
-| 前端测试 / 单个 | `pnpm test` / `pnpm exec vitest run src/x.test.ts` |
+| Rust 检查 / clippy | `cargo make rust-check` / `cargo make rust-clippy` |
+| Rust 测试 / 单个 | `cargo make rust-test` / `cargo make rust-test-one <test_name>` |
+| server 集成测试 | `cargo make server-test` |
+| 前端类型检查 / lint | `cargo make ui-typecheck` / `cargo make ui-lint` |
+| 前端测试 / 单个 | `cargo make ui-test` / `cargo make ui-test-one <file>` |
 | 注释 + IPC 文档门 | `cargo make docs-check` |
+| 看板校验 / 归档 | `cargo make board-check` / `cargo make board-archive` |
 | 开发（Vite 1420 + Tauri） | `cargo make tauri-dev` |
+| 生产打包 | `cargo make tauri-build` |
 
-- 前端包管理器是 **pnpm**（`pnpm-lock.yaml`，CI 用 `--frozen-lockfile`）。`npm run dev/build` 仍可用，因为 `tauri.conf.json` 直接调用它；但安装依赖用 pnpm，别产生 `package-lock.json`。
+- 前端包管理器是 **pnpm**（`pnpm-lock.yaml`，CI 用 `--frozen-lockfile`）；`tauri.conf.json` 直连 `npm run dev/build`，故 `npm run` 仍可用，但**安装依赖用 pnpm**，别产生 `package-lock.json`。
 - `crates/desktop/clippy.toml` 禁止 `unwrap`/`expect`；CI 以 `-D warnings` 跑 clippy。CI 不跑 `docs-check` 和 `ui-lint`，提交前手动跑。
 - CI 只在 `main` 上触发（`.github/workflows/ci.yml`）。
 
-## 代码约定
+### 关键版本约束
 
-- 注释/文档用简体中文（`//`、`///`、`//!` 同文件不混排）；标识符、字符串字面量、`log::` 消息、错误 Display、IPC 事件名保持英文。
-- `cargo make docs-check` 扫 `crates/desktop/src`：无中文的注释判失败；每个 `#[tauri::command]` 函数**属性上方**必须有 `///` 文档（`crates/desktop/src/app/commands/` 下）。
-- 新增 IPC 命令：`crates/desktop/src/app/commands/`，在 **`crates/desktop/src/main.rs` 的 `generate_handler!`** 注册（不在 `lib.rs`）。
-- 新增工具：`crates/agent/src/tools/`，在 `ToolRegistry::new()` 注册；内置工具优先复用 `rig-tools`，不要手写 `impl Tool`。
-- 新增 provider：`crates/llm/src/model.rs` 枚举 + `provider.rs` 注册，并把 base URL 加进 `crates/desktop/tauri.conf.json` 的 `connect-src`，否则被 CSP 拦。
-- 前端在 `crates/desktop/frontend/src/{api,components,store,types}`，React 19 + Zustand + antd。
-
-## 已知坑
-
-- **Rig 0.46**：provider 没有 feature flag（`features = ["openai"]` 会构建失败）；`schemars` 必须 1.2.x；`ToolResult.is_error` 必须透传。细节见 `docs/agents/traps.md`。
+- **Rig 0.46**：provider **没有** feature flag（`features = ["openai"]` 会构建失败），正确写法是裸 `rig = "0.46"`；`schemars` 必须 1.2.x。详见 [architecture.md](docs/agents/architecture.md#rig-框架) 与 [traps.md](docs/agents/traps.md)。
 - **禁止按字节截断字符串**（中文会 panic 在 `is not a char boundary`）；预览/截断统一用 `core::util::truncate_chars`。
-- `tauri.conf.json` 的 `beforeDevCommand` 用对象形式依赖 `cwd: "./frontend"`；改回字符串会从 `crates/desktop` 下执行，vite 起不来。
+
+### 扩展点（新增能力时改这里）
+
+- **IPC 命令**：`crates/desktop/src/app/commands/`，在 **`crates/desktop/src/main.rs` 的 `generate_handler!`** 注册（不在 `lib.rs`）。
+- **工具**：`crates/agent/src/tools/`，在 `ToolRegistry::new()` 注册；内置工具优先复用 `rig-tools`，不要手写 `impl Tool`。
+- **provider**：`crates/llm/src/model.rs` 枚举 + `provider.rs` 注册，并把 base URL 加进 `crates/desktop/tauri.conf.json` 的 `connect-src`，否则被 CSP 拦。
+- **前端**：`crates/desktop/frontend/src/{api,components,store,types}`。
+
+## 2. 代码风格与规范
+
+完整规范见 [code-style.md](docs/agents/code-style.md)。
+
+### 注释与文档
+
+- 注释/文档用**简体中文**（`//`、`///`、`//!` 同文件不混排）；标识符、字符串字面量、`log::` 消息、错误 Display、IPC 事件名保持英文。
+- `cargo make docs-check` 扫 `crates/desktop/src`：无中文的注释判失败；每个 `#[tauri::command]` 函数**属性上方**必须有 `///` 文档（`crates/desktop/src/app/commands/` 下）。
 - 文档一律写 `docs/{prd,specs,design,plans,roadmap}/`。`.omo/`、`openspec/`、`.opencode/`、`.superpowers/` 已 gitignore，不作为文档源（有参考价值的内容摘到 `docs/`）。
-- 安全红线：API key 不硬编码、SQL 全部参数化（`rusqlite::params!`）、日志不打印敏感值、禁 `as any` / `@ts-ignore`。详见 `docs/agents/safety.md`。
+
+### 类型与安全红线
+
+- 遵守 `clippy.toml`：不用 `unwrap`/`expect`。
+- 禁止 `as any`、`@ts-ignore`、`@ts-expect-error`；Rust 优先强类型枚举。
+- API key 不硬编码、SQL 全部参数化（`rusqlite::params!`）、日志不打印敏感值。
+
+## 3. 业务上下文
+
+本项目是一个 **Tauri 桌面 AI 编码代理**：`desktop` 是瘦客户端，连接常驻 `agent-server` daemon，经 JSON-RPC 转发调用 tauri-free 的 `crates/api`。核心领域见 [business.md](docs/agents/business.md) 与 [architecture.md](docs/agents/architecture.md)。
+
+- **核心域**：会话（session）、意图管理（intent domain / intent routing）、记忆（memory）、工具与审批（tools / MCP）、技能（外部 `skills` CLI 装 SKILL.md，不进本应用 ToolRegistry）、工作区索引、工作流引擎。
+- **流程裁决**：遵循全局 `AGENTS.md`（Spec Kit 定规范 · OpenSpec 管日常变更 · GSD 管跨阶段长任务 · Superpowers 管 TDD/验证）；本项目日常变更走 **OpenSpec + branch-per-session**，详见 [business.md](docs/agents/business.md)。
+- **Git**：AI 只做到本地 `commit` / `merge` 为止，**禁止主动 `git push`**；推送是纯人工操作。
+
+## 4. 外部文档引用（按需加载）
+
+| 想了解 | 加载 |
+|--------|------|
+| 技术栈、crate 分层、IPC、Rig、Agent 循环、工具、记忆、DB | [docs/agents/architecture.md](docs/agents/architecture.md) |
+| 注释/编码/类型安全/依赖管理/配置约定 | [docs/agents/code-style.md](docs/agents/code-style.md) |
+| 产品域、意图管理、branch-per-session、OpenSpec 流程 | [docs/agents/business.md](docs/agents/business.md) |
+| 构建环境长尾坑（MSVC D8050、WebView2 Low IL）、Rig 迁移史 | [docs/agents/traps.md](docs/agents/traps.md) |
+| 文档/设计/计划归档与外部链接索引 | [docs/agents/references.md](docs/agents/references.md) |
+| 历史设计决策 | `docs/design/` |
+| 历史实施计划 | `docs/plans/` |
+| 产品需求 / 规格 / 路线图 | `docs/prd/` · `docs/specs/` · `docs/roadmap/` |
+
+> 加载顺序：先读第 1–3 段；只有当任务触及对应主题时再打开第 4 段指向的文件，避免一次性拉入全部上下文。

@@ -65,6 +65,13 @@ command = "cargo"
 args = ["test"]
 cwd = "${RUST_DIR}"
 
+[tasks.rust-test-one]
+description = "运行单个 Rust 测试（cargo make rust-test-one <test_name>）"
+category = "rust"
+command = "cargo"
+args = ["test", "-p", "agent-engine", "${@}"]
+cwd = "${RUST_DIR}"
+
 [tasks.rust-build]
 description = "构建 Rust 二进制（debug）"
 category = "rust"
@@ -108,6 +115,13 @@ script = ["cd crates/desktop/frontend && npm run format"]
 description = "前端单元测试（vitest run）"
 category = "ui"
 script = ["cd crates/desktop/frontend && npm test"]
+
+[tasks.ui-test-one]
+description = "运行单个前端测试（cargo make ui-test-one src/x.test.ts）"
+category = "ui"
+command = "node"
+args = ["node_modules/vitest/vitest.mjs", "run", "${@}"]
+cwd = "crates/desktop/frontend"
 
 [tasks.ui-build]
 description = "前端生产构建（tsc && vite build）"
@@ -159,12 +173,28 @@ category = "composite"
 dependencies = ["rust-fmt", "rust-clippy", "ui-typecheck", "rust-test", "ui-build"]
 
 [tasks.docs-check]
-description = "文档与注释规范检查（注释语言 + IPC 文档）"
+description = "文档与注释规范检查（注释语言 + IPC 文档 + 任务看板）"
 category = "docs"
 script = [
     "node scripts/check-comment-language.mjs",
     "node scripts/check-ipc-docs.mjs",
+    "node scripts/board-check.mjs",
 ]
+
+[tasks.board-check]
+description = "校验任务看板格式与链接（含 tasks.md 进度核对）"
+category = "docs"
+script = ["node scripts/board-check.mjs"]
+
+[tasks.board-archive]
+description = "把已完成卡片归档到 docs/tasks/archive/YYYY-MM.md"
+category = "docs"
+script = ["node scripts/board-archive.mjs"]
+
+[tasks.board-test]
+description = "跑看板脚本的单元测试"
+category = "docs"
+script = ["node --test scripts/board-check.test.mjs scripts/board-archive.test.mjs"]
 
 # ─────────────────────────── 默认任务 ────────────────────────
 
