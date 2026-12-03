@@ -1,9 +1,11 @@
 ﻿# Rust
-/target
+# 任意层级的 target/ 都忽略（历史上 crates/desktop/target 曾残留 79GB 产物）
+target/
 
 # Node
-src-ui/node_modules
-src-ui/dist
+# 前端目录名历史上有 src-ui / ui 等变体，用通配避免重命名时漏改
+**/node_modules
+**/dist
 
 # IDE
 .idea
@@ -25,15 +27,17 @@ Thumbs.db
 .opencode/
 .superpowers/
 openspec/
-src-ui/capture_errors.mjs
+**/capture_errors.mjs
+# 仅忽略前端截图产物；crates/desktop/icons/ 的应用图标必须保持跟踪
 src-ui/*.png
+ui/*.png
 
 # Lint / format cache
-src-ui/.eslintcache
+**/.eslintcache
 
 # Test artifacts
-src-ui/test-results/
-src-ui/playwright-report/
+**/test-results/
+**/playwright-report/
 
 # Log files
 *.log
