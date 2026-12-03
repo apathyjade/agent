@@ -11,6 +11,8 @@ target/
 .idea
 *.swp
 *.swo
+# Obsidian 本地配置（看板等插件设置，不入库）
+.obsidian/
 # Shared VS Code configs (debug + workspace settings) are tracked
 .vscode/*
 !.vscode/extensions.json
