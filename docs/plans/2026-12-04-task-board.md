@@ -10,6 +10,8 @@
 
 **Spec:** `docs/design/2026-12-04-task-board-design.md`
 
+> 实施记录（2026-12-04）：全部步骤完成，验证通过；提交合并为 `eb6646b`。
+
 ## Global Constraints
 
 - 不引入任何 npm 依赖；脚本用 `node:test` 自测。
@@ -44,25 +46,25 @@
   - `syncProgress(text, readTasks) -> { text: string, changed: boolean }`
   - CLI: `node scripts/board-check.mjs [--fix-progress]`，有 error 时 `process.exitCode = 1`
 
-- [ ] **Step 1: 写失败测试** `scripts/board-check.test.mjs`
+- [x] **Step 1: 写失败测试** `scripts/board-check.test.mjs`
 
 覆盖：四列解析与字段提取；空看板通过；`- [x]` 错列；缺 `req`；`req` 带锚点；`req` 目标不存在；子项缩进；`id` 重复；`dep` 不存在；`dep` 指向未完成卡 → warning；`dep` 指向已归档 → 不报错；`change` 不存在且未归档 → error；`syncProgress` 把 `0/0` 更新为 `3/7` 且幂等。
 
-- [ ] **Step 2: 运行确认失败**
+- [x] **Step 2: 运行确认失败**
 
 Run: `node --test scripts/board-check.test.mjs`
 Expected: FAIL（`Cannot find module .../board-check.mjs`）
 
-- [ ] **Step 3: 实现** `scripts/board-check.mjs`
+- [x] **Step 3: 实现** `scripts/board-check.mjs`
 
 按 `Interfaces` 导出纯函数；`main()` 用真实 fs 构造 `io`（`docs/tasks/BOARD.md` 为基准解析相对链接，`linkExists` 去掉 `#anchor` 后 `existsSync`）。
 
-- [ ] **Step 4: 运行确认通过**
+- [x] **Step 4: 运行确认通过**
 
 Run: `node --test scripts/board-check.test.mjs`
 Expected: PASS，全部用例通过
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add scripts/board-check.mjs scripts/board-check.test.mjs
@@ -83,25 +85,25 @@ git commit -m "feat(docs): add board-check script with tests"
   - `mergeArchive(existing: string, lines: string[], month: string) -> string`
   - CLI: `node scripts/board-archive.mjs [--month YYYY-MM]`，无卡片时打印「无已完成卡片」并退出 0
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 覆盖：无已完成卡 → 看板原样、`archivedLines` 为空；有卡 → 从看板移除且出现在归档行；`mergeArchive` 对已有月份的归档文件追加到末尾、不重复写标题；`- [x]` 与未勾卡混排时只搬 `- [x]`。
 
-- [ ] **Step 2: 运行确认失败**
+- [x] **Step 2: 运行确认失败**
 
 Run: `node --test scripts/board-archive.test.mjs`
 Expected: FAIL（模块不存在）
 
-- [ ] **Step 3: 实现** `scripts/board-archive.mjs`
+- [x] **Step 3: 实现** `scripts/board-archive.mjs`
 
 归档行格式：`- [x] <标题> — <req> — change:<name> (7/7) — 归档 YYYY-MM-DD`；卡片行里已有的字段原样保留，仅把 `n/m` 改写成 `(n/m)`。
 
-- [ ] **Step 4: 运行确认通过**
+- [x] **Step 4: 运行确认通过**
 
 Run: `node --test scripts/board-archive.test.mjs`
 Expected: PASS
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add scripts/board-archive.mjs scripts/board-archive.test.mjs
@@ -120,11 +122,11 @@ git commit -m "feat(docs): add board-archive script with tests"
 **Interfaces:**
 - Consumes: `scripts/board-check.mjs`、`scripts/board-archive.mjs` 的 CLI
 
-- [ ] **Step 1: 建骨架**
+- [x] **Step 1: 建骨架**
 
 `BOARD.md`：标题 + 一行用法说明 + 四个列标题，列下留空。
 
-- [ ] **Step 2: 加任务**
+- [x] **Step 2: 加任务**
 
 ```toml
 [tasks.board-check]
@@ -140,14 +142,14 @@ script = ["node scripts/board-archive.mjs"]
 
 `docs-check` 的 `script` 数组追加 `"node scripts/board-check.mjs"`。
 
-- [ ] **Step 3: 验证**
+- [x] **Step 3: 验证**
 
 Run: `cargo make board-check`
 Expected: 退出码 0，输出「0 张卡片，无问题」
 Run: `cargo make docs-check`
 Expected: 三个检查全部通过
 
-- [ ] **Step 4: 提交**
+- [x] **Step 4: 提交**
 
 ```bash
 git add docs/tasks Makefile.toml
@@ -161,14 +163,14 @@ git commit -m "feat(docs): add task board skeleton and make tasks"
 **Files:**
 - Modify: `docs/agents/business.md`（新增「任务看板」小节）、`AGENTS.md`（命令表两行）、`docs/design/2026-12-04-task-board-design.md`（状态改为已实施）
 
-- [ ] **Step 1: business.md 增小节**：PRD → 拆分 → 看板 → change → 归档 的六步流程，三行命令。
-- [ ] **Step 2: AGENTS.md 命令表** 加 `cargo make board-check` / `cargo make board-archive`。
-- [ ] **Step 3: 验证**
+- [x] **Step 1: business.md 增小节**：PRD → 拆分 → 看板 → change → 归档 的六步流程，三行命令。
+- [x] **Step 2: AGENTS.md 命令表** 加 `cargo make board-check` / `cargo make board-archive`。
+- [x] **Step 3: 验证**
 
 Run: `cargo make board-check`、`node --test scripts/`
 Expected: 全通过
 
-- [ ] **Step 4: 提交**
+- [x] **Step 4: 提交**
 
 ```bash
 git add AGENTS.md docs/agents/business.md docs/design/2026-12-04-task-board-design.md
