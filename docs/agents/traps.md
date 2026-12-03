@@ -60,8 +60,12 @@
   `aws-lc-sys` / `stacker` / `libsqlite3-sys` / `bzip2-sys` 从零编译都会失败（同样的命令行由 cmd.exe 启动则正常）。
   规避方式已写入根 `Cargo.toml`：`[profile.dev.package."*"] debug = false`（`test` 同理），依赖不带 debuginfo，workspace 自身 crate 不受影响。
   升级/降级 MSVC 后可尝试删除该配置验证问题是否消失。
-- **AI shell 内启动桌面应用时 WebView2 初始化失败**：在 opencode/agent 的沙箱 shell 里直接运行 `target/debug/agent.exe`，
-  WebView2 创建环境可能报 `0x80070005`（拒绝访问）/ `0x800700AA`（资源在使用中）/ `0x8000FFFF`（灾难性故障），
-  而同一二进制在用户普通终端里正常。定位手段：把 `WEBVIEW2_USER_DATA_FOLDER` 指到仓库内目录
-  （如 `target\_probe\udf`）即可启动，说明是 shell 沙箱对用户数据目录的写限制，不是应用缺陷。
-  结论：**WebView2 相关冒烟验证必须在普通终端执行**，不要在 agent shell 里下判断。
+- **低完整性标签（Low IL）导致 WebView2 启动失败**：在受限沙箱 shell 里构建时，产物会继承 `Mandatory Label\Low Mandatory Level`。
+  此时运行 `target/debug/agent.exe` 会 panic 在 `Failed to setup app: ... failed to create webview`，
+  错误码随状态变化：`0x80070005`（拒绝访问）/ `0x800700AA`（资源在使用中）/ `0x8000FFFF`（灾难性故障），
+  且 WER 里可见 `msedgewebview2.exe` 以 `msedge_elf.dll` / `0x80000003` 崩溃 —— 子进程继承 Low IL，无法写入 Medium IL 的用户数据目录。
+  判定与修复：
+  - `icacls target\debug\agent.exe` 若显示 `Mandatory Label\Low Mandatory Level` 即命中；把**同一字节**复制到新目录（无显式 IL 即 Medium）后能正常起窗口即可确认。
+  - 提权改标签不可行（提高 IL 需要 `SeRelabelPrivilege`，`icacls /setintegritylevel Medium` 会报拒绝访问）。
+  - 修复：删掉 `target/` 后在**普通终端**（非沙箱）重建，新产物继承 Medium IL。
+  - 结论：**构建与 WebView2 冒烟都应在普通终端执行**；沙箱里出的产物不要直接当验收依据。
