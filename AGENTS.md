@@ -50,6 +50,7 @@ client (agent-client)     → protocol
 | 生产打包 | `cargo make tauri-build` |
 
 - 前端包管理器是 **pnpm**（`pnpm-lock.yaml`，CI 用 `--frozen-lockfile`）；`tauri.conf.json` 直连 `npm run dev/build`，故 `npm run` 仍可用，但**安装依赖用 pnpm**，别产生 `package-lock.json`。
+- **`scripts/` 下的脚本只允许 Node 的 `.js` / `.mjs`**，不新增 PowerShell / Bash / Python 脚本；统一由 `Makefile.toml` 以 `node scripts/xxx.mjs` 调用。
 - `crates/desktop/clippy.toml` 禁止 `unwrap`/`expect`；CI 以 `-D warnings` 跑 clippy。CI 不跑 `docs-check` 和 `ui-lint`，提交前手动跑。
 - CI 只在 `main` 上触发（`.github/workflows/ci.yml`）。
 

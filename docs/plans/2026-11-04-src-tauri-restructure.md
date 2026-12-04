@@ -23,6 +23,7 @@
 - 依赖规则对 `#[cfg(test)]` 代码同样生效。
 - **所有命令从仓库根目录执行**，不使用 `cd`：cargo 一律带 `--manifest-path src-tauri/Cargo.toml`，文件路径一律带 `src-tauri/` 前缀。
 - **改写脚本必须用 `& .\scripts\rewrite-crate-paths.ps1 -Map 'a','b'` 形式在当前会话内调用。** 不要写成 `powershell -NoProfile -File ... -Map 'a','b'`：PS 5.1 会把整个逗号列表当成**一个**字符串传进去，脚本解析出的 `From` 会变成一段垃圾模式，从而破坏源码。
+- **2026-12-04 更新**：`scripts/rewrite-crate-paths.ps1` 已迁移为 `scripts/rewrite-crate-paths.mjs`（项目脚本统一为 `.js`/`.mjs`）。等价调用：`node scripts/rewrite-crate-paths.mjs 'a=b' 'c=d'`，可用 `--roots` 覆盖扫描根目录。下文 PS 调用示例仅作历史记录。
 
 ## Review Focus
 
