@@ -1113,9 +1113,43 @@ fn planned_turn_content(inputs: &TurnInputs) -> String {
 fn emit_turn_intent(
     state: &AppState,
     session_id: &str,
+    turn_id: Option<&str>,
     outcome: &crate::turn_intent::TurnIntentOutcome,
     emit: bool,
 ) {
+    use crate::turn_intent::TurnIntentOutcome;
+
+    // trace：每条消息都能看出被路由成了哪一种产物。
+    let (kind, clarification_id, round, plan_id) = match outcome {
+        TurnIntentOutcome::Chat => ("chat", None, None, None),
+        TurnIntentOutcome::Clarify {
+            clarification_id,
+            round,
+            ..
+        } => (
+            "clarify",
+            Some(clarification_id.clone()),
+            Some(*round),
+            None,
+        ),
+        TurnIntentOutcome::Task { plan_id, .. } => ("task", None, None, Some(plan_id.clone())),
+        TurnIntentOutcome::Unavailable => ("unavailable", None, None, None),
+    };
+    log_turn(
+        state,
+        turn_id,
+        "route",
+        "info",
+        "回合意图产物",
+        kind.to_string(),
+        Some(serde_json::json!({
+            "outcome": kind,
+            "clarification_id": clarification_id,
+            "round": round,
+            "plan_id": plan_id,
+        })),
+    );
+
     if !emit {
         return;
     }
@@ -1183,7 +1217,7 @@ async fn build_plan_preview(
             })).collect::<Vec<_>>(),
         })),
     );
-    emit_turn_intent(state, session_id, &outcome, emit_log);
+    emit_turn_intent(state, session_id, Some(turn_id), &outcome, emit_log);
 
     Ok(Some(PlanPreview {
         turn_id: turn_id.to_string(),
@@ -1212,18 +1246,35 @@ async fn prepare_turn_with_inputs(
         .turn_logs
         .begin(session_id, turn_id, content, emit_log);
 
+    // 灰度开关：关闭时不产出澄清与计划预览，回到「直接回答」的旧行为。
+    let (per_turn_routing, clarify_max_rounds) = {
+        let config = state.config.lock().await;
+        (
+            config.intent.per_turn_routing,
+            config.intent.clarify_max_rounds.max(1),
+        )
+    };
+
     let (decomposition, origin) =
         resolve_turn_intents(state, session_id, &inputs, content, plan_id).await?;
 
     // 已确认的计划不参与澄清判定：用户已经点过「确认」。
-    if plan_id.is_none() {
-        if let Some(clarify) =
-            resolve_clarification_turn(state, session_id, &inputs, content, &decomposition, &turn_id)
-                .await?
+    if plan_id.is_none() && per_turn_routing {
+        if let Some(clarify) = resolve_clarification_turn(
+            state,
+            session_id,
+            &inputs,
+            content,
+            &decomposition,
+            &turn_id,
+            clarify_max_rounds,
+        )
+        .await?
         {
             emit_turn_intent(
                 state,
                 session_id,
+                Some(&turn_id),
                 &crate::turn_intent::TurnIntentOutcome::Clarify {
                     clarification_id: clarify.clarification_id.clone(),
                     question: clarify.question.clone(),
@@ -1310,7 +1361,7 @@ async fn prepare_turn_with_inputs(
     }
 
     // 任务意图：只产出待确认计划，本轮不执行（PRD §5.1）。
-    if plan_id.is_none() {
+    if plan_id.is_none() && per_turn_routing {
         match build_plan_preview(
             state,
             session_id,
@@ -1323,7 +1374,13 @@ async fn prepare_turn_with_inputs(
         {
             Some(preview) => return Ok(TurnResolution::Preview(preview)),
             // 非任务：把 chat / unavailable 也明确告诉前端，避免它靠副作用猜测。
-            None => emit_turn_intent(state, session_id, &fallback_outcome(&decomposition), emit_log),
+            None => emit_turn_intent(
+                state,
+                session_id,
+                Some(&turn_id),
+                &fallback_outcome(&decomposition),
+                emit_log,
+            ),
         }
     }
 
@@ -1437,6 +1494,7 @@ async fn resolve_clarification_turn(
     content: &str,
     decomposition: &Decomposition,
     turn_id: &str,
+    max_rounds: u32,
 ) -> Result<Option<ClarificationTurn>> {
     let decision = crate::turn_intent::classify_outcome(decomposition);
     let db = state.db.lock().await;
@@ -1444,8 +1502,13 @@ async fn resolve_clarification_turn(
     let pending = db.latest_pending_clarification(session_id)?;
     let prev_round = pending.as_ref().map(|session| session.round).unwrap_or(0);
 
-    let outcome =
-        crate::clarification::decide_round(&decision, pending.is_some(), prev_round, content);
+    let outcome = crate::clarification::decide_round_with_limit(
+        &decision,
+        pending.is_some(),
+        prev_round,
+        max_rounds,
+        content,
+    );
     match outcome {
         crate::clarification::RoundOutcome::Proceed => Ok(None),
         crate::clarification::RoundOutcome::CancelStale => {
@@ -1482,7 +1545,15 @@ async fn resolve_clarification_turn(
             let question = next_clarification_question(state, answered.as_ref(), round).await;
             let db = state.db.lock().await;
             ask_clarification(
-                state, &db, session_id, inputs, content, turn_id, &pending, &question,
+                state,
+                &db,
+                session_id,
+                inputs,
+                content,
+                turn_id,
+                &pending,
+                &question,
+                max_rounds,
             )
             .map(Some)
         }
@@ -1543,6 +1614,7 @@ fn ask_clarification(
     turn_id: &str,
     pending: &Option<agent_core::db::clarification_repo::ClarificationSession>,
     question: &str,
+    max_rounds: u32,
 ) -> Result<ClarificationTurn> {
     let record = match pending {
         Some(pending) => db.push_clarification_round(&pending.id, question, None)?,
@@ -1552,7 +1624,7 @@ fn ask_clarification(
                     session_id,
                     turn_id,
                     original_content: content,
-                    max_rounds: crate::clarification::MAX_CLARIFY_ROUNDS,
+                    max_rounds,
                     candidates_json: "[]",
                 },
             )?;
@@ -1659,7 +1731,12 @@ async fn resolve_turn_intents(
     content: &str,
     plan_id: Option<&str>,
 ) -> Result<(Decomposition, IntentOrigin)> {
-    let resolved = resolve_decomposition(
+    // 路由超时不能卡住发送：超时一律按不可用处理，后续消息可以重试。
+    let route_timeout_ms = {
+        let config = state.config.lock().await;
+        config.intent.route_timeout_ms.max(1)
+    };
+    let routing = resolve_decomposition(
         state.intent_router.as_ref(),
         &state.db,
         session_id,
@@ -1668,10 +1745,46 @@ async fn resolve_turn_intents(
         inputs.user_message_id.as_deref(),
         content,
         plan_id,
-    )
-    .await?;
+    );
+    let resolved = match within_budget(route_timeout_ms, routing).await {
+        Some(result) => result?,
+        None => {
+            log_turn(
+                state,
+                None,
+                "route",
+                "warn",
+                "意图路由超时",
+                format!("超过 {route_timeout_ms}ms，按不可用处理"),
+                Some(serde_json::json!({ "route_timeout_ms": route_timeout_ms })),
+            );
+            ResolvedIntent {
+                decomposition: unavailable_decomposition(),
+                origin: IntentOrigin::Fresh,
+            }
+        }
+    };
     emit_intent_resolved(state, session_id, &resolved.decomposition);
     Ok((resolved.decomposition, resolved.origin))
+}
+
+/// 给路由 future 套一层硬超时；超时返回 `None`，由调用方降级处理。
+async fn within_budget<F, T>(timeout_ms: u64, fut: F) -> Option<T>
+where
+    F: std::future::Future<Output = T>,
+{
+    tokio::time::timeout(std::time::Duration::from_millis(timeout_ms.max(1)), fut)
+        .await
+        .ok()
+}
+
+/// 路由超时 / 调用失败时的产物：零意图 + `Unavailable`，不落任何计划。
+fn unavailable_decomposition() -> Decomposition {
+    Decomposition::zero_intent(
+        DecisionSource::Unavailable,
+        Vec::new(),
+        DecisionEvidence::default(),
+    )
 }
 
 /// 本轮意图上下文的来源。
@@ -3229,6 +3342,28 @@ mod tests {
 
     fn registry(ids: &'static [&'static str]) -> impl Fn(&str) -> bool {
         move |id| ids.contains(&id)
+    }
+
+    #[tokio::test]
+    async fn routing_timeout_degrades_to_unavailable() {
+        // 超时一律降级为不可用：不落计划，也不让慢模型卡住发送路径。
+        let slow = within_budget(10, async {
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            zero_decomposition()
+        })
+        .await;
+
+        let decomposition = slow.unwrap_or_else(unavailable_decomposition);
+
+        assert!(decomposition.intents.is_empty());
+        assert!(matches!(decomposition.source, DecisionSource::Unavailable));
+    }
+
+    #[tokio::test]
+    async fn routing_within_budget_keeps_result() {
+        let fast = within_budget(1000, async { zero_decomposition() }).await;
+
+        assert!(fast.is_some(), "预算内完成的路由结果不能被丢弃");
     }
 
     #[test]

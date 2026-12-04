@@ -105,6 +105,15 @@ pub struct IntentAppConfig {
     /// 单次路由决策的墙钟总预算（毫秒）。
     #[serde(default = "default_routing_budget_ms")]
     pub routing_budget_ms: u64,
+    /// 单回合路由的硬超时（毫秒）；超时按 `Unavailable` 处理。
+    #[serde(default = "default_route_timeout_ms")]
+    pub route_timeout_ms: u64,
+    /// 是否按回合路由（灰度开关）。关闭时不产出回合意图事件，也不生成计划预览。
+    #[serde(default)]
+    pub per_turn_routing: bool,
+    /// 单回合最多允许的澄清轮数。
+    #[serde(default = "default_clarify_max_rounds")]
+    pub clarify_max_rounds: u32,
 }
 
 /// 追加一个不重复的工具名。
@@ -146,6 +155,16 @@ fn default_second_rerank_min_budget_ms() -> u64 {
 /// 单次路由的总预算；必须大于 [`default_llm_timeout_ms`]，给探针留空间。
 fn default_routing_budget_ms() -> u64 {
     25000
+}
+
+/// 单回合路由的硬超时：宁可退回普通聊天，也不要卡住发送。
+fn default_route_timeout_ms() -> u64 {
+    3000
+}
+
+/// 澄清最多问三轮；到上限就按现有信息继续。
+fn default_clarify_max_rounds() -> u32 {
+    3
 }
 
 /// 上一版默认超时：会被旧配置原样写进 `config.json`，加载时迁移掉。
@@ -190,6 +209,9 @@ impl Default for IntentAppConfig {
             probe_timeout_ms: default_probe_timeout_ms(),
             second_rerank_min_budget_ms: default_second_rerank_min_budget_ms(),
             routing_budget_ms: default_routing_budget_ms(),
+            route_timeout_ms: default_route_timeout_ms(),
+            per_turn_routing: false,
+            clarify_max_rounds: default_clarify_max_rounds(),
         }
     }
 }
@@ -466,6 +488,16 @@ impl AppConfig {
 #[cfg(test)]
 mod tests {
     use super::{AppConfig, IntentAppConfig};
+
+    #[test]
+    fn intent_config_defaults_are_conservative() {
+        // 灰度默认关闭：升级后行为与旧版本一致，用户显式开启才按回合路由。
+        let cfg: IntentAppConfig = serde_json::from_str("{}").expect("空对象必须能反序列化");
+
+        assert!(!cfg.per_turn_routing);
+        assert_eq!(cfg.clarify_max_rounds, 3);
+        assert_eq!(cfg.route_timeout_ms, 3000);
+    }
 
     #[test]
     fn old_config_json_with_intent_routing_still_loads() {

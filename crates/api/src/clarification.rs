@@ -66,13 +66,24 @@ pub fn decide_round(
     prev_round: u32,
     content: &str,
 ) -> RoundOutcome {
+    decide_round_with_limit(decision, has_pending, prev_round, MAX_CLARIFY_ROUNDS, content)
+}
+
+/// 与 [`decide_round`] 相同，但轮次上限由调用方给出（配置项可调）。
+pub fn decide_round_with_limit(
+    decision: &IntentDecision,
+    has_pending: bool,
+    prev_round: u32,
+    max_rounds: u32,
+    content: &str,
+) -> RoundOutcome {
     if has_pending && is_topic_switch(decision) {
         return RoundOutcome::CancelStale;
     }
     if !matches!(decision, IntentDecision::Clarify { .. }) {
         return RoundOutcome::Proceed;
     }
-    if next_round_for(content, prev_round, MAX_CLARIFY_ROUNDS) == RoundAction::Resolve {
+    if next_round_for(content, prev_round, max_rounds) == RoundAction::Resolve {
         return RoundOutcome::StopAsking;
     }
     RoundOutcome::Ask(prev_round + 1)
