@@ -1,7 +1,9 @@
 ---
 type: task
-status: 进行中
+status: 待验收
 req: "[[prd/intent-per-turn-clarification]]"
+change: intent-routing-frontend-adapt
+verified: 6d6b535
 ---
 # 意图路由后端 IPC 补齐
 
