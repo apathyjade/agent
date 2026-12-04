@@ -19,8 +19,9 @@ use crate::intent::{
 use agent_core::db::models::IntentRecord;
 use agent_core::db::repository::Database;
 
-/// 不参与拆解的意图：闲聊的配方等价于普通聊天，澄清是模型占位意图。
-const EXCLUDED_INTENT_IDS: [&str; 2] =
+/// 系统级兜底意图：不参与领域归属，任何领域都把它们追加为候选，让模型可以显式
+/// 表达「这是闲聊」或「需要澄清」，而不是靠返回空数组让调用方猜。
+const FALLBACK_INTENT_IDS: [&str; 2] =
     ["builtin.software_dev.chat", "builtin.software_dev.clarify"];
 
 /// 进程内保留的路由轨迹条数。
@@ -390,7 +391,6 @@ impl IntentRouter {
             );
         };
 
-        let candidates = Self::decompose_candidates(candidates);
         if candidates.is_empty() {
             log::warn!("intent routing: pinned domain has no decomposable intents");
             return Self::finish_zero(
@@ -541,15 +541,21 @@ impl IntentRouter {
             return None;
         }
 
-        Some(candidates)
+        Some(Self::with_fallbacks(candidates, &data.intents))
     }
 
-    /// 拆解候选：排除 `chat` 与 `clarify` 两个内置意图。
-    fn decompose_candidates(candidates: Vec<IntentRecord>) -> Vec<IntentRecord> {
+    /// 把系统级兜底意图追加到候选尾部；领域自己已包含时不重复。
+    fn with_fallbacks(mut candidates: Vec<IntentRecord>, all: &[IntentRecord]) -> Vec<IntentRecord> {
+        for id in FALLBACK_INTENT_IDS {
+            let present = candidates.iter().any(|intent| intent.id == id);
+            if present {
+                continue;
+            }
+            if let Some(fallback) = all.iter().find(|intent| intent.id == id && intent.enabled) {
+                candidates.push(fallback.clone());
+            }
+        }
         candidates
-            .into_iter()
-            .filter(|intent| !EXCLUDED_INTENT_IDS.contains(&intent.id.as_str()))
-            .collect()
     }
 
     /// 构造零意图结果并补齐耗时。
@@ -1413,7 +1419,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn candidates_exclude_chat_clarify_and_other_domains() {
+    async fn candidates_keep_own_domain_and_append_fallbacks() {
         let db = test_db();
         {
             let guard = db.lock().await;
@@ -1440,7 +1446,16 @@ mod tests {
             .await;
 
         let candidates = decomposer.last_candidates().await;
-        assert_eq!(candidates, vec!["test.a".to_string()]);
+        let mut candidates = candidates;
+        candidates.sort();
+        assert_eq!(
+            candidates,
+            vec![
+                "builtin.software_dev.chat".to_string(),
+                "builtin.software_dev.clarify".to_string(),
+                "test.a".to_string()
+            ]
+        );
     }
 
     #[tokio::test]
@@ -1738,6 +1753,52 @@ mod tests {
         assert_eq!(
             router.resolve_union_tools(session, &intents),
             Some(Vec::new())
+        );
+    }
+
+    #[test]
+    fn candidates_include_system_fallbacks_after_domain_filter() {
+        let data = RoutingData {
+            domain_names: HashMap::from([("custom.domain".to_string(), "自定义".to_string())]),
+            intents: vec![
+                mk_intent("custom.build", "custom.domain", "fast"),
+                mk_intent("builtin.software_dev.chat", "builtin.software_dev", "fast"),
+                mk_intent("builtin.software_dev.clarify", "builtin.software_dev", "fast"),
+            ],
+        };
+        let ctx = ctx("你好", Some("custom.domain"), None);
+
+        let candidates = IntentRouter::select_candidates(&data, &ctx).expect("candidates");
+        let ids: Vec<_> = candidates
+            .into_iter()
+            .map(|intent| intent.id)
+            .collect();
+
+        assert!(ids.contains(&"custom.build".to_string()));
+        assert!(ids.contains(&"builtin.software_dev.chat".to_string()));
+        assert!(ids.contains(&"builtin.software_dev.clarify".to_string()));
+    }
+
+    #[test]
+    fn system_fallbacks_are_not_duplicated_when_domain_owns_them() {
+        let data = RoutingData {
+            domain_names: HashMap::from([("builtin.software_dev".to_string(), "软件研发".to_string())]),
+            intents: vec![
+                mk_intent("builtin.software_dev.chat", "builtin.software_dev", "fast"),
+                mk_intent("builtin.software_dev.clarify", "builtin.software_dev", "fast"),
+            ],
+        };
+        let ctx = ctx("你好", Some("builtin.software_dev"), None);
+
+        let candidates = IntentRouter::select_candidates(&data, &ctx).expect("candidates");
+
+        assert_eq!(candidates.len(), 2);
+        assert_eq!(
+            candidates
+                .iter()
+                .filter(|intent| intent.id == "builtin.software_dev.chat")
+                .count(),
+            1
         );
     }
 }

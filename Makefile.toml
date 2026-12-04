@@ -72,6 +72,13 @@ command = "cargo"
 args = ["test", "-p", "agent-engine", "${@}"]
 cwd = "${RUST_DIR}"
 
+[tasks.rust-test-one-pkg]
+description = "运行指定 crate 的单个 Rust 测试（cargo make rust-test-one-pkg <pkg> <test_name>）"
+category = "rust"
+command = "cargo"
+args = ["test", "-p", "${@}"]
+cwd = "${RUST_DIR}"
+
 [tasks.rust-build]
 description = "构建 Rust 二进制（debug）"
 category = "rust"
