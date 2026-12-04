@@ -897,11 +897,10 @@ fn log_completed_steps(
     }
 }
 
-/// 解析一个回合：把用户消息落库、沿用或生成拆解结果、套用意图配方并组装提示词。
+/// 解析一个回合：把用户消息落库、生成本轮拆解结果、套用意图配方并组装提示词。
 ///
 /// `plan_id` 为 `Some` 时，用户已确认该计划：本轮不发起拆解调用，意图上下文
-/// 直接来自该计划。`None` 时优先读会话挂载的拆解结果（缓存），只有都没有才
-/// 发起一次新的拆解。
+/// 直接来自该计划。`None` 时每条消息都重新拆解一次。
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn prepare_turn(
     state: &AppState,
@@ -997,8 +996,7 @@ pub(crate) async fn prepare_turn(
     let session_system_prompt = resolve_system_prompt(&inputs.session);
     let (persona_block, persona_model, persona_name) =
         resolve_persona_context(state, &inputs.session, content, active_persona_id).await;
-    // 已确认的计划由编排链路执行；后续消息沿用缓存意图时走普通对话，只有首条
-    // 消息的新拆解才允许离开 fast 路径。
+    // 已确认的计划由编排链路执行；其余消息按本轮拆解出的意图决定路径。
     let path = turn_path(&policy, origin, plan_id.is_some());
     state.turn_logs.set_path(&turn_id, path_label(path));
     let route_summary = if plan_id.is_some() {
@@ -1139,8 +1137,7 @@ async fn load_turn_inputs(state: &AppState, session_id: &str, content: &str) -> 
 ///
 /// 优先级：
 /// 1. `plan_id`（用户已确认的计划）→ 只读该计划，不发起拆解调用；
-/// 2. 会话挂载的 `active_plan_id`（拆解缓存）→ 只读，不重新拆解；
-/// 3. 都没有 → 发起一次新的拆解（每会话至多一次）。
+/// 2. 其余情况一律发起一次新的拆解（意图按消息判定，不跨回合缓存）。
 async fn resolve_turn_intents(
     state: &AppState,
     session_id: &str,
@@ -1168,9 +1165,7 @@ async fn resolve_turn_intents(
 pub(crate) enum IntentOrigin {
     /// 用户确认的计划（本轮执行计划，不走普通聊天）。
     Plan,
-    /// 会话挂载的拆解缓存：后续消息沿用，走普通对话。
-    Cached,
-    /// 首条消息的新拆解。
+    /// 本轮按消息重新拆解。
     Fresh,
 }
 
@@ -1182,14 +1177,14 @@ pub(crate) struct ResolvedIntent {
 
 /// 本轮走哪条执行路径。
 ///
-/// 计划执行与后续消息（缓存意图）一律是普通对话；只有首条消息的新拆解可以
-/// 因 deep 意图进入深度路径。
+/// 已确认的计划一律走普通对话（计划由编排链路执行）；其余消息按本轮拆解出的
+/// 意图决定，因为意图现在每条消息都会重新判定。
 pub(crate) fn turn_path(
     policy: &ExecutionPolicy,
-    origin: IntentOrigin,
+    _origin: IntentOrigin,
     has_plan: bool,
 ) -> PathSelection {
-    if has_plan || origin == IntentOrigin::Cached {
+    if has_plan {
         PathSelection::Fast
     } else {
         policy.path
@@ -1201,9 +1196,7 @@ pub(crate) fn turn_path(
 /// 优先级：
 /// 1. `plan_id`（用户已确认的计划）→ 只读该计划，不发起拆解调用；读不到时
 ///    直接报错，绝不静默退化为零意图（那会掩盖掉计划数据损坏）；
-/// 2. 会话挂载的 `active_plan_id`（拆解缓存）→ 只读，不重新拆解；计划不可
-///    用时才落到重新拆解，0 步的合法空计划照常复用；
-/// 3. 都没有 → 发起一次新的拆解（每会话至多一次）。
+/// 2. 其余情况一律发起新的拆解：意图是按消息判定的，不跨回合缓存。
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn resolve_decomposition(
     router: &agent_llm::intent::router::IntentRouter,
@@ -1229,21 +1222,6 @@ pub(crate) async fn resolve_decomposition(
             decomposition,
             origin: IntentOrigin::Plan,
         });
-    }
-
-    if let Some(cached_id) = session.active_plan_id.as_deref() {
-        let decomposition = {
-            let db = db.lock().await;
-            crate::intent_plan::decomposition_from_plan(&db, session_id, cached_id)
-        };
-        // `Some` 恒可用，即使为空（0 步计划 = 合法的零意图会话）；只有计划
-        // 不可用（`None`）才继续往下重新拆解。
-        if let Some(decomposition) = decomposition {
-            return Ok(ResolvedIntent {
-                decomposition,
-                origin: IntentOrigin::Cached,
-            });
-        }
     }
 
     let decomposition = decompose_with_session(
@@ -3264,7 +3242,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn cached_decomposition_is_reused_without_a_model_call() {
+    async fn every_turn_reroutes_even_when_active_plan_exists() {
         let db = Arc::new(Mutex::new(Database::new_test().expect("in-memory db")));
         let decomposer = Arc::new(CountingDecomposer::new());
         let router = IntentRouter::new(
@@ -3289,12 +3267,14 @@ mod tests {
         let resolved =
             resolve_decomposition(&router, &db, "session-1", &session, &[], None, "继续", None)
                 .await
-                .expect("resolve cached decomposition");
+                .expect("resolve fresh decomposition");
 
-        assert_eq!(resolved.origin, IntentOrigin::Cached);
-        assert_eq!(resolved.decomposition.intents.len(), 1);
-        assert_eq!(resolved.decomposition.intents[0].instruction, "继续实现");
-        assert_eq!(decomposer.calls(), 0, "后续消息不得重新拆解");
+        assert_eq!(
+            resolved.origin,
+            IntentOrigin::Fresh,
+            "挂载中的旧计划不再充当意图缓存"
+        );
+        assert_eq!(decomposer.calls(), 1, "每条新消息都必须重新路由");
     }
 
     #[tokio::test]
@@ -3323,91 +3303,9 @@ mod tests {
         assert_eq!(decomposer.calls(), 1);
     }
 
-    fn plan_without_steps(
-        session_id: &str,
-    ) -> agent_engine::orchestrator::plan_types::ExecutionPlan {
-        use agent_engine::orchestrator::plan_types::{ExecutionPlan, PlanSource, PlanStatus};
-
-        ExecutionPlan {
-            id: "plan-empty".to_string(),
-            session_id: session_id.to_string(),
-            source: PlanSource::Dynamic {
-                goal: "零意图会话".to_string(),
-                generated_by: "test".to_string(),
-            },
-            steps: Vec::new(),
-            status: PlanStatus::Pending,
-            created_at: "2026-11-09T00:00:00Z".to_string(),
-            finished_at: None,
-        }
-    }
-
+    /// 零意图不是会话级状态：后续每条消息仍然各自路由一次。
     #[tokio::test]
-    async fn zero_step_cached_plan_is_reused_without_decomposing() {
-        let db = Arc::new(Mutex::new(Database::new_test().expect("in-memory db")));
-        let decomposer = Arc::new(CountingDecomposer::new());
-        let router = IntentRouter::new(
-            db.clone(),
-            None,
-            decomposer.clone(),
-            RouterConfig::default(),
-        );
-
-        let mut session = test_session();
-        let plan = plan_without_steps("session-1");
-        {
-            let guard = db.lock().await;
-            seed_domain(&guard);
-            crate::intent_plan::persist_pending_plan(&guard, &plan).expect("persist empty plan");
-            guard
-                .set_session_active_plan("session-1", Some(&plan.id))
-                .expect("mount plan");
-        }
-        session.active_plan_id = Some(plan.id.clone());
-
-        let resolved =
-            resolve_decomposition(&router, &db, "session-1", &session, &[], None, "继续", None)
-                .await
-                .expect("resolve zero-intent cache");
-
-        assert_eq!(resolved.origin, IntentOrigin::Cached);
-        assert!(resolved.decomposition.is_empty(), "0 步计划就是零意图");
-        assert_eq!(
-            decomposer.calls(),
-            0,
-            "合法的 0 步计划也必须复用缓存，不得重新拆解"
-        );
-        let policy = ExecutionPolicy::from_decomposition(&resolved.decomposition);
-        assert_eq!(
-            turn_path(&policy, resolved.origin, false),
-            PathSelection::Fast,
-            "零意图会话照常走普通聊天"
-        );
-    }
-
-    /// 零意图的第一条消息落 0 步缓存后，后续消息必须完全不再发起拆解调用。
-    #[tokio::test]
-    async fn zero_intent_cache_stops_later_messages_from_decomposing() {
-        use agent_llm::intent::{DecisionEvidence, DecisionSource, Decomposition};
-
-        /// 0 步计划不会触发 deep 展开，这个替身只要不被调用即可。
-        struct NoExpand;
-
-        #[async_trait::async_trait]
-        impl crate::intent_plan::DeepExpander for NoExpand {
-            async fn expand(
-                &self,
-                _instruction: &str,
-                _session_id: &str,
-                _model_id: Option<&str>,
-                _allowed_tools: Option<&[String]>,
-                _tools_enabled: bool,
-            ) -> std::result::Result<agent_engine::orchestrator::plan_types::ExecutionPlan, String>
-            {
-                Err("deep expansion is not expected for a zero-intent cache".to_string())
-            }
-        }
-
+    async fn zero_intent_turns_reroute_each_message() {
         let db = Arc::new(Mutex::new(Database::new_test().expect("in-memory db")));
         let decomposer = Arc::new(CountingDecomposer::new());
         let router = IntentRouter::new(
@@ -3419,43 +3317,19 @@ mod tests {
         {
             let guard = db.lock().await;
             seed_domain(&guard);
-            guard
-                .create_session(&test_session())
-                .expect("create session");
         }
 
-        // 模拟 `decompose_message`：合法零意图落一条 0 步计划并挂到会话。
-        let zero = Decomposition::zero_intent(
-            DecisionSource::Fallback,
-            Vec::new(),
-            DecisionEvidence::default(),
-        );
-        let cached =
-            crate::intent_plan::cache_decomposition_plan(&db, "session-1", &zero, None, &NoExpand)
-                .await
-                .expect("cache zero intent")
-                .expect("合法零意图必须落缓存");
-
-        let session = {
-            let guard = db.lock().await;
-            guard.get_session("session-1").unwrap().expect("session")
-        };
-        assert_eq!(session.active_plan_id.as_deref(), Some(cached.id.as_str()));
-
+        let session = test_session();
         for round in 1..=2 {
             let resolved =
                 resolve_decomposition(&router, &db, "session-1", &session, &[], None, "继续", None)
                     .await
-                    .expect("resolve cached zero intent");
-            assert_eq!(resolved.origin, IntentOrigin::Cached, "第 {round} 条消息");
+                    .expect("resolve per-turn decomposition");
+            assert_eq!(resolved.origin, IntentOrigin::Fresh, "第 {round} 条消息");
             assert!(resolved.decomposition.is_empty());
         }
 
-        assert_eq!(
-            decomposer.calls(),
-            0,
-            "零意图会话的后续消息不得再发起拆解调用"
-        );
+        assert_eq!(decomposer.calls(), 2, "每条消息都必须重新路由");
     }
 
     #[tokio::test]
@@ -3608,7 +3482,7 @@ mod tests {
     }
 
     #[test]
-    fn cached_intents_keep_follow_up_messages_on_the_fast_path() {
+    fn turn_path_follows_the_current_turn_intents_unless_a_plan_is_confirmed() {
         let mut deep = intent_result("test.deep", PathSelection::Deep);
         deep.path = PathSelection::Deep;
         let policy =
@@ -3619,10 +3493,6 @@ mod tests {
         assert_eq!(
             turn_path(&policy, IntentOrigin::Fresh, false),
             PathSelection::Deep
-        );
-        assert_eq!(
-            turn_path(&policy, IntentOrigin::Cached, false),
-            PathSelection::Fast
         );
         assert_eq!(
             turn_path(&policy, IntentOrigin::Plan, true),
