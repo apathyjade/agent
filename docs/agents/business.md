@@ -60,7 +60,7 @@ OpenSpec 管「做什么」（需求→实施），branch-per-session 管「如�
 | # | 阶段 | 进入条件 | 工具 | 产物 | 门 |
 |---|---|---|---|---|---|
 | 1 | 需求 | — | `brainstorming`：提问 → 方案对比 → 定稿 | `docs/prd/<slug>.md`（`status: draft`） | 人工评审改 `approved` |
-| 2 | 设计 | PRD `approved` | 按分级写 `proposal.md`；`large` 加 `design.md` | `proposal.md`（含 `grade`） | `cargo make flow-check` |
+| 2 | 设计 | PRD `approved` | 按分级写 `proposal.md`；`large` 加 `design.md` | `proposal.md`（含 `grade`） | `cargo make flow-check`（已并入 `docs-check`） |
 | 3 | 拆任务 | 设计定稿 | 建卡 + 写 change 的 `tasks.md` | `items/*.md`、`tasks.md` | `cargo make board-check` |
 | 4 | 执行 | 卡 `进行中` 且有 `change` | TDD：先失败测试 | 代码 + 勾 `tasks.md` | 定向 `rust-test-one` / `ui-test-one` |
 | 5 | 验收 | `tasks.md` 全勾 | `verification-before-completion` | 卡上 `verified: <sha>` | `cargo make ci` |
@@ -71,7 +71,8 @@ OpenSpec 管「做什么」（需求→实施），branch-per-session 管「如�
 - `small`：单 crate、不改 IPC 契约、不改 DB schema、不加依赖 → 只要 `tasks.md`。
 - `standard`：跨 ≥2 crate / 改 IPC / 改 DB 迁移 / 加依赖 → 加 `specs/**/spec.md`。
 - `large`：改分层、协议、数据模型或跨 change → 加 `design.md`（≥10 行）。
-- 既有 24 个 change 在 `openspec/flow-legacy.txt` 一次性豁免（只减不增）。
+- 既有 24 个 change 在 `openspec/flow-legacy.txt` 一次性豁免（只减不增；清单不进库，只服务本机）。
+- 未挂卡的 change 只警告不判错：探索期的 change 不拦提交，卡上写 `change:` 后才严格校验。
 
 ## 任务看板
 

@@ -71,7 +71,7 @@ grade: small | standard | large
 现有规则（`req` / `id` / `dep` / `change` 解析）之上加三条：
 
 - **B1**：`status: 进行中` 或 `待验收` → `change:` 必填且目录存在。
-- **B2**：`status: 待验收` 或 `已完成` → `verified:` 必填，7–40 位 hex（commit sha）。
+- **B2**：`status: 待验收` 或 `已完成` → `verified:` 必填，7–40 位 hex（commit sha），且该 sha 必须真实存在、可从某个分支到达（`git branch --all --contains`）；git 不可用时跳过该校验。
 - **B3**：卡引用的 PRD frontmatter `status` 必为 `approved`；`draft` 的 PRD 不允许挂非归档卡。
 - **B4**：`status: 待验收` 的卡所关联 change 的 `tasks.md` 必须存在且无未勾项（`total === 0` 视为无法判定完成，同样报错）。
 
@@ -81,7 +81,8 @@ grade: small | standard | large
 
 `scripts/flow-check.mjs`，输入：`openspec/changes/`（含 `archive/`）、`openspec/flow-legacy.txt`、`docs/tasks/items/`。
 
-- **F1**：每个在途 change（排除归档目录与豁免清单）的 `proposal.md` 必须有 frontmatter，`grade` ∈ {small, standard, large}。
+- **F0（严格范围）**：只校验「在途 + 未豁免 + 被某张在途卡的 `change:` 引用」的 change；未挂卡的 change 只输出警告。探索期的 change 不该被自己的提交挡住，卡上写 `change:` 才算进入执行。`openspec/changes` 不存在时（新 clone，该目录不进库）直接通过，exit 0。
+- **F1**：严格范围内每个 change 的 `proposal.md` 必须有 frontmatter，`grade` ∈ {small, standard, large}。
 - **F2**：按分级查产物——
   - `small`：`tasks.md` 存在且非空；
   - `standard`：`tasks.md` + `specs/` 下至少一个 `spec.md`；
@@ -91,6 +92,8 @@ grade: small | standard | large
 
 卡面规则不进 `flow-check`，change 侧规则不进 `board-check`，两者互不读取；`change-archive` 是唯一同时依赖两者的脚本。
 
+两个脚本都在 `cargo make docs-check` 里（与注释语言、IPC 文档同一道门），所以「阶段 2 产物门」和「卡面门」落在同一个提交前检查上；F0 的宽松范围保证这道门不会挡住「change 还在写」的正常状态。
+
 输出与退出码沿用 `board-check` 风格：`任务：N 个，M 个错误` + `错误 <文件>:<行> <说明>`，有错 exit 1。
 
 ## 配套改动
@@ -98,19 +101,19 @@ grade: small | standard | large
 | 改动 | 内容 |
 |---|---|
 | `docs/prd/*.md` | 3 篇补 frontmatter（`status: approved`、`date`） |
-| `openspec/flow-legacy.txt` | 24 个既有 change 名，一次写入，不随新增扩张 |
-| `docs/tasks/README.md` | 加 `verified` 字段说明与 B1–B3 |
-| `Makefile.toml` | `flow-check`、`change-archive`；`board-test` 的测试文件列表扩到 4 个 |
+| `openspec/flow-legacy.txt` | 24 个既有 change 名，一次写入，不随新增扩张；**不进库**（`openspec/` 已 gitignore），只服务本机 |
+| `docs/tasks/README.md` | 加 `verified` 字段说明与 B1–B4 |
+| `Makefile.toml` | `flow-check`、`change-archive`；`flow-check` 并入 `docs-check`；`board-test` 的测试文件列表扩到 4 个 |
 | `scripts/change-archive.mjs` | 校验 change 通过 F2 且 `tasks.md` 全勾 → 移目录到 `openspec/changes/archive/` → 提示跑 `board-archive`。只做本地移动，不碰 git |
 | `docs/agents/business.md` | 「工作流」段替换成阶段表，指向本设计 |
 | `AGENTS.md` | 命令表加 `flow-check` / `change-archive` |
 
 ## 残余风险
 
-- **不是强制，是可验证**。AI 不跑脚本就绕过；能挂上的必经点只有 `docs-check`（已含 `board-check`）与 `ci`。`flow-check` 保持独立任务，语义是「交接点自检」，不是「拒绝提交」。
+- **不是强制，是可验证**。AI 不跑脚本就绕过；能挂上的必经点只有 `docs-check`（已含 `board-check` 与 `flow-check`）与 `ci`。语义是「交接点自检」，不是「拒绝提交」；没有 pre-commit hook，也不打算加（`--no-verify` 一样能绕，却多一套要安装的工具链）。
 - **分级可被低估**。`grade: small` 无法机检；F2 只能保证声明级别对应的产物齐，不能保证声明诚实。缓解：分级出现在 diff 里可被 review；后续若需要，可加启发式告警（diff 触碰 `crates/protocol` 或 migration 却声明 `small`）。
-- **`verified` 可造假**。它只是 sha 形状校验，不校验 ci 真的绿过。
-- **24 个豁免 change 永不带门**。豁免清单只减不增；已归档的从清单删除（F5 会报错提醒）。
+- **`verified` 不证明 ci 绿过**。只校验 sha 真实存在且可达，挡掉手打与拼错；要证明「ci 真绿」得存验收日志，成本高于收益，暂不做。
+- **24 个豁免 change 永不带门**。豁免清单只减不增；已归档的从清单删除（F4 会报错提醒）。清单本身不进库，新 clone 上没有豁免也不会误判。
 
 ## 落地顺序
 
@@ -120,6 +123,7 @@ grade: small | standard | large
 4. `Makefile.toml` 任务 + PRD frontmatter。
 5. 文档同步（business.md / AGENTS.md / tasks/README.md）。
 6. 验证：用一张假卡与一个假 change 走通六阶段，删探针。
+7. 补强（同日）：`flow-check` 并入 `docs-check`；加 F0 严格范围（只校验已挂卡的 change）与缺目录容错；`flow-legacy.txt` 取消入库；B2 校验 sha 在 git 中可达。
 
 规模：M（AI 起草 1–3h，其中单测与验证占大半）。
 
