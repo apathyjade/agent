@@ -25,5 +25,6 @@ pub mod skills;
 pub mod state;
 pub mod tool;
 pub mod toolchain;
+pub mod turn_intent;
 pub mod ui;
 pub mod workflow;
