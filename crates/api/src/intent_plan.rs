@@ -83,15 +83,16 @@ pub async fn assemble_plan(
 
     for item in &decomposition.intents {
         let policy = IntentPolicy::from(item);
-        // 路由器已解析出本回合作用域时以它为准（已含会话、意图与收窄建议）；
-        // 未解析时沿用旧的白名单交集，行为不变。
+        // 意图自己的白名单 = 会话白名单 ∩ 意图白名单；`None` 表示不限制。
+        let intent_tools = intersect_tools(
+            ctx.session_tools.clone(),
+            policy.intent.config.enabled_tools.as_ref(),
+        );
+        // 路由器已解析出本回合作用域时，再与它求交：作用域只收窄，不会把
+        // 某个意图不该有的工具放回来。
         let allowed_tools = match decomposition.resolved.as_ref() {
-            // 路由器已解析出本回合作用域（会话 ∩ 意图 ∩ 收窄建议），直接作为基线。
-            Some(resolved) => Some(resolved.tools.clone()),
-            None => intersect_tools(
-                ctx.session_tools.clone(),
-                policy.intent.config.enabled_tools.as_ref(),
-            ),
+            Some(resolved) => intersect_tools(Some(resolved.tools.clone()), intent_tools.as_ref()),
+            None => intent_tools,
         };
 
         if policy.intent.path == PathSelection::Deep {
@@ -903,6 +904,12 @@ mod tests {
         }
     }
 
+    fn intent_with_tools(id: &str, tools: &[&str]) -> IntentResult {
+        let mut result = intent(id, PathSelection::Fast);
+        result.config.enabled_tools = Some(tools.iter().map(|tool| tool.to_string()).collect());
+        result
+    }
+
     fn decomposition(items: Vec<DecomposedIntent>) -> Decomposition {
         Decomposition::from_intents(
             items,
@@ -1077,6 +1084,131 @@ mod tests {
         );
         assert_eq!(step.prompt_appendix.as_deref(), Some("be strict"));
         assert_eq!(step.workflow.as_deref(), Some("tool_execute"));
+    }
+
+    #[tokio::test]
+    async fn multi_intent_steps_hold_their_own_tools() {
+        let decomposition = decomposition(vec![
+            DecomposedIntent::new(
+                intent_with_tools("test.review", &["read"]),
+                "先看",
+                0.9,
+                false,
+            ),
+            DecomposedIntent::new(
+                intent_with_tools("test.implement", &["read", "write"]),
+                "再改",
+                0.9,
+                false,
+            ),
+        ]);
+        let expander = FixedExpander::failing();
+
+        let plan = assemble_plan(
+            &decomposition,
+            &ctx(Some(vec![
+                "read".to_string(),
+                "write".to_string(),
+                "shell".to_string(),
+            ])),
+            &expander,
+        )
+        .await;
+
+        assert_eq!(plan.steps.len(), 2);
+        assert_eq!(
+            plan.steps[0]
+                .scope
+                .as_ref()
+                .expect("scope")
+                .tools
+                .selectors,
+            vec!["read".to_string()]
+        );
+        assert_eq!(
+            plan.steps[1]
+                .scope
+                .as_ref()
+                .expect("scope")
+                .tools
+                .selectors,
+            vec!["read".to_string(), "write".to_string()]
+        );
+    }
+
+    #[tokio::test]
+    async fn intent_tools_never_widen_session_tools() {
+        let decomposition = decomposition(vec![DecomposedIntent::new(
+            intent_with_tools("test.implement", &["read", "write"]),
+            "改",
+            0.9,
+            false,
+        )]);
+        let expander = FixedExpander::failing();
+
+        let plan = assemble_plan(
+            &decomposition,
+            &ctx(Some(vec!["read".to_string()])),
+            &expander,
+        )
+        .await;
+
+        assert_eq!(
+            plan.steps[0]
+                .scope
+                .as_ref()
+                .expect("scope")
+                .tools
+                .selectors,
+            vec!["read".to_string()]
+        );
+    }
+
+    #[tokio::test]
+    async fn resolved_scope_still_narrows_per_intent() {
+        let mut decomposition = decomposition(vec![
+            DecomposedIntent::new(
+                intent_with_tools("test.review", &["read"]),
+                "先看",
+                0.9,
+                false,
+            ),
+            DecomposedIntent::new(
+                intent_with_tools("test.implement", &["read", "write"]),
+                "再改",
+                0.9,
+                false,
+            ),
+        ]);
+        decomposition.resolved = Some(agent_llm::intent::scope::ResolvedScope {
+            tools: vec!["read".to_string(), "write".to_string()],
+            prompts: Vec::new(),
+            memory_limit: None,
+            truncated: false,
+            removals: Vec::new(),
+        });
+        let expander = FixedExpander::failing();
+
+        let plan = assemble_plan(&decomposition, &ctx(None), &expander).await;
+
+        assert_eq!(
+            plan.steps[0]
+                .scope
+                .as_ref()
+                .expect("scope")
+                .tools
+                .selectors,
+            vec!["read".to_string()]
+        );
+        assert_eq!(
+            plan.steps[1]
+                .scope
+                .as_ref()
+                .expect("scope")
+                .tools
+                .selectors,
+            vec!["read".to_string(), "write".to_string()]
+        );
     }
 
     #[tokio::test]
