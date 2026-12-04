@@ -1,7 +1,7 @@
 # 工作流阶段门（flow gates）设计
 
 - 日期：2026-12-04
-- 状态：待实施
+- 状态：已实施（board-check B1–B4、flow-check、change-archive）
 - 关联：`AGENTS.md`（流程裁决）、`docs/agents/business.md`（OpenSpec / branch-per-session）、`docs/tasks/README.md`（卡面字段）、`docs/design/2026-12-04-task-board-design.md`（看板 v2）
 
 ## 问题
@@ -73,8 +73,9 @@ grade: small | standard | large
 - **B1**：`status: 进行中` 或 `待验收` → `change:` 必填且目录存在。
 - **B2**：`status: 待验收` 或 `已完成` → `verified:` 必填，7–40 位 hex（commit sha）。
 - **B3**：卡引用的 PRD frontmatter `status` 必为 `approved`；`draft` 的 PRD 不允许挂非归档卡。
+- **B4**：`status: 待验收` 的卡所关联 change 的 `tasks.md` 必须存在且无未勾项（`total === 0` 视为无法判定完成，同样报错）。
 
-`board-check` 已在 `cargo make docs-check` 里，所以这三条自动进入提交前手工门。
+`board-check` 已在 `cargo make docs-check` 里，所以这四条自动进入提交前手工门。
 
 ### `flow-check`（新增，管 change 侧）
 
@@ -85,9 +86,10 @@ grade: small | standard | large
   - `small`：`tasks.md` 存在且非空；
   - `standard`：`tasks.md` + `specs/` 下至少一个 `spec.md`；
   - `large`：以上 + `design.md` 存在且 ≥ 10 行（防占位空壳）。
-- **F3**：`status: 待验收` 的卡所关联 change 的 `tasks.md` 必须无 `- [ ]` 未勾项。
-- **F4**：change 名不得同时出现在 `changes/` 与 `changes/archive/`。
-- **F5**：`flow-legacy.txt` 每行一个 change 名；清单中的名字若已不存在于在途目录 → 报错（防豁免永久膨胀）。
+- **F3**：change 名不得同时出现在 `changes/` 与 `changes/archive/`。
+- **F4**：`flow-legacy.txt` 每行一个 change 名；清单中的名字若已不存在于在途目录 → 报错（防豁免永久膨胀）。
+
+卡面规则不进 `flow-check`，change 侧规则不进 `board-check`，两者互不读取；`change-archive` 是唯一同时依赖两者的脚本。
 
 输出与退出码沿用 `board-check` 风格：`任务：N 个，M 个错误` + `错误 <文件>:<行> <说明>`，有错 exit 1。
 

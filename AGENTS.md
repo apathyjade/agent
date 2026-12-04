@@ -45,6 +45,7 @@ client (agent-client)     → protocol
 | 前端测试 / 单个 | `cargo make ui-test` / `cargo make ui-test-one <file>` |
 | 注释 + IPC 文档门 | `cargo make docs-check` |
 | 看板校验 / 归档 | `cargo make board-check` / `cargo make board-archive` |
+| change 校验 / 归档 | `cargo make flow-check` / `cargo make change-archive <name>` |
 | 开发（Vite 1420 + Tauri） | `cargo make tauri-dev` |
 | 生产打包 | `cargo make tauri-build` |
 

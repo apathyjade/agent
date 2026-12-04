@@ -19,6 +19,7 @@ req: "[[prd/docs-index]]"  # 必需，指向 PRD（vault 根 = docs/）
 id: docs-index#1           # 被依赖时必需，全局唯一
 dep: [docs-index#0]        # 可选，前置任务的 id
 change: docs-index         # 可选，开工后加；进度由脚本按 tasks.md 计算
+verified: 0123abc          # 待验收/已完成必填，验收提交的 sha（7–40 位十六进制）
 progress: 3/7              # 可选，脚本生成，勿手写
 completed: 2026-12-05      # 已完成/归档时写，归档按它分月
 ---
@@ -33,8 +34,10 @@ completed: 2026-12-05      # 已完成/归档时写，归档按它分月
 
 | 命令 | 作用 |
 |---|---|
-| `cargo make board-check` | 校验字段、`req` 可解析、`id` 唯一、`dep` 有解、`change` 存在 |
+| `cargo make board-check` | 校验字段、`req` 可解析、`id` 唯一、`dep` 有解、`change` 存在；`进行中/待验收` 必须有 `change`，`待验收/已完成` 必须有 `verified`，引用的 PRD 必须 `approved`，`待验收` 要求关联 `tasks.md` 全勾 |
 | `cargo make board-archive` | 把 `status: 已完成` 的文件移入 `archive/YYYY-MM/` 并改为 `已归档` |
+| `cargo make flow-check` | 校验在途 change 的 `grade` 与分级产物（`openspec/flow-legacy.txt` 内的旧 change 豁免） |
+| `cargo make change-archive <name>` | change 产物齐、`tasks.md` 全勾时把目录移入 `openspec/changes/archive/`，之后仍需 `board-archive` |
 | `cargo make board-test` | 跑脚本单测 |
 
 `board-check --fix-progress` 会按 `openspec/changes/<name>/tasks.md` 的勾选数写回 `progress`。
