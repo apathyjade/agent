@@ -5,10 +5,16 @@
 // 退出码：有 error 时为 1；warning 不影响退出码。
 
 import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { dirname, join, resolve } from 'node:path';
 
 export const STATUSES = ['待办', '进行中', '待验收', '已完成', '已归档'];
 export const TASK_TYPE = 'task';
+
+// 阶段门：进入执行/验收必须有 change，进入验收/完成必须有 verified（提交 sha）。
+const NEEDS_CHANGE = ['进行中', '待验收'];
+const NEEDS_VERIFIED = ['待验收', '已完成'];
+const VERIFIED_RE = /^[0-9a-f]{7,40}$/i;
 
 // ── frontmatter ─────────────────────────────────────────────
 
@@ -140,6 +146,34 @@ export function validateTasks(items, io) {
     if (data.change && !io.changeExists(data.change) && !io.archivedChange(data.change)) {
       at(`change 不存在：${data.change}`);
     }
+    if (NEEDS_CHANGE.includes(data.status) && !data.change) {
+      at(`status 为「${data.status}」必须填 change（指向 openspec/changes/<name>）`);
+    }
+    if (NEEDS_VERIFIED.includes(data.status)) {
+      if (!data.verified) {
+        at(`status 为「${data.status}」必须填 verified（验收提交 sha）`);
+      } else if (!VERIFIED_RE.test(String(data.verified))) {
+        at(`verified 必须是 7–40 位十六进制 sha，当前为「${data.verified}」`);
+      } else if (io.verifyCommit && io.verifyCommit(String(data.verified)) === false) {
+        at(`verified 指向的提交不存在或不在任何分支上：${data.verified}`);
+      }
+    }
+    if (data.req && io.reqExists(item, data.req)) {
+      const reqStatus = io.reqStatus(item, data.req);
+      if (reqStatus !== 'approved') {
+        at(`PRD 状态必须是 approved，当前为「${reqStatus ?? '缺失'}」`);
+      }
+    }
+    if (data.status === '待验收' && data.change) {
+      const tasksText = io.tasksOf(data.change);
+      if (tasksText === null) {
+        at(`无法读取 change 的 tasks.md：${data.change}`);
+      } else {
+        const { total, done } = countTasks(tasksText);
+        if (total === 0) at(`change ${data.change} 的 tasks.md 没有可勾项，无法判定完成`);
+        else if (done < total) at(`change ${data.change} 的 tasks.md 还有 ${total - done} 项未勾，不能进待验收`);
+      }
+    }
     if (data.status === '已完成' && !data.completed) {
       warn('已完成但缺 completed 日期（归档时按当天月份）');
     }
@@ -254,17 +288,42 @@ function main() {
     if (change) archivedChanges.add(change);
   }
 
-  const reqExists = (item, req) => {
+  const reqPath = (item, req) => {
     const wiki = /^\[\[([^\]|]+)(\|[^\]]*)?\]\]$/.exec(req);
     if (wiki) {
       const target = wiki[1].endsWith('.md') ? wiki[1] : `${wiki[1]}.md`;
-      return existsSync(resolve(docsRoot, target));
+      return resolve(docsRoot, target);
     }
-    return existsSync(resolve(dirname(item.file), req));
+    return resolve(dirname(item.file), req);
+  };
+
+  const reqExists = (item, req) => existsSync(reqPath(item, req));
+
+  const reqStatus = (item, req) => {
+    const file = reqPath(item, req);
+    if (!existsSync(file)) return null;
+    return readTaskFile(file, readFileSync(file, 'utf8')).data.status ?? null;
+  };
+
+  // verified 只验形状会放过手打或拼错的 sha，这里再确认提交存在且可从某个分支到达。
+  const verifyCommit = (sha) => {
+    try {
+      const out = execFileSync('git', ['branch', '--all', '--contains', sha], {
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'ignore'],
+      });
+      return out.trim() !== '';
+    } catch (error) {
+      // git 不存在时跳过该校验，避免把环境问题判成卡面错误
+      return error?.code === 'ENOENT';
+    }
   };
 
   const { errors, warnings } = validateTasks(items, {
     reqExists,
+    reqStatus,
+    tasksOf: readTasks,
+    verifyCommit,
     changeExists: (name) => existsSync(join(changesDir, name)),
     archivedChange: (name) => archivedChanges.has(name),
     archivedItem: (id) => archivedIds.has(id),

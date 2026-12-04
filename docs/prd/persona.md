@@ -1,3 +1,7 @@
+---
+status: approved
+date: 2026-12-04
+---
 # Persona 虚拟人系统 — PRD
 
 ## 概述

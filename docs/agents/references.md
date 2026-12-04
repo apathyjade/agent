@@ -26,7 +26,7 @@
 |------|------|
 | Rig（v0.46） | https://rig.rs/ |
 | Tauri 2 | https://v2.tauri.app/ |
-| OpenSpec CLI | 仓库内 `openspec` 配置与 `.opencode/command/opsx-*` |
+| OpenSpec | 无 CLI 与 `.opencode/command`；change 目录约定见 `docs/agents/business.md`，校验见 `scripts/flow-check.mjs` |
 | cargo-make | `Makefile.toml`（`cargo make --list-all-steps`） |
 
 > 前端的 React / Vite / Zustand / antd / Tailwind 用法按各官方文档，不在本仓库重复维护。

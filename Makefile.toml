@@ -173,12 +173,13 @@ category = "composite"
 dependencies = ["rust-fmt", "rust-clippy", "ui-typecheck", "rust-test", "ui-build"]
 
 [tasks.docs-check]
-description = "文档与注释规范检查（注释语言 + IPC 文档 + 任务看板）"
+description = "文档与注释规范检查（注释语言 + IPC 文档 + 任务看板 + change 阶段门）"
 category = "docs"
 script = [
     "node scripts/check-comment-language.mjs",
     "node scripts/check-ipc-docs.mjs",
     "node scripts/board-check.mjs",
+    "node scripts/flow-check.mjs",
 ]
 
 [tasks.board-check]
@@ -194,7 +195,18 @@ script = ["node scripts/board-archive.mjs"]
 [tasks.board-test]
 description = "跑看板脚本的单元测试"
 category = "docs"
-script = ["node --test scripts/board-check.test.mjs scripts/board-archive.test.mjs"]
+script = ["node --test scripts/board-check.test.mjs scripts/board-archive.test.mjs scripts/flow-check.test.mjs scripts/change-archive.test.mjs"]
+
+[tasks.flow-check]
+description = "校验在途 change 的分级声明与必需产物"
+category = "docs"
+script = ["node scripts/flow-check.mjs"]
+
+[tasks.change-archive]
+description = "归档一个 change（cargo make change-archive <name>）"
+category = "docs"
+command = "node"
+args = ["scripts/change-archive.mjs", "${@}"]
 
 # ─────────────────────────── 默认任务 ────────────────────────
 
