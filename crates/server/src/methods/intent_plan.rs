@@ -51,3 +51,39 @@ pub async fn cancel_plan(state: &AppState, params: &Value) -> Result<Value, RpcE
         .map_err(internal)?;
     Ok(Value::Null)
 }
+
+/// 跳过失败步骤；返回更新后的计划详情。
+pub async fn skip_plan_step(state: &AppState, params: &Value) -> Result<Value, RpcError> {
+    let plan_id = required_str(params, "plan_id")?;
+    agent_api::intent_plan::skip_plan_step(
+        state,
+        &required_str(params, "session_id")?,
+        &plan_id,
+        &required_str(params, "step_id")?,
+    )
+    .await
+    .map_err(internal)?;
+    plan_detail(state, &plan_id).await
+}
+
+/// 重试失败步骤；返回更新后的计划详情。
+pub async fn retry_plan_step(state: &AppState, params: &Value) -> Result<Value, RpcError> {
+    let plan_id = required_str(params, "plan_id")?;
+    agent_api::intent_plan::retry_plan_step(
+        state,
+        &required_str(params, "session_id")?,
+        &plan_id,
+        &required_str(params, "step_id")?,
+    )
+    .await
+    .map_err(internal)?;
+    plan_detail(state, &plan_id).await
+}
+
+/// 复用 `get_plan_detail` 的序列化形状。
+async fn plan_detail(state: &AppState, plan_id: &str) -> Result<Value, RpcError> {
+    let detail = agent_api::execution::get_plan_detail(state, plan_id.to_string())
+        .await
+        .map_err(internal)?;
+    serde_json::to_value(detail).map_err(|error| serialization_failure(&error))
+}

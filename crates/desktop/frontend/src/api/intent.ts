@@ -277,3 +277,41 @@ export interface ToolUsage {
 export async function getScopeUsage(): Promise<ToolUsage[]> {
   return rpc('intent.get_scope_usage');
 }
+
+// ── 路由配置 / 待答澄清 ──
+
+/** 每轮意图路由的全局配置。 */
+export interface RoutingConfig {
+  /** 是否按每轮消息自动路由意图。 */
+  per_turn_routing: boolean;
+  /** 单次澄清最多追问轮数（1–10）。 */
+  clarify_max_rounds: number;
+  /** 路由超时毫秒数（100–60000）。 */
+  route_timeout_ms: number;
+}
+
+/** 读取路由配置。 */
+export async function getRoutingConfig(): Promise<RoutingConfig> {
+  return rpc('intent.get_routing_config');
+}
+
+/** 保存路由配置的部分字段，返回更新后的完整配置。 */
+export async function setRoutingConfig(
+  config: Partial<RoutingConfig>,
+): Promise<RoutingConfig> {
+  return rpc('intent.set_routing_config', config);
+}
+
+/** 待回答的澄清问题。 */
+export interface PendingClarification {
+  question: string;
+  round: number;
+  max_rounds: number;
+}
+
+/** 读取会话当前待回答的澄清问题；无则返回 null。 */
+export async function getPendingClarification(
+  sessionId: string,
+): Promise<PendingClarification | null> {
+  return rpc('intent.get_pending_clarification', { session_id: sessionId });
+}

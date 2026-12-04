@@ -1,5 +1,5 @@
 import { rpc } from './rpc';
-import type { ExecutionPlan } from '../types';
+import type { ExecutionPlan, PlanDetail } from '../types';
 
 /** `decompose_message` 返回的单个意图；`allowed_tools` 已是与会话白名单的交集。 */
 export interface DecomposedIntentPayload {
@@ -91,6 +91,32 @@ export async function removePlanStep(planId: string, stepId: string): Promise<Ex
 /** 丢弃待确认计划；该消息不再发送。 */
 export async function cancelPlan(planId: string): Promise<void> {
   return rpc('intent_plan.cancel_plan', { plan_id: planId });
+}
+
+/** 重试一个执行失败的步骤，返回更新后的计划详情。 */
+export async function retryPlanStep(
+  sessionId: string,
+  planId: string,
+  stepId: string,
+): Promise<PlanDetail> {
+  return rpc('intent_plan.retry_plan_step', {
+    session_id: sessionId,
+    plan_id: planId,
+    step_id: stepId,
+  });
+}
+
+/** 跳过一个执行失败的步骤，返回更新后的计划详情。 */
+export async function skipPlanStep(
+  sessionId: string,
+  planId: string,
+  stepId: string,
+): Promise<PlanDetail> {
+  return rpc('intent_plan.skip_plan_step', {
+    session_id: sessionId,
+    plan_id: planId,
+    step_id: stepId,
+  });
 }
 
 /**

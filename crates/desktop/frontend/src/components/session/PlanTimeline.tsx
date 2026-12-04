@@ -8,6 +8,8 @@ export function PlanTimeline() {
   const executionStatus = useStore((s) => s.executionStatus);
   const currentSession = useStore((s) => s.currentSession);
   const cancelExecution = useStore((s) => s.cancelExecution);
+  const retryPlanStep = useStore((s) => s.retryPlanStep);
+  const skipPlanStep = useStore((s) => s.skipPlanStep);
 
   const [collapsed, setCollapsed] = useState(false);
 
@@ -124,6 +126,30 @@ export function PlanTimeline() {
                       title={step.error}
                     >
                       {step.error}
+                    </span>
+                  )}
+                  {isFailed && (
+                    <span className="flex gap-1 flex-shrink-0">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void retryPlanStep(step.id);
+                        }}
+                        className="px-1.5 py-0.5 text-[10px] rounded bg-blue-100 dark:bg-blue-900/40 text-blue-600 dark:text-blue-400 hover:bg-blue-200"
+                      >
+                        重试
+                      </button>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void skipPlanStep(step.id);
+                        }}
+                        className="px-1.5 py-0.5 text-[10px] rounded bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300 hover:bg-gray-200"
+                      >
+                        跳过
+                      </button>
                     </span>
                   )}
                 </div>

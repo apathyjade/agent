@@ -111,6 +111,8 @@ export interface SessionSlice {
   pauseExecution: (sessionId: string) => Promise<void>;
   resumeExecution: (sessionId: string) => Promise<void>;
   cancelExecution: (sessionId: string) => Promise<void>;
+  retryPlanStep: (stepId: string) => Promise<void>;
+  skipPlanStep: (stepId: string) => Promise<void>;
 
   // ── Tools state (merged from toolSlice) ──
   tools: ToolInfo[];
@@ -198,8 +200,20 @@ export const createSessionSlice: StateCreator<any, [], [], SessionSlice> = (set,
             console.error('Failed to parse session messages:', err);
           }
         }
-        set({ currentSession: conv, messages, currentTurnIntent: null, loading: false });
+        set({ currentSession: conv, messages, currentTurnIntent: null, clarifyPrompt: null, loading: false });
         await get().fetchSessionIntentState(id);
+        // 刷新 / 切换会话后，从后端回填仍然待回答的澄清问题。
+        try {
+          const pending = await api.getPendingClarification(id);
+          set({
+            clarifyPrompt: pending
+              ? { question: pending.question, round: pending.round, max_rounds: pending.max_rounds }
+              : null,
+          });
+        } catch (err) {
+          console.error('Failed to fetch pending clarification:', err);
+          set({ clarifyPrompt: null });
+        }
       }
     } catch (err) {
       set({ error: String(err), loading: false });
@@ -291,6 +305,7 @@ export const createSessionSlice: StateCreator<any, [], [], SessionSlice> = (set,
       planScope: null,
       planConfirmOpen: false,
       planDraftContent: null,
+      clarifyPrompt: null,
     });
   },
 
@@ -715,6 +730,29 @@ export const createSessionSlice: StateCreator<any, [], [], SessionSlice> = (set,
       set({ activePlan: null, executionStatus: { type: 'idle' }, planProgress: null });
     } catch (err) {
       console.error('Failed to cancel:', err);
+    }
+  },
+
+  retryPlanStep: async (stepId) => {
+    const { activePlan, currentSession } = get();
+    if (!activePlan || !currentSession) return;
+    try {
+      const detail = await api.retryPlanStep(currentSession.id, activePlan.id, stepId);
+      // 后端返回最新计划详情，用它覆盖时间线快照。
+      set({ activePlan: detail.plan, error: null });
+    } catch (err) {
+      set({ error: String(err) });
+    }
+  },
+
+  skipPlanStep: async (stepId) => {
+    const { activePlan, currentSession } = get();
+    if (!activePlan || !currentSession) return;
+    try {
+      const detail = await api.skipPlanStep(currentSession.id, activePlan.id, stepId);
+      set({ activePlan: detail.plan, error: null });
+    } catch (err) {
+      set({ error: String(err) });
     }
   },
 

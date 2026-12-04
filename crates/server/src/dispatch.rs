@@ -477,6 +477,15 @@ impl Server {
             methods::INTENT_EXPORT_DOMAIN => {
                 intent_methods::export_intent_domain(&self.state, &request.params).await
             }
+            methods::INTENT_GET_ROUTING_CONFIG => {
+                intent_methods::get_routing_config(&self.state, &request.params).await
+            }
+            methods::INTENT_SET_ROUTING_CONFIG => {
+                intent_methods::set_routing_config(&self.state, &request.params).await
+            }
+            methods::INTENT_GET_PENDING_CLARIFICATION => {
+                intent_methods::get_pending_clarification(&self.state, &request.params).await
+            }
             methods::INTENT_PLAN_DECOMPOSE => {
                 intent_plan_methods::decompose_message(&self.state, &request.params).await
             }
@@ -488,6 +497,12 @@ impl Server {
             }
             methods::INTENT_PLAN_CANCEL => {
                 intent_plan_methods::cancel_plan(&self.state, &request.params).await
+            }
+            methods::INTENT_PLAN_SKIP_STEP => {
+                intent_plan_methods::skip_plan_step(&self.state, &request.params).await
+            }
+            methods::INTENT_PLAN_RETRY_STEP => {
+                intent_plan_methods::retry_plan_step(&self.state, &request.params).await
             }
             methods::EXECUTION_EXECUTE_PLAN => {
                 execution_methods::execute_plan(&self.state, &request.params).await

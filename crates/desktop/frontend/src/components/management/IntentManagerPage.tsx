@@ -14,7 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import * as api from '../../api/intent';
-import type { IntentDomainInfo, IntentInfo, IntentInput } from '../../api/intent';
+import type { IntentDomainInfo, IntentInfo, IntentInput, RoutingConfig } from '../../api/intent';
 import { ManagerPageLayout } from '../common/ManagerPageLayout';
 import { RouteTracePanel } from './RouteTracePanel';
 
@@ -591,13 +591,9 @@ function IntentEditorDrawer({
 
         <div className="rounded-lg border border-dashed border-gray-200 dark:border-gray-700 p-3 space-y-2">
           <div className="flex items-center gap-1.5 text-xs font-medium text-gray-500 dark:text-gray-400">
-            <Info size={12} /> 后续接入字段（当前只保存，不参与路由）
+            <Info size={12} /> 仅存储字段（暂不参与路由）
           </div>
           <dl className="grid grid-cols-[90px_1fr] gap-x-2 gap-y-1 text-xs">
-            <dt className="text-gray-400 dark:text-gray-500">workflow</dt>
-            <dd className="font-mono text-gray-600 dark:text-gray-300 truncate">
-              {editing?.workflow || '—'}
-            </dd>
             <dt className="text-gray-400 dark:text-gray-500">default_agent</dt>
             <dd className="font-mono text-gray-600 dark:text-gray-300 truncate">
               {editing?.default_agent || '—'}
@@ -608,7 +604,7 @@ function IntentEditorDrawer({
             </dd>
           </dl>
           <p className="text-[11px] text-gray-400 dark:text-gray-500">
-            这三个字段本次仅存储，驱动 workflow 与子 agent 留到后续版本。
+            `workflow` 已进入路由与计划步骤；这两个字段本次仅存储，驱动子 agent 与资源收窄留到后续版本。
           </p>
         </div>
       </div>
@@ -680,6 +676,8 @@ export function IntentManagerPage() {
   const [deleteTarget, setDeleteTarget] = useState<IntentDomainInfo | null>(null);
   const [editor, setEditor] = useState<EditorState | null>(null);
   const [copied, setCopied] = useState(false);
+  const [routing, setRouting] = useState<RoutingConfig | null>(null);
+  const [routingSaving, setRoutingSaving] = useState(false);
 
   const loadDomainIntents = useCallback(async (domainId: string) => {
     const rows = await api.listIntents(domainId);
@@ -695,6 +693,13 @@ export function IntentManagerPage() {
       ]);
       setDomains(nextDomains);
       setActiveDomain(nextActive);
+      try {
+        const nextRouting = await api.getRoutingConfig();
+        setRouting(nextRouting);
+      } catch (err) {
+        // 路由配置读取失败不阻塞领域/意图加载。
+        console.error('Failed to load routing config:', err);
+      }
       if (nextActive) {
         await loadDomainIntents(nextActive.id);
       } else {
@@ -783,6 +788,20 @@ export function IntentManagerPage() {
     }
   };
 
+  const handleSaveRouting = async () => {
+    if (!routing) return;
+    setRoutingSaving(true);
+    setError('');
+    try {
+      const next = await api.setRoutingConfig(routing);
+      setRouting(next);
+    } catch (err) {
+      setError(`保存路由配置失败：${errText(err)}`);
+    } finally {
+      setRoutingSaving(false);
+    }
+  };
+
   const sortedIntents = useMemo(
     () => [...intents].sort((a, b) => a.sort_order - b.sort_order),
     [intents],
@@ -828,6 +847,74 @@ export function IntentManagerPage() {
             >
               <X size={14} />
             </button>
+          </div>
+        )}
+
+        {routing && (
+          <div className="flex-shrink-0 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 px-4 py-3">
+            <div className="flex items-center gap-2 mb-2">
+              <span className="text-sm font-semibold text-gray-800 dark:text-gray-100">路由模式</span>
+              <span className="text-[11px] text-gray-400 dark:text-gray-500">
+                控制每轮消息的意图识别行为
+              </span>
+            </div>
+            <div className="flex flex-wrap items-end gap-4">
+              <label className="flex items-center gap-2 text-xs text-gray-600 dark:text-gray-300">
+                <input
+                  type="checkbox"
+                  aria-label="每轮自动路由"
+                  checked={routing.per_turn_routing}
+                  onChange={(e) =>
+                    setRouting({ ...routing, per_turn_routing: e.target.checked })
+                  }
+                  className="rounded border-gray-300 text-purple-500 focus:ring-purple-500"
+                />
+                每轮自动路由
+              </label>
+              <div className="w-36">
+                <label className={labelClass} htmlFor="routing-clarify-rounds">
+                  澄清最大轮次
+                </label>
+                <input
+                  id="routing-clarify-rounds"
+                  type="number"
+                  min={1}
+                  max={10}
+                  aria-label="澄清最大轮次"
+                  value={routing.clarify_max_rounds}
+                  onChange={(e) =>
+                    setRouting({ ...routing, clarify_max_rounds: Number(e.target.value) })
+                  }
+                  className={inputClass}
+                />
+              </div>
+              <div className="w-40">
+                <label className={labelClass} htmlFor="routing-timeout">
+                  路由超时（毫秒）
+                </label>
+                <input
+                  id="routing-timeout"
+                  type="number"
+                  min={100}
+                  max={60000}
+                  step={100}
+                  aria-label="路由超时（毫秒）"
+                  value={routing.route_timeout_ms}
+                  onChange={(e) =>
+                    setRouting({ ...routing, route_timeout_ms: Number(e.target.value) })
+                  }
+                  className={inputClass}
+                />
+              </div>
+              <button
+                onClick={handleSaveRouting}
+                disabled={routingSaving}
+                className="flex items-center gap-1.5 px-3 py-2 text-xs text-white bg-purple-500 hover:bg-purple-600 rounded-lg disabled:opacity-50"
+              >
+                {routingSaving && <Loader2 size={12} className="animate-spin" />}
+                保存路由配置
+              </button>
+            </div>
           </div>
         )}
 

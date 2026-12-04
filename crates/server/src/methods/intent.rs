@@ -6,7 +6,8 @@ use agent_protocol::jsonrpc::RpcError;
 use serde_json::Value;
 
 use super::params::{
-    internal, invalid_params, optional_str, required_bool, required_str, serialization_failure,
+    internal, invalid_params, optional_bool, optional_str, optional_u32, required_bool,
+    required_str, serialization_failure,
 };
 
 /// 反序列化指定 key 下的结构体参数。
@@ -199,4 +200,43 @@ pub async fn export_intent_domain(state: &AppState, params: &Value) -> Result<Va
         .await
         .map_err(internal)?;
     serde_json::to_value(json).map_err(|error| serialization_failure(&error))
+}
+
+/// 读取应用级路由配置。
+pub async fn get_routing_config(state: &AppState, _params: &Value) -> Result<Value, RpcError> {
+    let config = agent_api::intent::get_routing_config(state)
+        .await
+        .map_err(internal)?;
+    serde_json::to_value(config).map_err(|error| serialization_failure(&error))
+}
+
+/// 更新应用级路由配置，返回更新后的值。
+pub async fn set_routing_config(state: &AppState, params: &Value) -> Result<Value, RpcError> {
+    let route_timeout_ms = match params.get("route_timeout_ms") {
+        None | Some(Value::Null) => None,
+        Some(value) => Some(value.as_u64().ok_or_else(|| invalid_params("route_timeout_ms"))?),
+    };
+    let config = agent_api::intent::set_routing_config(
+        state,
+        optional_bool(params, "per_turn_routing")?,
+        optional_u32(params, "clarify_max_rounds")?,
+        route_timeout_ms,
+    )
+    .await
+    .map_err(internal)?;
+    serde_json::to_value(config).map_err(|error| serialization_failure(&error))
+}
+
+/// 读取会话当前待答澄清；没有时返回 `null`。
+pub async fn get_pending_clarification(
+    state: &AppState,
+    params: &Value,
+) -> Result<Value, RpcError> {
+    let pending = agent_api::intent::get_pending_clarification(
+        state,
+        required_str(params, "session_id")?,
+    )
+    .await
+    .map_err(internal)?;
+    serde_json::to_value(pending).map_err(|error| serialization_failure(&error))
 }

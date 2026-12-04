@@ -9,6 +9,11 @@ vi.mock('../../api/tauri', () => ({
   removePlanStep: vi.fn(),
   setSessionIntentDomain: vi.fn(),
   executePlanStream: vi.fn(),
+  getSession: vi.fn(),
+  getMessages: vi.fn(),
+  getRequestContext: vi.fn(),
+  getSessionIntentState: vi.fn(),
+  getPendingClarification: vi.fn(),
 }));
 
 import * as api from '../../api/tauri';
@@ -24,6 +29,7 @@ function testStore() {
     // 流式发送由另一个 slice 提供，这里注入替身以便断言「消息是否发送」。
     ...({
       sendMessageStream,
+      setLoading: vi.fn(),
     } as unknown as SessionSlice),
   }));
   return { store, sendMessageStream };
@@ -325,5 +331,61 @@ describe('sessionSlice plan confirmation', () => {
     expect(sendMessageStream).not.toHaveBeenCalled();
     expect(store.getState().messages).toHaveLength(messagesBefore);
     expect(store.getState().currentSession?.active_plan_id).toBe('plan-1');
+  });
+
+  it('切换会话时回填待答澄清提示', async () => {
+    apiMock.getSession.mockResolvedValue({
+      id: 'session-1',
+      title: '测试',
+      model_id: 'model-1',
+      created_at: '',
+      updated_at: '',
+    });
+    apiMock.getMessages.mockResolvedValue([]);
+    apiMock.getRequestContext.mockResolvedValue(null);
+    apiMock.getSessionIntentState.mockResolvedValue({
+      domain_id: null,
+      domain_name: null,
+      mode: 'none',
+    });
+    apiMock.getPendingClarification.mockResolvedValue({
+      question: '你想做哪个功能？',
+      round: 1,
+      max_rounds: 3,
+    });
+
+    const { store } = testStore();
+    await store.getState().selectSession('session-1');
+
+    expect(apiMock.getPendingClarification).toHaveBeenCalledWith('session-1');
+    expect(store.getState().clarifyPrompt).toEqual({
+      question: '你想做哪个功能？',
+      round: 1,
+      max_rounds: 3,
+    });
+  });
+
+  it('无待答澄清时清空提示', async () => {
+    apiMock.getSession.mockResolvedValue({
+      id: 'session-1',
+      title: '测试',
+      model_id: 'model-1',
+      created_at: '',
+      updated_at: '',
+    });
+    apiMock.getMessages.mockResolvedValue([]);
+    apiMock.getRequestContext.mockResolvedValue(null);
+    apiMock.getSessionIntentState.mockResolvedValue({
+      domain_id: null,
+      domain_name: null,
+      mode: 'none',
+    });
+    apiMock.getPendingClarification.mockResolvedValue(null);
+
+    const { store } = testStore();
+    store.setState({ clarifyPrompt: { question: '旧问题', round: 1, max_rounds: 3 } });
+    await store.getState().selectSession('session-1');
+
+    expect(store.getState().clarifyPrompt).toBeNull();
   });
 });

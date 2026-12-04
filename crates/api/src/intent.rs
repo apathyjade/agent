@@ -6,7 +6,9 @@
 //! 都是可选的：**创建时缺省表示用 schema 默认值，更新时缺省表示「保留已
 //! 存储的值」**。`id`、`domain_id`、`version` 与时间戳始终由后端持有。
 
+use crate::config::IntentAppConfig;
 use crate::state::AppState;
+use agent_core::db::clarification_repo::ClarificationSession;
 use agent_core::db::models::{IntentDomainRecord, IntentRecord};
 use agent_core::db::repository::Database;
 use agent_core::error::{AppError, Result};
@@ -107,6 +109,115 @@ pub struct SessionIntentState {
     pub domain_name: Option<String>,
     /// `pinned`（硬绑定领域）或 `none`（未绑定，走普通聊天）。
     pub mode: String,
+}
+
+// ── 路由配置与待答澄清 DTO ──
+
+/// 应用级路由配置的传输形状。
+#[derive(Debug, serde::Serialize)]
+pub struct RoutingConfigInfo {
+    pub per_turn_routing: bool,
+    pub clarify_max_rounds: u8,
+    pub route_timeout_ms: u64,
+}
+
+/// 会话当前待答澄清的传输形状。
+#[derive(Debug, serde::Serialize)]
+pub struct PendingClarificationInfo {
+    pub question: String,
+    pub round: u32,
+    pub max_rounds: u32,
+}
+
+/// 从配置读出路由配置 DTO。
+fn routing_config_info(intent: &IntentAppConfig) -> RoutingConfigInfo {
+    RoutingConfigInfo {
+        per_turn_routing: intent.per_turn_routing,
+        clarify_max_rounds: u8::try_from(intent.clarify_max_rounds).unwrap_or(u8::MAX),
+        route_timeout_ms: intent.route_timeout_ms,
+    }
+}
+
+/// 把部分字段合并进配置；只校验本次实际提供的字段。
+fn apply_routing_patch(
+    intent: &mut IntentAppConfig,
+    per_turn_routing: Option<bool>,
+    clarify_max_rounds: Option<u32>,
+    route_timeout_ms: Option<u64>,
+) -> Result<()> {
+    if let Some(rounds) = clarify_max_rounds {
+        if !(1..=10).contains(&rounds) {
+            return Err(AppError::InvalidInput(
+                "clarify_max_rounds 必须在 1 到 10 之间".to_string(),
+            ));
+        }
+        intent.clarify_max_rounds = rounds;
+    }
+    if let Some(timeout) = route_timeout_ms {
+        if !(100..=60000).contains(&timeout) {
+            return Err(AppError::InvalidInput(
+                "route_timeout_ms 必须在 100 到 60000 之间".to_string(),
+            ));
+        }
+        intent.route_timeout_ms = timeout;
+    }
+    if let Some(value) = per_turn_routing {
+        intent.per_turn_routing = value;
+    }
+    Ok(())
+}
+
+/// 读取应用级路由配置。
+pub async fn get_routing_config(state: &AppState) -> Result<RoutingConfigInfo> {
+    let config = state.config.lock().await;
+    Ok(routing_config_info(&config.intent))
+}
+
+/// 更新应用级路由配置并落盘，返回更新后的值。
+pub async fn set_routing_config(
+    state: &AppState,
+    per_turn_routing: Option<bool>,
+    clarify_max_rounds: Option<u32>,
+    route_timeout_ms: Option<u64>,
+) -> Result<RoutingConfigInfo> {
+    let mut config = state.config.lock().await;
+    apply_routing_patch(
+        &mut config.intent,
+        per_turn_routing,
+        clarify_max_rounds,
+        route_timeout_ms,
+    )?;
+    config.save()?;
+    Ok(routing_config_info(&config.intent))
+}
+
+/// 从澄清记录提取待答问题：取 `answers_json` 最后一条的 `question`。
+fn pending_clarification_info(session: &ClarificationSession) -> PendingClarificationInfo {
+    let question = serde_json::from_str::<Vec<serde_json::Value>>(&session.answers_json)
+        .ok()
+        .and_then(|entries| {
+            entries
+                .last()
+                .and_then(|entry| entry.get("question"))
+                .and_then(|value| value.as_str())
+                .map(str::to_string)
+        })
+        .unwrap_or_default();
+    PendingClarificationInfo {
+        question,
+        round: session.round,
+        max_rounds: session.max_rounds,
+    }
+}
+
+/// 读取会话最近一条仍在澄清中的记录；没有时返回 `None`。
+pub async fn get_pending_clarification(
+    state: &AppState,
+    session_id: String,
+) -> Result<Option<PendingClarificationInfo>> {
+    let db = state.db.lock().await;
+    let pending = db.latest_pending_clarification(&session_id)?;
+    Ok(pending.as_ref().map(pending_clarification_info))
 }
 
 fn default_true() -> bool {
@@ -1343,5 +1454,67 @@ mod tests {
         );
         assert_eq!(json["mode"], "none");
         assert!(json.get("domainName").is_none(), "DTO 必须是 snake_case");
+    }
+
+    // ── 路由配置与待答澄清 ──
+
+    #[test]
+    fn routing_config_applies_partial_update() {
+        let mut intent = IntentAppConfig {
+            per_turn_routing: false,
+            clarify_max_rounds: 3,
+            route_timeout_ms: 5000,
+            ..serde_json::from_str("{}").expect("默认配置必须能反序列化")
+        };
+
+        apply_routing_patch(&mut intent, Some(true), Some(7), None).expect("合法更新必须通过");
+
+        assert!(intent.per_turn_routing);
+        assert_eq!(intent.clarify_max_rounds, 7);
+        assert_eq!(intent.route_timeout_ms, 5000, "未提供的字段必须保持不变");
+    }
+
+    #[test]
+    fn routing_config_rejects_out_of_range_values() {
+        let mut intent: IntentAppConfig = serde_json::from_str("{}").expect("默认配置必须能反序列化");
+        let original_rounds = intent.clarify_max_rounds;
+        let original_timeout = intent.route_timeout_ms;
+
+        let rounds_err =
+            apply_routing_patch(&mut intent, None, Some(0), None).expect_err("轮数下限必须校验");
+        assert!(matches!(rounds_err, AppError::InvalidInput(_)));
+        assert_eq!(intent.clarify_max_rounds, original_rounds, "校验失败不得写入");
+
+        let timeout_err = apply_routing_patch(&mut intent, None, None, Some(99))
+            .expect_err("超时下限必须校验");
+        assert!(matches!(timeout_err, AppError::InvalidInput(_)));
+        assert_eq!(intent.route_timeout_ms, original_timeout, "校验失败不得写入");
+    }
+
+    #[test]
+    fn pending_clarification_extracts_latest_question() {
+        let session = ClarificationSession {
+            id: "c1".to_string(),
+            session_id: "s1".to_string(),
+            turn_id: "t1".to_string(),
+            original_content: "改路由".to_string(),
+            phase: "clarifying".to_string(),
+            round: 2,
+            max_rounds: 5,
+            candidates_json: "[]".to_string(),
+            answers_json: serde_json::json!([
+                { "question": "第一问", "answer": "答一" },
+                { "question": "第二问", "answer": "" }
+            ])
+            .to_string(),
+            resolved_json: None,
+            created_at: TEST_TS.to_string(),
+            updated_at: TEST_TS.to_string(),
+        };
+
+        let info = pending_clarification_info(&session);
+        assert_eq!(info.question, "第二问");
+        assert_eq!(info.round, 2);
+        assert_eq!(info.max_rounds, 5);
     }
 }

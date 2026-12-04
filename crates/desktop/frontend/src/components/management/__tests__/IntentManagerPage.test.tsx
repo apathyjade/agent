@@ -15,6 +15,8 @@ vi.mock('../../../api/intent', () => ({
   setIntentEnabled: vi.fn(),
   importIntentDomain: vi.fn(),
   exportIntentDomain: vi.fn(),
+  getRoutingConfig: vi.fn(),
+  setRoutingConfig: vi.fn(),
 }));
 
 import * as api from '../../../api/intent';
@@ -67,6 +69,36 @@ describe('IntentManagerPage', () => {
     vi.mocked(api.listIntentDomains).mockResolvedValue([]);
     vi.mocked(api.getActiveIntentDomain).mockResolvedValue(null);
     vi.mocked(api.listIntents).mockResolvedValue([]);
+    vi.mocked(api.getRoutingConfig).mockResolvedValue({
+      per_turn_routing: true,
+      clarify_max_rounds: 3,
+      route_timeout_ms: 8000,
+    });
+    vi.mocked(api.setRoutingConfig).mockImplementation(async (config) => ({
+      per_turn_routing: config.per_turn_routing ?? true,
+      clarify_max_rounds: config.clarify_max_rounds ?? 3,
+      route_timeout_ms: config.route_timeout_ms ?? 8000,
+    }));
+  });
+
+  it('renders the routing mode card and saves config', async () => {
+    vi.mocked(api.listIntentDomains).mockResolvedValue([makeDomain()]);
+    vi.mocked(api.getActiveIntentDomain).mockResolvedValue(makeDomain());
+
+    const user = userEvent.setup();
+    render(<IntentManagerPage />);
+
+    expect(await screen.findByText('路由模式')).toBeTruthy();
+    const rounds = await screen.findByLabelText('澄清最大轮次');
+    await user.clear(rounds);
+    await user.type(rounds, '5');
+    await user.click(screen.getByRole('button', { name: '保存路由配置' }));
+
+    await waitFor(() => {
+      expect(api.setRoutingConfig).toHaveBeenCalledWith(
+        expect.objectContaining({ clarify_max_rounds: 5 }),
+      );
+    });
   });
 
   it('renders empty state when no active domain', async () => {
