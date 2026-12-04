@@ -158,6 +158,35 @@ impl Database {
         Ok(session)
     }
 
+    /// 把用户对最后一个问题的回答补进 `answers_json`。
+    ///
+    /// 最后一个问题由 [`Self::push_clarification_round`] 以空回答写入，这里只填
+    /// 答，不新增轮次。
+    pub fn record_clarification_answer(&self, id: &str, answer: &str) -> Result<()> {
+        let Some(mut session) = self.get_clarification(id)? else {
+            return Err(crate::error::AppError::NotFound(format!(
+                "clarification '{id}' not found"
+            )));
+        };
+        let mut answers: Vec<serde_json::Value> =
+            serde_json::from_str(&session.answers_json).unwrap_or_default();
+        match answers.last_mut() {
+            Some(last) => {
+                last["answer"] = serde_json::Value::String(answer.to_string());
+            }
+            None => {
+                answers.push(serde_json::json!({ "question": "", "answer": answer }));
+            }
+        }
+        session.answers_json = serde_json::to_string(&answers).unwrap_or_else(|_| "[]".to_string());
+        session.updated_at = Utc::now().to_rfc3339();
+        self.conn.execute(
+            "UPDATE clarification_sessions SET answers_json = ?2, updated_at = ?3 WHERE id = ?1",
+            params![session.id, session.answers_json, session.updated_at],
+        )?;
+        Ok(())
+    }
+
     /// 结束澄清会话：写入最终阶段，必要时附带解析结果 JSON。
     pub fn finish_clarification(
         &self,
@@ -304,5 +333,28 @@ mod tests {
                 .phase,
             PHASE_CLARIFYING
         );
+    }
+
+    #[test]
+    fn recording_an_answer_fills_the_last_round_without_bumping_it() {
+        let db = db();
+        let created = db
+            .create_clarification(new_session("s5", "帮我弄一下"))
+            .expect("create");
+        let asked = db
+            .push_clarification_round(&created.id, "想改哪个模块？", None)
+            .expect("ask");
+        assert_eq!(asked.round, 1);
+
+        db.record_clarification_answer(&asked.id, "路由")
+            .expect("answer");
+
+        let stored = db
+            .get_clarification(&asked.id)
+            .expect("get")
+            .expect("some");
+        assert_eq!(stored.round, 1, "回答不新增轮次");
+        assert!(stored.answers_json.contains("想改哪个模块？"));
+        assert!(stored.answers_json.contains("路由"));
     }
 }

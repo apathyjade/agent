@@ -395,7 +395,7 @@ pub async fn send_message(
             "session {session_id} busy with turn {active}"
         )));
     }
-    let turn = prepare_turn(
+    let turn = match prepare_turn(
         state,
         &session_id,
         &content,
@@ -406,7 +406,35 @@ pub async fn send_message(
         // 非流式入口（脚本）只落库，不推实时日志事件。
         false,
     )
-    .await?;
+    .await?
+    {
+        TurnResolution::Ready(turn) => turn,
+        TurnResolution::Clarify(clarify) => {
+            let row = assistant_row(&clarify.session_id, clarify.question.clone());
+            {
+                let db = state.db.lock().await;
+                db.insert_message(&row)?;
+            }
+            log_turn(
+                state,
+                Some(&clarify.turn_id),
+                "answer",
+                "info",
+                "输出追问",
+                format!("第 {}/{} 轮", clarify.round, clarify.max_rounds),
+                Some(serde_json::json!({
+                    "clarification_id": clarify.clarification_id,
+                    "round": clarify.round,
+                })),
+            );
+            state
+                .turn_logs
+                .finish(&state.db, &clarify.turn_id, "completed", "clarify")
+                .await;
+            spawn_lifecycle_hooks(state, &clarify.session_id, &clarify.model_id);
+            return Ok(row);
+        }
+    };
 
     let result: Result<DbMessage> = async {
         match turn.path {
@@ -569,7 +597,7 @@ async fn run_stream_turn(
 
     // 两个入口共用同一个解析器：流式与非流式的路由、配方、模型与上下文
     // 不可能出现差异。
-    let turn = prepare_turn(
+    let turn = match prepare_turn(
         state,
         &session_id,
         &content,
@@ -579,7 +607,34 @@ async fn run_stream_turn(
         Some(turn_id),
         true,
     )
-    .await?;
+    .await?
+    {
+        TurnResolution::Ready(turn) => turn,
+        TurnResolution::Clarify(clarify) => {
+            // 追问回合不调用模型：问题本身就是本轮的输出。
+            emit_content(app_handle, clarify.question.clone());
+            let row = assistant_row(&clarify.session_id, clarify.question.clone());
+            {
+                let db = state.db.lock().await;
+                db.insert_message(&row)?;
+            }
+            emit_done(app_handle, clarify.question.clone(), "completed");
+            log_turn(
+                state,
+                Some(turn_id),
+                "answer",
+                "info",
+                "输出追问",
+                format!("第 {}/{} 轮", clarify.round, clarify.max_rounds),
+                Some(serde_json::json!({
+                    "clarification_id": clarify.clarification_id,
+                    "round": clarify.round,
+                })),
+            );
+            spawn_lifecycle_hooks(state, &clarify.session_id, &clarify.model_id);
+            return Ok((clarify.question, "clarify".to_string()));
+        }
+    };
 
     // 调试视图：把组装好的请求存一份（fast 路径形状；deep 路径通过 planner
     // 消费同一份会话/系统配置）。
@@ -704,6 +759,25 @@ pub async fn get_request_context(state: &AppState, session_id: String) -> Result
 }
 
 // ── 共享的回合准备 ────────────────────────────────────────────────────────
+
+/// `prepare_turn` 的产物：要么是可以执行的回合，要么是一个待回答的追问。
+pub(crate) enum TurnResolution {
+    /// 意图已明确（或按普通聊天处理），可以进入模型执行。
+    Ready(Box<PreparedTurn>),
+    /// 信息不足，本轮只产出追问，不调用模型。
+    Clarify(ClarificationTurn),
+}
+
+/// 一次追问回合：只落一条 assistant 消息，并把澄清会话推进一轮。
+pub(crate) struct ClarificationTurn {
+    pub turn_id: String,
+    pub session_id: String,
+    pub model_id: String,
+    pub clarification_id: String,
+    pub question: String,
+    pub round: u32,
+    pub max_rounds: u32,
+}
 
 /// 流式与非流式两个入口运行一个回合所需的全部输入。
 ///
@@ -911,7 +985,7 @@ pub(crate) async fn prepare_turn(
     plan_id: Option<&str>,
     turn_id: Option<&str>,
     emit_log: bool,
-) -> Result<PreparedTurn> {
+) -> Result<TurnResolution> {
     // 回合开始即建缓冲；已有同 id 缓冲（decompose_message 建过）时直接复用。
     let turn_id = state
         .turn_logs
@@ -920,6 +994,17 @@ pub(crate) async fn prepare_turn(
     let inputs = load_turn_inputs(state, session_id, content).await?;
     let (decomposition, origin) =
         resolve_turn_intents(state, session_id, &inputs, content, plan_id).await?;
+
+    // 已确认的计划不参与澄清判定：用户已经点过「确认」。
+    if plan_id.is_none() {
+        if let Some(clarify) =
+            resolve_clarification_turn(state, session_id, &inputs, content, &decomposition, &turn_id)
+                .await?
+        {
+            return Ok(TurnResolution::Clarify(clarify));
+        }
+    }
+
     let policy = ExecutionPolicy::from_decomposition(&decomposition);
 
     // understand：拆解结果的人话摘要与完整证据。
@@ -1074,7 +1159,7 @@ pub(crate) async fn prepare_turn(
 
     let workspace = resolve_workspace(state, &inputs.session).await;
 
-    Ok(PreparedTurn {
+    Ok(TurnResolution::Ready(Box::new(PreparedTurn {
         session: inputs.session,
         messages: inputs.messages,
         policy,
@@ -1090,6 +1175,112 @@ pub(crate) async fn prepare_turn(
         fast_messages,
         user_content: content.to_string(),
         turn_id,
+    })))
+}
+
+/// 按分类结果决定「继续追问」还是「结束澄清」，并在需要时把追问落库。
+///
+/// 返回 `Some` 表示本轮只产出追问；`None` 表示可以继续按普通回合执行。
+async fn resolve_clarification_turn(
+    state: &AppState,
+    session_id: &str,
+    inputs: &TurnInputs,
+    content: &str,
+    decomposition: &Decomposition,
+    turn_id: &str,
+) -> Result<Option<ClarificationTurn>> {
+    let decision = crate::turn_intent::classify_outcome(decomposition);
+    let db = state.db.lock().await;
+    db.cancel_stale_clarifications(24)?;
+    let pending = db.latest_pending_clarification(session_id)?;
+    let prev_round = pending.as_ref().map(|session| session.round).unwrap_or(0);
+
+    let outcome =
+        crate::clarification::decide_round(&decision, pending.is_some(), prev_round, content);
+    match outcome {
+        crate::clarification::RoundOutcome::Proceed => Ok(None),
+        crate::clarification::RoundOutcome::CancelStale => {
+            if let Some(pending) = pending.as_ref() {
+                let phase = if matches!(decision, crate::turn_intent::IntentDecision::Task { .. }) {
+                    agent_core::db::clarification_repo::PHASE_RESOLVED
+                } else {
+                    agent_core::db::clarification_repo::PHASE_CANCELLED
+                };
+                db.finish_clarification(&pending.id, phase, None)?;
+            }
+            Ok(None)
+        }
+        crate::clarification::RoundOutcome::StopAsking => {
+            if let Some(pending) = pending.as_ref() {
+                db.finish_clarification(
+                    &pending.id,
+                    agent_core::db::clarification_repo::PHASE_CANCELLED,
+                    None,
+                )?;
+            }
+            Ok(None)
+        }
+        crate::clarification::RoundOutcome::Ask(round) => {
+            if let Some(pending) = pending.as_ref() {
+                db.record_clarification_answer(&pending.id, content)?;
+            }
+            ask_clarification(state, &db, session_id, inputs, content, turn_id, &pending, round)
+                .map(Some)
+        }
+    }
+}
+
+/// 把这一轮问题写进澄清会话（必要时新建），并组装成一次追问回合。
+#[allow(clippy::too_many_arguments)]
+fn ask_clarification(
+    state: &AppState,
+    db: &Database,
+    session_id: &str,
+    inputs: &TurnInputs,
+    content: &str,
+    turn_id: &str,
+    pending: &Option<agent_core::db::clarification_repo::ClarificationSession>,
+    round: u32,
+) -> Result<ClarificationTurn> {
+    let question = crate::clarification::template_question(round);
+    let record = match pending {
+        Some(pending) => db.push_clarification_round(&pending.id, &question, None)?,
+        None => {
+            let created = db.create_clarification(
+                agent_core::db::clarification_repo::NewClarification {
+                    session_id,
+                    turn_id,
+                    original_content: content,
+                    max_rounds: crate::clarification::MAX_CLARIFY_ROUNDS,
+                    candidates_json: "[]",
+                },
+            )?;
+            db.push_clarification_round(&created.id, &question, None)?
+        }
+    };
+
+    log_turn(
+        state,
+        Some(turn_id),
+        "route",
+        "info",
+        "意图澄清",
+        format!("第 {}/{} 轮追问", record.round, record.max_rounds),
+        Some(serde_json::json!({
+            "clarification_id": record.id,
+            "round": record.round,
+            "max_rounds": record.max_rounds,
+        })),
+    );
+
+    Ok(ClarificationTurn {
+        turn_id: turn_id.to_string(),
+        session_id: session_id.to_string(),
+        model_id: inputs.session.model_id.clone(),
+        clarification_id: record.id,
+        question,
+        round: record.round,
+        max_rounds: record.max_rounds,
     })
 }
 

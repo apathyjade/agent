@@ -5,6 +5,7 @@
 //! 本 crate 及其依赖都不认识 Tauri。
 
 pub mod bootstrap;
+pub mod clarification;
 pub mod config;
 pub mod execution;
 pub mod intent;
