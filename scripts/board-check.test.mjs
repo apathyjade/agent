@@ -24,6 +24,8 @@ function io(overrides = {}) {
     changeExists: () => true,
     archivedChange: () => false,
     archivedItem: () => false,
+    reqStatus: () => 'approved',
+    tasksOf: () => '- [x] 甲\n- [x] 乙\n',
     ...overrides,
   };
 }
@@ -114,7 +116,7 @@ test('id 重复报错', () => {
 });
 
 test('已完成但缺 completed 时给出警告', () => {
-  const items = [valid(['status: 已完成'])];
+  const items = [valid(['status: 已完成', 'verified: 0123abc'])];
   assert.deepEqual(validateTasks(items, io()).errors, []);
   assert.match(warningsOf(items), /completed/);
 });
@@ -126,14 +128,17 @@ test('dep 指向不存在的 id 报错', () => {
 });
 
 test('dep 指向未完成的任务时给出警告', () => {
-  const items = [valid(['id: x#1']), mk(['type: task', 'status: 进行中', 'req: "[[prd/x]]"', 'dep: [x#1]'])];
+  const items = [
+    valid(['id: x#1']),
+    mk(['type: task', 'status: 进行中', 'req: "[[prd/x]]"', 'change: c', 'dep: [x#1]']),
+  ];
   assert.deepEqual(validateTasks(items, io()).errors, []);
   assert.match(warningsOf(items), /尚未完成/);
 });
 
 test('dep 指向已完成的任务时不警告', () => {
   const items = [
-    valid(['id: x#1', 'status: 已完成', 'completed: 2026-12-01']),
+    valid(['id: x#1', 'status: 已完成', 'verified: 0123abc', 'completed: 2026-12-01']),
     mk(['type: task', 'status: 待办', 'req: "[[prd/x]]"', 'dep: [x#1]']),
   ];
   assert.deepEqual(validateTasks(items, io()).warnings, []);
@@ -183,4 +188,45 @@ test('tasks.md 没有可数任务时不动进度', () => {
   const result = syncProgress(text, '# 空\n');
   assert.equal(result.changed, false);
   assert.match(result.text, /progress: 2\/5/);
+});
+
+// ── 阶段门：卡面状态规则（B1–B4）────────────────────────────
+
+test('进行中缺 change 报错', () => {
+  assert.match(errorsOf([mk(['type: task', 'status: 进行中', 'req: "[[prd/x]]"'])]), /必须填 change/);
+});
+
+test('待验收缺 verified 报错', () => {
+  assert.match(
+    errorsOf([mk(['type: task', 'status: 待验收', 'req: "[[prd/x]]"', 'change: c'])]),
+    /必须填 verified/,
+  );
+});
+
+test('verified 必须是 7–40 位十六进制', () => {
+  assert.match(
+    errorsOf([mk(['type: task', 'status: 已完成', 'req: "[[prd/x]]"', 'verified: abc'])]),
+    /7–40 位十六进制/,
+  );
+});
+
+test('PRD 未 approved 时挂卡报错', () => {
+  const stub = io({ reqStatus: () => 'draft' });
+  assert.match(
+    errorsOf([mk(['type: task', 'status: 待办', 'req: "[[prd/x]]"'])], stub),
+    /PRD 状态必须是 approved/,
+  );
+});
+
+test('待验收要求关联 change 的 tasks.md 全勾', () => {
+  const card = mk([
+    'type: task',
+    'status: 待验收',
+    'req: "[[prd/x]]"',
+    'change: c',
+    'verified: 0123abc',
+  ]);
+  assert.match(errorsOf([card], io({ tasksOf: () => '- [x] 甲\n- [ ] 乙\n' })), /还有 1 项未勾/);
+  assert.equal(errorsOf([card], io({ tasksOf: () => '- [x] 甲\n- [x] 乙\n' })), '');
+  assert.match(errorsOf([card], io({ tasksOf: () => '没有复选框\n' })), /没有可勾项/);
 });
