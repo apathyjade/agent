@@ -1224,9 +1224,62 @@ async fn resolve_clarification_turn(
             if let Some(pending) = pending.as_ref() {
                 db.record_clarification_answer(&pending.id, content)?;
             }
-            ask_clarification(state, &db, session_id, inputs, content, turn_id, &pending, round)
-                .map(Some)
+            // 追问由模型生成：先把库锁让出来，别让一次网络调用卡住整个会话。
+            let answered = match pending.as_ref() {
+                Some(pending) => db.get_clarification(&pending.id)?,
+                None => None,
+            };
+            drop(db);
+            let question = next_clarification_question(state, answered.as_ref(), round).await;
+            let db = state.db.lock().await;
+            ask_clarification(
+                state, &db, session_id, inputs, content, turn_id, &pending, &question,
+            )
+            .map(Some)
         }
+    }
+}
+
+/// 追问优先让模型生成；没有上下文或模型这一步失败时回落到固定模板。
+async fn next_clarification_question(
+    state: &AppState,
+    pending: Option<&agent_core::db::clarification_repo::ClarificationSession>,
+    round: u32,
+) -> String {
+    let Some(pending) = pending else {
+        return crate::clarification::template_question(round);
+    };
+    state
+        .intent_router
+        .clarify_question(&clarify_context_from(pending))
+        .await
+        .unwrap_or_else(|| crate::clarification::template_question(round))
+}
+
+/// 把一条澄清记录转成路由与追问 prompt 使用的上下文。
+fn clarify_context_from(
+    pending: &agent_core::db::clarification_repo::ClarificationSession,
+) -> agent_llm::intent::ClarifyContext {
+    let rounds = serde_json::from_str::<Vec<serde_json::Value>>(&pending.answers_json)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|entry| agent_llm::intent::ClarifyRound {
+            question: entry
+                .get("question")
+                .and_then(|value| value.as_str())
+                .unwrap_or_default()
+                .to_string(),
+            answer: entry
+                .get("answer")
+                .and_then(|value| value.as_str())
+                .unwrap_or_default()
+                .to_string(),
+        })
+        .collect();
+    agent_llm::intent::ClarifyContext {
+        original_content: pending.original_content.clone(),
+        rounds,
+        round: pending.round,
     }
 }
 
@@ -1240,11 +1293,10 @@ fn ask_clarification(
     content: &str,
     turn_id: &str,
     pending: &Option<agent_core::db::clarification_repo::ClarificationSession>,
-    round: u32,
+    question: &str,
 ) -> Result<ClarificationTurn> {
-    let question = crate::clarification::template_question(round);
     let record = match pending {
-        Some(pending) => db.push_clarification_round(&pending.id, &question, None)?,
+        Some(pending) => db.push_clarification_round(&pending.id, question, None)?,
         None => {
             let created = db.create_clarification(
                 agent_core::db::clarification_repo::NewClarification {
@@ -1255,7 +1307,7 @@ fn ask_clarification(
                     candidates_json: "[]",
                 },
             )?;
-            db.push_clarification_round(&created.id, &question, None)?
+            db.push_clarification_round(&created.id, question, None)?
         }
     };
 
@@ -1278,7 +1330,7 @@ fn ask_clarification(
         session_id: session_id.to_string(),
         model_id: inputs.session.model_id.clone(),
         clarification_id: record.id,
-        question,
+        question: question.to_string(),
         round: record.round,
         max_rounds: record.max_rounds,
     })
@@ -1485,27 +1537,7 @@ async fn load_clarify_context(
         .latest_pending_clarification(session_id)
         .ok()
         .flatten()?;
-    let rounds = serde_json::from_str::<Vec<serde_json::Value>>(&pending.answers_json)
-        .unwrap_or_default()
-        .into_iter()
-        .map(|entry| agent_llm::intent::ClarifyRound {
-            question: entry
-                .get("question")
-                .and_then(|value| value.as_str())
-                .unwrap_or_default()
-                .to_string(),
-            answer: entry
-                .get("answer")
-                .and_then(|value| value.as_str())
-                .unwrap_or_default()
-                .to_string(),
-        })
-        .collect();
-    Some(agent_llm::intent::ClarifyContext {
-        original_content: pending.original_content,
-        rounds,
-        round: pending.round,
-    })
+    Some(clarify_context_from(&pending))
 }
 
 /// 零意图拆解结果：普通聊天兜底，不执行任何领域意图。

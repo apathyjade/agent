@@ -12,9 +12,9 @@ use crate::intent::probe::probe;
 use crate::intent::scope::{self, CatalogTool, IntentScopeV1, ResourceCatalog, ScopeDraft};
 use crate::intent::usage::{self, UsageSample};
 use crate::intent::{
-    DecisionEvidence, DecisionSource, DecomposedIntent, Decomposition, IntentCandidate,
-    IntentConfig, IntentResult, PathSelection, RouteContext, RouteTrace, RouterConfig, ScopeStatus,
-    ScopeTrace, TraceIntent,
+    ClarifyContext, DecisionEvidence, DecisionSource, DecomposedIntent, Decomposition,
+    IntentCandidate, IntentConfig, IntentResult, PathSelection, RouteContext, RouteTrace,
+    RouterConfig, ScopeStatus, ScopeTrace, TraceIntent,
 };
 use agent_core::db::models::IntentRecord;
 use agent_core::db::repository::Database;
@@ -249,6 +249,21 @@ impl IntentRouter {
         decomposition.evidence.elapsed_ms = started.elapsed().as_millis() as u64;
         self.record_trace(&decomposition, &ctx).await;
         decomposition
+    }
+
+    /// 让拆解器生成下一轮追问；不可用或超时时返回 `None`，由调用方回落到
+    /// 固定模板。
+    ///
+    /// 超时和路由共用 `llm_timeout_ms`：追问是澄清流程的辅助输出，不能比
+    /// 一次正常路由更久。
+    pub async fn clarify_question(&self, clarify: &ClarifyContext) -> Option<String> {
+        if !self.config.enabled {
+            return None;
+        }
+        let wait = Duration::from_millis(self.config.llm_timeout_ms);
+        tokio::time::timeout(wait, self.decomposer.clarify_question(clarify))
+            .await
+            .unwrap_or_default()
     }
 
     /// 用新的资源目录替换快照，并清空收窄缓存。

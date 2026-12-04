@@ -83,6 +83,14 @@ pub trait IntentDecomposer: Send + Sync {
         let _ = clarify;
         self.decompose(message, recent_messages, candidates).await
     }
+
+    /// 生成下一轮追问。
+    ///
+    /// 默认实现不提供，调用方回落到固定模板；追问必须总能被问出来，不能因为
+    /// 模型这一步失败就卡住澄清流程。
+    async fn clarify_question(&self, _clarify: &ClarifyContext) -> Option<String> {
+        None
+    }
 }
 
 /// 上下文感知的 reranker 边界，可在测试中注入替身。
@@ -198,6 +206,26 @@ impl LlmReranker {
         }
     }
 
+    /// 让模型针对「原问题 + 已经答过的轮次」生成下一轮追问。
+    ///
+    /// 失败、超时（由调用方控制）或回复为空都返回 `None`，调用方回落到固定
+    /// 模板。
+    pub async fn clarify_question(&self, clarify: &ClarifyContext) -> Option<String> {
+        let Ok(provider) = self
+            .providers
+            .lock()
+            .await
+            .resolve(self.model_id.as_deref())
+        else {
+            return None;
+        };
+        let input = build_clarify_question_input(clarify);
+        match provider.prompt(CLARIFY_QUESTION_PREAMBLE, &input).await {
+            Ok(reply) => parse_clarify_question_reply(&reply),
+            Err(_) => None,
+        }
+    }
+
     /// 第二级路由：让模型从资源摘要里挑出本回合要用的工具。
     ///
     /// 失败、超时（由调用方控制）或回复不可解析都返回 `None`——收窄失败必须
@@ -250,6 +278,10 @@ impl IntentDecomposer for LlmReranker {
     ) -> DecomposeOutcome {
         LlmReranker::decompose_with_clarify(self, message, recent_messages, candidates, clarify)
             .await
+    }
+
+    async fn clarify_question(&self, clarify: &ClarifyContext) -> Option<String> {
+        LlmReranker::clarify_question(self, clarify).await
     }
 }
 
@@ -402,6 +434,44 @@ fn build_clarification_section(clarify: &ClarifyContext) -> String {
     }
     let section = agent_core::util::truncate_chars(&section, MAX_CLARIFY_CHARS);
     format!("<clarification>\n{section}\n</clarification>")
+}
+
+/// 追问生成用的系统提示：只要一个问题，不要解释、不要选项列表。
+const CLARIFY_QUESTION_PREAMBLE: &str = "You are clarifying an ambiguous coding request. \
+Given the original request and the questions already answered, ask exactly one short \
+question that unlocks the next decision. Reply with the question only: no preamble, \
+no numbering, no markdown.";
+
+/// 渲染追问生成的输入：原问题 + 已答轮次 + 当前是第几问。
+pub fn build_clarify_question_input(clarify: &ClarifyContext) -> String {
+    let mut input = format!("Original request: {}\n", clarify.original_content);
+    for (index, round) in clarify.rounds.iter().enumerate() {
+        let turn = index + 1;
+        input.push_str(&format!("Q{turn}: {}\n", round.question));
+        if !round.answer.is_empty() {
+            input.push_str(&format!("A{turn}: {}\n", round.answer));
+        }
+    }
+    let input = agent_core::util::truncate_chars(&input, MAX_CLARIFY_CHARS);
+    format!("{input}\nThis is question {} of at most 3.", clarify.round + 1)
+}
+
+/// 取模型回复的第一行非空内容，剥掉常见的包裹符号。
+///
+/// 回复为空或只有空白时返回 `None`，调用方回落到固定模板。
+pub fn parse_clarify_question_reply(reply: &str) -> Option<String> {
+    let line = reply
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())?
+        .trim_matches(|c: char| {
+            matches!(c, '"' | '\'' | '`' | '「' | '」' | '“' | '”' | '*' | '-') || c.is_whitespace()
+        });
+    if line.is_empty() {
+        None
+    } else {
+        Some(line.to_string())
+    }
 }
 
 /// 把 LLM 回复解析成已校验的意图项列表。
@@ -1019,5 +1089,33 @@ mod tests {
         let prompt = build_decompose_input_with_clarify("now", &[], Some(&clarify));
 
         assert!(prompt.chars().count() <= MAX_CLARIFY_CHARS + 500);
+    }
+
+    #[test]
+    fn clarify_question_input_reuses_answered_rounds() {
+        let clarify = ClarifyContext {
+            original_content: "帮我弄一下".to_string(),
+            rounds: vec![ClarifyRound {
+                question: "想改哪个模块？".to_string(),
+                answer: "路由".to_string(),
+            }],
+            round: 1,
+        };
+
+        let input = build_clarify_question_input(&clarify);
+
+        assert!(input.contains("帮我弄一下"));
+        assert!(input.contains("想改哪个模块？"));
+        assert!(input.contains("A1: 路由"));
+        assert!(input.contains("question 2"));
+    }
+
+    #[test]
+    fn clarify_reply_takes_the_first_non_empty_line() {
+        assert_eq!(
+            parse_clarify_question_reply("\n\"路由的哪一段？\"\n多余的解释").as_deref(),
+            Some("路由的哪一段？")
+        );
+        assert_eq!(parse_clarify_question_reply("   \n\t"), None);
     }
 }
