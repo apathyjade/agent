@@ -11,6 +11,7 @@ use serde::Serialize;
 
 use crate::session::{emit_intent_resolved, session_enabled_tools, zero_decomposition};
 use crate::state::AppState;
+use crate::turn_intent::TurnIntentOutcome;
 use agent_core::db::models::{ExecutionPlanRecord, PlanStepRecord};
 use agent_core::db::repository::Database;
 use agent_core::error::{AppError, Result};
@@ -453,6 +454,26 @@ pub(crate) async fn cache_decomposition_plan(
         return Ok(None);
     }
 
+    let plan = persist_preview_plan(db, session_id, decomposition, session_tools, expander).await?;
+
+    {
+        let db = db.lock().await;
+        db.set_session_active_plan(session_id, Some(&plan.id))?;
+    }
+
+    Ok(Some(plan))
+}
+
+/// 组装一份待确认计划并落成 `pending`，**不改 `sessions.active_plan_id`**。
+///
+/// 发送路径用它产出预览：真正的执行绑定要等用户确认（`execute_plan`）。
+pub(crate) async fn persist_preview_plan(
+    db: &std::sync::Arc<tokio::sync::Mutex<Database>>,
+    session_id: &str,
+    decomposition: &Decomposition,
+    session_tools: Option<Vec<String>>,
+    expander: &dyn DeepExpander,
+) -> Result<ExecutionPlan> {
     let plan = assemble_plan(
         decomposition,
         &PlanAssemblyContext {
@@ -467,10 +488,26 @@ pub(crate) async fn cache_decomposition_plan(
     {
         let db = db.lock().await;
         persist_pending_plan(&db, &plan)?;
-        db.set_session_active_plan(session_id, Some(&plan.id))?;
     }
 
-    Ok(Some(plan))
+    Ok(plan)
+}
+
+/// 把本轮任务意图投影成前端可直接分发的回合产物。
+pub(crate) fn task_outcome(
+    decomposition: &Decomposition,
+    plan_id: &str,
+    session_tools: Option<&[String]>,
+) -> TurnIntentOutcome {
+    TurnIntentOutcome::Task {
+        plan_id: plan_id.to_string(),
+        intents: decomposition
+            .intents
+            .iter()
+            .map(|item| intent_payload(session_tools, item))
+            .collect(),
+        scope: scope_payload(decomposition),
+    }
 }
 
 /// 读回一个仍处于 `pending`（未确认）的计划；其它状态一律拒绝执行。
@@ -1497,6 +1534,61 @@ mod tests {
         assert!(load_confirmable_plan(&db, "session-1", &plan.id).is_ok());
         cancel_pending_plan(&db, &plan.id).expect("cancel");
         assert!(load_confirmable_plan(&db, "session-1", &plan.id).is_err());
+    }
+
+    #[tokio::test]
+    async fn preview_plan_is_pending_and_does_not_bind_active_plan() {
+        let db = std::sync::Arc::new(tokio::sync::Mutex::new(test_db()));
+        {
+            let guard = db.lock().await;
+            insert_session(&guard, "session-preview");
+        }
+        let decomposition = decomposition(vec![DecomposedIntent::new(
+            intent("test.one", PathSelection::Fast),
+            "改代码",
+            0.9,
+            false,
+        )]);
+
+        let plan = persist_preview_plan(
+            &db,
+            "session-preview",
+            &decomposition,
+            None,
+            &FixedExpander::failing(),
+        )
+        .await
+        .expect("preview plan");
+
+        let guard = db.lock().await;
+        assert_eq!(
+            guard
+                .get_execution_plan(&plan.id)
+                .unwrap()
+                .expect("plan row")
+                .status,
+            PlanStatus::Pending.as_str()
+        );
+        assert_eq!(
+            guard
+                .get_session("session-preview")
+                .unwrap()
+                .expect("session row")
+                .active_plan_id,
+            None,
+            "预览不能提前绑定 active_plan_id"
+        );
+
+        match task_outcome(&decomposition, &plan.id, None) {
+            TurnIntentOutcome::Task {
+                plan_id, intents, ..
+            } => {
+                assert_eq!(plan_id, plan.id);
+                assert_eq!(intents.len(), 1);
+                assert_eq!(intents[0].intent_id, "test.one");
+            }
+            other => panic!("expected a task outcome, got {other:?}"),
+        }
     }
 
     #[tokio::test]

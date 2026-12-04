@@ -434,6 +434,28 @@ pub async fn send_message(
             spawn_lifecycle_hooks(state, &clarify.session_id, &clarify.model_id);
             return Ok(row);
         }
+        TurnResolution::Preview(preview) => {
+            // 预览只写一条说明，计划本身由前端确认后走 `execute_plan`。
+            let row = assistant_row(&preview.session_id, preview.summary.clone());
+            {
+                let db = state.db.lock().await;
+                db.insert_message(&row)?;
+            }
+            log_turn(
+                state,
+                Some(&preview.turn_id),
+                "answer",
+                "info",
+                "输出计划预览",
+                preview.summary.clone(),
+                Some(serde_json::json!({ "plan_id": preview.plan_id })),
+            );
+            state
+                .turn_logs
+                .finish(&state.db, &preview.turn_id, "completed", "planned")
+                .await;
+            return Ok(row);
+        }
     };
 
     let result: Result<DbMessage> = async {
@@ -638,6 +660,31 @@ async fn run_stream_turn(
             spawn_lifecycle_hooks(state, &clarify.session_id, &clarify.model_id);
             return Ok((clarify.question, "clarify".to_string()));
         }
+        TurnResolution::Preview(preview) => {
+            // 预览回合不调用模型：本轮输出就是一句说明 + `turn_intent` 事件。
+            let summary = preview.summary.clone();
+            emit_content(app_handle, summary.clone());
+            let row = assistant_row(&preview.session_id, summary.clone());
+            {
+                let db = state.db.lock().await;
+                db.insert_message(&row)?;
+            }
+            emit_done(app_handle, summary.clone(), "completed");
+            log_turn(
+                state,
+                Some(&preview.turn_id),
+                "answer",
+                "info",
+                "输出计划预览",
+                summary.clone(),
+                Some(serde_json::json!({ "plan_id": preview.plan_id })),
+            );
+            state
+                .turn_logs
+                .finish(&state.db, &preview.turn_id, "completed", "planned")
+                .await;
+            return Ok((summary, "planned".to_string()));
+        }
     };
 
     // 调试视图：把组装好的请求存一份（fast 路径形状；deep 路径通过 planner
@@ -764,12 +811,24 @@ pub async fn get_request_context(state: &AppState, session_id: String) -> Result
 
 // ── 共享的回合准备 ────────────────────────────────────────────────────────
 
-/// `prepare_turn` 的产物：要么是可以执行的回合，要么是一个待回答的追问。
+/// `prepare_turn` 的产物：要么是可以执行的回合，要么是一个待回答的追问，
+/// 要么是一份等待用户确认的计划预览。
 pub(crate) enum TurnResolution {
     /// 意图已明确（或按普通聊天处理），可以进入模型执行。
     Ready(Box<PreparedTurn>),
     /// 信息不足，本轮只产出追问，不调用模型。
     Clarify(ClarificationTurn),
+    /// 命中了任务意图：计划已落成 `pending`，本轮只产出预览，**不执行**。
+    Preview(PlanPreview),
+}
+
+/// 一次计划预览回合：没有模型输出，用户确认后才由 `execute_plan` 接手。
+pub(crate) struct PlanPreview {
+    pub turn_id: String,
+    pub session_id: String,
+    pub plan_id: String,
+    /// 落进消息时间线的简短说明。
+    pub summary: String,
 }
 
 /// 一次追问回合：只落一条 assistant 消息，并把澄清会话推进一轮。
@@ -1025,6 +1084,11 @@ pub(crate) async fn prepare_planned_turn(
     .await?;
     match resolution {
         TurnResolution::Ready(turn) => Ok(*turn),
+        // 计划回合不会重新组装计划。
+        TurnResolution::Preview(preview) => Err(AppError::InvalidInput(format!(
+            "已确认的计划不能再生成预览: {}",
+            preview.plan_id
+        ))),
         // `plan_id` 存在时不会进入澄清判定，这里只是把不可能的分支显式化。
         TurnResolution::Clarify(_) => Err(AppError::InvalidInput(
             "已确认的计划不能进入澄清回合".to_string(),
@@ -1043,6 +1107,90 @@ fn planned_turn_content(inputs: &TurnInputs) -> String {
         .find(|message| message.role == "user")
         .map(|message| message.content.clone())
         .unwrap_or_else(|| "执行已确认的计划".to_string())
+}
+
+/// 把本轮的意图产物推给前端（`emit == false` 的非流式入口不推）。
+fn emit_turn_intent(
+    state: &AppState,
+    session_id: &str,
+    outcome: &crate::turn_intent::TurnIntentOutcome,
+    emit: bool,
+) {
+    if !emit {
+        return;
+    }
+    Ui::from_state(state).emit(
+        "turn_intent",
+        serde_json::json!({
+            "session_id": session_id,
+            "outcome": outcome,
+        }),
+    );
+}
+
+/// 不需要预览时的产物：只有不可用需要单独提示，其余一律按闲聊处理。
+fn fallback_outcome(decomposition: &Decomposition) -> crate::turn_intent::TurnIntentOutcome {
+    use crate::turn_intent::{classify_outcome, IntentDecision, TurnIntentOutcome};
+
+    match classify_outcome(decomposition) {
+        IntentDecision::Unavailable => TurnIntentOutcome::Unavailable,
+        _ => TurnIntentOutcome::Chat,
+    }
+}
+
+/// 命中任务意图时组装 pending 计划并生成预览；其它判定返回 `None`。
+///
+/// 计划只落 `pending`，**不写 `active_plan_id`**：执行绑定要等用户确认。
+async fn build_plan_preview(
+    state: &AppState,
+    session_id: &str,
+    inputs: &TurnInputs,
+    decomposition: &Decomposition,
+    turn_id: &str,
+    emit_log: bool,
+) -> Result<Option<PlanPreview>> {
+    use crate::turn_intent::{classify_outcome, IntentDecision};
+
+    if !matches!(classify_outcome(decomposition), IntentDecision::Task { .. }) {
+        return Ok(None);
+    }
+
+    let session_tools = session_enabled_tools(&inputs.session);
+    let planner = LlmPlanner::new(state.providers.clone(), state.tools.clone());
+    let plan = crate::intent_plan::persist_preview_plan(
+        &state.db,
+        session_id,
+        decomposition,
+        session_tools.clone(),
+        &planner,
+    )
+    .await?;
+    let outcome = crate::intent_plan::task_outcome(decomposition, &plan.id, session_tools.as_deref());
+
+    state.turn_logs.bind_plan(turn_id, &plan.id);
+    log_turn(
+        state,
+        Some(turn_id),
+        "plan",
+        "info",
+        "生成执行计划",
+        format!("{} 步，等待确认", plan.steps.len()),
+        Some(serde_json::json!({
+            "plan_id": plan.id,
+            "steps": plan.steps.iter().map(|step| serde_json::json!({
+                "label": step.label,
+                "intent": step.intent_id,
+            })).collect::<Vec<_>>(),
+        })),
+    );
+    emit_turn_intent(state, session_id, &outcome, emit_log);
+
+    Ok(Some(PlanPreview {
+        turn_id: turn_id.to_string(),
+        session_id: session_id.to_string(),
+        plan_id: plan.id.clone(),
+        summary: format!("已生成 {} 步执行计划，确认后开始执行。", plan.steps.len()),
+    }))
 }
 
 /// [`prepare_turn`] 的主体：输入已就位，是否落过用户消息由调用方决定。
@@ -1073,6 +1221,17 @@ async fn prepare_turn_with_inputs(
             resolve_clarification_turn(state, session_id, &inputs, content, &decomposition, &turn_id)
                 .await?
         {
+            emit_turn_intent(
+                state,
+                session_id,
+                &crate::turn_intent::TurnIntentOutcome::Clarify {
+                    clarification_id: clarify.clarification_id.clone(),
+                    question: clarify.question.clone(),
+                    round: clarify.round,
+                    max_rounds: clarify.max_rounds,
+                },
+                emit_log,
+            );
             return Ok(TurnResolution::Clarify(clarify));
         }
     }
@@ -1148,6 +1307,24 @@ async fn prepare_turn_with_inputs(
                 "scope": decomposition.scope_status.label(),
             })),
         );
+    }
+
+    // 任务意图：只产出待确认计划，本轮不执行（PRD §5.1）。
+    if plan_id.is_none() {
+        match build_plan_preview(
+            state,
+            session_id,
+            &inputs,
+            &decomposition,
+            &turn_id,
+            emit_log,
+        )
+        .await?
+        {
+            Some(preview) => return Ok(TurnResolution::Preview(preview)),
+            // 非任务：把 chat / unavailable 也明确告诉前端，避免它靠副作用猜测。
+            None => emit_turn_intent(state, session_id, &fallback_outcome(&decomposition), emit_log),
+        }
     }
 
     let session_system_prompt = resolve_system_prompt(&inputs.session);
