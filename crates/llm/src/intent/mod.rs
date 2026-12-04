@@ -62,6 +62,24 @@ pub struct IntentResult {
     pub confidence: f32,
 }
 
+/// 澄清过程中的一轮问答。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ClarifyRound {
+    pub question: String,
+    pub answer: String,
+}
+
+/// 跨消息澄清的上下文：原始问题与已经问过、答过的轮次。
+///
+/// 注入路由 prompt 时只作为参考材料：意图仍按当前这条消息判定，历史 Q&A
+/// 只是帮模型把「路由模块」这类短回答接回原问题。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ClarifyContext {
+    pub original_content: String,
+    pub rounds: Vec<ClarifyRound>,
+    pub round: u32,
+}
+
 /// 一次路由请求：消息、最近上下文、会话绑定的领域，以及只读探针可检查的项目根。
 #[derive(Debug, Clone, Copy)]
 pub struct RouteContext<'a> {
@@ -77,6 +95,8 @@ pub struct RouteContext<'a> {
     pub project_root: Option<&'a Path>,
     /// 会话级工具白名单；`None` 表示不限制。参与本回合作用域解析。
     pub session_tools: Option<&'a [String]>,
+    /// 仍在进行中的澄清会话；`None` 表示本轮是全新问题。
+    pub clarify: Option<&'a ClarifyContext>,
 }
 
 /// 最终决策由哪个阶段产出。

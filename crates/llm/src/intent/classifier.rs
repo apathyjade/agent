@@ -10,8 +10,12 @@ use std::sync::Arc;
 use tokio::sync::Mutex;
 
 use crate::intent::scope::{build_scope_prompt, parse_scope_reply, CatalogTool, ScopeDraft};
+use crate::intent::ClarifyContext;
 use crate::provider::ProviderRegistry;
 use agent_core::db::models::{IntentRecord, Message};
+
+/// 澄清上下文写进拆解 prompt 时的字符上限（含模板文字）。
+const MAX_CLARIFY_CHARS: usize = 3000;
 
 /// 拆解输入携带的最近消息条数（与 `ROUTE_HISTORY_LIMIT` 的 6 条保持一致）。
 const DECOMPOSE_HISTORY_LIMIT: usize = 6;
@@ -62,6 +66,22 @@ pub trait IntentDecomposer: Send + Sync {
     /// 默认实现不参与收窄，因此既有测试替身无需改动；只有真实 LLM 实现覆盖它。
     async fn narrow_scope(&self, _message: &str, _resources: &[CatalogTool]) -> Option<ScopeDraft> {
         None
+    }
+
+    /// 带澄清上下文的拆解。
+    ///
+    /// 默认实现直接忽略澄清信息，测试替身因此无需改动；真实实现会把原问题
+    /// 与已经答过的轮次一起写进 prompt，让「路由模块」这类短回答能接回原来的
+    /// 问题。
+    async fn decompose_with_clarify(
+        &self,
+        message: &str,
+        recent_messages: &[Message],
+        candidates: &[IntentRecord],
+        clarify: Option<&ClarifyContext>,
+    ) -> DecomposeOutcome {
+        let _ = clarify;
+        self.decompose(message, recent_messages, candidates).await
     }
 }
 
@@ -145,6 +165,18 @@ impl LlmReranker {
         recent_messages: &[Message],
         candidates: &[IntentRecord],
     ) -> DecomposeOutcome {
+        self.decompose_with_clarify(message, recent_messages, candidates, None)
+            .await
+    }
+
+    /// 同 [`Self::decompose`]，但把进行中的澄清问答一并交给模型。
+    pub async fn decompose_with_clarify(
+        &self,
+        message: &str,
+        recent_messages: &[Message],
+        candidates: &[IntentRecord],
+        clarify: Option<&ClarifyContext>,
+    ) -> DecomposeOutcome {
         if candidates.is_empty() {
             return DecomposeOutcome::Unavailable;
         }
@@ -159,7 +191,7 @@ impl LlmReranker {
         };
 
         let preamble = build_decompose_prompt(candidates);
-        let prompt = build_decompose_input(message, recent_messages);
+        let prompt = build_decompose_input_with_clarify(message, recent_messages, clarify);
         match provider.prompt(&preamble, &prompt).await {
             Ok(reply) => DecomposeOutcome::Parsed(parse_decompose_reply(&reply, candidates)),
             Err(_) => DecomposeOutcome::Unavailable,
@@ -207,6 +239,17 @@ impl IntentDecomposer for LlmReranker {
 
     async fn narrow_scope(&self, message: &str, resources: &[CatalogTool]) -> Option<ScopeDraft> {
         LlmReranker::narrow_scope(self, message, resources).await
+    }
+
+    async fn decompose_with_clarify(
+        &self,
+        message: &str,
+        recent_messages: &[Message],
+        candidates: &[IntentRecord],
+        clarify: Option<&ClarifyContext>,
+    ) -> DecomposeOutcome {
+        LlmReranker::decompose_with_clarify(self, message, recent_messages, candidates, clarify)
+            .await
     }
 }
 
@@ -324,6 +367,41 @@ pub fn build_decompose_input(message: &str, recent_messages: &[Message]) -> Stri
         .len()
         .saturating_sub(DECOMPOSE_HISTORY_LIMIT);
     build_rerank_input(message, &recent_messages[start..])
+}
+
+/// 在常规拆解输入后面补一段 `<clarification>`：原问题 + 已答轮次。
+///
+/// 澄清段不占 `DECOMPOSE_HISTORY_LIMIT` 的配额，整体截到
+/// [`MAX_CLARIFY_CHARS`] 个字符，避免长会话把 prompt 撑爆。
+pub fn build_decompose_input_with_clarify(
+    message: &str,
+    recent_messages: &[Message],
+    clarify: Option<&ClarifyContext>,
+) -> String {
+    let mut input = build_decompose_input(message, recent_messages);
+    let Some(clarify) = clarify else {
+        return input;
+    };
+    input.push('\n');
+    input.push_str(&build_clarification_section(clarify));
+    input
+}
+
+/// 渲染澄清段落。`round` 是已经问过几轮，用于告诉模型还剩多少轮。
+fn build_clarification_section(clarify: &ClarifyContext) -> String {
+    let mut section = format!(
+        "Clarification so far (round {}):\nOriginal request: {}\n",
+        clarify.round, clarify.original_content
+    );
+    for (index, round) in clarify.rounds.iter().enumerate() {
+        let turn = index + 1;
+        section.push_str(&format!("Q{turn}: {}\n", round.question));
+        if !round.answer.is_empty() {
+            section.push_str(&format!("A{turn}: {}\n", round.answer));
+        }
+    }
+    let section = agent_core::util::truncate_chars(&section, MAX_CLARIFY_CHARS);
+    format!("<clarification>\n{section}\n</clarification>")
 }
 
 /// 把 LLM 回复解析成已校验的意图项列表。
@@ -544,6 +622,7 @@ fn bigrams(text: &str) -> HashSet<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::intent::ClarifyRound;
     use agent_core::db::models::IntentRecord;
 
     fn intent(
@@ -900,5 +979,45 @@ mod tests {
         assert!(input.contains("MESSAGE_3"));
         assert!(input.contains("MESSAGE_8"));
         assert!(input.contains("Current user message:\nnow"));
+    }
+
+    #[test]
+    fn prompt_includes_original_message_and_qa() {
+        let clarify = ClarifyContext {
+            original_content: "帮我弄一下".to_string(),
+            rounds: vec![ClarifyRound {
+                question: "想改哪个模块？".to_string(),
+                answer: "路由".to_string(),
+            }],
+            round: 1,
+        };
+
+        let prompt = build_decompose_input_with_clarify("路由模块", &[], Some(&clarify));
+
+        assert!(prompt.contains("帮我弄一下"));
+        assert!(prompt.contains("想改哪个模块？"));
+        assert!(prompt.contains("路由"));
+        assert!(prompt.contains("round 1"));
+    }
+
+    #[test]
+    fn without_clarification_the_input_is_unchanged() {
+        assert_eq!(
+            build_decompose_input_with_clarify("now", &[], None),
+            build_decompose_input("now", &[])
+        );
+    }
+
+    #[test]
+    fn prompt_truncates_long_clarification_context() {
+        let clarify = ClarifyContext {
+            original_content: "长".repeat(5000),
+            rounds: vec![],
+            round: 0,
+        };
+
+        let prompt = build_decompose_input_with_clarify("now", &[], Some(&clarify));
+
+        assert!(prompt.chars().count() <= MAX_CLARIFY_CHARS + 500);
     }
 }

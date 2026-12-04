@@ -131,6 +131,7 @@ async fn intent_decomposition_eval() {
                 pinned: true,
                 project_root: None,
                 session_tools: None,
+                clarify: None,
             })
             .await;
         latencies.push(started.elapsed().as_millis() as u64);

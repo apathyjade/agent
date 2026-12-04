@@ -416,8 +416,12 @@ impl IntentRouter {
         evidence.llm_calls += 1;
         let outcome = tokio::time::timeout(
             wait,
-            self.decomposer
-                .decompose(ctx.content, ctx.recent_messages, &candidates),
+            self.decomposer.decompose_with_clarify(
+                ctx.content,
+                ctx.recent_messages,
+                &candidates,
+                ctx.clarify,
+            ),
         )
         .await;
 
@@ -1082,6 +1086,7 @@ mod tests {
             pinned: domain.is_some(),
             project_root,
             session_tools: None,
+            clarify: None,
         }
     }
 

@@ -1456,6 +1456,7 @@ pub(crate) async fn decompose_with_session(
         None => tail_history(messages),
     };
     let session_tools = session_enabled_tools(session);
+    let clarify = load_clarify_context(db, session_id).await;
     router
         .decompose(RouteContext {
             session_id,
@@ -1465,8 +1466,46 @@ pub(crate) async fn decompose_with_session(
             pinned,
             project_root: project_root.as_deref(),
             session_tools: session_tools.as_deref(),
+            clarify: clarify.as_ref(),
         })
         .await
+}
+
+/// 读出仍在进行中的澄清会话，转成路由 prompt 使用的上下文。
+///
+/// 读不到（无待答问题、JSON 损坏）时返回 `None`：澄清只是辅助信息，缺了它
+/// 路由照常按当前消息判定。
+async fn load_clarify_context(
+    db: &Arc<Mutex<Database>>,
+    session_id: &str,
+) -> Option<agent_llm::intent::ClarifyContext> {
+    let pending = db
+        .lock()
+        .await
+        .latest_pending_clarification(session_id)
+        .ok()
+        .flatten()?;
+    let rounds = serde_json::from_str::<Vec<serde_json::Value>>(&pending.answers_json)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|entry| agent_llm::intent::ClarifyRound {
+            question: entry
+                .get("question")
+                .and_then(|value| value.as_str())
+                .unwrap_or_default()
+                .to_string(),
+            answer: entry
+                .get("answer")
+                .and_then(|value| value.as_str())
+                .unwrap_or_default()
+                .to_string(),
+        })
+        .collect();
+    Some(agent_llm::intent::ClarifyContext {
+        original_content: pending.original_content,
+        rounds,
+        round: pending.round,
+    })
 }
 
 /// 零意图拆解结果：普通聊天兜底，不执行任何领域意图。
