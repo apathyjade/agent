@@ -1,8 +1,9 @@
 ---
 type: task
-status: 进行中
+status: 待验收
 req: "[[prd/intent-per-turn-clarification]]"
 change: intent-turn-binding
+verified: 1f5263a
 ---
 # llm 工具调用通道与分类器
 

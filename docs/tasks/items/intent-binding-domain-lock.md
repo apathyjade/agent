@@ -1,8 +1,9 @@
 ---
 type: task
-status: 进行中
+status: 待验收
 req: "[[prd/intent-per-turn-clarification]]"
 change: intent-turn-binding
+verified: 1f5263a
 ---
 # 意图落库与领域锁定
 
