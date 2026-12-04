@@ -333,6 +333,39 @@ describe('sessionSlice plan confirmation', () => {
     expect(store.getState().currentSession?.active_plan_id).toBe('plan-1');
   });
 
+  it('确认执行失败时退出运行态并记录错误', async () => {
+    apiMock.decomposeMessage.mockResolvedValue({
+      plan_id: 'plan-1',
+      intents: [
+        {
+          intent_id: 'test.a',
+          intent_name: '实现功能',
+          instruction: '实现 CSV 导出',
+          confidence: 0.9,
+          uncertain: false,
+          allowed_tools: [],
+          model_id: null,
+          max_iterations: null,
+          path: 'fast',
+          probe_evidence: null,
+        },
+      ],
+      confidence: 0.9,
+      uncertain: false,
+      unavailable: false,
+    });
+    apiMock.getPlanDetail.mockResolvedValue(null);
+
+    const { store } = testStore();
+    seedSession(store);
+    await store.getState().requestPlan('实现 CSV 导出');
+    apiMock.executePlanStream.mockRejectedValue(new Error('boom'));
+
+    await store.getState().confirmPlan();
+
+    expect(store.getState().executionStatus.type).toBe('failed');
+  });
+
   it('切换会话时回填待答澄清提示', async () => {
     apiMock.getSession.mockResolvedValue({
       id: 'session-1',

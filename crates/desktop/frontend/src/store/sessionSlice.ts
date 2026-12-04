@@ -544,7 +544,13 @@ export const createSessionSlice: StateCreator<any, [], [], SessionSlice> = (set,
         applyStreamChunk(set, get, chunk, currentSession),
       );
     } catch (err) {
-      set({ error: String(err), loading: false, isStreaming: false });
+      // 执行入口失败时必须退出运行态，否则状态栏会一直停在「任务执行中」。
+      set({
+        error: String(err),
+        loading: false,
+        isStreaming: false,
+        executionStatus: { type: 'failed', step_index: 0, error: String(err) },
+      });
     }
   },
 
