@@ -5,6 +5,7 @@
 //! 拆分只影响文件组织：所有方法都是 `impl Database` 的固有方法，
 //! 外部调用路径保持不变。
 
+pub mod clarification_repo;
 pub mod intent_repo;
 pub mod memory_repo;
 pub mod models;

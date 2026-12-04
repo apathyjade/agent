@@ -324,6 +324,24 @@ impl Database {
             CREATE INDEX IF NOT EXISTS idx_exec_plans_session ON execution_plans(session_id);
             CREATE INDEX IF NOT EXISTS idx_exec_steps_plan ON execution_plan_steps(plan_id);
 
+            CREATE TABLE IF NOT EXISTS clarification_sessions (
+                id TEXT PRIMARY KEY,
+                session_id TEXT NOT NULL,
+                turn_id TEXT NOT NULL,
+                original_content TEXT NOT NULL,
+                phase TEXT NOT NULL DEFAULT 'clarifying',
+                round INTEGER NOT NULL DEFAULT 0,
+                max_rounds INTEGER NOT NULL DEFAULT 3,
+                candidates_json TEXT NOT NULL DEFAULT '[]',
+                answers_json TEXT NOT NULL DEFAULT '[]',
+                resolved_json TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_clarification_session
+                ON clarification_sessions(session_id, phase);
+
             CREATE TABLE IF NOT EXISTS resource_scopes (
                 owner_kind TEXT NOT NULL,
                 owner_id   TEXT NOT NULL,
