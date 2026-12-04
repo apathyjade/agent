@@ -1,5 +1,7 @@
 # 工作流阶段门 Implementation Plan
 
+> **状态：已实施**（2026-12-04，分支 `feat/workflow-gates`；Task 1–5 全部完成）。
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** 给六阶段工作流装上可机读的判定：change 分级 + 分级产物校验 + 卡面状态校验 + 一次归档动作。
