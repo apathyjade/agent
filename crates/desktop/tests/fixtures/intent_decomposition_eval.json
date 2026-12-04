@@ -331,5 +331,25 @@
     "message": "优化一下性能",
     "expected_intents": ["builtin.software_dev.refactor"],
     "category": "ambiguous"
+  },
+  {
+    "message": "你好",
+    "expected_intents": ["builtin.software_dev.chat"],
+    "category": "single"
+  },
+  {
+    "message": "谢谢，先这样",
+    "expected_intents": ["builtin.software_dev.chat"],
+    "category": "single"
+  },
+  {
+    "message": "帮我弄一下",
+    "expected_intents": ["builtin.software_dev.clarify"],
+    "category": "ambiguous"
+  },
+  {
+    "message": "先看代码再改路由",
+    "expected_intents": ["builtin.software_dev.explain", "builtin.software_dev.implement"],
+    "category": "multi"
   }
 ]
