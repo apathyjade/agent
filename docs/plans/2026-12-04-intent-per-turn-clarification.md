@@ -636,6 +636,19 @@ git commit -m "feat(plan): add explicit execute_plan entry without re-inserting 
 
 ### Task 10: 前端按 outcome 分发
 
+> **实现修正（T9 落地后发现）**：按 PRD §5.1/§5.3，路由发生在发送路径，`decompose_message`
+> 应降级为只读预览。当前后端缺口：
+> 1. `TurnIntentOutcome`（`crates/api/src/turn_intent.rs:52`）已定义但**没有任何调用点**，
+>    前端拿不到 outcome。
+> 2. 发送路径（`session.rs` 的 `run_stream_turn`）只处理 `Ready`/`Clarify`：
+>    `Task` 走普通生成，不会产出计划预览；计划组装仍在旧入口 `intent_plan::decompose_message`。
+> 3. 因此 T10 必须**先补后端**：`prepare_turn` 产出 outcome；`Task` 分支组装 pending 计划并
+>    emit 预览事件后**不执行**；`Unavailable` 走普通回复 + 提示。随后前端才能按 outcome 分发。
+> 4. 事件契约（建议）：`turn_intent`，payload `{ session_id, outcome }`，`outcome` 直接序列化
+>    `TurnIntentOutcome`（`kind: chat|clarify|task|unavailable`；`task` 带 `plan_id` + `intents`；
+>    `clarify` 带 `clarification: { id, question, round, max_rounds }`）。
+> 5. 澄清判定已经在发送路径（`resolve_clarification_turn`）里，不要重复实现。
+
 **Files:**
 - Modify: `crates/desktop/frontend/src/store/sessionSlice.ts:434-475`
 - Modify: `crates/desktop/frontend/src/api/intent.ts`（`IntentResolvedEvent` 加 `outcome` / `clarification`）
