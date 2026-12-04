@@ -963,6 +963,111 @@ pub async fn execute_plan(state: &AppState, session_id: &str, plan_id: &str) -> 
     result
 }
 
+/// 用户「跳过」失败步骤：标记为 `Skipped`，再从后续第一个待执行步骤继续。
+pub async fn skip_plan_step(
+    state: &AppState,
+    session_id: &str,
+    plan_id: &str,
+    step_id: &str,
+) -> Result<()> {
+    resume_plan_after(state, session_id, plan_id, step_id, StepStatus::Skipped).await
+}
+
+/// 用户「重试」失败步骤：把该步退回 `Pending`，连同其后步骤重新执行。
+pub async fn retry_plan_step(
+    state: &AppState,
+    session_id: &str,
+    plan_id: &str,
+    step_id: &str,
+) -> Result<()> {
+    resume_plan_after(state, session_id, plan_id, step_id, StepStatus::Pending).await
+}
+
+/// 把某个步骤置成指定状态，并把计划退回 `pending` 后继续执行。
+///
+/// 已完成的步骤状态先与步骤记录对齐，执行器（`ExecutionRuntime`）会跳过
+/// `Completed` / `Skipped` 的步骤，因此续跑不会重复做已经做完的工作。
+async fn resume_plan_after(
+    state: &AppState,
+    session_id: &str,
+    plan_id: &str,
+    step_id: &str,
+    target: StepStatus,
+) -> Result<()> {
+    {
+        let db = state.db.lock().await;
+        let record = db
+            .get_execution_plan(plan_id)?
+            .ok_or_else(|| AppError::NotFound(format!("计划不存在: {plan_id}")))?;
+        if record.status == PlanStatus::Running.as_str() {
+            return Err(AppError::Busy("计划正在执行，无法跳过或重试".to_string()));
+        }
+
+        let mut plan: ExecutionPlan = serde_json::from_str(&record.plan_json)?;
+        if plan.session_id != session_id {
+            return Err(AppError::InvalidInput("该计划不属于当前会话".to_string()));
+        }
+
+        // 步骤表是执行结果的权威来源；先回灌，避免把已完成的步骤重跑一遍。
+        let records = db.get_plan_steps(plan_id)?;
+        for step in plan.steps.iter_mut() {
+            if let Some(record) = records.iter().find(|record| record.id == step.id) {
+                if let Some(status) = step_status_from_db(&record.status) {
+                    step.status = status;
+                }
+            }
+        }
+
+        mark_step_for_resume(&mut plan, step_id, &target)?;
+
+        db.update_execution_plan_json(plan_id, &serde_json::to_string(&plan)?)?;
+        db.update_execution_plan_status(plan_id, PlanStatus::Pending.as_str(), None)?;
+        if let Some(mut record) = records.into_iter().find(|record| record.id == step_id) {
+            record.status = target.as_str().to_string();
+            if target != StepStatus::Failed {
+                record.error = None;
+            }
+            db.upsert_plan_step(&record)?;
+        }
+    }
+
+    // 计划已退回 `pending`：复用确认入口的执行链路，避免两套执行逻辑漂移。
+    execute_plan(state, session_id, plan_id).await?;
+    Ok(())
+}
+
+/// 在计划里把目标步骤改写成 `target`；已完成的步骤不允许再改。
+fn mark_step_for_resume(
+    plan: &mut ExecutionPlan,
+    step_id: &str,
+    target: &StepStatus,
+) -> Result<()> {
+    let step = plan
+        .steps
+        .iter_mut()
+        .find(|step| step.id == step_id)
+        .ok_or_else(|| AppError::NotFound(format!("步骤不存在: {step_id}")))?;
+    if step.status == StepStatus::Completed {
+        return Err(AppError::InvalidInput(
+            "已完成的步骤不能跳过或重试".to_string(),
+        ));
+    }
+    step.status = target.clone();
+    Ok(())
+}
+
+/// 把落库的状态字符串还原成枚举；无法识别时返回 `None`（按原状态保留）。
+fn step_status_from_db(value: &str) -> Option<StepStatus> {
+    match value {
+        "pending" => Some(StepStatus::Pending),
+        "running" => Some(StepStatus::Running),
+        "completed" => Some(StepStatus::Completed),
+        "failed" => Some(StepStatus::Failed),
+        "skipped" => Some(StepStatus::Skipped),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1509,6 +1614,31 @@ mod tests {
             &FixedExpander::failing(),
         )
         .await
+    }
+
+    #[tokio::test]
+    async fn skip_marks_only_the_target_step() {
+        let mut plan = sample_plan("session-1", 3).await;
+        plan.steps[1].status = StepStatus::Failed;
+        let step_id = plan.steps[1].id.clone();
+
+        mark_step_for_resume(&mut plan, &step_id, &StepStatus::Skipped).expect("skip");
+
+        assert!(matches!(plan.steps[0].status, StepStatus::Pending));
+        assert!(matches!(plan.steps[1].status, StepStatus::Skipped));
+        assert!(matches!(plan.steps[2].status, StepStatus::Pending));
+    }
+
+    #[tokio::test]
+    async fn completed_step_cannot_be_skipped_or_retried() {
+        let mut plan = sample_plan("session-1", 2).await;
+        plan.steps[0].status = StepStatus::Completed;
+        let step_id = plan.steps[0].id.clone();
+
+        let error = mark_step_for_resume(&mut plan, &step_id, &StepStatus::Pending)
+            .expect_err("已完成的步骤必须拒绝跳过或重试");
+
+        assert!(error.to_string().contains("已完成"));
     }
 
     #[tokio::test]

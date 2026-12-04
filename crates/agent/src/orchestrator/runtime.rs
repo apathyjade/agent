@@ -214,6 +214,10 @@ impl ExecutionRuntime {
         let mut completed: Vec<CompletedStep> = Vec::new();
 
         for (i, step) in plan.steps.iter().enumerate() {
+            // 断点续跑：已完成或用户跳过的步骤不重复执行。
+            if matches!(step.status, StepStatus::Completed | StepStatus::Skipped) {
+                continue;
+            }
             let completed_steps = completed.len();
 
             if cancel_flag.load(Ordering::Relaxed) {
