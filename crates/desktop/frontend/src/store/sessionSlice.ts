@@ -10,11 +10,12 @@ import type {
   ToolInfo,
   SystemPrompt,
 } from '../types';
-import type { IntentResolvedEvent, SessionIntentState } from '../api/intent';
+import type { IntentResolvedEvent, SessionIntentState, TurnIntentOutcome } from '../api/intent';
 import type { DecomposedIntentPayload, PlanConfirmIntent, ScopePayload } from '../api/plan';
 import type { SessionLogEvent, TurnLogEntry, TurnLogSummary } from '../api/session';
 import { buildPlanConfirmIntents } from '../api/plan';
 import * as api from '../api/tauri';
+import { applyStreamChunk } from './streamChunk';
 
 export interface SessionSlice {
   sessions: Session[];
@@ -33,6 +34,10 @@ export interface SessionSlice {
   intentDomainName: string | null;
   intentDomainMode: 'pinned' | 'none';
   currentTurnIntent: IntentResolvedEvent | null;
+  /** 本回合意图路由结局（`turn_intent` 事件）；`null` 表示尚未收到。 */
+  currentTurnOutcome: TurnIntentOutcome | null;
+  /** 当前待回复的澄清问题；非空时聊天区展示澄清卡。 */
+  clarifyPrompt: { question: string; round: number; max_rounds: number } | null;
 
   // 拆解确认（plan）状态
   /** 待确认计划的 id；确认后作为 `send_message_stream` 的 `plan_id`。 */
@@ -135,6 +140,8 @@ export const createSessionSlice: StateCreator<any, [], [], SessionSlice> = (set,
   intentDomainName: null,
   intentDomainMode: 'none',
   currentTurnIntent: null,
+  currentTurnOutcome: null,
+  clarifyPrompt: null,
   planId: null,
   planIntents: [],
   planPayloadIntents: [],
@@ -435,10 +442,6 @@ export const createSessionSlice: StateCreator<any, [], [], SessionSlice> = (set,
     const session: Session | null = get().currentSession;
     if (!session) return 'chat';
 
-    // 会话已有拆解结果（active_plan_id）时，后续消息沿用意图上下文，
-    // 不再重新拆解，也不弹确认卡（重新规划只能由显式操作触发）。
-    if (session.active_plan_id) return 'chat';
-
     set({ planConfirmLoading: true, error: null });
     try {
       const turnId = get().activeTurnId ?? get().beginTurn();
@@ -495,11 +498,12 @@ export const createSessionSlice: StateCreator<any, [], [], SessionSlice> = (set,
   },
 
   confirmPlan: async () => {
-    const { planId, planDraftContent, pendingPlan } = get();
-    if (!planId || !planDraftContent) return;
+    const { planId, pendingPlan, currentSession } = get();
+    if (!planId || !currentSession) return;
 
     // 确认后才把计划接上真实来源，供时间线与状态栏展示。
     set({
+      currentSession: { ...currentSession, active_plan_id: planId },
       activePlan: pendingPlan,
       executionStatus: { type: 'running', step_index: 0, started_at: new Date().toISOString() },
       planProgress: null,
@@ -511,10 +515,22 @@ export const createSessionSlice: StateCreator<any, [], [], SessionSlice> = (set,
       planScope: null,
       pendingPlan: null,
       planDraftContent: null,
+      loading: true,
+      isStreaming: true,
+      streamingContent: '',
+      activeToolCalls: [],
+      error: null,
+      clarifyPrompt: null,
     });
 
-    const personaId = (get().activePersonaId as string | null) ?? undefined;
-    await get().sendMessageStream(planDraftContent, undefined, personaId, planId);
+    try {
+      // 计划已在后端落库，确认只触发执行；不再重发原始消息（避免重复用户气泡）。
+      await api.executePlanStream(currentSession.id, planId, (chunk) =>
+        applyStreamChunk(set, get, chunk, currentSession),
+      );
+    } catch (err) {
+      set({ error: String(err), loading: false, isStreaming: false });
+    }
   },
 
   cancelPlanConfirmation: async () => {

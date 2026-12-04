@@ -1,4 +1,5 @@
 import { rpc } from './rpc';
+import type { DecomposedIntentPayload, ScopePayload } from './plan';
 
 // ── Intent Types ──
 
@@ -62,6 +63,33 @@ export interface DecomposedIntentInfo {
   instruction: string;
   confidence: number;
   uncertain: boolean;
+}
+
+/**
+ * 本回合意图路由的结局。后端 `TurnIntentOutcome` 以 `kind` 做 serde 标签，
+ * `task` 分支的 `intents` / `scope` 与 `DecomposeMessageResult` 同形。
+ */
+export type TurnIntentOutcome =
+  | { kind: 'chat' }
+  | {
+      kind: 'clarify';
+      clarification_id: string;
+      question: string;
+      round: number;
+      max_rounds: number;
+    }
+  | {
+      kind: 'task';
+      plan_id: string;
+      intents: DecomposedIntentPayload[];
+      scope: ScopePayload | null;
+    }
+  | { kind: 'unavailable' };
+
+/** Payload of the `turn_intent` Tauri event. */
+export interface TurnIntentEvent {
+  session_id: string;
+  outcome: TurnIntentOutcome;
 }
 
 /** Payload of the `intent_resolved` Tauri event. */

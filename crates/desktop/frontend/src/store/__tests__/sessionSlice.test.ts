@@ -8,6 +8,7 @@ vi.mock('../../api/tauri', () => ({
   updatePlanStep: vi.fn(),
   removePlanStep: vi.fn(),
   setSessionIntentDomain: vi.fn(),
+  executePlanStream: vi.fn(),
 }));
 
 import * as api from '../../api/tauri';
@@ -71,7 +72,7 @@ describe('sessionSlice plan confirmation', () => {
     expect(store.getState().planId).toBeNull();
   });
 
-  it('合法零意图会缓存 0 步计划，后续消息不再拆解', async () => {
+  it('合法零意图不弹确认卡，但下一条消息仍会重新拆解', async () => {
     apiMock.decomposeMessage.mockResolvedValue({
       plan_id: 'plan-empty',
       intents: [],
@@ -86,12 +87,12 @@ describe('sessionSlice plan confirmation', () => {
 
     expect(outcome).toBe('chat');
     expect(store.getState().planConfirmOpen).toBe(false);
-    // 后端已落 0 步计划；本地同步指向，下一条消息直接走缓存。
     expect(store.getState().currentSession?.active_plan_id).toBe('plan-empty');
 
+    // 意图缓存已移除：每条消息都会重新路由。
     const again = await store.getState().requestPlan('继续说');
     expect(again).toBe('chat');
-    expect(apiMock.decomposeMessage).toHaveBeenCalledTimes(1);
+    expect(apiMock.decomposeMessage).toHaveBeenCalledTimes(2);
   });
 
   it('分解器不可用时提示用户、不弹确认卡、也不缓存', async () => {
@@ -128,7 +129,8 @@ describe('sessionSlice plan confirmation', () => {
     expect(store.getState().planConfirmOpen).toBe(false);
   });
 
-  it('会话已有拆解结果时，后续消息不重新拆解', async () => {
+  it('会话已有 active_plan_id 时仍然重新拆解', async () => {
+    apiMock.decomposeMessage.mockResolvedValue(emptyResult);
     const { store } = testStore();
     store.setState({
       currentSession: {
@@ -144,7 +146,7 @@ describe('sessionSlice plan confirmation', () => {
     const outcome = await store.getState().requestPlan('继续说');
 
     expect(outcome).toBe('chat');
-    expect(apiMock.decomposeMessage).not.toHaveBeenCalled();
+    expect(apiMock.decomposeMessage).toHaveBeenCalledTimes(1);
   });
 
   it('有意图时打开确认卡并带上步骤 id', async () => {
@@ -282,5 +284,46 @@ describe('sessionSlice plan confirmation', () => {
     expect(sendMessageStream).not.toHaveBeenCalled();
     expect(store.getState().planConfirmOpen).toBe(false);
     expect(store.getState().planId).toBeNull();
+  });
+
+  it('确认计划只触发 execute_plan，不重发消息也不追加用户气泡', async () => {
+    apiMock.decomposeMessage.mockResolvedValue({
+      plan_id: 'plan-1',
+      intents: [
+        {
+          intent_id: 'test.a',
+          intent_name: '实现功能',
+          instruction: '实现 CSV 导出',
+          confidence: 0.9,
+          uncertain: false,
+          allowed_tools: [],
+          model_id: null,
+          max_iterations: null,
+          path: 'fast',
+          probe_evidence: null,
+        },
+      ],
+      confidence: 0.9,
+      uncertain: false,
+      unavailable: false,
+    });
+    apiMock.getPlanDetail.mockResolvedValue(null);
+    apiMock.executePlanStream.mockResolvedValue('');
+
+    const { store, sendMessageStream } = testStore();
+    seedSession(store);
+    await store.getState().requestPlan('实现 CSV 导出');
+    const messagesBefore = store.getState().messages.length;
+
+    await store.getState().confirmPlan();
+
+    expect(apiMock.executePlanStream).toHaveBeenCalledWith(
+      'session-1',
+      'plan-1',
+      expect.any(Function),
+    );
+    expect(sendMessageStream).not.toHaveBeenCalled();
+    expect(store.getState().messages).toHaveLength(messagesBefore);
+    expect(store.getState().currentSession?.active_plan_id).toBe('plan-1');
   });
 });

@@ -18,6 +18,7 @@ import { SessionIntentSelector } from './SessionIntentSelector';
 import { IntentResolvedBadge, IntentUncertaintyNotice } from './IntentResolvedBadge';
 import { ToolApprovalDialog } from './ToolApprovalDialog';
 import { SessionLogDrawer } from './SessionLogDrawer';
+import { ClarifyPrompt } from './ClarifyPrompt';
 import type { Message } from '../../types';
 
 const StreamingMessage = memo(function StreamingMessage({ content }: { content: string }) {
@@ -87,6 +88,7 @@ export function ChatArea() {
   const summaries = useStore((s) => s.summaries);
   const fetchSummaries = useStore((s) => s.fetchSummaries);
   const currentTurnIntent = useStore((s) => s.currentTurnIntent);
+  const clarifyPrompt = useStore((s) => s.clarifyPrompt);
   const openSessionLog = useStore((s) => s.openSessionLog);
 
   // 拆解确认卡（受控）
@@ -434,6 +436,20 @@ export function ChatArea() {
 
       {/* 会话日志抽屉 */}
       <SessionLogDrawer />
+
+      {/* 澄清提示卡：意图路由要求澄清时展示在输入行上方 */}
+      {clarifyPrompt && (
+        <div className="border-t border-gray-100 dark:border-gray-700 bg-white dark:bg-gray-900 flex-shrink-0">
+          <div className="max-w-4xl mx-auto px-6 py-2">
+            <ClarifyPrompt
+              question={clarifyPrompt.question}
+              round={clarifyPrompt.round}
+              max_rounds={clarifyPrompt.max_rounds}
+              onDismiss={() => useStore.setState({ clarifyPrompt: null })}
+            />
+          </div>
+        </div>
+      )}
 
       {/* Input area */}
       <div className="border-t border-gray-100 dark:border-gray-700 bg-white dark:bg-gray-900 flex-shrink-0 transition-colors">

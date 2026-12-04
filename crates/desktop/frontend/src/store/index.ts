@@ -1,6 +1,10 @@
 ﻿import { create } from 'zustand';
 import type { StreamChunk, Message, PersonaInfo, SessionSummary } from '../types';
+import { listen } from '@tauri-apps/api/event';
+import type { TurnIntentEvent } from '../api/intent';
+import { buildPlanConfirmIntents } from '../api/plan';
 import * as api from '../api/tauri';
+import { applyStreamChunk } from './streamChunk';
 
 import { type UISlice, createUISlice } from './uiSlice';
 import { type SessionSlice, createSessionSlice } from './sessionSlice';
@@ -110,93 +114,75 @@ export const useStore = create<AppState>()((set, get, store) => ({
       streamingContent: '',
       activeToolCalls: [],
       currentTurnIntent: null,
+      currentTurnOutcome: null,
+      clarifyPrompt: null,
       // 普通聊天开启新一轮时清掉上一条已结束的计划展示；确认的计划保留。
       ...(planId
         ? {}
         : { activePlan: null, executionStatus: { type: 'idle' as const }, planProgress: null }),
     });
 
+    // 本回合的意图路由结局；仅在当前会话的事件时记录。
+    let outcome: TurnIntentEvent | null = null;
+    // 用函数读取，避免 TS 把闭包里的赋值判成「始终为 null」。
+    const readOutcome = (): TurnIntentEvent | null => outcome;
+    const unlistenIntent = await listen<TurnIntentEvent>('turn_intent', (event) => {
+      if (event.payload.session_id !== currentSession.id) return;
+      outcome = event.payload;
+    });
+
     try {
       await api.sendMessageStream(
         currentSession.id,
         content,
-        (chunk: StreamChunk) => {
-          if (chunk.content) {
-            set((state) => ({
-              streamingContent: state.streamingContent + chunk.content,
-            }));
-          }
-          if (chunk.tool_calls) {
-            // 并行调用按 id 合并：后到的结果不能把同轮其它调用从列表里挤掉。
-            set((state) => {
-              const byId = new Map(state.activeToolCalls.map((tc) => [tc.id, tc]));
-              for (const tc of chunk.tool_calls ?? []) {
-                byId.set(tc.id, tc);
-              }
-              return { activeToolCalls: Array.from(byId.values()) };
-            });
-
-            // Persist completed/failed tool calls as visible messages in the flow
-            const { currentSession } = get();
-            const finished = chunk.tool_calls.filter(
-              (tc) => tc.status === 'completed' || tc.status === 'failed',
-            );
-            if (finished.length > 0) {
-              set((state) => {
-                const existing = new Set(state.messages.map((m) => m.id));
-                const rows = finished
-                  .filter((tc) => !existing.has(`tool-${tc.id}`))
-                  .map((tc) => ({
-                    id: `tool-${tc.id}`,
-                    session_id: currentSession?.id || '',
-                    role: 'tool' as const,
-                    content: JSON.stringify({
-                      name: tc.name,
-                      args: tc.arguments ? JSON.stringify(tc.arguments) : '',
-                      result: tc.result || '',
-                      status: tc.status,
-                    }),
-                    created_at: new Date().toISOString(),
-                  }));
-                return rows.length > 0 ? { messages: [...state.messages, ...rows] } : {};
-              });
-            }
-          }
-          if (chunk.phase !== undefined) {
-            set({ currentPhase: chunk.phase ?? null });
-          }
-          if (chunk.done) {
-            const s = get();
-            if (s.streamingContent) {
-              const assistantMsg: Message = {
-                id: Date.now().toString(),
-                session_id: currentSession.id,
-                role: 'assistant',
-                content: s.streamingContent,
-                created_at: new Date().toISOString(),
-              };
-              set((state) => ({
-                messages: [...state.messages, assistantMsg],
-              }));
-            }
-            set({
-              loading: false,
-              isStreaming: false,
-              streamingContent: '',
-              activeToolCalls: [],
-              currentPhase: null,
-            });
-            // Refresh summaries after stream completes
-            get().fetchSummaries(currentSession.id);
-          }
-        },
+        (chunk: StreamChunk) => applyStreamChunk(set, get, chunk, currentSession),
         toolsEnabled,
         activePersonaId,
         planId,
         turnId,
       );
+
       // 回合结束：实时区收起，事件侧（session_log_done）负责刷新历史列表。
       set({ activeTurnId: null, liveTurnLog: null });
+
+      // 仅在成功结束后按路由结局分派 UI。
+      const resolved = readOutcome()?.outcome;
+      if (resolved?.kind === 'task') {
+        let detail: Awaited<ReturnType<typeof api.getPlanDetail>> = null;
+        try {
+          detail = await api.getPlanDetail(resolved.plan_id);
+        } catch (err) {
+          console.error('Failed to load plan detail:', err);
+        }
+        const intents = resolved.intents;
+        set({
+          currentSession: { ...currentSession, active_plan_id: resolved.plan_id },
+          planId: resolved.plan_id,
+          planDraftContent: content,
+          planPayloadIntents: intents,
+          planScope: resolved.scope ?? null,
+          planIntents: buildPlanConfirmIntents(detail?.plan ?? null, intents),
+          pendingPlan: detail?.plan ?? null,
+          planConfirmOpen: true,
+          currentTurnOutcome: resolved,
+        });
+      } else if (resolved?.kind === 'clarify') {
+        set({
+          currentTurnOutcome: resolved,
+          clarifyPrompt: {
+            question: resolved.question,
+            round: resolved.round,
+            max_rounds: resolved.max_rounds,
+          },
+        });
+      } else if (resolved?.kind === 'unavailable') {
+        set({
+          currentTurnOutcome: resolved,
+          error: '意图路由暂时不可用，本条已按普通聊天处理。',
+        });
+      } else {
+        set({ currentTurnOutcome: resolved ?? null });
+      }
     } catch (err) {
       set({
         error: String(err),
@@ -205,6 +191,8 @@ export const useStore = create<AppState>()((set, get, store) => ({
         activeTurnId: null,
         liveTurnLog: null,
       });
+    } finally {
+      unlistenIntent();
     }
   },
 }));

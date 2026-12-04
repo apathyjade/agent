@@ -91,8 +91,31 @@ export async function sendMessageStream(
   }
 }
 
-export async function getMessages(sessionId: string): Promise<Message[]> {
-  return rpc('session.get_messages', { session_id: sessionId });
+/**
+ * 执行一条已落库的待确认计划（`execution.execute_plan`），并转发流式分片。
+ * 与 `sendMessageStream` 一样监听 `stream_chunk`，`finally` 里必定解绑。
+ */
+export async function executePlanStream(
+  sessionId: string,
+  planId: string,
+  onChunk: (chunk: StreamChunk) => void,
+): Promise<string> {
+  const unlisten = await listen<StreamChunk>('stream_chunk', (event) => {
+    onChunk(event.payload);
+  });
+
+  try {
+    const result = await rpc<string>('execution.execute_plan', {
+      session_id: sessionId,
+      plan_id: planId,
+    });
+    return result;
+  } finally {
+    unlisten();
+  }
+}
+
+export async function getMessages(sessionId: string): Promise<Message[]> {  return rpc('session.get_messages', { session_id: sessionId });
 }
 
 export async function getRequestContext(sessionId: string): Promise<string | null> {
