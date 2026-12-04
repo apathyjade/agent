@@ -200,9 +200,30 @@ impl LlmReranker {
 
         let preamble = build_decompose_prompt(candidates);
         let prompt = build_decompose_input_with_clarify(message, recent_messages, clarify);
-        match provider.prompt(&preamble, &prompt).await {
-            Ok(reply) => DecomposeOutcome::Parsed(parse_decompose_reply(&reply, candidates)),
-            Err(_) => DecomposeOutcome::Unavailable,
+        let schema = build_bind_turn_intent_schema(candidates);
+
+        // 强制工具调用优先；后端拒绝强制 `tool_choice` 时降级为 Auto 重试一次。
+        // 两次都没拿到工具调用则回退旧的自由 JSON 解析，保证会话不被阻塞。
+        let args = match provider
+            .call_tool(&preamble, &prompt, BIND_TURN_INTENT_TOOL, schema.clone(), true)
+            .await
+        {
+            Ok(args) => Ok(args),
+            Err(_) => {
+                provider
+                    .call_tool(&preamble, &prompt, BIND_TURN_INTENT_TOOL, schema, false)
+                    .await
+            }
+        };
+
+        match args {
+            Ok(args) => DecomposeOutcome::Parsed(parse_bind_turn_intent_args(&args, candidates)),
+            Err(_) => match provider.prompt(&preamble, &prompt).await {
+                Ok(reply) => {
+                    DecomposeOutcome::Parsed(parse_decompose_reply(&reply, candidates))
+                }
+                Err(_) => DecomposeOutcome::Unavailable,
+            },
         }
     }
 
@@ -391,6 +412,44 @@ pub fn build_decompose_prompt(candidates: &[IntentRecord]) -> String {
     );
 
     prompt
+}
+
+/// 拆解工具名。
+pub const BIND_TURN_INTENT_TOOL: &str = "bind_turn_intent";
+
+/// 构造 `bind_turn_intent` 的 JSON Schema；`intent_id` 的 enum 只含本回合候选。
+pub fn build_bind_turn_intent_schema(candidates: &[IntentRecord]) -> serde_json::Value {
+    let ids: Vec<&str> = candidates.iter().map(|intent| intent.id.as_str()).collect();
+    serde_json::json!({
+        "type": "object",
+        "required": ["intents"],
+        "additionalProperties": false,
+        "properties": {
+            "intents": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "required": ["intent_id", "instruction", "confidence"],
+                    "additionalProperties": false,
+                    "properties": {
+                        "intent_id": { "type": "string", "enum": ids },
+                        "instruction": { "type": "string" },
+                        "confidence": { "type": "number", "minimum": 0, "maximum": 1 }
+                    }
+                }
+            }
+        }
+    })
+}
+
+/// 校验工具返回的参数：候选外的 id 丢弃，confidence 钳到 `0..=1`，
+/// 全部无效时等价于零意图。
+pub fn parse_bind_turn_intent_args(
+    args: &serde_json::Value,
+    candidates: &[IntentRecord],
+) -> Vec<DecomposedItem> {
+    // 复用自由 JSON 的校验逻辑（enum 不可信，必须二次校验）。
+    parse_decompose_reply(&args.to_string(), candidates)
 }
 
 /// 渲染拆解的输入：最近对话（最多 [`DECOMPOSE_HISTORY_LIMIT`] 条）与当前消息。
@@ -1117,5 +1176,39 @@ mod tests {
             Some("路由的哪一段？")
         );
         assert_eq!(parse_clarify_question_reply("   \n\t"), None);
+    }
+
+    #[test]
+    fn bind_turn_intent_schema_limits_ids_to_candidates() {
+        let schema = build_bind_turn_intent_schema(&fixtures());
+        let ids = schema["properties"]["intents"]["items"]["properties"]["intent_id"]["enum"]
+            .as_array()
+            .expect("intent_id 必须是枚举");
+
+        assert_eq!(ids.len(), fixtures().len());
+        assert!(ids.iter().any(|id| id == "builtin.software_dev.implement"));
+    }
+
+    #[test]
+    fn bind_turn_intent_args_drop_unknown_ids_and_clamp_confidence() {
+        let args = serde_json::json!({
+            "intents": [
+                {"intent_id": "builtin.software_dev.implement", "instruction": "实现导出", "confidence": 2.5},
+                {"intent_id": "ghost.intent", "instruction": "越权", "confidence": 0.9}
+            ]
+        });
+
+        let items = parse_bind_turn_intent_args(&args, &fixtures());
+
+        assert_eq!(items.len(), 1, "候选外的意图必须被丢弃：{items:?}");
+        assert_eq!(items[0].intent_id, "builtin.software_dev.implement");
+        assert_eq!(items[0].confidence, 1.0, "置信度必须钳到 0..=1");
+    }
+
+    #[test]
+    fn bind_turn_intent_args_without_intents_is_zero_intent() {
+        let args = serde_json::json!({ "intents": [] });
+
+        assert!(parse_bind_turn_intent_args(&args, &fixtures()).is_empty());
     }
 }

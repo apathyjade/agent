@@ -238,6 +238,20 @@ pub trait ProviderBox: Send + Sync {
     /// 单轮 prompt —— 系统前言 + 用户文本 → 助手文本。
     async fn prompt(&self, preamble: &str, prompt: &str) -> Result<String>;
 
+    /// 单轮工具调用通道：只取模型返回的工具参数，不执行工具本身。
+    ///
+    /// `force == true` 时要求模型必须调用 `tool_name`；不支持强制调用的后端
+    /// 应返回错误，由调用方以 `force == false` 重试。模型没有产生工具调用时
+    /// 同样返回错误。
+    async fn call_tool(
+        &self,
+        preamble: &str,
+        prompt: &str,
+        tool_name: &str,
+        parameters: Value,
+        force: bool,
+    ) -> Result<Value>;
+
     /// 带对话历史的多轮 chat。
     async fn chat(
         &self,
@@ -410,6 +424,19 @@ impl ProviderRegistry {
     /// 与 [`Self::list_models`] 相同，保留旧名字供调用方使用。
     pub fn get_registered_model_ids(&self) -> Vec<String> {
         self.providers.keys().cloned().collect()
+    }
+
+    /// 直接用已装箱的供应商构造注册表，仅供测试替身使用。
+    #[cfg(test)]
+    pub(crate) fn from_boxes(
+        providers: HashMap<String, Arc<dyn ProviderBox>>,
+        default_model_id: Option<String>,
+    ) -> Self {
+        Self {
+            providers,
+            default_model_id,
+            approval: None,
+        }
     }
 }
 

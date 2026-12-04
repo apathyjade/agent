@@ -23,10 +23,18 @@ export function ChatInput({ onSend, disabled, placeholder }: ChatInputProps) {
 
   // Model state
   const currentSession = useStore((s) => s.currentSession);
+  const messages = useStore((s) => s.messages);
+  const intentDomainMode = useStore((s) => s.intentDomainMode);
+  const requestIntentDomainFocus = useStore((s) => s.requestIntentDomainFocus);
   const models = useStore((s) => s.models);
   const defaultModel = useStore((s) => s.defaultModel);
   const updateSessionModel = useStore((s) => s.updateSessionModel);
   const [selectedModel, setSelectedModel] = useState(defaultModel || '');
+  const [intentHint, setIntentHint] = useState(false);
+
+  useEffect(() => {
+    if (intentDomainMode !== 'none') setIntentHint(false);
+  }, [intentDomainMode]);
 
   useEffect(() => {
     if (personas.length === 0) fetchPersonas();
@@ -42,11 +50,26 @@ export function ChatInput({ onSend, disabled, placeholder }: ChatInputProps) {
   const handleSend = useCallback(async () => {
     const trimmed = input.trim();
     if (!trimmed || disabled) return;
+    // 首条消息前必须选领域：本地状态拦截，避免调用后端后再报错。
+    if (currentSession && messages.length === 0 && intentDomainMode === 'none') {
+      setIntentHint(true);
+      requestIntentDomainFocus();
+      return;
+    }
+    setIntentHint(false);
     setInput('');
     setMentionOpen(false);
     await onSend(trimmed);
     inputRef.current?.focus();
-  }, [input, disabled, onSend]);
+  }, [
+    input,
+    disabled,
+    currentSession,
+    messages.length,
+    intentDomainMode,
+    requestIntentDomainFocus,
+    onSend,
+  ]);
 
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
@@ -169,6 +192,7 @@ export function ChatInput({ onSend, disabled, placeholder }: ChatInputProps) {
           />
           <button
             onClick={handleSend}
+            aria-label="发送"
             disabled={!input.trim() || disabled}
             className="flex-shrink-0 p-1.5 rounded-xl bg-gradient-to-r from-purple-600 to-indigo-600 text-white disabled:opacity-30 disabled:cursor-not-allowed hover:shadow-md transition-all mt-0.5"
           >
@@ -176,6 +200,12 @@ export function ChatInput({ onSend, disabled, placeholder }: ChatInputProps) {
           </button>
         </div>
       </Dropdown>
+
+      {intentHint && (
+        <div role="alert" className="mt-1.5 text-[11px] text-amber-600 dark:text-amber-400">
+          先选择意图领域
+        </div>
+      )}
 
       {/* Bottom toolbar — model selector */}
       <div className="flex items-center justify-start gap-2.5 pt-2 mt-2 border-t border-gray-100 dark:border-gray-700/50">

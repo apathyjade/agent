@@ -36,9 +36,11 @@ use async_trait::async_trait;
 use futures::stream::BoxStream;
 use futures::StreamExt;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use rig::agent::{AgentBuilder, MultiTurnStreamItem, StreamingResult};
-use rig::completion::Message;
+use rig::completion::message::{ToolChoice, ToolName};
+use rig::completion::{CompletionRequest, Message, ToolDefinition};
 use rig::driver::DynModel;
 use rig::operation::Completion;
 use rig::streaming::{Item, StreamEvent};
@@ -125,6 +127,51 @@ impl ProviderBox for RigProvider {
             .await
             .map(|response| response.output())
             .map_err(|e| AppError::Provider(format!("Rig prompt error: {}", e)))
+    }
+
+    async fn call_tool(
+        &self,
+        preamble: &str,
+        prompt: &str,
+        tool_name: &str,
+        parameters: Value,
+        force: bool,
+    ) -> Result<Value> {
+        let name = ToolName::new(tool_name)
+            .map_err(|_| AppError::Provider("tool name cannot be empty".to_string()))?;
+        let tool_choice = if force {
+            ToolChoice::Specific {
+                function_names: vec![name.clone()],
+            }
+        } else {
+            ToolChoice::Auto
+        };
+        let request = CompletionRequest::new(Message::user(prompt))
+            .preamble(preamble)
+            .tool(ToolDefinition::new(
+                name.clone(),
+                "Bind the user's message to zero or more candidate intents.",
+                parameters,
+            ))
+            .tool_choice(tool_choice);
+
+        let response = self
+            .model
+            .call(request)
+            .await
+            .map_err(|e| AppError::Provider(format!("Rig tool call error: {}", e)))?;
+
+        let call = response
+            .tool_calls()
+            .find(|call| call.function.name.as_str() == tool_name)
+            .ok_or_else(|| {
+                AppError::Provider(format!(
+                    "Rig tool call returned no call to '{}'",
+                    tool_name
+                ))
+            })?;
+
+        Ok(Value::Object(call.function.arguments.clone()))
     }
 
     async fn chat(

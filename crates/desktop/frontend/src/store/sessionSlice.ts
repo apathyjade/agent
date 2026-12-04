@@ -33,6 +33,9 @@ export interface SessionSlice {
   intentDomainId: string | null;
   intentDomainName: string | null;
   intentDomainMode: 'pinned' | 'none';
+  /** 请求领域选择器聚焦/展开的计数器；ChatInput 拦截发送时递增。 */
+  intentDomainFocusNonce: number;
+  requestIntentDomainFocus: () => void;
   currentTurnIntent: IntentResolvedEvent | null;
   /** 本回合意图路由结局（`turn_intent` 事件）；`null` 表示尚未收到。 */
   currentTurnOutcome: TurnIntentOutcome | null;
@@ -141,6 +144,7 @@ export const createSessionSlice: StateCreator<any, [], [], SessionSlice> = (set,
   intentDomainId: null,
   intentDomainName: null,
   intentDomainMode: 'none',
+  intentDomainFocusNonce: 0,
   currentTurnIntent: null,
   currentTurnOutcome: null,
   clarifyPrompt: null,
@@ -406,6 +410,9 @@ export const createSessionSlice: StateCreator<any, [], [], SessionSlice> = (set,
   },
 
   setCurrentTurnIntent: (intent) => set({ currentTurnIntent: intent }),
+
+  requestIntentDomainFocus: () =>
+    set((state: any) => ({ intentDomainFocusNonce: state.intentDomainFocusNonce + 1 })),
 
   // ── 会话日志 ──
 

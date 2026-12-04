@@ -56,7 +56,7 @@ describe('SessionIntentSelector', () => {
     expect(listIntentDomainsMock).not.toHaveBeenCalled();
   });
 
-  it('lists domains and defaults to the generic option', async () => {
+  it('lists domains with a placeholder that no longer offers the generic option', async () => {
     useStore.setState({
       currentSession: {
         id: 'session-1',
@@ -79,10 +79,10 @@ describe('SessionIntentSelector', () => {
     expect((select as HTMLSelectElement).value).toBe('');
     expect(screen.getByText('程序开发')).toBeTruthy();
     expect(screen.getByText('写作')).toBeTruthy();
-    // 无绑定时显示「通用（不绑定）」而不是旧的「自动」。
-    expect(screen.queryByText('自动')).toBeNull();
-    expect(screen.getByText('通用（不绑定）')).toBeTruthy();
-    expect(screen.getByText('通用')).toBeTruthy();
+    // 首条消息前必须选领域：不再提供「通用 / none」选项。
+    expect(screen.queryByText('通用（不绑定）')).toBeNull();
+    expect(screen.queryByText('通用')).toBeNull();
+    expect(screen.getByText('请选择领域')).toBeTruthy();
   });
 
   it('selecting a domain calls the command with the right payload', async () => {
@@ -112,7 +112,7 @@ describe('SessionIntentSelector', () => {
     );
   });
 
-  it('selecting the generic option sends null to the command', async () => {
+  it('locks to a read-only display after the first message', async () => {
     const user = userEvent.setup();
     useStore.setState({
       currentSession: {
@@ -122,21 +122,31 @@ describe('SessionIntentSelector', () => {
         created_at: '',
         updated_at: '',
       },
+      messages: [
+        {
+          id: 'm-1',
+          session_id: 'session-1',
+          role: 'user',
+          content: '第一句话',
+          created_at: '',
+        },
+      ],
       intentDomainId: 'domain-1',
+      intentDomainName: '程序开发',
       intentDomainMode: 'pinned',
     });
     listIntentDomainsMock.mockResolvedValue([makeDomain({ id: 'domain-1', name: '程序开发' })]);
-    setSessionIntentDomainMock.mockResolvedValue({
-      domain_id: null,
-      domain_name: null,
-      mode: 'none',
-    });
 
     render(<SessionIntentSelector />);
 
-    const select = await screen.findByLabelText('会话领域');
-    await user.selectOptions(select, '');
-
-    await waitFor(() => expect(setSessionIntentDomainMock).toHaveBeenCalledWith('session-1', null));
+    // 锁定态不再渲染可编辑下拉框，也不提供「通用」选项。
+    expect(screen.queryByLabelText('会话领域')).toBeNull();
+    expect(screen.getByText('程序开发')).toBeTruthy();
+    expect(screen.getByLabelText('领域已锁定')).toBeTruthy();
+    expect(screen.queryByText('请选择领域')).toBeNull();
+    expect(screen.queryByText('通用（不绑定）')).toBeNull();
+    // 即使误点也不应触发切换命令。
+    await user.click(screen.getByText('程序开发'));
+    expect(setSessionIntentDomainMock).not.toHaveBeenCalled();
   });
 });

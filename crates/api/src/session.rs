@@ -234,10 +234,9 @@ const PRIORITY_INTENT: i32 = 30;
 
 /// 新建会话。
 ///
-/// `persona_id` / `project_id` 为 `None` 时表示不绑定。会话创建时即绑定当前
-/// 活跃领域（`is_active = 1`）并标记为 `pinned`；没有活跃领域时退化为
-/// `none`（无领域）。返回值是**落库后重新读取**的行：`create_session` 会在
-/// SQL 里补齐默认领域，内存中的结构体拿不到这个值。
+/// `persona_id` / `project_id` 为 `None` 时表示不绑定。会话创建时**不**自动
+/// 绑定全局活跃领域：领域必须由用户在发送首条消息前显式选择。返回值是
+/// **落库后重新读取**的行。
 pub async fn create_session(
     state: &AppState,
     title: String,
@@ -247,7 +246,7 @@ pub async fn create_session(
     project_id: Option<String>,
 ) -> Result<DbSession> {
     let db = state.db.lock().await;
-    let (intent_domain_id, intent_domain_mode) = initial_intent_binding(&db)?;
+    let (intent_domain_id, intent_domain_mode) = initial_intent_binding();
 
     let now = Utc::now().to_rfc3339();
     let sess = DbSession {
@@ -277,13 +276,12 @@ pub async fn create_session(
     Ok(stored)
 }
 
-/// 新会话的初始领域绑定：绑定当前 active 领域并标记 `pinned`；
-/// 没有 active 领域时清空绑定并标记 `none`。
-pub(crate) fn initial_intent_binding(db: &Database) -> Result<(Option<String>, &'static str)> {
-    match db.get_active_intent_domain()? {
-        Some(domain) => Ok((Some(domain.id), MODE_PINNED)),
-        None => Ok((None, MODE_NONE)),
-    }
+/// 新会话的初始领域绑定：不再继承全局 active 领域，一律为 `none`。
+///
+/// 领域是会话字段且必须在首条消息前选定；由前端选择器显式调用
+/// `set_session_intent_domain` 写入。
+pub(crate) fn initial_intent_binding() -> (Option<String>, &'static str) {
+    (None, MODE_NONE)
 }
 
 /// 列出会话，默认不含已归档。
@@ -1258,6 +1256,24 @@ async fn prepare_turn_with_inputs(
     let (decomposition, origin) =
         resolve_turn_intents(state, session_id, &inputs, content, plan_id).await?;
 
+    // 意图只解释当次问题：按 turn_id 落到 turn log，不写会话字段。
+    state.turn_logs.set_intent(
+        &turn_id,
+        serde_json::json!({
+            "intents": decomposition.intents.iter().map(|item| serde_json::json!({
+                "intent_id": item.intent.id,
+                "name": item.intent.name,
+                "instruction": item.instruction,
+                "confidence": item.confidence,
+                "uncertain": item.uncertain,
+            })).collect::<Vec<_>>(),
+            "source": decomposition.source,
+            "confidence": decomposition.confidence,
+            "at": Utc::now().to_rfc3339(),
+        })
+        .to_string(),
+    );
+
     // 已确认的计划不参与澄清判定：用户已经点过「确认」。
     if plan_id.is_none() && per_turn_routing {
         if let Some(clarify) = resolve_clarification_turn(
@@ -1677,6 +1693,14 @@ async fn load_turn_inputs(state: &AppState, session_id: &str, content: &str) -> 
     let session = db
         .get_session(session_id)?
         .ok_or_else(|| AppError::NotFound("Session not found".to_string()))?;
+
+    // 领域必须在首条消息前选定：首条消息时领域为空直接拒绝。
+    // 已有消息的历史会话允许领域为空，保持普通聊天兜底。
+    if session.intent_domain_id.is_none() && db.get_messages(session_id)?.is_empty() {
+        return Err(AppError::InvalidInput(
+            "intent domain must be selected before the first message".to_string(),
+        ));
+    }
 
     let user_msg = DbMessage {
         id: Uuid::new_v4().to_string(),
@@ -3434,22 +3458,13 @@ mod tests {
     }
 
     #[test]
-    fn initial_binding_pins_the_active_domain() {
+    fn initial_binding_does_not_pin_the_active_domain() {
         let db = Database::new_test().expect("in-memory db");
         agent_features::intent_management::seeds::seed_builtin_intents(&db)
             .expect("seed builtin domain");
 
-        let (domain_id, mode) = initial_intent_binding(&db).expect("resolve binding");
-
-        assert_eq!(domain_id.as_deref(), Some("builtin.software_dev"));
-        assert_eq!(mode, MODE_PINNED);
-    }
-
-    #[test]
-    fn initial_binding_is_none_without_an_active_domain() {
-        let db = Database::new_test().expect("in-memory db");
-
-        let (domain_id, mode) = initial_intent_binding(&db).expect("resolve binding");
+        // 新会话不再自动绑定全局 active 领域：领域必须在首条消息前由用户选定。
+        let (domain_id, mode) = initial_intent_binding();
 
         assert!(domain_id.is_none());
         assert_eq!(mode, MODE_NONE);

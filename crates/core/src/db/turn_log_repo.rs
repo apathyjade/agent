@@ -19,8 +19,8 @@ impl Database {
         self.conn.execute(
             "INSERT OR REPLACE INTO session_turn_logs (
                 turn_id, session_id, status, path, question, model_id, persona_name,
-                started_at, finished_at, total_ms, entry_count, entries_json
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                started_at, finished_at, total_ms, entry_count, entries_json, intent_json
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
             params![
                 record.turn_id,
                 record.session_id,
@@ -34,9 +34,35 @@ impl Database {
                 record.total_ms,
                 record.entry_count,
                 entries_json,
+                record.intent_json,
             ],
         )?;
         Ok(())
+    }
+
+    /// 写入（或覆盖）某个回合的意图路由结果。
+    ///
+    /// 返回受影响行数：0 表示该 `turn_id` 尚无回合日志行（尚未 `finish`）。
+    pub fn set_turn_intent(&self, turn_id: &str, intent_json: &str) -> Result<usize> {
+        let affected = self.conn.execute(
+            "UPDATE session_turn_logs SET intent_json = ?2 WHERE turn_id = ?1",
+            params![turn_id, intent_json],
+        )?;
+        Ok(affected)
+    }
+
+    /// 读取某个回合的意图路由结果；没有记录或旧行为返回 `None`。
+    pub fn get_turn_intent(&self, turn_id: &str) -> Result<Option<String>> {
+        let intent = self
+            .conn
+            .query_row(
+                "SELECT intent_json FROM session_turn_logs WHERE turn_id = ?1",
+                params![turn_id],
+                |row| row.get::<_, Option<String>>(0),
+            )
+            .optional()?
+            .flatten();
+        Ok(intent)
     }
 
     /// 列出某会话的回合摘要，按开始时间倒序（最新在前）。
@@ -74,7 +100,7 @@ impl Database {
             .conn
             .query_row(
                 "SELECT turn_id, session_id, status, path, question, model_id, persona_name,
-                        started_at, finished_at, total_ms, entry_count, entries_json
+                        started_at, finished_at, total_ms, entry_count, entries_json, intent_json
                  FROM session_turn_logs WHERE turn_id = ?1",
                 params![turn_id],
                 |row| {
@@ -93,6 +119,7 @@ impl Database {
                         finished_at: row.get(8)?,
                         total_ms: row.get(9)?,
                         entry_count: row.get(10)?,
+                        intent_json: row.get(12)?,
                         entries,
                     })
                 },
@@ -119,6 +146,7 @@ mod tests {
             finished_at: Some(started_at.to_string()),
             total_ms: Some(120),
             entry_count: 1,
+            intent_json: None,
             entries: vec![TurnLogEntry {
                 seq: 1,
                 at: started_at.to_string(),
@@ -165,6 +193,37 @@ mod tests {
     fn unknown_turn_returns_none() {
         let db = Database::new_test().unwrap();
         assert!(db.get_turn_log("missing").unwrap().is_none());
+    }
+
+    #[test]
+    fn turn_intent_round_trips_through_record() {
+        let db = Database::new_test().unwrap();
+        let mut record = record("t1", "s1", "2026-01-01T00:00:00Z");
+        record.intent_json = Some(r#"{"source":"llm"}"#.to_string());
+        db.insert_turn_log(&record).unwrap();
+
+        let got = db.get_turn_log("t1").unwrap().expect("must exist");
+        assert_eq!(got.intent_json.as_deref(), Some(r#"{"source":"llm"}"#));
+        assert_eq!(
+            db.get_turn_intent("t1").unwrap().as_deref(),
+            Some(r#"{"source":"llm"}"#)
+        );
+    }
+
+    #[test]
+    fn set_turn_intent_updates_existing_row() {
+        let db = Database::new_test().unwrap();
+        db.insert_turn_log(&record("t1", "s1", "2026-01-01T00:00:00Z"))
+            .unwrap();
+
+        let affected = db.set_turn_intent("t1", r#"{"intents":[]}"#).unwrap();
+        assert_eq!(affected, 1);
+        assert_eq!(
+            db.get_turn_intent("t1").unwrap().as_deref(),
+            Some(r#"{"intents":[]}"#)
+        );
+
+        assert!(db.get_turn_intent("missing").unwrap().is_none());
     }
 
     #[test]

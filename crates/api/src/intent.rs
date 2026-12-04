@@ -539,6 +539,8 @@ impl SessionIntentMode {
 pub(crate) struct SessionIntentFacts<'a> {
     pub session_id: &'a str,
     pub session_exists: bool,
+    /// 会话是否已经有消息；首条消息发出后领域锁定。
+    pub has_messages: bool,
     /// **请求的**领域行是否存在。
     pub domain_exists: bool,
     /// **请求的**领域中已启用的意图数量。
@@ -556,6 +558,7 @@ pub(crate) struct SessionIntentDecision<'a> {
 /// 决定会话领域变更应该写什么。
 ///
 /// - 会话不存在 → `NotFound`；
+/// - 会话已有消息 → 领域锁定，任何变更都拒绝；
 /// - `pinned` 要求领域存在且至少有一个启用意图，与
 ///   `set_active_intent_domain` 的不变量一致；
 /// - `none` 永远成功，并清空已存储的领域绑定。
@@ -566,6 +569,11 @@ pub(crate) fn decide_session_intent_change<'a>(
 ) -> Result<SessionIntentDecision<'a>> {
     if !facts.session_exists {
         return Err(not_found_session(facts.session_id));
+    }
+    if facts.has_messages {
+        return Err(AppError::InvalidInput(
+            "intent domain is locked after the first message".to_string(),
+        ));
     }
 
     match mode {
@@ -783,11 +791,13 @@ pub async fn set_session_intent_domain(
         Some(id) => db.count_enabled_intents(id)?,
         None => 0,
     };
+    let has_messages = !db.get_messages(&session_id)?.is_empty();
 
     let decision = decide_session_intent_change(
         SessionIntentFacts {
             session_id: &session_id,
             session_exists: session.is_some(),
+            has_messages,
             domain_exists,
             enabled_intent_count,
         },
@@ -1317,9 +1327,24 @@ mod tests {
         SessionIntentFacts {
             session_id: "session-a",
             session_exists,
+            has_messages: false,
             domain_exists: true,
             enabled_intent_count: 2,
         }
+    }
+
+    #[test]
+    fn change_is_rejected_after_the_first_message() {
+        let mut facts = facts(true);
+        facts.has_messages = true;
+
+        let err =
+            decide_session_intent_change(facts, SessionIntentMode::Pinned, Some("domain-b"))
+                .unwrap_err();
+        assert!(
+            matches!(&err, AppError::InvalidInput(message) if message.contains("locked after the first message")),
+            "首条消息后必须拒绝变更：{err:?}"
+        );
     }
 
     #[test]

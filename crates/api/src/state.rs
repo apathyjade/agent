@@ -230,6 +230,8 @@ struct TurnLogBuffer {
     persona_name: Option<String>,
     /// 该回合关联的待确认计划（用于 `cancel_plan` 定位回合）。
     plan_id: Option<String>,
+    /// 本回合意图路由结果（`{ intents, source, confidence, at }`）。
+    intent_json: Option<String>,
     started_at: DateTime<Utc>,
     emit: bool,
     entries: Vec<agent_core::db::models::TurnLogEntry>,
@@ -298,6 +300,7 @@ impl TurnLogBook {
                 model_id: None,
                 persona_name: None,
                 plan_id: None,
+                intent_json: None,
                 started_at: Utc::now(),
                 emit,
                 entries: Vec::new(),
@@ -401,6 +404,17 @@ impl TurnLogBook {
         }
     }
 
+    /// 记录本回合的意图路由结果，`finish` 时随回合日志落库。
+    pub fn set_intent(&self, turn_id: &str, intent_json: String) {
+        let mut buffers = self
+            .buffers
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(buffer) = buffers.get_mut(turn_id) {
+            buffer.intent_json = Some(intent_json);
+        }
+    }
+
     /// 把待确认计划绑定到回合，`cancel_plan` 据此找到要关闭的回合。
     pub fn bind_plan(&self, turn_id: &str, plan_id: &str) {
         let mut buffers = self
@@ -490,6 +504,7 @@ impl TurnLogBook {
                         (finished_at - buffer.started_at).num_milliseconds().max(0) as u64
                     ),
                     entry_count: buffer.entries.len() as i64,
+                    intent_json: buffer.intent_json,
                     entries: buffer.entries,
                 },
                 buffer.emit,

@@ -405,6 +405,8 @@ pub struct TurnLogRecord {
     pub finished_at: Option<String>,
     pub total_ms: Option<u64>,
     pub entry_count: i64,
+    /// 本回合意图路由结果（`{ intents, source, confidence, at }`）；旧行为 `None`。
+    pub intent_json: Option<String>,
     pub entries: Vec<TurnLogEntry>,
 }
 

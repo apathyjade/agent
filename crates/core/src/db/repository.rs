@@ -362,7 +362,8 @@ impl Database {
                 finished_at  TEXT,
                 total_ms     INTEGER,
                 entry_count  INTEGER NOT NULL DEFAULT 0,
-                entries_json TEXT NOT NULL
+                entries_json TEXT NOT NULL,
+                intent_json  TEXT
             );
 
             CREATE INDEX IF NOT EXISTS idx_turn_logs_session
@@ -572,6 +573,20 @@ impl Database {
 
         if has_tool_name == 0 {
             conn.execute_batch("ALTER TABLE messages ADD COLUMN tool_name TEXT;")?;
+        }
+
+        // 迁移 v13：为 session_turn_logs 增加本回合意图路由结果。
+        // 旧库的历史回合补 NULL，表示没有记录过意图绑定。
+        let has_intent_json = conn
+            .query_row(
+                "SELECT COUNT(*) FROM pragma_table_info('session_turn_logs') WHERE name='intent_json'",
+                [],
+                |row| row.get::<_, i32>(0),
+            )
+            .unwrap_or(0);
+
+        if has_intent_json == 0 {
+            conn.execute_batch("ALTER TABLE session_turn_logs ADD COLUMN intent_json TEXT;")?;
         }
 
         // 迁移 v5：为尚未建立索引的历史记忆重建 FTS5 索引。
