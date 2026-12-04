@@ -6,11 +6,19 @@ use serde_json::Value;
 
 use super::params::{internal, optional_str, required_str, serialization_failure};
 
-/// 在后台执行一份计划。
+/// 执行一份计划：优先按 `plan_id` 走「已确认计划的回合」入口，
+/// 缺省时退回旧的 `plan_json` 自主执行路径（保留一个版本周期）。
 pub async fn execute_plan(state: &AppState, params: &Value) -> Result<Value, RpcError> {
+    let session_id = required_str(params, "session_id")?;
+    if let Some(plan_id) = optional_str(params, "plan_id")? {
+        agent_api::intent_plan::execute_plan(state, &session_id, &plan_id)
+            .await
+            .map_err(internal)?;
+        return Ok(Value::Null);
+    }
     agent_api::execution::execute_plan(
         state,
-        required_str(params, "session_id")?,
+        session_id,
         required_str(params, "plan_json")?,
         optional_str(params, "turn_id")?,
     )

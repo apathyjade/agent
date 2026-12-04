@@ -426,7 +426,7 @@ pub(crate) fn plan_step_records(plan: &ExecutionPlan) -> Vec<PlanStepRecord> {
 }
 
 /// 落一条 `pending` 计划 + 对应步骤。**不执行任何步骤**。
-pub(crate) fn persist_pending_plan(db: &Database, plan: &ExecutionPlan) -> Result<()> {
+pub fn persist_pending_plan(db: &Database, plan: &ExecutionPlan) -> Result<()> {
     let record = plan_record(plan, PlanStatus::Pending.as_str());
     db.upsert_execution_plan(&record)?;
     db.replace_plan_steps(&plan.id, &plan_step_records(plan))?;
@@ -874,6 +874,56 @@ pub async fn cancel_plan(state: &AppState, plan_id: String) -> Result<()> {
             .await;
     }
     Ok(())
+}
+
+/// 执行一份用户已确认的计划（`status == pending`）。
+///
+/// 与 [`crate::session::send_message_stream`] 的区别：这里**没有新的用户输入**
+/// ——消息在拆解那一轮就已经落库，确认不是一次发送。因此本入口只校验计划
+/// 归属、绑定 `active_plan_id`，然后按计划步骤跑完这一回合，绝不写第二条
+/// 用户消息；执行结果由 `execute_planned_turn` 落成 assistant 消息。
+pub async fn execute_plan(state: &AppState, session_id: &str, plan_id: &str) -> Result<String> {
+    if let Some(active) = state.turn_logs.turn_for_session(session_id) {
+        return Err(AppError::Busy(format!(
+            "session {session_id} busy with turn {active}"
+        )));
+    }
+    {
+        let db = state.db.lock().await;
+        load_confirmable_plan(&db, session_id, plan_id)?;
+        db.set_session_active_plan(session_id, Some(plan_id))?;
+    }
+
+    let turn = crate::session::prepare_planned_turn(state, session_id, plan_id).await?;
+    let turn_id = turn.turn_id.clone();
+    let ui = crate::ui::Ui::from_state(state);
+    let result = crate::session::execute_planned_turn(state, &ui, &turn, plan_id).await;
+
+    match &result {
+        Ok(_) => {
+            state
+                .turn_logs
+                .finish(&state.db, &turn_id, "completed", "planned")
+                .await;
+        }
+        Err(error) => {
+            crate::session::log_turn(
+                state,
+                Some(&turn_id),
+                "notice",
+                "error",
+                "回合失败",
+                error.to_string(),
+                Some(serde_json::json!({ "error": error.to_string() })),
+            );
+            state
+                .turn_logs
+                .finish(&state.db, &turn_id, "failed", "planned")
+                .await;
+        }
+    }
+
+    result
 }
 
 #[cfg(test)]

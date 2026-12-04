@@ -524,6 +524,10 @@ pub async fn send_message_stream(
     plan_id: Option<String>,
     turn_id: Option<String>,
 ) -> Result<String> {
+    // 已确认的计划走独立入口：它不是一次新的用户输入，不能落第二条用户消息。
+    if let Some(plan_id) = plan_id {
+        return crate::intent_plan::execute_plan(state, &session_id, &plan_id).await;
+    }
     if let Some(active) = state.turn_logs.turn_for_session(&session_id) {
         return Err(AppError::Busy(format!(
             "session {session_id} busy with turn {active}"
@@ -971,7 +975,7 @@ fn log_completed_steps(
     }
 }
 
-/// 解析一个回合：把用户消息落库、生成本轮拆解结果、套用意图配方并组装提示词。
+/// 解析一个普通回合：把用户消息落库、生成本轮拆解结果、套用意图配方并组装提示词。
 ///
 /// `plan_id` 为 `Some` 时，用户已确认该计划：本轮不发起拆解调用，意图上下文
 /// 直接来自该计划。`None` 时每条消息都重新拆解一次。
@@ -986,12 +990,80 @@ pub(crate) async fn prepare_turn(
     turn_id: Option<&str>,
     emit_log: bool,
 ) -> Result<TurnResolution> {
+    let inputs = load_turn_inputs(state, session_id, content).await?;
+    prepare_turn_with_inputs(
+        state,
+        inputs,
+        content,
+        tools_enabled,
+        active_persona_id,
+        plan_id,
+        turn_id,
+        emit_log,
+    )
+    .await
+}
+
+/// 组装「执行已确认计划」这一回合：没有新的用户输入，因此不写用户消息。
+pub(crate) async fn prepare_planned_turn(
+    state: &AppState,
+    session_id: &str,
+    plan_id: &str,
+) -> Result<PreparedTurn> {
+    let inputs = load_session_inputs(state, session_id).await?;
+    let content = planned_turn_content(&inputs);
+    let resolution = prepare_turn_with_inputs(
+        state,
+        inputs,
+        &content,
+        None,
+        None,
+        Some(plan_id),
+        None,
+        true,
+    )
+    .await?;
+    match resolution {
+        TurnResolution::Ready(turn) => Ok(*turn),
+        // `plan_id` 存在时不会进入澄清判定，这里只是把不可能的分支显式化。
+        TurnResolution::Clarify(_) => Err(AppError::InvalidInput(
+            "已确认的计划不能进入澄清回合".to_string(),
+        )),
+    }
+}
+
+/// 计划回合没有新的用户输入：用最近一条用户消息当回合内容。
+///
+/// 它只影响记忆检索、persona 匹配与回合日志标题，不参与意图判定。
+fn planned_turn_content(inputs: &TurnInputs) -> String {
+    inputs
+        .messages
+        .iter()
+        .rev()
+        .find(|message| message.role == "user")
+        .map(|message| message.content.clone())
+        .unwrap_or_else(|| "执行已确认的计划".to_string())
+}
+
+/// [`prepare_turn`] 的主体：输入已就位，是否落过用户消息由调用方决定。
+#[allow(clippy::too_many_arguments)]
+async fn prepare_turn_with_inputs(
+    state: &AppState,
+    inputs: TurnInputs,
+    content: &str,
+    tools_enabled: Option<bool>,
+    active_persona_id: Option<String>,
+    plan_id: Option<&str>,
+    turn_id: Option<&str>,
+    emit_log: bool,
+) -> Result<TurnResolution> {
+    let session_id = inputs.session.id.clone();
+    let session_id = session_id.as_str();
     // 回合开始即建缓冲；已有同 id 缓冲（decompose_message 建过）时直接复用。
     let turn_id = state
         .turn_logs
         .begin(session_id, turn_id, content, emit_log);
 
-    let inputs = load_turn_inputs(state, session_id, content).await?;
     let (decomposition, origin) =
         resolve_turn_intents(state, session_id, &inputs, content, plan_id).await?;
 
@@ -1336,11 +1408,14 @@ fn ask_clarification(
     })
 }
 
-/// 一个回合的原始输入：会话、包含本轮用户消息的历史、以及用户消息 id。
+/// 一个回合的原始输入：会话、历史消息、以及本轮用户消息 id。
+///
+/// `user_message_id` 为 `None` 表示这一回合没有新的用户输入（执行已确认的
+/// 计划），历史裁剪退化为取末尾若干条。
 pub(crate) struct TurnInputs {
     pub session: DbSession,
     pub messages: Vec<DbMessage>,
-    pub user_message_id: String,
+    pub user_message_id: Option<String>,
 }
 
 /// 读出会话与完整消息列表，并把本轮用户消息先落库。
@@ -1372,7 +1447,26 @@ async fn load_turn_inputs(state: &AppState, session_id: &str, content: &str) -> 
     Ok(TurnInputs {
         session,
         messages,
-        user_message_id: user_msg.id,
+        user_message_id: Some(user_msg.id),
+    })
+}
+
+/// 读出会话与完整消息列表，**不写任何消息**。
+///
+/// 执行已确认的计划用这个入口：用户消息在拆解那一轮就已经落库，确认不是
+/// 一次新的输入。
+async fn load_session_inputs(state: &AppState, session_id: &str) -> Result<TurnInputs> {
+    let db = state.db.lock().await;
+
+    let session = db
+        .get_session(session_id)?
+        .ok_or_else(|| AppError::NotFound("Session not found".to_string()))?;
+    let messages = db.get_messages(session_id)?;
+
+    Ok(TurnInputs {
+        session,
+        messages,
+        user_message_id: None,
     })
 }
 
@@ -1394,7 +1488,7 @@ async fn resolve_turn_intents(
         session_id,
         &inputs.session,
         &inputs.messages,
-        Some(&inputs.user_message_id),
+        inputs.user_message_id.as_deref(),
         content,
         plan_id,
     )
@@ -2476,7 +2570,7 @@ async fn run_deep_turn(
 ///
 /// 执行结果按步骤顺序落成 assistant 消息，最终综合结果（各步骤文本按顺序
 /// 用空行拼接）作为结束 chunk 推给前端。
-async fn execute_planned_turn(
+pub(crate) async fn execute_planned_turn(
     state: &AppState,
     app_handle: &Ui,
     turn: &PreparedTurn,
@@ -3763,6 +3857,88 @@ mod tests {
         assert_eq!(
             turn_path(&policy, IntentOrigin::Plan, true),
             PathSelection::Fast
+        );
+    }
+
+    /// 确认计划不是一次新的用户输入：准备这一回合不得再落一条用户消息。
+    ///
+    /// 只断言准备阶段（不跑 `runtime.run`），因此不触发任何模型调用。
+    #[tokio::test]
+    async fn planned_turn_preparation_does_not_insert_a_user_message() {
+        use crate::state::{AppState, Paths};
+        use agent_engine::orchestrator::plan_types::{
+            ExecStep, ExecutionPlan, PlanSource, PlanStatus, PlanStep, StepStatus,
+        };
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let state = AppState::new(
+            Arc::new(agent_core::events::RecordingSink::default()),
+            Paths {
+                data_dir: dir.path().join("data"),
+                config_dir: dir.path().join("config"),
+                resource_dir: dir.path().join("resource"),
+            },
+        )
+        .expect("state");
+        let session = create_session(
+            &state,
+            "t".into(),
+            "test-model".into(),
+            None,
+            None,
+            None,
+        )
+        .await
+        .expect("session");
+        let plan = ExecutionPlan {
+            id: "plan-planned-turn".to_string(),
+            session_id: session.id.clone(),
+            source: PlanSource::Dynamic {
+                goal: "验证确认不重复落消息".to_string(),
+                generated_by: "test".to_string(),
+            },
+            steps: vec![PlanStep {
+                id: "step-1".to_string(),
+                label: "实现功能".to_string(),
+                execution: ExecStep::AgentTask {
+                    instruction: "确认计划不重复落用户消息".to_string(),
+                    model_id: None,
+                    max_iterations: Some(1),
+                    allowed_tools: Some(Vec::new()),
+                    temperature: None,
+                    system_prompt_appendix: None,
+                },
+                status: StepStatus::Pending,
+                result: None,
+                error: None,
+                started_at: None,
+                duration_ms: None,
+                intent_id: Some("intent.test".to_string()),
+                confidence: Some(0.9),
+                uncertain: false,
+                scope: None,
+                prompt_appendix: None,
+                workflow: None,
+            }],
+            status: PlanStatus::Pending,
+            created_at: "2026-12-04T00:00:00Z".to_string(),
+            finished_at: None,
+        };
+        {
+            let db = state.db.lock().await;
+            crate::intent_plan::persist_pending_plan(&db, &plan).expect("persist");
+        }
+
+        let turn = prepare_planned_turn(&state, &session.id, &plan.id)
+            .await
+            .expect("prepare planned turn");
+
+        assert_eq!(turn.session.id, session.id);
+        let db = state.db.lock().await;
+        let messages = db.get_messages(&session.id).expect("messages");
+        assert!(
+            messages.iter().all(|message| message.role != "user"),
+            "确认计划不得追加用户消息"
         );
     }
 }
