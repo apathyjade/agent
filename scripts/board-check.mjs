@@ -5,6 +5,7 @@
 // 退出码：有 error 时为 1；warning 不影响退出码。
 
 import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { dirname, join, resolve } from 'node:path';
 
 export const STATUSES = ['待办', '进行中', '待验收', '已完成', '已归档'];
@@ -153,6 +154,8 @@ export function validateTasks(items, io) {
         at(`status 为「${data.status}」必须填 verified（验收提交 sha）`);
       } else if (!VERIFIED_RE.test(String(data.verified))) {
         at(`verified 必须是 7–40 位十六进制 sha，当前为「${data.verified}」`);
+      } else if (io.verifyCommit && io.verifyCommit(String(data.verified)) === false) {
+        at(`verified 指向的提交不存在或不在任何分支上：${data.verified}`);
       }
     }
     if (data.req && io.reqExists(item, data.req)) {
@@ -302,10 +305,25 @@ function main() {
     return readTaskFile(file, readFileSync(file, 'utf8')).data.status ?? null;
   };
 
+  // verified 只验形状会放过手打或拼错的 sha，这里再确认提交存在且可从某个分支到达。
+  const verifyCommit = (sha) => {
+    try {
+      const out = execFileSync('git', ['branch', '--all', '--contains', sha], {
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'ignore'],
+      });
+      return out.trim() !== '';
+    } catch (error) {
+      // git 不存在时跳过该校验，避免把环境问题判成卡面错误
+      return error?.code === 'ENOENT';
+    }
+  };
+
   const { errors, warnings } = validateTasks(items, {
     reqExists,
     reqStatus,
     tasksOf: readTasks,
+    verifyCommit,
     changeExists: (name) => existsSync(join(changesDir, name)),
     archivedChange: (name) => archivedChanges.has(name),
     archivedItem: (id) => archivedIds.has(id),

@@ -26,6 +26,7 @@ function io(overrides = {}) {
     archivedItem: () => false,
     reqStatus: () => 'approved',
     tasksOf: () => '- [x] 甲\n- [x] 乙\n',
+    verifyCommit: () => true,
     ...overrides,
   };
 }
@@ -229,4 +230,10 @@ test('待验收要求关联 change 的 tasks.md 全勾', () => {
   assert.match(errorsOf([card], io({ tasksOf: () => '- [x] 甲\n- [ ] 乙\n' })), /还有 1 项未勾/);
   assert.equal(errorsOf([card], io({ tasksOf: () => '- [x] 甲\n- [x] 乙\n' })), '');
   assert.match(errorsOf([card], io({ tasksOf: () => '没有复选框\n' })), /没有可勾项/);
+});
+
+test('verified 指向不存在的提交报错', () => {
+  const card = mk(['type: task', 'status: 已完成', 'req: "[[prd/x]]"', 'verified: 0123abc']);
+  assert.match(errorsOf([card], io({ verifyCommit: () => false })), /提交不存在/);
+  assert.equal(errorsOf([card], io()), '');
 });

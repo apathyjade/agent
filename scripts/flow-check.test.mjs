@@ -4,7 +4,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { GRADES, checkChangeArtifacts, gradeOf, selectActive, staleLegacy } from './flow-check.mjs';
+import {
+  GRADES,
+  checkChangeArtifacts,
+  gradeOf,
+  referencedChanges,
+  selectActive,
+  splitByReference,
+  staleLegacy,
+} from './flow-check.mjs';
 
 const ok = { tasks: '- [ ] 甲\n', design: null, specs: [] };
 const design = ['# 设计', ...Array.from({ length: 12 }, (_, i) => `- 行 ${i}`)].join('\n');
@@ -42,4 +50,19 @@ test('large 要 design.md 且不短于 10 行', () => {
 test('豁免名不进在途集合，失效豁免单独报告', () => {
   assert.deepEqual(selectActive(['a', 'b'], ['b']), ['a']);
   assert.deepEqual(staleLegacy(['b', 'gone'], ['a', 'b']), ['gone']);
+});
+
+test('从卡面取出被引用的 change 名', () => {
+  const names = referencedChanges([
+    ['---', 'type: task', 'change: a', '---', ''].join('\n'),
+    ['---', 'type: task', '---', ''].join('\n'),
+    '# 无 frontmatter',
+  ]);
+  assert.deepEqual([...names], ['a']);
+});
+
+test('只有挂卡的 change 才严格校验', () => {
+  const { strict, loose } = splitByReference(['a', 'b'], new Set(['b']));
+  assert.deepEqual(strict, ['b']);
+  assert.deepEqual(loose, ['a']);
 });

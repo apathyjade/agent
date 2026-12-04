@@ -60,6 +60,25 @@ export function staleLegacy(legacy, inFlightNames) {
   return legacy.filter((name) => !inFlightNames.includes(name));
 }
 
+/** 从卡面文本里取出被引用的 change 名（只看 items/ 下的在途卡）。 */
+export function referencedChanges(cardTexts) {
+  const names = new Set();
+  for (const text of cardTexts) {
+    const { data } = parseFrontmatter(text);
+    const change = data?.change;
+    if (change) names.add(String(change).trim());
+  }
+  return names;
+}
+
+/** 把在途 change 分成「已挂卡（严格校验）」与「未挂卡（只警告）」。 */
+export function splitByReference(names, referenced) {
+  return {
+    strict: names.filter((name) => referenced.has(name)),
+    loose: names.filter((name) => !referenced.has(name)),
+  };
+}
+
 // ── 文件系统接线 ────────────────────────────────────────────
 
 function listDirs(dir) {
@@ -81,6 +100,13 @@ function readText(file) {
   return existsSync(file) ? readFileSync(file, 'utf8') : null;
 }
 
+function readCards(dir) {
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir)
+    .filter((entry) => entry.endsWith('.md'))
+    .map((entry) => readFileSync(join(dir, entry), 'utf8'));
+}
+
 function readLegacy(file) {
   const text = readText(file);
   if (text === null) return [];
@@ -96,18 +122,27 @@ function main() {
   const archiveDir = join(changesDir, 'archive');
   const legacy = readLegacy(resolve('openspec/flow-legacy.txt'));
   const errors = [];
+  const warnings = [];
 
   if (!existsSync(changesDir)) {
-    console.error(`找不到 change 目录：${changesDir}`);
-    process.exitCode = 1;
+    console.log('未找到 openspec/changes（该目录不进库），跳过 change 校验');
     return;
   }
 
   const inFlight = listDirs(changesDir).filter((name) => name !== 'archive');
   const archived = listDirs(archiveDir);
   const active = selectActive(inFlight, legacy);
+  const referenced = referencedChanges(readCards(resolve('docs/tasks/items')));
+  const { strict, loose } = splitByReference(active, referenced);
 
-  for (const name of active) {
+  for (const name of loose) {
+    warnings.push({
+      file: join(changesDir, name),
+      message: '未挂任务卡，跳过分级产物校验（卡上填 change 后生效）',
+    });
+  }
+
+  for (const name of strict) {
     const dir = join(changesDir, name);
     const proposal = readText(join(dir, 'proposal.md'));
     const { grade, error } = gradeOf(proposal);
@@ -133,8 +168,11 @@ function main() {
     errors.push({ file: resolve('openspec/flow-legacy.txt'), message: `豁免项已不在途：${name}` });
   }
 
+  for (const { file, message } of warnings) console.warn(`警告 ${relative(file)}: ${message}`);
   for (const { file, message } of errors) console.error(`错误 ${relative(file)}: ${message}`);
-  console.log(`change：${inFlight.length} 个在途（豁免 ${legacy.length} 个），${errors.length} 个错误`);
+  console.log(
+    `change：${inFlight.length} 个在途（豁免 ${legacy.length} 个，严格 ${strict.length} 个），${errors.length} 个错误`,
+  );
 
   if (errors.length > 0) process.exitCode = 1;
 }
