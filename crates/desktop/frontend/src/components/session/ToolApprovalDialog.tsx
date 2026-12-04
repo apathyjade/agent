@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { listen } from '@tauri-apps/api/event';
-import { invoke } from '@tauri-apps/api/core';
 import { Button, Modal } from 'antd';
 import { ShieldAlert } from 'lucide-react';
+import { rpc } from '../../api/rpc';
 import type { ToolApprovalRequest } from '../../types';
 
 /**
@@ -48,9 +48,11 @@ export function ToolApprovalDialog() {
       }
       setSubmitting(true);
       try {
-        await invoke('respond_tool_approval', { id: current.id, approved });
-      } catch {
+        // 审批通道在常驻 daemon，必须走 JSON-RPC；Tauri 命令已随 daemon 拆分移除。
+        await rpc('tool.respond_tool_approval', { id: current.id, approved });
+      } catch (err) {
         // 请求可能已超时；无论结果如何都收起当前弹窗，继续下一个。
+        console.error('Failed to respond to tool approval:', err);
       } finally {
         setSubmitting(false);
         setQueue((rest) => rest.slice(1));
