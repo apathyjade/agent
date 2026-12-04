@@ -859,6 +859,9 @@ mod tests {
                     intent_id: None,
                     confidence: None,
                     uncertain: false,
+                    scope: None,
+                    prompt_appendix: None,
+                    workflow: None,
                 })
                 .collect(),
             status: PlanStatus::Pending,

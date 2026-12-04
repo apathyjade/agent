@@ -219,6 +219,9 @@ fn parse_plan_steps(steps_array: &[serde_json::Value], goal: &str) -> Vec<PlanSt
             intent_id: None,
             confidence: None,
             uncertain: false,
+            scope: None,
+            prompt_appendix: None,
+            workflow: None,
         });
     }
 

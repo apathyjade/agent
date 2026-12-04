@@ -38,6 +38,9 @@ pub struct IntentConfig {
     /// 为 true 时该意图会触发自主会话模式。
     #[serde(default)]
     pub auto_escalate: bool,
+    /// 该意图绑定的工作流名；空字符串或缺失表示不使用工作流。
+    #[serde(default)]
+    pub workflow: Option<String>,
 }
 
 /// 完整路由决策的结果（面向调用方投影出的意图行）。
@@ -452,6 +455,7 @@ mod tests {
                 model_id: None,
                 max_iterations: None,
                 auto_escalate: false,
+                workflow: None,
             },
             path: PathSelection::Fast,
             confidence: 0.0,

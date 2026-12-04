@@ -733,6 +733,7 @@ impl IntentRouter {
                 model_id: optional(&record.model_id),
                 max_iterations: record.max_iterations,
                 auto_escalate: record.auto_escalate,
+                workflow: optional(&record.workflow),
             },
             path: if record.path.eq_ignore_ascii_case("deep") {
                 PathSelection::Deep

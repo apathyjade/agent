@@ -18,6 +18,7 @@ use agent_engine::orchestrator::plan_types::{
     exec_step_type_name, ExecStep, ExecutionPlan, PlanSource, PlanStatus, PlanStep, StepStatus,
 };
 use agent_engine::orchestrator::planner::LlmPlanner;
+use agent_llm::intent::scope::IntentScopeV1;
 use agent_llm::intent::router::{intersect_tools, IntentRouter};
 use agent_llm::intent::{
     DecisionEvidence, DecisionSource, DecomposedIntent, Decomposition, IntentPolicy, IntentResult,
@@ -233,6 +234,9 @@ fn deep_sub_steps(
             intent_id: Some(policy.intent.id.clone()),
             confidence: Some(policy.confidence),
             uncertain: policy.uncertain,
+            scope: intent_tools.as_deref().map(IntentScopeV1::allow_exact),
+            prompt_appendix: policy.intent.config.system_prompt_appendix.clone(),
+            workflow: policy.intent.config.workflow.clone(),
         });
     }
 
@@ -241,6 +245,7 @@ fn deep_sub_steps(
 
 /// 单个意图 → 单个 `AgentTask` 步骤。
 fn single_step(policy: &IntentPolicy, allowed_tools: Option<Vec<String>>) -> PlanStep {
+    let scope = allowed_tools.as_deref().map(IntentScopeV1::allow_exact);
     PlanStep {
         id: uuid::Uuid::new_v4().to_string(),
         label: policy.intent.name.clone(),
@@ -260,6 +265,9 @@ fn single_step(policy: &IntentPolicy, allowed_tools: Option<Vec<String>>) -> Pla
         intent_id: Some(policy.intent.id.clone()),
         confidence: Some(policy.confidence),
         uncertain: policy.uncertain,
+        scope,
+        prompt_appendix: policy.intent.config.system_prompt_appendix.clone(),
+        workflow: policy.intent.config.workflow.clone(),
     }
 }
 
@@ -372,6 +380,7 @@ fn projected_intent(db: &Database, intent_id: &str, step: &PlanStep) -> IntentRe
             model_id,
             max_iterations,
             auto_escalate: false,
+            workflow: step.workflow.clone(),
         },
         path: PathSelection::Fast,
         confidence: step.confidence.unwrap_or(0.0),
@@ -887,6 +896,7 @@ mod tests {
                 model_id: Some("model-a".to_string()),
                 max_iterations: Some(5),
                 auto_escalate: false,
+                workflow: Some("tool_execute".to_string()),
             },
             path,
             confidence: 0.8,
@@ -980,6 +990,9 @@ mod tests {
             intent_id: None,
             confidence: None,
             uncertain: false,
+            scope: None,
+            prompt_appendix: None,
+            workflow: None,
         }
     }
 
@@ -1041,6 +1054,29 @@ mod tests {
             }
             other => panic!("expected an agent task, got {other:?}"),
         }
+    }
+
+    #[tokio::test]
+    async fn assemble_plan_attaches_intent_bundle() {
+        let decomposition = decomposition(vec![DecomposedIntent::new(
+            intent("test.a", PathSelection::Fast),
+            "实现 CSV 导出",
+            0.9,
+            false,
+        )]);
+        let expander = FixedExpander::failing();
+
+        let plan = assemble_plan(&decomposition, &ctx(None), &expander).await;
+
+        let step = &plan.steps[0];
+        assert_eq!(
+            step.scope
+                .as_ref()
+                .map(|scope| scope.tools.selectors.clone()),
+            Some(vec!["read".to_string(), "shell".to_string()])
+        );
+        assert_eq!(step.prompt_appendix.as_deref(), Some("be strict"));
+        assert_eq!(step.workflow.as_deref(), Some("tool_execute"));
     }
 
     #[tokio::test]

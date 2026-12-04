@@ -291,15 +291,15 @@ CREATE TABLE clarification_sessions (
 );
 CREATE INDEX idx_clarification_session ON clarification_sessions(session_id, phase);
 
--- 会话指向未完成澄清
-ALTER TABLE sessions ADD COLUMN pending_clarification_id TEXT;
+-- 至多一条进行中的澄清：由 clarification_repo 的 latest_pending 查询保证，
+-- 不额外维护 sessions.pending_clarification_id 指针。
 
--- 计划步骤的能力包
-ALTER TABLE plan_steps ADD COLUMN scope_json TEXT;
+-- 计划步骤的能力包：随 PlanStep 一起序列化进 plan_steps.plan_json，
+-- 不新增列（PlanStep 上新增 scope / prompt_appendix / workflow 三个可选字段）。
 ```
 
-- `scope_json` 为 `IntentScopeV1` 序列化；旧行 `NULL` 时执行期按 `intent_id` 兜底。
-- 生命周期：`clarify` 时创建；每轮更新；`resolved` / `cancelled` / 会话归档时清理 `pending_clarification_id`；过期（默认 24h）标记 `cancelled`。
+- 能力包与步骤同存在 `plan_json`：旧计划反序列化时三个字段为 `None`，执行期按 `intent_id` 兜底。
+- 生命周期：`clarify` 时创建；每轮更新；`resolved` / `cancelled` / 会话归档时清理；过期（默认 24h）标记 `cancelled`。
 
 ## 10. 接口契约
 
@@ -389,7 +389,7 @@ pub enum TurnIntentOutcome {
 | 回合 | `crates/api/src/session.rs`（`load_turn_inputs`、`prepare_turn`、`resolve_decomposition`、`turn_path`） |
 | 计划 | `crates/api/src/intent_plan.rs`（`assemble_plan`、`execute_plan`、持久化） |
 | 种子 | `crates/features/src/intent_management/seeds.rs`（chat / clarify） |
-| 存储 | `crates/core/src/db/`（`clarification_sessions`、`plan_steps.scope_json`） |
+| 存储 | `crates/core/src/db/`（`clarification_sessions`、`plan_steps` 内的 `plan_json` 能力包） |
 | 前端 | `frontend/src/store/sessionSlice.ts`、`components/session/IntentResolvedBadge.tsx`、`api/plan.ts`、`api/intent.ts` |
 | 服务 | `crates/server/src/methods/intent_plan.rs`（`execute_plan`） |
 | 配置 / 指标 | `crates/api/src/config.rs`、`crates/llm/src/intent/metrics.rs` |
