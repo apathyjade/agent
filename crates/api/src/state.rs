@@ -129,7 +129,7 @@ impl AppState {
         // 配置里的 `api_key` 在 keychain 写入成功时是空串，真实 key 只在
         // 操作系统钥匙串里。注册表必须拿解析后的副本，否则每次重启后所有
         // 模型都会以空 key 发请求。
-        let models = resolved_models(&config.models);
+        let models = config.resolved_model_configs();
         // 审批服务必须先于 provider 与工具注册表构造：两者都要拿到同一个通道。
         let approval = Arc::new(agent_engine::tools::approval::ToolApprovalService::new(
             events.clone(),
@@ -159,7 +159,14 @@ impl AppState {
         let db_arc = Arc::new(Mutex::new(db));
 
         let embedding =
-            build_embedding_service(&models, config.intent.embedding_model_id.as_deref());
+            build_embedding_service(
+                &models,
+                config
+                    .intent
+                    .embedding_model_id
+                    .as_ref()
+                    .map(|reference| reference.model_id.as_str()),
+            );
         let memory = MemoryManager::new(db_arc.clone(), Some(embedding.clone()));
 
         let intent_router = build_intent_router(
@@ -843,21 +850,6 @@ impl agent_engine::orchestrator::runtime::ScopeUsageSink for RouterUsageSink {
     }
 }
 
-/// 从钥匙串补全每个模型的 API key。
-///
-/// `resolve_api_key` 优先使用配置里的明文 key（keychain 不可用时的回落），
-/// 为空时才查操作系统钥匙串。注册表与 embedding 都必须使用这份副本。
-fn resolved_models(models: &[ModelConfig]) -> Vec<ModelConfig> {
-    models
-        .iter()
-        .cloned()
-        .map(|mut model| {
-            model.api_key = agent_core::keychain::resolve_api_key(&model.id, &model.api_key);
-            model
-        })
-        .collect()
-}
-
 /// 选取 embedding 使用的 OpenAI key；没有带 key 的 OpenAI 模型时返回 `None`。
 ///
 /// 不要求模型处于启用状态：`enabled` 只决定它能否用于聊天，key 本身仍可用于
@@ -900,7 +892,10 @@ fn build_intent_router(
     };
     let reranker = Arc::new(LlmReranker::new(
         providers,
-        intent.classifier_model_id.clone(),
+        intent
+            .classifier_model_id
+            .as_ref()
+            .map(|reference| reference.model_id.clone()),
     ));
     let router = Arc::new(IntentRouter::new(
         db,
@@ -955,7 +950,8 @@ fn build_orchestrator(
 
 #[cfg(test)]
 mod tests {
-    use super::{embedding_api_key, resolved_models};
+    use super::embedding_api_key;
+    use crate::config::{AppConfig, CachedModel, ProviderConfig};
     use agent_llm::model::{ModelConfig, ModelProvider};
 
     fn model(id: &str, provider: ModelProvider, api_key: &str, enabled: bool) -> ModelConfig {
@@ -975,7 +971,21 @@ mod tests {
 
     #[test]
     fn plaintext_key_survives_resolution() {
-        let models = resolved_models(&[model("m", ModelProvider::DeepSeek, "plain", true)]);
+        let mut config = AppConfig::default();
+        config.providers = vec![ProviderConfig {
+            id: "deepseek".to_string(),
+            api_key: "plain".to_string(),
+            base_url: String::new(),
+            enabled: true,
+            models: vec![CachedModel {
+                id: "m".to_string(),
+                name: "m".to_string(),
+                context_window: None,
+            }],
+            models_fetched_at: None,
+        }];
+
+        let models = config.resolved_model_configs();
 
         assert_eq!(models[0].api_key, "plain");
     }

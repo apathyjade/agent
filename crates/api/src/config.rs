@@ -51,6 +51,26 @@ fn default_enabled() -> bool {
     true
 }
 
+/// 反序列化 `Option<ModelRef>`，兼容旧版裸字符串。
+///
+/// 旧配置里 `classifier_model_id` / `embedding_model_id` 是纯字符串，无法确定
+/// provider；这里转成 `provider` 为空的 `ModelRef`，运行时按模型缓存推断。
+fn de_opt_model_ref<'de, D>(deserializer: D) -> std::result::Result<Option<ModelRef>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = Option::<serde_json::Value>::deserialize(deserializer)?;
+    Ok(match value {
+        None | Some(serde_json::Value::Null) => None,
+        Some(serde_json::Value::String(text)) if !text.trim().is_empty() => Some(ModelRef {
+            provider: String::new(),
+            model_id: text,
+        }),
+        Some(serde_json::Value::String(_)) => None,
+        Some(other) => serde_json::from_value(other).ok(),
+    })
+}
+
 /// 应用级配置，序列化为 `<config_dir>/agent/config.json`。
 ///
 /// 字段全部是「用户可见设置」；运行时状态（缓存、连接句柄）不放这里。
@@ -115,12 +135,12 @@ pub struct IntentAppConfig {
     #[serde(default = "default_true")]
     pub enabled: bool,
     /// 分类使用的模型；`None` 表示沿用默认模型。
-    #[serde(default)]
-    pub classifier_model_id: Option<String>,
+    #[serde(default, deserialize_with = "de_opt_model_ref")]
+    pub classifier_model_id: Option<ModelRef>,
     /// 意图召回使用的 embedding 模型。`None` 表示
     /// `text-embedding-3-small`。
-    #[serde(default)]
-    pub embedding_model_id: Option<String>,
+    #[serde(default, deserialize_with = "de_opt_model_ref")]
+    pub embedding_model_id: Option<ModelRef>,
     /// 已退役：embedding 双阈值不再参与拆解；仅为兼容旧 `config.json` 保留。
     #[serde(default = "default_embedding_floor")]
     pub embedding_floor: f32,
@@ -549,6 +569,44 @@ impl AppConfig {
         }
         self.providers = providers;
         self.schema_version = 2;
+    }
+
+    /// 把 provider 凭证 + 缓存模型展开成瞬态 [`ModelConfig`]，供注册表构造。
+    ///
+    /// 每个 `(provider, 模型名)` 生成一条，`id` 与 `name` 都取模型名，使下游
+    /// 以裸模型名为键的解析继续可用；provider 歧义在会话解析处再用缓存消解。
+    pub fn resolved_model_configs(&self) -> Vec<ModelConfig> {
+        let mut out = Vec::new();
+        for provider in &self.providers {
+            let provider_enum = provider
+                .id
+                .parse::<ModelProvider>()
+                .unwrap_or(ModelProvider::Custom);
+            for model in &provider.models {
+                let api_key = agent_core::keychain::resolve_provider_key(
+                    &provider.id,
+                    Some(&model.id),
+                    &provider.api_key,
+                );
+                out.push(ModelConfig {
+                    id: model.id.clone(),
+                    name: model.id.clone(),
+                    display_name: model.name.clone(),
+                    provider: provider_enum.clone(),
+                    api_key,
+                    base_url: if provider.base_url.trim().is_empty() {
+                        None
+                    } else {
+                        Some(provider.base_url.clone())
+                    },
+                    is_default: false,
+                    enabled: provider.enabled,
+                    context_window: model.context_window,
+                    max_tokens: None,
+                });
+            }
+        }
+        out
     }
 
     pub fn save(&self) -> Result<()> {

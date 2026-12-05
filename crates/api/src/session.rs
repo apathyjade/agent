@@ -2097,19 +2097,92 @@ async fn resolve_turn_model(
     policy: &ExecutionPolicy,
     persona_model: Option<&str>,
 ) -> (String, Vec<String>) {
-    let providers = state.providers.lock().await;
-    let default_model = providers.default_model_id().to_string();
+    let config = state.config.lock().await;
+    let available: Vec<crate::config::ModelRef> = config
+        .providers
+        .iter()
+        .flat_map(|provider| {
+            provider
+                .models
+                .iter()
+                .map(move |model| crate::config::ModelRef {
+                    provider: provider.id.clone(),
+                    model_id: model.id.clone(),
+                })
+        })
+        .collect();
+
+    let infer = |model_id: Option<&str>, prefer: &str| -> Option<crate::config::ModelRef> {
+        let model_id = model_id?.trim();
+        if model_id.is_empty() {
+            return None;
+        }
+        if let Some(hit) = available
+            .iter()
+            .find(|reference| reference.model_id == model_id && reference.provider == prefer)
+        {
+            return Some(hit.clone());
+        }
+        available
+            .iter()
+            .find(|reference| reference.model_id == model_id)
+            .cloned()
+    };
+
     let intent_model = policy
         .first()
         .and_then(|item| item.intent.config.model_id.as_deref());
-    let resolution = resolve_model_id(
-        intent_model,
-        persona_model,
-        &session.model_id,
-        Some(default_model.as_str()).filter(|id| !id.is_empty()),
-        |id| providers.is_registered(id),
-    );
-    (resolution.model_id, resolution.skipped)
+    let intent_ref = infer(intent_model, &session.provider);
+    let persona_ref = infer(persona_model, &session.provider);
+    let session_ref = infer(Some(session.model_id.as_str()), &session.provider);
+    let default_ref = config.default_model.clone();
+
+    let mut skipped: Vec<String> = Vec::new();
+    let mut selected: Option<crate::config::ModelRef> = None;
+    for candidate in [
+        intent_ref.as_ref(),
+        persona_ref.as_ref(),
+        session_ref.as_ref(),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if available.contains(candidate) {
+            selected = Some(candidate.clone());
+            break;
+        }
+        if !skipped.contains(&candidate.model_id) {
+            skipped.push(candidate.model_id.clone());
+        }
+    }
+    let selected = selected.or_else(|| {
+        default_ref
+            .clone()
+            .filter(|reference| available.contains(reference))
+            .or_else(|| available.first().cloned())
+    });
+
+    let target = match &selected {
+        Some(reference) => config
+            .get_provider(&reference.provider)
+            .map(|provider| build_model_config(provider, &reference.model_id)),
+        None => None,
+    };
+    let (provider, model_id) = match selected {
+        Some(reference) => (reference.provider, reference.model_id),
+        None => (session.provider.clone(), session.model_id.clone()),
+    };
+    drop(config);
+
+    // 用正确的 provider 覆盖注册表里同名裸键，避免跨 provider 同名歧义。
+    if let Some(target) = target {
+        let mut registry = state.providers.lock().await;
+        if let Err(error) = registry.get_or_build(&target) {
+            log::warn!("failed to build provider for {provider}/{model_id}: {error}");
+        }
+    }
+
+    (model_id, skipped)
 }
 
 /// 把被跳过的模型同时写进服务端日志与前端执行日志。
@@ -2248,9 +2321,12 @@ async fn compress_context_if_needed(
         .config
         .lock()
         .await
-        .get_model(model_id)
-        .and_then(|m| m.context_window)
-        .map(|v| v as usize);
+        .providers
+        .iter()
+        .flat_map(|provider| provider.models.iter())
+        .find(|model| model.id == model_id)
+        .and_then(|model| model.context_window)
+        .map(|value| value as usize);
 
     let Some(ctx) = context_window else {
         return Ok(fast_messages);
@@ -2267,67 +2343,46 @@ async fn compress_context_if_needed(
 
 // ── 模型解析 ──────────────────────────────────────────────────────────────
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ModelResolution {
-    pub model_id: String,
-    /// 因为未注册而被跳过的非空候选。
-    pub skipped: Vec<String>,
+/// 纯函数：按 `intent > persona > session > default` 取第一个非空候选。
+pub(crate) fn resolve_model_ref(
+    intent: Option<&crate::config::ModelRef>,
+    persona: Option<&crate::config::ModelRef>,
+    session: Option<&crate::config::ModelRef>,
+    default: Option<&crate::config::ModelRef>,
+) -> Option<crate::config::ModelRef> {
+    intent.or(persona).or(session).or(default).cloned()
 }
 
-/// 解析本回合使用的模型。
-///
-/// 优先级：`intent.model_id` > 人设 `model_name` > `session.model_id`。
-/// provider 注册表不认识的候选会被跳过（并回传，供调用方记日志），而不是
-/// 让整条消息失败。注册表默认模型是最后兜底，这样会话里残留的旧模型名
-/// 不会让消息发不出去。
-pub(crate) fn resolve_model_id(
-    intent_model: Option<&str>,
-    persona_model: Option<&str>,
-    session_model: &str,
-    default_model: Option<&str>,
-    is_registered: impl Fn(&str) -> bool,
-) -> ModelResolution {
-    let mut skipped: Vec<String> = Vec::new();
-
-    let candidates = [intent_model, persona_model, Some(session_model)];
-    for candidate in candidates.iter().flatten() {
-        let candidate = candidate.trim();
-        if candidate.is_empty() {
-            continue;
-        }
-        if is_registered(candidate) {
-            return ModelResolution {
-                model_id: candidate.to_string(),
-                skipped,
-            };
-        }
-        if !skipped.iter().any(|s| s == candidate) {
-            skipped.push(candidate.to_string());
-        }
-    }
-
-    if let Some(default) = default_model.map(str::trim).filter(|id| !id.is_empty()) {
-        if is_registered(default) {
-            return ModelResolution {
-                model_id: default.to_string(),
-                skipped,
-            };
-        }
-    }
-
-    // 一个都没注册：保留最后一个非空候选，让 provider 层报出精确错误，
-    // 而不是拿一个空 model id 去请求。
-    let fallback = candidates
-        .iter()
-        .flatten()
-        .map(|c| c.trim())
-        .rfind(|c| !c.is_empty())
-        .unwrap_or("")
-        .to_string();
-
-    ModelResolution {
-        model_id: fallback,
-        skipped,
+/// 用 provider 凭证 + 模型名构造瞬态 [`ModelConfig`]，供注册表惰性构建。
+fn build_model_config(
+    provider: &crate::config::ProviderConfig,
+    model_id: &str,
+) -> agent_llm::model::ModelConfig {
+    let provider_enum = provider
+        .id
+        .parse::<agent_llm::model::ModelProvider>()
+        .unwrap_or(agent_llm::model::ModelProvider::Custom);
+    let api_key =
+        agent_core::keychain::resolve_provider_key(&provider.id, Some(model_id), &provider.api_key);
+    agent_llm::model::ModelConfig {
+        id: model_id.to_string(),
+        name: model_id.to_string(),
+        display_name: model_id.to_string(),
+        provider: provider_enum,
+        api_key,
+        base_url: if provider.base_url.trim().is_empty() {
+            None
+        } else {
+            Some(provider.base_url.clone())
+        },
+        is_default: false,
+        enabled: true,
+        context_window: provider
+            .models
+            .iter()
+            .find(|model| model.id == model_id)
+            .and_then(|model| model.context_window),
+        max_tokens: None,
     }
 }
 
@@ -3462,8 +3517,11 @@ mod tests {
         }
     }
 
-    fn registry(ids: &'static [&'static str]) -> impl Fn(&str) -> bool {
-        move |id| ids.contains(&id)
+    fn model_ref(provider: &str, model: &str) -> crate::config::ModelRef {
+        crate::config::ModelRef {
+            provider: provider.to_string(),
+            model_id: model.to_string(),
+        }
     }
 
     #[tokio::test]
@@ -3489,70 +3547,21 @@ mod tests {
     }
 
     #[test]
-    fn model_priority_prefers_intent_when_registered() {
-        let resolution = resolve_model_id(
-            Some("intent-model"),
-            Some("persona-model"),
-            "session-model",
-            Some("default-model"),
-            registry(&[
-                "intent-model",
-                "persona-model",
-                "session-model",
-                "default-model",
-            ]),
-        );
+    fn resolution_priority_then_default_then_none() {
+        let intent = model_ref("a", "1");
+        let persona = model_ref("b", "2");
+        let session = model_ref("c", "3");
+        let default = model_ref("d", "4");
 
-        assert_eq!(resolution.model_id, "intent-model");
-        assert!(resolution.skipped.is_empty());
-    }
-
-    #[test]
-    fn model_priority_falls_back_to_persona_when_intent_is_missing() {
-        let resolution = resolve_model_id(
-            Some("deleted-model"),
-            Some("persona-model"),
-            "session-model",
-            None,
-            registry(&["persona-model", "session-model"]),
-        );
-
-        assert_eq!(resolution.model_id, "persona-model");
-        assert_eq!(resolution.skipped, vec!["deleted-model".to_string()]);
-    }
-
-    #[test]
-    fn model_priority_falls_back_to_session_when_intent_and_persona_are_missing() {
-        let resolution = resolve_model_id(
-            Some("deleted-intent"),
-            Some("deleted-persona"),
-            "session-model",
-            None,
-            registry(&["session-model"]),
-        );
-
-        assert_eq!(resolution.model_id, "session-model");
         assert_eq!(
-            resolution.skipped,
-            vec!["deleted-intent".to_string(), "deleted-persona".to_string()]
+            resolve_model_ref(Some(&intent), Some(&persona), Some(&session), Some(&default)),
+            Some(intent)
         );
-    }
-
-    #[test]
-    fn model_resolution_uses_registry_default_when_every_candidate_is_missing() {
-        let resolution = resolve_model_id(
-            Some("deleted-intent"),
-            None,
-            "deleted-session",
-            Some("default-model"),
-            registry(&["default-model"]),
-        );
-
-        assert_eq!(resolution.model_id, "default-model");
         assert_eq!(
-            resolution.skipped,
-            vec!["deleted-intent".to_string(), "deleted-session".to_string()]
+            resolve_model_ref(None, None, None, Some(&default)),
+            Some(default)
         );
+        assert_eq!(resolve_model_ref(None, None, None, None), None);
     }
 
     #[test]
