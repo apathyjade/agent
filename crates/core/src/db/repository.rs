@@ -587,6 +587,22 @@ impl Database {
             )?;
         }
 
+        // 迁移 v14：为 sessions 增加 provider 列（凭证与模型解耦后按 provider 选择）。
+        // 旧行留空串，运行时按模型缓存推断。
+        let has_provider_col = conn
+            .query_row(
+                "SELECT COUNT(*) FROM pragma_table_info('sessions') WHERE name='provider'",
+                [],
+                |row| row.get::<_, i32>(0),
+            )
+            .unwrap_or(0);
+
+        if has_provider_col == 0 {
+            conn.execute_batch(
+                "ALTER TABLE sessions ADD COLUMN provider TEXT NOT NULL DEFAULT '';",
+            )?;
+        }
+
         // 迁移 v12：为 messages 增加工具名，避免历史里的工具结果只能叫 "tool"。
         let has_tool_name = conn
             .query_row(
@@ -958,7 +974,7 @@ impl Database {
     /// 取归属某项目的会话，按 `updated_at` 倒序。
     pub fn get_sessions_by_project(&self, project_id: &str) -> Result<Vec<Session>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, title, model_id, system_prompt, persona_id, config, title_source, archived, created_at, updated_at, mode, execution_status, active_plan_id, project_id, intent_domain_id, intent_domain_mode
+            "SELECT id, title, model_id, system_prompt, persona_id, config, title_source, archived, created_at, updated_at, mode, execution_status, active_plan_id, project_id, intent_domain_id, intent_domain_mode, provider
              FROM sessions WHERE project_id = ?1 ORDER BY updated_at DESC",
         )?;
         let sessions = stmt
@@ -969,6 +985,7 @@ impl Database {
                     id: row.get(0)?,
                     title: row.get(1)?,
                     model_id: row.get(2)?,
+                    provider: row.get(16)?,
                     system_prompt: row.get(3)?,
                     persona_id: row.get(4)?,
                     config: row.get(5)?,
@@ -1005,6 +1022,7 @@ mod tests {
             id: id.to_string(),
             title: format!("会话-{id}"),
             model_id: "model-a".to_string(),
+            provider: "test".to_string(),
             system_prompt: None,
             persona_id: None,
             config: None,
@@ -1019,6 +1037,24 @@ mod tests {
             intent_domain_id: None,
             intent_domain_mode: "none".to_string(),
         }
+    }
+
+    #[test]
+    fn session_provider_column_round_trips() {
+        let db = Database::new_test().expect("in-memory db");
+        let mut session = mk_session("s-provider");
+        session.provider = "anthropic".to_string();
+        db.create_session(&session).expect("create session");
+
+        db.update_session_model("s-provider", "openai", "gpt-x")
+            .expect("update model");
+
+        let loaded = db
+            .get_session("s-provider")
+            .expect("read session")
+            .expect("session exists");
+        assert_eq!(loaded.provider, "openai");
+        assert_eq!(loaded.model_id, "gpt-x");
     }
 
     /// 插入一个领域和一个启用意图，并把该领域设为活跃领域

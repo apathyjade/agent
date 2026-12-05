@@ -18,9 +18,9 @@ impl Database {
     /// （即新会话的默认领域）；其余字段按传入值原样写入。只影响这一列，不做其他联动。
     pub fn create_session(&self, sess: &Session) -> Result<()> {
         self.conn.execute(
-            "INSERT INTO sessions (id, title, model_id, system_prompt, persona_id, config, title_source, archived, created_at, updated_at, mode, execution_status, active_plan_id, project_id, intent_domain_id, intent_domain_mode)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, COALESCE(?15, (SELECT id FROM intent_domains WHERE is_active = 1 LIMIT 1)), ?16)",
-            params![sess.id, sess.title, sess.model_id, sess.system_prompt, sess.persona_id, sess.config, sess.title_source, sess.archived as i32, sess.created_at, sess.updated_at, sess.mode, sess.execution_status, sess.active_plan_id, sess.project_id, sess.intent_domain_id, sess.intent_domain_mode],
+            "INSERT INTO sessions (id, title, model_id, system_prompt, persona_id, config, title_source, archived, created_at, updated_at, mode, execution_status, active_plan_id, project_id, intent_domain_id, intent_domain_mode, provider)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, COALESCE(?15, (SELECT id FROM intent_domains WHERE is_active = 1 LIMIT 1)), ?16, ?17)",
+            params![sess.id, sess.title, sess.model_id, sess.system_prompt, sess.persona_id, sess.config, sess.title_source, sess.archived as i32, sess.created_at, sess.updated_at, sess.mode, sess.execution_status, sess.active_plan_id, sess.project_id, sess.intent_domain_id, sess.intent_domain_mode, sess.provider],
         )?;
         Ok(())
     }
@@ -28,7 +28,7 @@ impl Database {
     /// 列出全部会话（含已归档），按 `updated_at` 倒序。
     pub fn list_sessions(&self) -> Result<Vec<Session>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, title, model_id, system_prompt, persona_id, config, title_source, archived, created_at, updated_at, mode, execution_status, active_plan_id, project_id, intent_domain_id, intent_domain_mode FROM sessions ORDER BY updated_at DESC",
+            "SELECT id, title, model_id, system_prompt, persona_id, config, title_source, archived, created_at, updated_at, mode, execution_status, active_plan_id, project_id, intent_domain_id, intent_domain_mode, provider FROM sessions ORDER BY updated_at DESC",
         )?;
         let sessions = stmt
             .query_map([], |row| {
@@ -38,6 +38,7 @@ impl Database {
                     id: row.get(0)?,
                     title: row.get(1)?,
                     model_id: row.get(2)?,
+                    provider: row.get(16)?,
                     system_prompt: row.get(3)?,
                     persona_id: row.get(4)?,
                     config: row.get(5)?,
@@ -63,7 +64,7 @@ impl Database {
     /// 按 id 取会话；不存在返回 `None`。
     pub fn get_session(&self, id: &str) -> Result<Option<Session>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, title, model_id, system_prompt, persona_id, config, title_source, archived, created_at, updated_at, mode, execution_status, active_plan_id, project_id, intent_domain_id, intent_domain_mode FROM sessions WHERE id = ?1",
+            "SELECT id, title, model_id, system_prompt, persona_id, config, title_source, archived, created_at, updated_at, mode, execution_status, active_plan_id, project_id, intent_domain_id, intent_domain_mode, provider FROM sessions WHERE id = ?1",
         )?;
         let sess = stmt
             .query_row(params![id], |row| {
@@ -73,6 +74,7 @@ impl Database {
                     id: row.get(0)?,
                     title: row.get(1)?,
                     model_id: row.get(2)?,
+                    provider: row.get(16)?,
                     system_prompt: row.get(3)?,
                     persona_id: row.get(4)?,
                     config: row.get(5)?,
@@ -131,11 +133,11 @@ impl Database {
         Ok(())
     }
 
-    /// 更新模型 id，并把 `updated_at` 刷新为当前时间。
-    pub fn update_session_model(&self, id: &str, model_id: &str) -> Result<()> {
+    /// 更新使用的 provider 与模型 id，并把 `updated_at` 刷新为当前时间。
+    pub fn update_session_model(&self, id: &str, provider: &str, model_id: &str) -> Result<()> {
         self.conn.execute(
-            "UPDATE sessions SET model_id = ?1, updated_at = datetime('now') WHERE id = ?2",
-            params![model_id, id],
+            "UPDATE sessions SET provider = ?1, model_id = ?2, updated_at = datetime('now') WHERE id = ?3",
+            params![provider, model_id, id],
         )?;
         Ok(())
     }

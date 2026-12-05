@@ -50,6 +50,9 @@ pub struct Session {
     pub id: String,
     pub title: String,
     pub model_id: String,
+    /// 会话使用的 provider id；空串表示未知（运行时按缓存推断）。
+    #[serde(default)]
+    pub provider: String,
     pub system_prompt: Option<String>,
     /// 绑定到本会话的人格；`None` 表示不绑定。
     pub persona_id: Option<String>,
@@ -499,6 +502,7 @@ mod tests {
             id: "session-a".to_string(),
             title: "测试会话".to_string(),
             model_id: "model-a".to_string(),
+            provider: "test".to_string(),
             system_prompt: None,
             persona_id: None,
             config: None,

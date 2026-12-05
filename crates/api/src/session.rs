@@ -254,6 +254,7 @@ pub async fn create_session(
         id: Uuid::new_v4().to_string(),
         title,
         model_id,
+        provider: String::new(),
         system_prompt,
         persona_id,
         config: None,
@@ -346,9 +347,14 @@ pub async fn update_session_title(state: &AppState, id: String, title: String) -
 }
 
 /// 修改会话使用的模型 id。
-pub async fn update_session_model(state: &AppState, id: String, model_id: String) -> Result<()> {
+pub async fn update_session_model(
+    state: &AppState,
+    id: String,
+    provider: String,
+    model_id: String,
+) -> Result<()> {
     let db = state.db.lock().await;
-    db.update_session_model(&id, &model_id)
+    db.update_session_model(&id, &provider, &model_id)
 }
 
 /// 覆盖会话的系统提示词。传空串表示回到内置默认提示词。
@@ -3922,6 +3928,7 @@ mod tests {
             id: "session-1".to_string(),
             title: "session".to_string(),
             model_id: "test-model".to_string(),
+            provider: "test".to_string(),
             system_prompt: None,
             persona_id: None,
             config: None,

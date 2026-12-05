@@ -1576,6 +1576,7 @@ mod tests {
             id: id.to_string(),
             title: id.to_string(),
             model_id: "test-model".to_string(),
+            provider: "test".to_string(),
             system_prompt: None,
             persona_id: None,
             config: None,

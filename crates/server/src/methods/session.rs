@@ -106,6 +106,7 @@ pub async fn update_session_model(state: &AppState, params: &Value) -> Result<Va
     agent_api::session::update_session_model(
         state,
         required_str(params, "id")?,
+        optional_str(params, "provider")?.unwrap_or_default(),
         required_str(params, "model_id")?,
     )
     .await
