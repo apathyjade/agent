@@ -20,6 +20,7 @@ pub mod project;
 pub mod project_env;
 pub mod prompt;
 pub mod provider;
+pub mod provider_fetch;
 pub mod session;
 pub mod settings;
 pub mod skills;
