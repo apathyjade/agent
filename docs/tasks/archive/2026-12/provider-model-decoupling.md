@@ -1,6 +1,6 @@
 ---
 type: task
-status: 已完成
+status: 已归档
 req: "[[prd/provider-model-decoupling]]"
 id: provider-model-decoupling#1
 verified: ece302f

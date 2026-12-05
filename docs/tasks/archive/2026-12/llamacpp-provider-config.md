@@ -1,6 +1,6 @@
 ---
 type: task
-status: 已完成
+status: 已归档
 req: "[[prd/llamacpp-provider-config]]"
 id: llamacpp-provider-config#1
 verified: 21639aa
