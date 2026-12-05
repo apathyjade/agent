@@ -52,3 +52,50 @@ pub fn resolve_api_key(model_id: &str, fallback: &str) -> String {
     }
     get_api_key(model_id).ok().flatten().unwrap_or_default()
 }
+
+/// provider 级钥匙串键前缀，与旧的按模型 id 存储区分。
+const PROVIDER_PREFIX: &str = "provider:";
+
+/// 把 provider 的 API Key 写入钥匙串（键 = `provider:<id>`）。
+pub fn store_provider_key(provider_id: &str, api_key: &str) -> Result<(), String> {
+    store_api_key(&format!("{PROVIDER_PREFIX}{provider_id}"), api_key)
+}
+
+/// 解析 provider 最终使用的 API Key。
+///
+/// 优先级：provider 键 → 旧 `legacy_model_id` 键 → 明文 `fallback`。
+/// keychain 不可用时静默跳过，返回 fallback（可能为空串）。
+pub fn resolve_provider_key(
+    provider_id: &str,
+    legacy_model_id: Option<&str>,
+    fallback: &str,
+) -> String {
+    let scoped = format!("{PROVIDER_PREFIX}{provider_id}");
+    if let Ok(Some(key)) = get_api_key(&scoped) {
+        if !key.is_empty() {
+            return key;
+        }
+    }
+    if let Some(mid) = legacy_model_id {
+        if let Ok(Some(key)) = get_api_key(mid) {
+            if !key.is_empty() {
+                return key;
+            }
+        }
+    }
+    fallback.to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolve_provider_key_prefers_fallback_when_keyring_empty() {
+        // 无对应钥匙串条目（无权限/无条目）时退回明文 fallback，不 panic。
+        assert_eq!(
+            resolve_provider_key("nonexistent-provider-xyz", None, "plain"),
+            "plain"
+        );
+    }
+}
