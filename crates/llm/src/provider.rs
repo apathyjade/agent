@@ -379,6 +379,20 @@ impl ProviderRegistry {
         })
     }
 
+    /// 按 `target.id` 惰性构建并缓存供应商；已存在则直接复用。
+    ///
+    /// 这是解耦后的主入口：模型不再于启动时预注册，而是在实际使用时按
+    /// `(provider, model)` 构造一次，之后命中缓存。
+    pub fn get_or_build(&mut self, target: &ModelConfig) -> Result<Arc<dyn ProviderBox>> {
+        if let Some(existing) = self.providers.get(&target.id) {
+            return Ok(existing.clone());
+        }
+        let provider: Arc<dyn ProviderBox> =
+            Arc::from(create_rig_provider_with_approval(target, self.approval.clone())?);
+        self.providers.insert(target.id.clone(), provider.clone());
+        Ok(provider)
+    }
+
     /// 按 `model_id` 解析供应商；`None` 时回退到默认模型。
     ///
     /// 默认模型也为空（即没有任何可用配置）时报错。
@@ -444,6 +458,33 @@ impl ProviderRegistry {
 mod tests {
     use super::*;
     use rig::__core::tool::{Scope, Touches};
+
+    fn provider_test_config(provider: crate::model::ModelProvider, name: &str) -> ModelConfig {
+        ModelConfig {
+            id: format!("{provider}:{name}"),
+            name: name.to_string(),
+            display_name: name.to_string(),
+            provider,
+            api_key: String::new(),
+            base_url: None,
+            is_default: false,
+            enabled: true,
+            context_window: None,
+            max_tokens: None,
+        }
+    }
+
+    #[test]
+    fn get_or_build_caches_by_id() {
+        let mut registry = ProviderRegistry::new(&[]);
+        let target = provider_test_config(crate::model::ModelProvider::LMStudio, "local-model");
+
+        let first = registry.get_or_build(&target).expect("first build");
+        let second = registry.get_or_build(&target).expect("cached lookup");
+
+        assert!(Arc::ptr_eq(&first, &second));
+        assert!(registry.is_registered(&target.id));
+    }
 
     #[test]
     fn workspace_trust_allows_only_writes_inside_the_root() {
