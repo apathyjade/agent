@@ -1,8 +1,10 @@
 ---
 type: task
-status: 待办
+status: 已完成
 req: "[[prd/llamacpp-provider-config]]"
 id: llamacpp-provider-config#1
+verified: 21639aa
+completed: 2026-12-05
 ---
 # 模型 provider 配置单源化并支持 llamacpp
 
