@@ -2139,24 +2139,30 @@ async fn resolve_turn_model(
     let default_ref = config.default_model.clone();
 
     let mut skipped: Vec<String> = Vec::new();
-    let mut selected: Option<crate::config::ModelRef> = None;
-    for candidate in [
-        intent_ref.as_ref(),
-        persona_ref.as_ref(),
-        session_ref.as_ref(),
+    for raw in [
+        intent_model,
+        persona_model,
+        Some(session.model_id.as_str()),
     ]
     .into_iter()
     .flatten()
     {
-        if available.contains(candidate) {
-            selected = Some(candidate.clone());
-            break;
+        let raw = raw.trim();
+        if raw.is_empty()
+            || available.iter().any(|reference| reference.model_id == raw)
+            || skipped.iter().any(|seen| seen == raw)
+        {
+            continue;
         }
-        if !skipped.contains(&candidate.model_id) {
-            skipped.push(candidate.model_id.clone());
-        }
+        skipped.push(raw.to_string());
     }
-    let selected = selected.or_else(|| {
+    let selected = resolve_model_ref(
+        intent_ref.as_ref(),
+        persona_ref.as_ref(),
+        session_ref.as_ref(),
+        None,
+    )
+    .or_else(|| {
         default_ref
             .clone()
             .filter(|reference| available.contains(reference))

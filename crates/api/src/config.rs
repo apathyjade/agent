@@ -77,9 +77,9 @@ where
 /// 写入只通过 [`AppConfig::save`]，避免并发调用方各自持有过期副本。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppConfig {
-    /// 已配置的模型。`is_default` 全为 false 时由 `default_model()` 兜底。
-    #[serde(default)]
-    pub models: Vec<ModelConfig>,
+    /// 旧版按模型存的配置；仅用于 v1→v2 迁移，不再序列化。
+    #[serde(default, rename = "models", skip_serializing)]
+    pub legacy_models: Vec<ModelConfig>,
     /// provider 凭证 + 模型缓存（v2 起为唯一数据源）。
     #[serde(default)]
     pub providers: Vec<ProviderConfig>,
@@ -286,7 +286,7 @@ fn default_true() -> bool {
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
-            models: vec![
+            legacy_models: vec![
                 ModelConfig {
                     id: "default-openai".to_string(),
                     name: "gpt-5.5".to_string(),
@@ -530,7 +530,7 @@ impl AppConfig {
             return;
         }
         let mut providers: Vec<ProviderConfig> = Vec::new();
-        for model in &self.models {
+        for model in &self.legacy_models {
             let pid = model.provider.to_string();
             let cached = CachedModel {
                 id: model.name.clone(),
@@ -560,13 +560,14 @@ impl AppConfig {
             }
         }
         if self.default_model.is_none() {
-            if let Some(dm) = agent_llm::model::default_model(&self.models) {
+            if let Some(dm) = agent_llm::model::default_model(&self.legacy_models) {
                 self.default_model = Some(ModelRef {
                     provider: dm.provider.to_string(),
                     model_id: dm.name.clone(),
                 });
             }
         }
+        self.legacy_models.clear();
         self.providers = providers;
         self.schema_version = 2;
     }
@@ -619,52 +620,6 @@ impl AppConfig {
             .map_err(|e| AppError::InvalidInput(e.to_string()))?;
         std::fs::write(&config_path, content)?;
         Ok(())
-    }
-
-    /// 按 id 查找模型；不存在返回 `None`。
-    pub fn get_model(&self, id: &str) -> Option<&ModelConfig> {
-        self.models.iter().find(|m| m.id == id)
-    }
-
-    /// 只返回启用状态的模型，供模型选择器使用。
-    pub fn get_enabled_models(&self) -> Vec<&ModelConfig> {
-        self.models.iter().filter(|m| m.enabled).collect()
-    }
-
-    /// 取默认模型；`is_default` 缺失时由 `default_model()` 兜底。
-    pub fn get_default_model(&self) -> Option<&ModelConfig> {
-        agent_llm::model::default_model(&self.models)
-    }
-
-    /// 追加一个模型，不校验 id 是否重复（调用方负责）。
-    pub fn add_model(&mut self, model: ModelConfig) {
-        self.models.push(model);
-    }
-
-    /// 按 id 删除模型；返回是否真的删掉了。
-    pub fn remove_model(&mut self, id: &str) -> bool {
-        let len = self.models.len();
-        self.models.retain(|m| m.id != id);
-        self.models.len() < len
-    }
-
-    /// 用 `updates` 整体替换同 id 的模型；返回是否找到目标。
-    pub fn update_model(&mut self, id: &str, updates: ModelConfig) -> bool {
-        if let Some(model) = self.models.iter_mut().find(|m| m.id == id) {
-            *model = updates;
-            true
-        } else {
-            false
-        }
-    }
-
-    /// 把 `id` 设为唯一默认模型；返回该 id 是否存在。
-    /// 不存在时仍会清空其他模型的 `is_default`，调用方需据此报错。
-    pub fn set_default_model(&mut self, id: &str) -> bool {
-        for model in &mut self.models {
-            model.is_default = model.id == id;
-        }
-        self.models.iter().any(|m| m.id == id)
     }
 
     /// 按 `(provider, 模型名)` 设置默认模型；返回该模型是否在 provider 缓存中。

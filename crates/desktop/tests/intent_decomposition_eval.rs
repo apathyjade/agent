@@ -59,12 +59,8 @@ async fn intent_decomposition_eval() {
             .expect("valid decomposition eval fixture");
 
     let app_config = agent_api::config::AppConfig::load().unwrap_or_default();
-    // `AppConfig::load` 不会填充 keychain 里的 key；这里补齐，否则所有
-    // provider 都会因空 key 失败。
-    let mut models = app_config.models.clone();
-    for model in &mut models {
-        model.api_key = agent_core::keychain::resolve_api_key(&model.id, &model.api_key);
-    }
+    // provider 缓存已由 `resolved_model_configs` 从 keychain 补齐 key。
+    let models = app_config.resolved_model_configs();
 
     let db = test_db();
     let allowed_ids: HashSet<String> = {
@@ -85,7 +81,13 @@ async fn intent_decomposition_eval() {
     let eval_model_id = std::env::var("INTENT_EVAL_MODEL_ID")
         .ok()
         .filter(|id| !id.trim().is_empty())
-        .or_else(|| app_config.intent.classifier_model_id.clone());
+        .or_else(|| {
+            app_config
+                .intent
+                .classifier_model_id
+                .as_ref()
+                .map(|reference| reference.model_id.clone())
+        });
     let decomposer = Arc::new(LlmReranker::new(providers, eval_model_id));
     let router = Arc::new(IntentRouter::new(
         db,

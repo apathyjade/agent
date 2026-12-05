@@ -129,13 +129,6 @@ impl Server {
                 session_methods::get_session_llm_trace(&self.state, &request.params).await
             }
             methods::MODEL_LIST => model_methods::get_models(&self.state, &request.params).await,
-            methods::MODEL_ADD => model_methods::add_model(&self.state, &request.params).await,
-            methods::MODEL_REMOVE => {
-                model_methods::remove_model(&self.state, &request.params).await
-            }
-            methods::MODEL_UPDATE => {
-                model_methods::update_model(&self.state, &request.params).await
-            }
             methods::MODEL_SET_DEFAULT => {
                 model_methods::set_default_model(&self.state, &request.params).await
             }

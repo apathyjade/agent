@@ -45,13 +45,7 @@ pub const SESSION_GET_LLM_TRACE: &str = "session.get_session_llm_trace";
 
 /// 列出可用模型。
 pub const MODEL_LIST: &str = "model.get_models";
-/// 追加一个模型。
-pub const MODEL_ADD: &str = "model.add_model";
-/// 移除一个模型。
-pub const MODEL_REMOVE: &str = "model.remove_model";
-/// 部分更新一个模型。
-pub const MODEL_UPDATE: &str = "model.update_model";
-/// 设为唯一默认模型。
+/// 设为默认模型。
 pub const MODEL_SET_DEFAULT: &str = "model.set_default_model";
 /// 读取当前默认模型。
 pub const MODEL_GET_DEFAULT: &str = "model.get_default_model";
