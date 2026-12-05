@@ -61,6 +61,15 @@ pub async fn get_provider_models(state: &AppState, params: &Value) -> Result<Val
     serde_json::to_value(models).map_err(|error| serialization_failure(&error))
 }
 
+/// 从 provider 的 `/models` 拉取并缓存模型清单。
+pub async fn fetch_models(state: &AppState, params: &Value) -> Result<Value, RpcError> {
+    let models =
+        agent_api::provider::fetch_provider_models(state, &required_str(params, "provider")?)
+            .await
+            .map_err(internal)?;
+    serde_json::to_value(models).map_err(|error| serialization_failure(&error))
+}
+
 /// 按 provider 分组返回配置中的全部模型。
 pub async fn get_available_models(state: &AppState, _params: &Value) -> Result<Value, RpcError> {
     let models = agent_api::provider::get_available_models(state)

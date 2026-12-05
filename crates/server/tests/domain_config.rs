@@ -107,6 +107,27 @@ async fn provider_list_returns_builtin_catalog() {
 }
 
 #[tokio::test]
+async fn fetch_models_for_unknown_provider_errors() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = test_server(dir.path());
+
+    let outcome = server
+        .handle(request(
+            "provider.fetch_models",
+            json!({ "provider": "nope" }),
+        ))
+        .await;
+    let message = match outcome.response.as_ref().expect("response") {
+        Message::Error { error, .. } => error.message.clone(),
+        other => panic!("expected error, got {other:?}"),
+    };
+    assert!(
+        message.contains("unknown provider"),
+        "expected unknown provider error, got: {message}"
+    );
+}
+
+#[tokio::test]
 async fn settings_roundtrip() {
     let dir = tempfile::tempdir().unwrap();
     let server = test_server(dir.path());

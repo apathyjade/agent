@@ -307,6 +307,52 @@ pub async fn get_available_models(
     Ok(result)
 }
 
+/// 从 provider 的 `/models` 拉取模型清单并写入配置缓存。
+///
+/// 网络失败返回错误且不改动旧缓存；成功则更新 `models` / `models_fetched_at`
+/// 并保存配置。key 优先用 provider 级钥匙串，兼容旧的按模型存储。
+pub async fn fetch_provider_models(
+    state: &AppState,
+    provider_id: &str,
+) -> Result<Vec<crate::config::CachedModel>> {
+    let spec = ProviderSpec::find(provider_id)
+        .ok_or_else(|| AppError::InvalidInput(format!("unknown provider: {provider_id}")))?;
+
+    let (base_url, api_key) = {
+        let config = state.config.lock().await;
+        let provider = config
+            .get_provider(provider_id)
+            .ok_or_else(|| AppError::InvalidInput(format!("unknown provider: {provider_id}")))?;
+        let base_url = if provider.base_url.trim().is_empty() {
+            spec.default_base_url.to_string()
+        } else {
+            provider.base_url.clone()
+        };
+        let api_key = keychain::resolve_provider_key(provider_id, None, &provider.api_key);
+        (base_url, api_key)
+    };
+
+    let models = crate::provider_fetch::fetch_models(spec, &base_url, &api_key)
+        .await
+        .map_err(AppError::InvalidInput)?;
+
+    let fetched_at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_secs() as i64)
+        .ok();
+
+    {
+        let mut config = state.config.lock().await;
+        if let Some(provider) = config.get_provider_mut(provider_id) {
+            provider.models = models.clone();
+            provider.models_fetched_at = fetched_at;
+        }
+        config.save()?;
+    }
+
+    Ok(models)
+}
+
 // ── 内部辅助 ──
 
 /// 把 `enabled_models` 中尚不存在的模型补进配置。

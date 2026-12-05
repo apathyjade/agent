@@ -157,6 +157,9 @@ impl Server {
             methods::PROVIDER_MODELS => {
                 provider_methods::get_provider_models(&self.state, &request.params).await
             }
+            methods::PROVIDER_FETCH_MODELS => {
+                provider_methods::fetch_models(&self.state, &request.params).await
+            }
             methods::PROVIDER_AVAILABLE_MODELS => {
                 provider_methods::get_available_models(&self.state, &request.params).await
             }

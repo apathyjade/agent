@@ -66,6 +66,8 @@ pub const PROVIDER_UPDATE: &str = "provider.update_provider_config";
 pub const PROVIDER_REMOVE: &str = "provider.remove_provider";
 /// 列出某 provider 的模型。
 pub const PROVIDER_MODELS: &str = "provider.get_provider_models";
+/// 从 provider 的 `/models` 拉取并缓存模型清单。
+pub const PROVIDER_FETCH_MODELS: &str = "provider.fetch_models";
 /// 按 provider 分组列出全部模型。
 pub const PROVIDER_AVAILABLE_MODELS: &str = "provider.get_available_models";
 
