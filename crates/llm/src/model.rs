@@ -13,25 +13,14 @@ pub enum ModelProvider {
     Moonshot,
     SiliconFlow,
     Ollama,
+    LlamaCpp,
     LMStudio,
     Custom,
 }
 
 impl std::fmt::Display for ModelProvider {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            ModelProvider::OpenAI => write!(f, "openai"),
-            ModelProvider::Anthropic => write!(f, "anthropic"),
-            ModelProvider::Google => write!(f, "google"),
-            ModelProvider::Groq => write!(f, "groq"),
-            ModelProvider::DeepSeek => write!(f, "deepseek"),
-            ModelProvider::Zhipu => write!(f, "zhipu"),
-            ModelProvider::Moonshot => write!(f, "moonshot"),
-            ModelProvider::SiliconFlow => write!(f, "siliconflow"),
-            ModelProvider::Ollama => write!(f, "ollama"),
-            ModelProvider::LMStudio => write!(f, "lmstudio"),
-            ModelProvider::Custom => write!(f, "custom"),
-        }
+        f.write_str(self.as_str())
     }
 }
 
@@ -49,9 +38,72 @@ impl std::str::FromStr for ModelProvider {
             "siliconflow" => Ok(ModelProvider::SiliconFlow),
             "ollama" => Ok(ModelProvider::Ollama),
             "lmstudio" => Ok(ModelProvider::LMStudio),
+            "llamacpp" => Ok(ModelProvider::LlamaCpp),
             "custom" => Ok(ModelProvider::Custom),
             _ => Err(format!("Unknown provider: {}", s)),
         }
+    }
+}
+
+/// 全部 provider 变体（顺序即展示顺序）。
+const ALL_PROVIDERS: &[ModelProvider] = &[
+    ModelProvider::OpenAI,
+    ModelProvider::Anthropic,
+    ModelProvider::Google,
+    ModelProvider::Groq,
+    ModelProvider::DeepSeek,
+    ModelProvider::Zhipu,
+    ModelProvider::Moonshot,
+    ModelProvider::SiliconFlow,
+    ModelProvider::Ollama,
+    ModelProvider::LlamaCpp,
+    ModelProvider::LMStudio,
+    ModelProvider::Custom,
+];
+
+impl ModelProvider {
+    /// 序列化名（小写字符串）。
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            ModelProvider::OpenAI => "openai",
+            ModelProvider::Anthropic => "anthropic",
+            ModelProvider::Google => "google",
+            ModelProvider::Groq => "groq",
+            ModelProvider::DeepSeek => "deepseek",
+            ModelProvider::Zhipu => "zhipu",
+            ModelProvider::Moonshot => "moonshot",
+            ModelProvider::SiliconFlow => "siliconflow",
+            ModelProvider::Ollama => "ollama",
+            ModelProvider::LlamaCpp => "llamacpp",
+            ModelProvider::LMStudio => "lmstudio",
+            ModelProvider::Custom => "custom",
+        }
+    }
+
+    /// 该 provider 的元数据（单一事实源）。
+    pub fn spec(&self) -> &'static crate::catalog::ProviderSpec {
+        crate::catalog::ProviderSpec::find(self.as_str())
+            .expect("每个 ModelProvider 都必须有 ProviderSpec")
+    }
+
+    /// 是否必须提供 API key。
+    pub fn requires_api_key(&self) -> bool {
+        self.spec().requires_api_key
+    }
+
+    /// 内置默认 API 地址。
+    pub fn default_base_url(&self) -> String {
+        self.spec().default_base_url.to_string()
+    }
+
+    /// 是否使用 OpenAI 风格的 Chat Completions 协议（Anthropic 是唯一例外）。
+    pub fn is_compatible_with_openai_api(&self) -> bool {
+        !matches!(self.spec().client, crate::catalog::ClientKind::Anthropic)
+    }
+
+    /// 全部变体。
+    pub fn all() -> &'static [ModelProvider] {
+        ALL_PROVIDERS
     }
 }
 
@@ -76,26 +128,7 @@ pub struct ModelConfig {
 impl ModelConfig {
     /// 该供应商的内置 API 地址；`Custom` 没有默认值，返回空串。
     pub fn default_base_url(&self) -> String {
-        match self.provider {
-            ModelProvider::OpenAI => "https://api.openai.com/v1/chat/completions".to_string(),
-            ModelProvider::Anthropic => "https://api.anthropic.com/v1/messages".to_string(),
-            ModelProvider::Google => {
-                "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
-                    .to_string()
-            }
-            ModelProvider::Groq => "https://api.groq.com/openai/v1/chat/completions".to_string(),
-            ModelProvider::DeepSeek => "https://api.deepseek.com/v1/chat/completions".to_string(),
-            ModelProvider::Zhipu => {
-                "https://open.bigmodel.cn/api/paas/v4/chat/completions".to_string()
-            }
-            ModelProvider::Moonshot => "https://api.moonshot.cn/v1/chat/completions".to_string(),
-            ModelProvider::SiliconFlow => {
-                "https://api.siliconflow.cn/v1/chat/completions".to_string()
-            }
-            ModelProvider::Ollama => "http://localhost:11434/v1/chat/completions".to_string(),
-            ModelProvider::LMStudio => "http://localhost:1234/v1/chat/completions".to_string(),
-            ModelProvider::Custom => String::new(),
-        }
+        self.provider.default_base_url()
     }
 
     /// 实际生效的地址：用户配置的 `base_url` 优先，否则回退到内置默认值。
@@ -109,19 +142,7 @@ impl ModelConfig {
     ///
     /// 注意 Anthropic 是唯一不兼容的例外。
     pub fn is_compatible_with_openai_api(&self) -> bool {
-        matches!(
-            self.provider,
-            ModelProvider::OpenAI
-                | ModelProvider::Google
-                | ModelProvider::Groq
-                | ModelProvider::DeepSeek
-                | ModelProvider::Zhipu
-                | ModelProvider::Moonshot
-                | ModelProvider::SiliconFlow
-                | ModelProvider::Ollama
-                | ModelProvider::LMStudio
-                | ModelProvider::Custom
-        )
+        self.provider.is_compatible_with_openai_api()
     }
 }
 
@@ -131,4 +152,65 @@ pub fn default_model(models: &[ModelConfig]) -> Option<&ModelConfig> {
         .iter()
         .find(|m| m.is_default && m.enabled)
         .or_else(|| models.iter().find(|m| m.enabled))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_variant_has_a_spec() {
+        for p in ModelProvider::all() {
+            assert_eq!(p.spec().id, p.as_str(), "missing spec for {p:?}");
+        }
+    }
+
+    #[test]
+    fn llamacpp_round_trips_and_delegates() {
+        let p: ModelProvider = "llamacpp".parse().unwrap();
+        assert_eq!(p, ModelProvider::LlamaCpp);
+        assert_eq!(p.to_string(), "llamacpp");
+        assert!(p.default_base_url().contains(":9931"));
+        assert!(!p.requires_api_key());
+        assert!(p.is_compatible_with_openai_api());
+    }
+
+    #[test]
+    fn anthropic_is_the_only_incompatible_provider() {
+        for p in ModelProvider::all() {
+            assert_eq!(
+                p.is_compatible_with_openai_api(),
+                *p != ModelProvider::Anthropic
+            );
+        }
+    }
+
+    #[test]
+    fn default_base_urls_are_unchanged_for_key_providers() {
+        assert_eq!(
+            ModelProvider::OpenAI.default_base_url(),
+            "https://api.openai.com/v1/chat/completions"
+        );
+        assert_eq!(
+            ModelProvider::Anthropic.default_base_url(),
+            "https://api.anthropic.com/v1/messages"
+        );
+        assert_eq!(
+            ModelProvider::Ollama.default_base_url(),
+            "http://localhost:11434/v1/chat/completions"
+        );
+        assert_eq!(
+            ModelProvider::LMStudio.default_base_url(),
+            "http://localhost:1234/v1/chat/completions"
+        );
+        assert_eq!(ModelProvider::Custom.default_base_url(), "");
+    }
+
+    #[test]
+    fn old_config_json_without_llamacpp_still_deserializes() {
+        let json = r#"{"id":"m","name":"gpt-4o","display_name":"GPT","provider":"openai","api_key":"","base_url":null,"is_default":true,"enabled":true,"context_window":null,"max_tokens":null}"#;
+        let m: ModelConfig = serde_json::from_str(json).expect("old config must load");
+        assert_eq!(m.provider, ModelProvider::OpenAI);
+        assert!(m.is_default);
+    }
 }

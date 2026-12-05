@@ -64,3 +64,11 @@ fn builds_openai_compatible_provider_without_a_config_path() {
         create_rig_provider(&config).expect("default openai-compatible provider should build");
     assert_eq!(built.model_id(), "local-model");
 }
+
+#[test]
+fn builds_llamacpp_provider_from_default_url() {
+    let config = model_config(ModelProvider::LlamaCpp, "local-model", None);
+
+    let built = create_rig_provider(&config).expect("llamacpp should build");
+    assert_eq!(built.model_id(), "local-model");
+}

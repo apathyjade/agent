@@ -45,7 +45,8 @@ use rig::driver::DynModel;
 use rig::operation::Completion;
 use rig::streaming::{Item, StreamEvent};
 
-use crate::model::{ModelConfig, ModelProvider};
+use crate::catalog::ClientKind;
+use crate::model::ModelConfig;
 use crate::provider::{ApprovalGate, ProviderBox, ToolRuntime, TurnOutcome};
 use crate::tool_policy::{shared_state, InvalidCallHook, SharedPolicyState, ToolPolicyHook};
 use agent_core::error::{AppError, Result};
@@ -351,8 +352,8 @@ pub fn create_rig_provider_with_approval(
 ) -> Result<Box<dyn ProviderBox>> {
     let model_id = model.name.clone();
 
-    match model.provider {
-        ModelProvider::OpenAI => {
+    match model.provider.spec().client {
+        ClientKind::OpenAi => {
             let client = rig::providers::openai::OpenAI::new(model.api_key.clone());
             Ok(Box::new(RigProvider::new_with_approval(
                 client.chat(model_id.clone()),
@@ -361,7 +362,7 @@ pub fn create_rig_provider_with_approval(
             )))
         }
 
-        ModelProvider::Anthropic => {
+        ClientKind::Anthropic => {
             let client = rig::providers::anthropic::Anthropic::new(model.api_key.clone());
             Ok(Box::new(RigProvider::new_with_approval(
                 client.completion(model_id.clone()),
@@ -370,7 +371,7 @@ pub fn create_rig_provider_with_approval(
             )))
         }
 
-        ModelProvider::Google => {
+        ClientKind::Gemini => {
             let client = rig::providers::gemini::Gemini::new(model.api_key.clone());
             Ok(Box::new(RigProvider::new_with_approval(
                 client.completion(model_id.clone()),
@@ -379,7 +380,7 @@ pub fn create_rig_provider_with_approval(
             )))
         }
 
-        ModelProvider::Groq => {
+        ClientKind::Groq => {
             let client = rig::providers::groq::new(model.api_key.clone());
             Ok(Box::new(RigProvider::new_with_approval(
                 client.chat(model_id.clone()),
@@ -388,7 +389,7 @@ pub fn create_rig_provider_with_approval(
             )))
         }
 
-        ModelProvider::DeepSeek => {
+        ClientKind::DeepSeek => {
             let client = rig::providers::deepseek::new(model.api_key.clone());
             Ok(Box::new(RigProvider::new_with_approval(
                 client.chat(model_id.clone()),
@@ -397,7 +398,7 @@ pub fn create_rig_provider_with_approval(
             )))
         }
 
-        ModelProvider::Ollama => {
+        ClientKind::Ollama => {
             // Rig 的 Ollama client 指向 daemon 根地址并自行拼 API 路径，因此先
             // 把配置里的 OpenAI 风格 URL 削到 origin。
             let client = match model.base_url.as_deref() {
@@ -417,7 +418,7 @@ pub fn create_rig_provider_with_approval(
             )))
         }
 
-        ModelProvider::Moonshot => {
+        ClientKind::Moonshot => {
             let client = rig::providers::moonshot::new(model.api_key.clone());
             Ok(Box::new(RigProvider::new_with_approval(
                 client.chat(model_id.clone()),
@@ -435,10 +436,7 @@ pub fn create_rig_provider_with_approval(
         // 用户配置的自定义 `base_url` 往往已包含完整路径（例如
         // ".../v1/chat/completions"）。由于 Rig 会自己再拼一次路径，这里先剥掉
         // 已知后缀。
-        ModelProvider::Zhipu
-        | ModelProvider::SiliconFlow
-        | ModelProvider::LMStudio
-        | ModelProvider::Custom => {
+        ClientKind::OpenAiCompatible => {
             let effective_base_url = model.effective_base_url();
             let has_custom_base = model.base_url.is_some();
             let api_base = strip_api_suffix(&effective_base_url);
