@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use agent_core::error::{AppError, Result};
 use agent_core::keychain;
-use agent_llm::catalog::{PROVIDER_MODELS, PROVIDER_OPTIONS};
+use agent_llm::catalog::{ProviderSpec, PROVIDER_SPECS};
 use agent_llm::model::{ModelConfig, ModelProvider};
 use agent_llm::provider::ProviderRegistry;
 
@@ -41,10 +41,15 @@ pub struct AvailableModel {
     pub context_window: Option<u32>,
 }
 
+/// 按 provider id 查是否需要 API key；未知 provider 保守地要求 key。
+fn provider_requires_api_key(id: &str) -> bool {
+    ProviderSpec::find(id).map(|s| s.requires_api_key).unwrap_or(true)
+}
+
 /// 列出所有内置 provider 的配置状态。
 ///
 /// 对每个 provider 计算：是否已配置、已启用哪些模型、可供选择的模型列表。
-/// 尚未配置任何模型的 provider 会回退到内置模型目录（`PROVIDER_MODELS`），
+/// 尚未配置任何模型的 provider 会回退到内置模型目录（`PROVIDER_SPECS`），
 /// 让用户有东西可选。
 pub async fn list_providers(state: &AppState) -> Result<Vec<ProviderStatus>> {
     let config = state.config.lock().await;
@@ -52,15 +57,15 @@ pub async fn list_providers(state: &AppState) -> Result<Vec<ProviderStatus>> {
     let registered_ids = provider_registry.get_registered_model_ids();
     drop(provider_registry);
 
-    let providers = PROVIDER_OPTIONS
+    let providers = PROVIDER_SPECS
         .iter()
-        .map(|(id, name, base_url, default_model)| {
+        .map(|spec| {
             let models: Vec<&ModelConfig> = config
                 .models
                 .iter()
-                .filter(|m| m.provider.to_string() == *id)
+                .filter(|m| m.provider.to_string() == spec.id)
                 .collect();
-            let requires_key = *id != "ollama" && *id != "lmstudio";
+            let requires_key = spec.requires_api_key;
             let has_configured = models.iter().any(|m| {
                 if !m.enabled {
                     return false;
@@ -71,26 +76,14 @@ pub async fn list_providers(state: &AppState) -> Result<Vec<ProviderStatus>> {
             });
             let available_models: Vec<AvailableModel> = if models.is_empty() || !has_configured {
                 // 该 provider 还没有可用模型：展示内置模型目录，供用户挑选。
-                PROVIDER_MODELS
+                spec.models
                     .iter()
-                    .find(|(pid, _)| *pid == *id)
-                    .map(|(_, model_ids)| {
-                        model_ids
-                            .iter()
-                            .map(|mid| AvailableModel {
-                                id: mid.to_string(),
-                                name: mid.to_string(),
-                                context_window: None,
-                            })
-                            .collect()
+                    .map(|mid| AvailableModel {
+                        id: mid.to_string(),
+                        name: mid.to_string(),
+                        context_window: None,
                     })
-                    .unwrap_or_else(|| {
-                        vec![AvailableModel {
-                            id: default_model.to_string(),
-                            name: default_model.to_string(),
-                            context_window: None,
-                        }]
-                    })
+                    .collect()
             } else {
                 models
                     .iter()
@@ -103,10 +96,10 @@ pub async fn list_providers(state: &AppState) -> Result<Vec<ProviderStatus>> {
             };
 
             ProviderStatus {
-                id: id.to_string(),
-                name: name.to_string(),
+                id: spec.id.to_string(),
+                name: spec.label.to_string(),
                 configured: !requires_key || has_configured,
-                base_url: Some(base_url.to_string()),
+                base_url: Some(spec.default_base_url.to_string()),
                 enabled_models: models
                     .iter()
                     .filter(|m| m.enabled)
@@ -158,7 +151,7 @@ pub async fn setup_provider(
     }
 
     // 把 API key 存进系统 keychain；失败时回落到 config.json。
-    let requires_api_key = provider != "ollama" && provider != "lmstudio";
+    let requires_api_key = provider_requires_api_key(&provider);
     let mut keychain_failed = false;
     if requires_api_key && !api_key.is_empty() {
         keychain_failed = !store_api_keys(&enabled_models, &api_key);
@@ -238,8 +231,7 @@ pub async fn update_provider_config(
             providers.remove_model(&model.id);
             if model.enabled {
                 let resolved = keychain::resolve_api_key(&model.id, &model.api_key);
-                let needs_key = model.provider.to_string() != "ollama"
-                    && model.provider.to_string() != "lmstudio";
+                let needs_key = model.provider.requires_api_key();
                 if !needs_key || !resolved.is_empty() {
                     let mut cfg = model.clone();
                     cfg.api_key = resolved;
@@ -410,5 +402,18 @@ fn register_models(
             };
             providers.add_model(cfg);
         }
+    }
+}
+
+#[cfg(test)]
+mod key_tests {
+    use super::*;
+
+    #[test]
+    fn requires_key_lookup_matches_spec() {
+        assert!(!provider_requires_api_key("llamacpp"));
+        assert!(!provider_requires_api_key("ollama"));
+        assert!(provider_requires_api_key("custom"));
+        assert!(provider_requires_api_key("unknown-provider"));
     }
 }
