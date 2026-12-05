@@ -6,6 +6,7 @@
 
 use std::collections::HashSet;
 use std::sync::Arc;
+use std::time::Instant;
 
 use chrono::Utc;
 use tokio::sync::Mutex;
@@ -13,6 +14,7 @@ use tokio::sync::Mutex;
 use crate::orchestrator::plan_error::ExecutionError;
 use crate::orchestrator::plan_types::*;
 use crate::tools::registry::ToolRegistry;
+use agent_core::llm_trace::TraceCtx;
 use agent_core::util::truncate_chars;
 use agent_llm::provider::ProviderRegistry;
 use agent_llm::util::extract_json;
@@ -57,12 +59,44 @@ impl LlmPlanner {
         tools_enabled: bool,
         context: Option<&str>,
     ) -> Result<ExecutionPlan, ExecutionError> {
+        self.generate_plan_with_policy_traced(
+            goal,
+            session_id,
+            model_id,
+            allowed_tools,
+            tools_enabled,
+            context,
+            None,
+        )
+        .await
+    }
+
+    /// 同 [`Self::generate_plan_with_policy`]，并把规划调用的请求/响应原文
+    /// 投递给留痕出口。
+    #[allow(clippy::too_many_arguments)]
+    pub async fn generate_plan_with_policy_traced(
+        &self,
+        goal: &str,
+        session_id: &str,
+        model_id: Option<&str>,
+        allowed_tools: Option<&[String]>,
+        tools_enabled: bool,
+        context: Option<&str>,
+        trace: Option<&TraceCtx>,
+    ) -> Result<ExecutionPlan, ExecutionError> {
         let tool_lines = self
             .collect_tool_catalog(allowed_tools, tools_enabled)
             .await;
 
         let (mid, content) = self
-            .call_planner(model_id, &tool_lines, tools_enabled, goal, context)
+            .call_planner(
+                model_id,
+                &tool_lines,
+                tools_enabled,
+                goal,
+                context,
+                trace,
+            )
             .await?;
 
         let plan_value = parse_planner_json(&content)?;
@@ -133,6 +167,7 @@ impl LlmPlanner {
         tools_enabled: bool,
         goal: &str,
         context: Option<&str>,
+        trace: Option<&TraceCtx>,
     ) -> Result<(String, String), ExecutionError> {
         let (mid, provider) = {
             let providers = self.providers.lock().await;
@@ -157,13 +192,45 @@ impl LlmPlanner {
         let planner_system = build_planner_prompt(tool_lines, tools_enabled);
         let user_message = build_planner_user_message(goal, context);
 
-        let content = provider
-            .prompt(&planner_system, &user_message)
-            .await
-            .map_err(|e| ExecutionError::StepFailed {
-                step: 0,
-                message: format!("Planner LLM call failed: {}", e),
-            })?;
+        let request = serde_json::json!({
+            "kind": "plan",
+            "system": planner_system,
+            "user": user_message,
+            "tools_enabled": tools_enabled,
+            "tool_lines": tool_lines,
+        });
+        let started_at = Utc::now();
+        let clock = Instant::now();
+
+        let content = match provider.prompt(&planner_system, &user_message).await {
+            Ok(content) => {
+                if let Some(ctx) = trace {
+                    ctx.record_ok(
+                        Some(&mid),
+                        started_at,
+                        clock.elapsed().as_millis() as i64,
+                        &request,
+                        &serde_json::json!({ "kind": "plan", "raw": content }),
+                    );
+                }
+                content
+            }
+            Err(e) => {
+                if let Some(ctx) = trace {
+                    ctx.record_err(
+                        Some(&mid),
+                        started_at,
+                        clock.elapsed().as_millis() as i64,
+                        &request,
+                        &e.to_string(),
+                    );
+                }
+                return Err(ExecutionError::StepFailed {
+                    step: 0,
+                    message: format!("Planner LLM call failed: {}", e),
+                });
+            }
+        };
 
         Ok((mid, content))
     }

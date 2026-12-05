@@ -122,6 +122,12 @@ impl Server {
             methods::SESSION_GET_TURN_LOG => {
                 session_methods::get_session_turn_log(&self.state, &request.params).await
             }
+            methods::SESSION_GET_LLM_TRACES => {
+                session_methods::get_session_llm_traces(&self.state, &request.params).await
+            }
+            methods::SESSION_GET_LLM_TRACE => {
+                session_methods::get_session_llm_trace(&self.state, &request.params).await
+            }
             methods::MODEL_LIST => model_methods::get_models(&self.state, &request.params).await,
             methods::MODEL_ADD => model_methods::add_model(&self.state, &request.params).await,
             methods::MODEL_REMOVE => {

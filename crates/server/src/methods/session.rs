@@ -181,6 +181,23 @@ pub async fn get_session_turn_log(state: &AppState, params: &Value) -> Result<Va
     serde_json::to_value(log).map_err(|error| serialization_failure(&error))
 }
 
+/// 列出某回合的全部 LLM 调用摘要。
+pub async fn get_session_llm_traces(state: &AppState, params: &Value) -> Result<Value, RpcError> {
+    let traces =
+        agent_api::session::get_session_llm_traces(state, required_str(params, "turn_id")?)
+            .await
+            .map_err(internal)?;
+    serde_json::to_value(traces).map_err(|error| serialization_failure(&error))
+}
+
+/// 读取单次 LLM 调用的完整原文；不存在返回 `null`。
+pub async fn get_session_llm_trace(state: &AppState, params: &Value) -> Result<Value, RpcError> {
+    let trace = agent_api::session::get_session_llm_trace(state, required_str(params, "id")?)
+        .await
+        .map_err(internal)?;
+    serde_json::to_value(trace).map_err(|error| serialization_failure(&error))
+}
+
 /// 取必需字符串参数。
 fn required_str(params: &Value, key: &str) -> Result<String, RpcError> {
     params

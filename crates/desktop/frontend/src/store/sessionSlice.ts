@@ -12,7 +12,13 @@ import type {
 } from '../types';
 import type { IntentResolvedEvent, SessionIntentState, TurnIntentOutcome } from '../api/intent';
 import type { DecomposedIntentPayload, PlanConfirmIntent, ScopePayload } from '../api/plan';
-import type { SessionLogEvent, TurnLogEntry, TurnLogSummary } from '../api/session';
+import type {
+  LlmTraceEvent,
+  LlmTraceSummary,
+  SessionLogEvent,
+  TurnLogEntry,
+  TurnLogSummary,
+} from '../api/session';
 import { buildPlanConfirmIntents } from '../api/plan';
 import * as api from '../api/tauri';
 import { applyStreamChunk } from './streamChunk';
@@ -65,6 +71,8 @@ export interface SessionSlice {
   liveTurnLog: { turnId: string; entries: TurnLogEntry[] } | null;
   sessionLogs: TurnLogSummary[];
   sessionLogOpen: boolean;
+  llmTracesByTurn: Record<string, LlmTraceSummary[]>;
+  panelWidth: number;
 
   beginTurn: () => string;
   appendLiveLog: (payload: SessionLogEvent) => void;
@@ -72,6 +80,9 @@ export interface SessionSlice {
   fetchSessionLogs: () => Promise<void>;
   openSessionLog: () => void;
   closeSessionLog: () => void;
+  setPanelWidth: (width: number) => void;
+  appendLlmTrace: (payload: LlmTraceEvent) => void;
+  fetchLlmTraces: (turnId: string) => Promise<void>;
 
   requestPlan: (content: string) => Promise<'chat' | 'confirm'>;
   confirmPlan: () => Promise<void>;
@@ -160,6 +171,15 @@ export const createSessionSlice: StateCreator<any, [], [], SessionSlice> = (set,
   liveTurnLog: null,
   sessionLogs: [],
   sessionLogOpen: false,
+  llmTracesByTurn: {},
+  panelWidth: (() => {
+    try {
+      const saved = Number(localStorage.getItem('session-log-panel-width'));
+      return Number.isFinite(saved) && saved >= 360 && saved <= 900 ? saved : 480;
+    } catch {
+      return 480;
+    }
+  })(),
 
   fetchSessions: async () => {
     get().setLoading(true);
@@ -457,6 +477,46 @@ export const createSessionSlice: StateCreator<any, [], [], SessionSlice> = (set,
   },
 
   closeSessionLog: () => set({ sessionLogOpen: false }),
+
+  setPanelWidth: (width) => {
+    const panelWidth = Math.min(900, Math.max(360, Math.round(width)));
+    set({ panelWidth });
+    try {
+      localStorage.setItem('session-log-panel-width', String(panelWidth));
+    } catch {
+      // 本地存储不可用时仍保留当前会话内宽度。
+    }
+  },
+
+  appendLlmTrace: (payload) => {
+    if (payload.session_id !== get().currentSession?.id) return;
+    set((state: any) => {
+      const current = state.llmTracesByTurn[payload.turn_id] ?? [];
+      if (current.some((trace: LlmTraceSummary) => trace.seq === payload.trace.seq)) return {};
+      return {
+        llmTracesByTurn: {
+          ...state.llmTracesByTurn,
+          [payload.turn_id]: [...current, payload.trace].sort(
+            (left: LlmTraceSummary, right: LlmTraceSummary) => left.seq - right.seq,
+          ),
+        },
+      };
+    });
+  },
+
+  fetchLlmTraces: async (turnId) => {
+    try {
+      const traces = await api.getSessionLlmTraces(turnId);
+      set((state: any) => ({
+        llmTracesByTurn: {
+          ...state.llmTracesByTurn,
+          [turnId]: traces,
+        },
+      }));
+    } catch (err) {
+      console.error('Failed to fetch LLM traces:', err);
+    }
+  },
 
   // ── 拆解确认（plan）──
 

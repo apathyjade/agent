@@ -17,7 +17,7 @@ import { PlanConfirmDialog } from './PlanConfirmDialog';
 import { SessionIntentSelector } from './SessionIntentSelector';
 import { IntentResolvedBadge, IntentUncertaintyNotice } from './IntentResolvedBadge';
 import { ToolApprovalDialog } from './ToolApprovalDialog';
-import { SessionLogDrawer } from './SessionLogDrawer';
+import { SessionLogPanel } from './SessionLogPanel';
 import { ClarifyPrompt } from './ClarifyPrompt';
 import type { Message } from '../../types';
 
@@ -171,7 +171,8 @@ export function ChatArea() {
   if (!currentSession) return null;
 
   return (
-    <div className="h-full flex flex-col bg-white dark:bg-gray-900 transition-colors">
+    <div className="h-full min-w-0 flex flex-row bg-white dark:bg-gray-900 transition-colors">
+      <div className="h-full min-w-0 flex-1 flex flex-col">
       {/* Top status bar — session context badges */}
       <div className="flex items-center justify-between px-6 py-2.5 border-b border-gray-100 dark:border-gray-700 bg-white/80 dark:bg-gray-900/80 backdrop-blur-sm flex-shrink-0">
         <div className="flex items-center gap-2 flex-wrap min-w-0">
@@ -434,9 +435,6 @@ export function ChatArea() {
         onUpdateInstruction={updatePlanIntent}
       />
 
-      {/* 会话日志抽屉 */}
-      <SessionLogDrawer />
-
       {/* 澄清提示卡：意图路由要求澄清时展示在输入行上方 */}
       {clarifyPrompt && (
         <div className="border-t border-gray-100 dark:border-gray-700 bg-white dark:bg-gray-900 flex-shrink-0">
@@ -457,6 +455,8 @@ export function ChatArea() {
           <ChatInput onSend={handleChatSend} disabled={isStreaming} />
         </div>
       </div>
+      </div>
+      <SessionLogPanel />
     </div>
   );
 }

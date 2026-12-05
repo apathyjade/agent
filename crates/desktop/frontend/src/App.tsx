@@ -21,7 +21,7 @@ import { ToastContainer } from './components/common/Toast';
 import { useStore } from './store';
 import { setWindowPosition } from './api/tauri';
 import type { PlanProgressEvent, ExecutionLogEntry } from './types';
-import type { SessionLogEvent, SessionLogDoneEvent } from './api/session';
+import type { LlmTraceEvent, SessionLogEvent, SessionLogDoneEvent } from './api/session';
 import type { IntentResolvedEvent } from './api/intent';
 import './styles/global.css';
 
@@ -153,7 +153,7 @@ function App() {
     };
   }, []);
 
-  // 会话日志：回合结束收起实时区，抽屉打开时刷新历史列表
+  // 会话日志：回合结束收起实时区，面板打开时刷新历史列表
   useEffect(() => {
     const unlisten = listen<SessionLogDoneEvent>('session_log_done', (event) => {
       const store = useStore.getState();
@@ -162,6 +162,16 @@ function App() {
       if (store.sessionLogOpen) {
         void store.fetchSessionLogs();
       }
+    });
+    return () => {
+      unlisten.then((fn) => fn());
+    };
+  }, []);
+
+  // LLM 调用事件只携带摘要；原文由面板在展开时按需请求。
+  useEffect(() => {
+    const unlisten = listen<LlmTraceEvent>('llm_trace', (event) => {
+      useStore.getState().appendLlmTrace(event.payload);
     });
     return () => {
       unlisten.then((fn) => fn());

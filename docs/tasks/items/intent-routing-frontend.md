@@ -1,6 +1,8 @@
 ---
 type: task
+
 status: 已完成
+completed: 2026-12-05
 req: "[[prd/intent-per-turn-clarification]]"
 change: intent-routing-frontend-adapt
 verified: 6d6b535

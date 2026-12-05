@@ -10,6 +10,7 @@ import * as api from '../../api/tauri';
 import { createSessionSlice } from '../sessionSlice';
 import type { SessionSlice } from '../sessionSlice';
 import type { SessionLogEvent, TurnLogEntry } from '../../api/session';
+import type { LlmTraceEvent, LlmTraceSummary } from '../../api/session';
 
 const apiMock = vi.mocked(api);
 
@@ -90,6 +91,31 @@ describe('sessionSlice 会话日志', () => {
     store.getState().appendLiveLog(event({ session_id: 'session-2' }));
 
     expect(store.getState().liveTurnLog).toBeNull();
+  });
+
+  it('LLM 调用事件按会话过滤并按 seq 去重', () => {
+    const store = testStore();
+    store.setState({
+      currentSession: {
+        id: 'session-1',
+        title: '测试',
+        model_id: 'm',
+        created_at: '',
+        updated_at: '',
+      },
+    });
+    const trace: LlmTraceSummary = {
+      id: 'trace-1', turn_id: 'turn-1', session_id: 'session-1', seq: 2,
+      stage: 'execute', round: 1, model_id: 'm', started_at: '2026-01-01T00:00:00Z',
+      elapsed_ms: 20, request_tokens: 4, response_tokens: 8,
+      is_truncated: false, is_error: false, error: null,
+    };
+    const event: LlmTraceEvent = { session_id: 'session-1', turn_id: 'turn-1', trace };
+
+    store.getState().appendLlmTrace(event);
+    store.getState().appendLlmTrace(event);
+
+    expect(store.getState().llmTracesByTurn['turn-1']).toEqual([trace]);
   });
 
   it('fetchSessionLogs 拉取当前会话历史', async () => {

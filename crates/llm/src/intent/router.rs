@@ -18,6 +18,7 @@ use crate::intent::{
 };
 use agent_core::db::models::IntentRecord;
 use agent_core::db::repository::Database;
+use agent_core::llm_trace::TraceCtx;
 
 /// 系统级兜底意图：不参与领域归属，任何领域都把它们追加为候选，让模型可以显式
 /// 表达「这是闲聊」或「需要澄清」，而不是靠返回空数组让调用方猜。
@@ -241,9 +242,21 @@ impl IntentRouter {
     ///
     /// 每次拆解都会写入一条 [`RouteTrace`]（记录意图列表），作为只读调试数据。
     pub async fn decompose(&self, ctx: RouteContext<'_>) -> Decomposition {
+        self.decompose_traced(ctx, None).await
+    }
+
+    /// 同 [`Self::decompose`]，并把路由调用的请求/响应原文投递给留痕出口。
+    ///
+    /// `trace` 的 `stage` 由调用方给定（通常为 `route`）；路由内部两级调用共用
+    /// 同一出口，以便在会话记录里看到「拆解」与「资源收窄」两条记录。
+    pub async fn decompose_traced(
+        &self,
+        ctx: RouteContext<'_>,
+        trace: Option<TraceCtx>,
+    ) -> Decomposition {
         let started = Instant::now();
-        let mut decomposition = self.decompose_inner(&ctx).await;
-        self.apply_scope_draft(&ctx, &mut decomposition, started)
+        let mut decomposition = self.decompose_inner(&ctx, trace.as_ref()).await;
+        self.apply_scope_draft(&ctx, &mut decomposition, started, trace.as_ref())
             .await;
         self.resolve_scope(&ctx, &mut decomposition).await;
         decomposition.evidence.elapsed_ms = started.elapsed().as_millis() as u64;
@@ -287,6 +300,7 @@ impl IntentRouter {
         ctx: &RouteContext<'_>,
         decomposition: &mut Decomposition,
         started: Instant,
+        trace: Option<&TraceCtx>,
     ) {
         if decomposition.intents.is_empty() || !self.config.llm_rerank_enabled {
             return;
@@ -344,7 +358,8 @@ impl IntentRouter {
             .max(1);
         let outcome = tokio::time::timeout(
             Duration::from_millis(timeout_ms),
-            self.decomposer.narrow_scope(ctx.content, &candidates),
+            self.decomposer
+                .narrow_scope_traced(ctx.content, &candidates, trace),
         )
         .await
         .ok()
@@ -366,7 +381,11 @@ impl IntentRouter {
         }
     }
 
-    async fn decompose_inner(&self, ctx: &RouteContext<'_>) -> Decomposition {
+    async fn decompose_inner(
+        &self,
+        ctx: &RouteContext<'_>,
+        trace: Option<&TraceCtx>,
+    ) -> Decomposition {
         let started = Instant::now();
 
         if !self.config.enabled {
@@ -431,11 +450,12 @@ impl IntentRouter {
         evidence.llm_calls += 1;
         let outcome = tokio::time::timeout(
             wait,
-            self.decomposer.decompose_with_clarify(
+            self.decomposer.decompose_traced(
                 ctx.content,
                 ctx.recent_messages,
                 &candidates,
                 ctx.clarify,
+                trace,
             ),
         )
         .await;

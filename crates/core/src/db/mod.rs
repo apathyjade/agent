@@ -13,5 +13,6 @@ pub mod persona_repo;
 pub mod plan_repo;
 pub mod repository;
 pub mod scope_repo;
+pub mod llm_trace_repo;
 pub mod session_repo;
 pub mod turn_log_repo;

@@ -31,6 +31,7 @@ use agent_core::db::models::{Message as DbMessage, Session as DbSession};
 use agent_core::db::repository::Database;
 use agent_core::error::{AppError, Result};
 use agent_core::ipc::{StreamChunk, ToolCallEvent};
+use agent_core::llm_trace::TraceCtx;
 use agent_features::persona::{PersonaInfo, PersonaResolution};
 use agent_llm::intent::{
     DecisionEvidence, DecisionSource, Decomposition, ExecutionPolicy, IntentCandidate,
@@ -789,6 +790,24 @@ pub async fn get_session_turn_log(
     db.get_turn_log(&turn_id)
 }
 
+/// 列出某回合的全部 LLM 调用摘要，按调用序号升序。
+pub async fn get_session_llm_traces(
+    state: &AppState,
+    turn_id: String,
+) -> Result<Vec<agent_core::db::models::LlmTraceSummary>> {
+    let db = state.db.lock().await;
+    db.list_llm_traces(&turn_id)
+}
+
+/// 读取单次 LLM 调用的完整原文；不存在时返回 `None`。
+pub async fn get_session_llm_trace(
+    state: &AppState,
+    id: String,
+) -> Result<Option<agent_core::db::models::LlmTraceRecord>> {
+    let db = state.db.lock().await;
+    db.get_llm_trace(&id)
+}
+
 /// 覆盖保存「上一次请求上下文」的调试快照（key 为 `request_ctx:<session_id>`）。
 ///
 /// 仅用于排查提示词问题，不参与推理。
@@ -1254,7 +1273,7 @@ async fn prepare_turn_with_inputs(
     };
 
     let (decomposition, origin) =
-        resolve_turn_intents(state, session_id, &inputs, content, plan_id).await?;
+        resolve_turn_intents(state, session_id, &inputs, content, plan_id, &turn_id).await?;
 
     // 意图只解释当次问题：按 turn_id 落到 turn log，不写会话字段。
     state.turn_logs.set_intent(
@@ -1754,13 +1773,21 @@ async fn resolve_turn_intents(
     inputs: &TurnInputs,
     content: &str,
     plan_id: Option<&str>,
+    turn_id: &str,
 ) -> Result<(Decomposition, IntentOrigin)> {
     // 路由超时不能卡住发送：超时一律按不可用处理，后续消息可以重试。
     let route_timeout_ms = {
         let config = state.config.lock().await;
         config.intent.route_timeout_ms.max(1)
     };
-    let routing = resolve_decomposition(
+    // 意图路由的原文留痕：与回合共用出口，stage=route。
+    let trace = TraceCtx {
+        sink: state.llm_traces.clone(),
+        turn_id: turn_id.to_string(),
+        session_id: session_id.to_string(),
+        stage: "route".to_string(),
+    };
+    let routing = resolve_decomposition_traced(
         state.intent_router.as_ref(),
         &state.db,
         session_id,
@@ -1769,6 +1796,7 @@ async fn resolve_turn_intents(
         inputs.user_message_id.as_deref(),
         content,
         plan_id,
+        Some(&trace),
     );
     let resolved = match within_budget(route_timeout_ms, routing).await {
         Some(result) => result?,
@@ -1859,6 +1887,33 @@ pub(crate) async fn resolve_decomposition(
     content: &str,
     plan_id: Option<&str>,
 ) -> Result<ResolvedIntent> {
+    resolve_decomposition_traced(
+        router,
+        db,
+        session_id,
+        session,
+        messages,
+        user_message_id,
+        content,
+        plan_id,
+        None,
+    )
+    .await
+}
+
+/// 同 [`resolve_decomposition`]，但把路由调用的请求/响应原文投递给留痕出口。
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn resolve_decomposition_traced(
+    router: &agent_llm::intent::router::IntentRouter,
+    db: &Arc<Mutex<Database>>,
+    session_id: &str,
+    session: &DbSession,
+    messages: &[DbMessage],
+    user_message_id: Option<&str>,
+    content: &str,
+    plan_id: Option<&str>,
+    trace: Option<&TraceCtx>,
+) -> Result<ResolvedIntent> {
     if let Some(plan_id) = plan_id {
         let decomposition = {
             let db = db.lock().await;
@@ -1875,7 +1930,7 @@ pub(crate) async fn resolve_decomposition(
         });
     }
 
-    let decomposition = decompose_with_session(
+    let decomposition = decompose_with_session_traced(
         router,
         db,
         session_id,
@@ -1883,6 +1938,7 @@ pub(crate) async fn resolve_decomposition(
         messages,
         user_message_id,
         content,
+        trace,
     )
     .await;
     Ok(ResolvedIntent {
@@ -1893,7 +1949,8 @@ pub(crate) async fn resolve_decomposition(
 
 /// 用会话绑定的领域拆解一条消息。领域是硬过滤：无绑定时候选为空，直接走
 /// 普通聊天兜底。
-pub(crate) async fn decompose_with_session(
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn decompose_with_session_traced(
     router: &agent_llm::intent::router::IntentRouter,
     db: &Arc<Mutex<Database>>,
     session_id: &str,
@@ -1901,6 +1958,7 @@ pub(crate) async fn decompose_with_session(
     messages: &[DbMessage],
     user_message_id: Option<&str>,
     content: &str,
+    trace: Option<&TraceCtx>,
 ) -> Decomposition {
     let pinned = session.intent_domain_mode == MODE_PINNED && session.intent_domain_id.is_some();
     let project_root: Option<std::path::PathBuf> = {
@@ -1918,16 +1976,19 @@ pub(crate) async fn decompose_with_session(
     let session_tools = session_enabled_tools(session);
     let clarify = load_clarify_context(db, session_id).await;
     router
-        .decompose(RouteContext {
-            session_id,
-            content,
-            recent_messages: &recent_messages,
-            prior_domain: session.intent_domain_id.as_deref(),
-            pinned,
-            project_root: project_root.as_deref(),
-            session_tools: session_tools.as_deref(),
-            clarify: clarify.as_ref(),
-        })
+        .decompose_traced(
+            RouteContext {
+                session_id,
+                content,
+                recent_messages: &recent_messages,
+                prior_domain: session.intent_domain_id.as_deref(),
+                pinned,
+                project_root: project_root.as_deref(),
+                session_tools: session_tools.as_deref(),
+                clarify: clarify.as_ref(),
+            },
+            trace.cloned(),
+        )
         .await
 }
 
@@ -2350,7 +2411,13 @@ async fn execute_fast_non_streaming(
     turn: &PreparedTurn,
 ) -> Result<agent_llm::provider::TurnOutcome> {
     let mut agent = ToolLoop::new(state.providers.clone(), state.tools.clone())
-        .with_workspace(turn.workspace.clone());
+        .with_workspace(turn.workspace.clone())
+        .with_trace(Some(TraceCtx {
+            sink: state.llm_traces.clone(),
+            turn_id: turn.turn_id.clone(),
+            session_id: turn.session.id.clone(),
+            stage: "execute".to_string(),
+        }));
     if let Some(max_iter) = turn.max_iterations {
         agent = agent.with_max_iterations(max_iter);
     }
@@ -2420,11 +2487,16 @@ async fn execute_fast_streaming(
     turn: &PreparedTurn,
 ) -> Result<String> {
     let mut agent = ToolLoop::new(state.providers.clone(), state.tools.clone())
-        .with_workspace(turn.workspace.clone());
+        .with_workspace(turn.workspace.clone())
+        .with_trace(Some(TraceCtx {
+            sink: state.llm_traces.clone(),
+            turn_id: turn.turn_id.clone(),
+            session_id: turn.session.id.clone(),
+            stage: "execute".to_string(),
+        }));
     if let Some(max_iter) = turn.max_iterations {
         agent = agent.with_max_iterations(max_iter);
     }
-
     let mut stream = agent
         .run_stream(
             &turn.model_id,
@@ -2801,7 +2873,13 @@ async fn run_deep_turn(
     .with_tool_policy(turn.allowed_tools.clone(), turn.tools_enabled)
     .with_system_prompt(Some(turn.agent_task_system_prompt()))
     .with_max_iterations(turn.max_iterations)
-    .with_workspace(turn.workspace.clone());
+    .with_workspace(turn.workspace.clone())
+    .with_trace(Some(TraceCtx {
+        sink: state.llm_traces.clone(),
+        turn_id: turn.turn_id.clone(),
+        session_id: turn.session.id.clone(),
+        stage: "execute".to_string(),
+    }));
 
     let (event_tx, event_rx) = tokio::sync::mpsc::channel::<PlanProgressEvent>(32);
     let forwarder = spawn_progress_forwarder(app_handle, event_rx, forward_progress);
@@ -2938,7 +3016,13 @@ pub(crate) async fn execute_planned_turn(
     .with_tool_policy(None, turn.tools_enabled)
     .with_system_prompt(Some(turn.agent_task_system_prompt()))
     .with_max_iterations(turn.max_iterations)
-    .with_workspace(turn.workspace.clone());
+    .with_workspace(turn.workspace.clone())
+    .with_trace(Some(TraceCtx {
+        sink: state.llm_traces.clone(),
+        turn_id: turn.turn_id.clone(),
+        session_id: turn.session.id.clone(),
+        stage: "execute".to_string(),
+    }));
 
     let (event_tx, event_rx) = tokio::sync::mpsc::channel::<PlanProgressEvent>(32);
     let forwarder = spawn_progress_forwarder(app_handle, event_rx, true);
@@ -3126,15 +3210,23 @@ async fn plan_deep_turn(
 ) -> std::result::Result<agent_engine::orchestrator::plan_types::ExecutionPlan, String> {
     let planner = LlmPlanner::new(state.providers.clone(), state.tools.clone());
     let context = turn.deep_context();
+    // 规划调用的原文留痕：与回合共用出口，stage=plan。
+    let trace = TraceCtx {
+        sink: state.llm_traces.clone(),
+        turn_id: turn.turn_id.clone(),
+        session_id: turn.session.id.clone(),
+        stage: "plan".to_string(),
+    };
 
     match planner
-        .generate_plan_with_policy(
+        .generate_plan_with_policy_traced(
             &turn.user_content,
             &turn.session.id,
             Some(&turn.model_id),
             turn.allowed_tools.as_deref(),
             turn.tools_enabled,
             Some(&context),
+            Some(&trace),
         )
         .await
     {

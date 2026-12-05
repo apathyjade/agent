@@ -104,6 +104,10 @@ impl Database {
             params![id],
         )?;
         self.conn.execute(
+            "DELETE FROM session_llm_traces WHERE session_id = ?1",
+            params![id],
+        )?;
+        self.conn.execute(
             "DELETE FROM session_summaries WHERE session_id = ?1",
             params![id],
         )?;

@@ -38,6 +38,10 @@ pub const SESSION_GET_REQUEST_CONTEXT: &str = "session.get_request_context";
 pub const SESSION_GET_TURN_LOGS: &str = "session.get_session_turn_logs";
 /// 读取单个回合日志。
 pub const SESSION_GET_TURN_LOG: &str = "session.get_session_turn_log";
+/// 列出某回合的全部 LLM 调用摘要（不含原文）。
+pub const SESSION_GET_LLM_TRACES: &str = "session.get_session_llm_traces";
+/// 读取单次 LLM 调用的完整原文。
+pub const SESSION_GET_LLM_TRACE: &str = "session.get_session_llm_trace";
 
 /// 列出可用模型。
 pub const MODEL_LIST: &str = "model.get_models";

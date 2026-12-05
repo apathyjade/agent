@@ -13,6 +13,7 @@ use rig::completion::Message;
 
 use crate::tools::registry::ToolRegistry;
 use agent_core::error::Result;
+use agent_core::llm_trace::TraceCtx;
 use agent_llm::provider::{ProviderRegistry, ToolRuntime, TurnOutcome};
 
 // ================================================================
@@ -62,6 +63,65 @@ pub struct ToolResultInfo {
     pub is_error: bool,
 }
 
+/// 把对话历史序列化成留痕里的 JSON；序列化失败时退化为空数组。
+fn history_json(history: &[Message]) -> serde_json::Value {
+    serde_json::to_value(history).unwrap_or(serde_json::Value::Null)
+}
+
+/// 结束当前轮次：投递一条重建记录，并把该轮追加进后续轮次的历史。
+///
+/// 空轮次（没有文本、没有工具调用、没有结果）直接跳过。
+#[allow(clippy::too_many_arguments)]
+fn flush_round(
+    trace: Option<&TraceCtx>,
+    model_id: &str,
+    preamble: &str,
+    prompt: &str,
+    history: &[Message],
+    transcript: &mut Vec<serde_json::Value>,
+    round: &mut usize,
+    text: &mut String,
+    calls: &mut Vec<serde_json::Value>,
+    results: &mut Vec<serde_json::Value>,
+) {
+    if text.is_empty() && calls.is_empty() && results.is_empty() {
+        return;
+    }
+    let index = *round + 1;
+    let request = serde_json::json!({
+        "kind": "execute",
+        "reconstructed": true,
+        "round": index,
+        "system": preamble,
+        "user": prompt,
+        "history": history_json(history),
+        "prior_rounds": transcript,
+    });
+    let response = serde_json::json!({
+        "kind": "execute",
+        "reconstructed": true,
+        "round": index,
+        "assistant": text,
+        "tool_calls": calls,
+        "tool_results": results,
+    });
+
+    if let Some(ctx) = trace {
+        ctx.record_round(index, Some(model_id), chrono::Utc::now(), &request, &response);
+    }
+
+    transcript.push(serde_json::json!({
+        "round": index,
+        "assistant": text,
+        "tool_calls": calls,
+        "tool_results": results,
+    }));
+    *round = index;
+    text.clear();
+    calls.clear();
+    results.clear();
+}
+
 // ================================================================
 // ToolLoop —— 内部使用 ProviderBox 的简化 agent 循环。
 //
@@ -76,6 +136,8 @@ pub struct ToolLoop {
     max_iterations: usize,
     /// 本轮工作区根目录；`None` 时文件工具与 shell 使用进程 CWD。
     workspace: Option<std::path::PathBuf>,
+    /// 原文留痕出口；`None` 时不记录（测试与后台内部调用）。
+    trace: Option<TraceCtx>,
 }
 
 impl ToolLoop {
@@ -86,7 +148,14 @@ impl ToolLoop {
             tools,
             max_iterations: 10,
             workspace: None,
+            trace: None,
         }
+    }
+
+    /// 绑定原文留痕出口：每次工具轮次都会投递一条重建记录。
+    pub fn with_trace(mut self, trace: Option<TraceCtx>) -> Self {
+        self.trace = trace;
+        self
     }
 
     /// 设置最大迭代轮数（至少 1 轮）。
@@ -129,7 +198,21 @@ impl ToolLoop {
         };
         let max_turns = self.max_iterations.max(1);
 
-        if history.is_empty() {
+        // 非流式入口拿不到逐轮事件，只能记一条整体调用（标注非重建）。
+        let request = serde_json::json!({
+            "kind": "execute",
+            "mode": "non_streaming",
+            "reconstructed": false,
+            "system": preamble,
+            "user": prompt,
+            "history": history_json(&history),
+            "tools_enabled": tools_enabled,
+            "allowed_tools": allowed_tools,
+        });
+        let started_at = chrono::Utc::now();
+        let clock = std::time::Instant::now();
+
+        let outcome = if history.is_empty() {
             provider
                 .prompt_with_tools(&preamble, &prompt, tools, max_turns)
                 .await
@@ -137,7 +220,28 @@ impl ToolLoop {
             provider
                 .chat_with_tools(&preamble, &prompt, &history, tools, max_turns)
                 .await
+        };
+
+        if let Some(ctx) = self.trace.as_ref() {
+            match &outcome {
+                Ok(result) => ctx.record_ok(
+                    Some(model_id),
+                    started_at,
+                    clock.elapsed().as_millis() as i64,
+                    &request,
+                    &serde_json::json!({ "kind": "execute", "output": result.output }),
+                ),
+                Err(error) => ctx.record_err(
+                    Some(model_id),
+                    started_at,
+                    clock.elapsed().as_millis() as i64,
+                    &request,
+                    &error.to_string(),
+                ),
+            }
         }
+
+        outcome
     }
 
     /// 流式运行，支持工具调用。
@@ -167,6 +271,9 @@ impl ToolLoop {
             }
         };
         let max_turns = self.max_iterations.max(1);
+        let trace = self.trace.clone();
+        // 后台任务要求 `'static`：模型 id 先转成自有字符串。
+        let model_id = model_id.to_string();
 
         tokio::spawn(async move {
             let mut stream = match provider
@@ -175,11 +282,34 @@ impl ToolLoop {
             {
                 Ok(stream) => stream,
                 Err(e) => {
+                    if let Some(ctx) = trace.as_ref() {
+                        ctx.record_err(
+                            Some(&model_id),
+                            chrono::Utc::now(),
+                            0,
+                            &serde_json::json!({
+                                "kind": "execute",
+                                "system": preamble,
+                                "user": prompt,
+                                "history": history_json(&history),
+                                "reconstructed": false,
+                            }),
+                            &e.to_string(),
+                        );
+                    }
                     let _ = tx.send(StreamEvent::Error(e.to_string())).await;
                     let _ = tx.send(StreamEvent::Done).await;
                     return;
                 }
             };
+
+            // 逐轮重建：Rig 把内部多轮工具往返封装起来，拿不到原始字节，
+            // 因此按「文本增量 / 工具调用 / 工具结果」重组每一轮的请求与响应。
+            let mut transcript: Vec<serde_json::Value> = Vec::new();
+            let mut round = 0usize;
+            let mut text = String::new();
+            let mut calls: Vec<serde_json::Value> = Vec::new();
+            let mut results: Vec<serde_json::Value> = Vec::new();
 
             while let Some(item) = stream.next().await {
                 let item = match item {
@@ -196,17 +326,53 @@ impl ToolLoop {
                         break;
                     }
                     MultiTurnStreamItem::StreamAssistantItem(rig::streaming::Item::Event(
-                        rig::streaming::StreamEvent::Text { text, .. },
+                        rig::streaming::StreamEvent::Text { text: delta, .. },
                     )) => {
-                        let _ = tx.send(StreamEvent::Content(text)).await;
+                        // 上一轮的工具结果已回灌，新的文本意味着进入下一轮。
+                        if !results.is_empty() {
+                            flush_round(
+                                trace.as_ref(),
+                                &model_id,
+                                &preamble,
+                                &prompt,
+                                &history,
+                                &mut transcript,
+                                &mut round,
+                                &mut text,
+                                &mut calls,
+                                &mut results,
+                            );
+                        }
+                        text.push_str(&delta);
+                        let _ = tx.send(StreamEvent::Content(delta)).await;
                     }
                     MultiTurnStreamItem::StreamAssistantItem(rig::streaming::Item::Unknown(_)) => {}
                     MultiTurnStreamItem::ToolCall { tool_call } => {
+                        if !results.is_empty() {
+                            flush_round(
+                                trace.as_ref(),
+                                &model_id,
+                                &preamble,
+                                &prompt,
+                                &history,
+                                &mut transcript,
+                                &mut round,
+                                &mut text,
+                                &mut calls,
+                                &mut results,
+                            );
+                        }
+                        let arguments = tool_call.function.arguments_value();
+                        calls.push(serde_json::json!({
+                            "id": tool_call.id.to_string(),
+                            "name": tool_call.function.name.to_string(),
+                            "arguments": arguments,
+                        }));
                         let _ = tx
                             .send(StreamEvent::ToolCall(ToolCallInfo {
                                 id: tool_call.id.to_string(),
                                 name: tool_call.function.name.to_string(),
-                                arguments: tool_call.function.arguments_value(),
+                                arguments,
                             }))
                             .await;
                     }
@@ -217,6 +383,12 @@ impl ToolLoop {
                             .filter_map(|c| c.as_text())
                             .collect::<Vec<&str>>()
                             .join("\n");
+                        results.push(serde_json::json!({
+                            "call_id": tool_result.call.to_string(),
+                            "name": tool_result.name.to_string(),
+                            "result": result,
+                            "is_error": tool_result.is_error,
+                        }));
                         let _ = tx
                             .send(StreamEvent::ToolResult(ToolResultInfo {
                                 call_id: tool_result.call.to_string(),
@@ -229,6 +401,20 @@ impl ToolLoop {
                     _ => {}
                 }
             }
+
+            // 收尾：把最后一轮（没有后续工具结果的那一轮）也落一条。
+            flush_round(
+                trace.as_ref(),
+                &model_id,
+                &preamble,
+                &prompt,
+                &history,
+                &mut transcript,
+                &mut round,
+                &mut text,
+                &mut calls,
+                &mut results,
+            );
 
             // 所有正常/异常退出路径都恰好发一次 Done。
             let _ = tx.send(StreamEvent::Done).await;

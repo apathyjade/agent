@@ -410,6 +410,86 @@ pub struct TurnLogRecord {
     pub entries: Vec<TurnLogEntry>,
 }
 
+/// 一次 LLM 子调用的完整留痕（原始请求 + 原始响应）。
+///
+/// 与回合时间线的 `TurnLogEntry` 解耦：这里不做 8KB 截断，只受 5MB 安全上限约束。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LlmTraceRecord {
+    /// 记录主键（uuid）。
+    pub id: String,
+    /// 所属回合。
+    pub turn_id: String,
+    /// 所属会话。
+    pub session_id: String,
+    /// 回合内调用序号，从 1 开始。
+    pub seq: i64,
+    /// 阶段：route/plan/execute/review/worker:<name>/tool_round。
+    pub stage: String,
+    /// 工具循环轮次（0 基）；非循环调用为 `None`。
+    pub round: Option<i64>,
+    /// 模型标识。
+    pub model_id: Option<String>,
+    /// 调用开始时间（RFC3339）。
+    pub started_at: String,
+    /// 调用耗时（毫秒）。
+    pub elapsed_ms: Option<i64>,
+    /// 输入 token 数（provider 用量优先，否则估算）。
+    pub request_tokens: Option<i64>,
+    /// 输出 token 数。
+    pub response_tokens: Option<i64>,
+    /// 完整请求原文（JSON 字符串）。
+    pub request_json: String,
+    /// 完整响应原文（JSON 字符串）。
+    pub response_json: String,
+    /// 是否因超过 5MB 安全上限被截断。
+    pub is_truncated: bool,
+    /// 该次调用是否以错误结束。
+    pub is_error: bool,
+    /// 错误信息（`is_error` 时）。
+    pub error: Option<String>,
+}
+
+impl LlmTraceRecord {
+    /// 转成列表/实时事件用的摘要（不含原文）。
+    pub fn to_summary(&self) -> LlmTraceSummary {
+        LlmTraceSummary {
+            id: self.id.clone(),
+            turn_id: self.turn_id.clone(),
+            session_id: self.session_id.clone(),
+            seq: self.seq,
+            stage: self.stage.clone(),
+            round: self.round,
+            model_id: self.model_id.clone(),
+            started_at: self.started_at.clone(),
+            elapsed_ms: self.elapsed_ms,
+            request_tokens: self.request_tokens,
+            response_tokens: self.response_tokens,
+            is_truncated: self.is_truncated,
+            is_error: self.is_error,
+            error: self.error.clone(),
+        }
+    }
+}
+
+/// LLM 调用摘要（列表与实时事件用，不含原始请求/响应）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LlmTraceSummary {
+    pub id: String,
+    pub turn_id: String,
+    pub session_id: String,
+    pub seq: i64,
+    pub stage: String,
+    pub round: Option<i64>,
+    pub model_id: Option<String>,
+    pub started_at: String,
+    pub elapsed_ms: Option<i64>,
+    pub request_tokens: Option<i64>,
+    pub response_tokens: Option<i64>,
+    pub is_truncated: bool,
+    pub is_error: bool,
+    pub error: Option<String>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

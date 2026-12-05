@@ -403,7 +403,8 @@ impl ExecutionRuntime {
                 self.agent_task_messages_with(&final_instruction, system_prompt_appendix);
 
             let agent = ToolLoop::new(self.providers.clone(), self.tools.clone())
-                .with_workspace(self.workspace.clone());
+                .with_workspace(self.workspace.clone())
+                .with_trace(self.trace.as_ref().map(|ctx| ctx.child("worker:agent")));
             let agent = if let Some(max_iter) = max_iterations {
                 agent.with_max_iterations(max_iter)
             } else {

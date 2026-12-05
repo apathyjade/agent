@@ -6,13 +6,16 @@
 
 use std::collections::HashSet;
 use std::sync::Arc;
+use std::time::Instant;
 
+use chrono::Utc;
 use tokio::sync::Mutex;
 
 use crate::intent::scope::{build_scope_prompt, parse_scope_reply, CatalogTool, ScopeDraft};
 use crate::intent::ClarifyContext;
 use crate::provider::ProviderRegistry;
 use agent_core::db::models::{IntentRecord, Message};
+use agent_core::llm_trace::TraceCtx;
 
 /// 澄清上下文写进拆解 prompt 时的字符上限（含模板文字）。
 const MAX_CLARIFY_CHARS: usize = 3000;
@@ -90,6 +93,31 @@ pub trait IntentDecomposer: Send + Sync {
     /// 模型这一步失败就卡住澄清流程。
     async fn clarify_question(&self, _clarify: &ClarifyContext) -> Option<String> {
         None
+    }
+
+    /// 带原文留痕的拆解；默认忽略 `trace`，由真实 LLM 实现覆盖。
+    async fn decompose_traced(
+        &self,
+        message: &str,
+        recent_messages: &[Message],
+        candidates: &[IntentRecord],
+        clarify: Option<&ClarifyContext>,
+        trace: Option<&TraceCtx>,
+    ) -> DecomposeOutcome {
+        let _ = trace;
+        self.decompose_with_clarify(message, recent_messages, candidates, clarify)
+            .await
+    }
+
+    /// 带原文留痕的资源收窄；默认忽略 `trace`。
+    async fn narrow_scope_traced(
+        &self,
+        message: &str,
+        resources: &[CatalogTool],
+        trace: Option<&TraceCtx>,
+    ) -> Option<ScopeDraft> {
+        let _ = trace;
+        self.narrow_scope(message, resources).await
     }
 }
 
@@ -185,6 +213,19 @@ impl LlmReranker {
         candidates: &[IntentRecord],
         clarify: Option<&ClarifyContext>,
     ) -> DecomposeOutcome {
+        self.decompose_with_clarify_traced(message, recent_messages, candidates, clarify, None)
+            .await
+    }
+
+    /// 同 [`Self::decompose_with_clarify`]，并把请求/响应原文投递给留痕出口。
+    pub async fn decompose_with_clarify_traced(
+        &self,
+        message: &str,
+        recent_messages: &[Message],
+        candidates: &[IntentRecord],
+        clarify: Option<&ClarifyContext>,
+        trace: Option<&TraceCtx>,
+    ) -> DecomposeOutcome {
         if candidates.is_empty() {
             return DecomposeOutcome::Unavailable;
         }
@@ -201,6 +242,16 @@ impl LlmReranker {
         let preamble = build_decompose_prompt(candidates);
         let prompt = build_decompose_input_with_clarify(message, recent_messages, clarify);
         let schema = build_bind_turn_intent_schema(candidates);
+        let request = serde_json::json!({
+            "kind": "route",
+            "system": preamble,
+            "user": prompt,
+            "tool": BIND_TURN_INTENT_TOOL,
+            "schema": schema,
+        });
+        let model = self.model_id.as_deref();
+        let started_at = Utc::now();
+        let clock = Instant::now();
 
         // 强制工具调用优先；后端拒绝强制 `tool_choice` 时降级为 Auto 重试一次。
         // 两次都没拿到工具调用则回退旧的自由 JSON 解析，保证会话不被阻塞。
@@ -217,12 +268,51 @@ impl LlmReranker {
         };
 
         match args {
-            Ok(args) => DecomposeOutcome::Parsed(parse_bind_turn_intent_args(&args, candidates)),
-            Err(_) => match provider.prompt(&preamble, &prompt).await {
+            Ok(args) => {
+                if let Some(ctx) = trace {
+                    ctx.record_ok(
+                        model,
+                        started_at,
+                        clock.elapsed().as_millis() as i64,
+                        &request,
+                        &serde_json::json!({
+                            "kind": "route",
+                            "mode": "tool_call",
+                            "args": &args,
+                        }),
+                    );
+                }
+                DecomposeOutcome::Parsed(parse_bind_turn_intent_args(&args, candidates))
+            }
+            Err(tool_error) => match provider.prompt(&preamble, &prompt).await {
                 Ok(reply) => {
+                    if let Some(ctx) = trace {
+                        ctx.record_ok(
+                            model,
+                            started_at,
+                            clock.elapsed().as_millis() as i64,
+                            &request,
+                            &serde_json::json!({
+                                "kind": "route",
+                                "mode": "text",
+                                "text": &reply,
+                            }),
+                        );
+                    }
                     DecomposeOutcome::Parsed(parse_decompose_reply(&reply, candidates))
                 }
-                Err(_) => DecomposeOutcome::Unavailable,
+                Err(error) => {
+                    if let Some(ctx) = trace {
+                        ctx.record_err(
+                            model,
+                            started_at,
+                            clock.elapsed().as_millis() as i64,
+                            &request,
+                            &format!("tool: {tool_error}; prompt: {error}"),
+                        );
+                    }
+                    DecomposeOutcome::Unavailable
+                }
             },
         }
     }
@@ -256,6 +346,16 @@ impl LlmReranker {
         message: &str,
         resources: &[CatalogTool],
     ) -> Option<ScopeDraft> {
+        self.narrow_scope_traced(message, resources, None).await
+    }
+
+    /// 同 [`Self::narrow_scope`]，并把请求/响应原文投递给留痕出口。
+    pub async fn narrow_scope_traced(
+        &self,
+        message: &str,
+        resources: &[CatalogTool],
+        trace: Option<&TraceCtx>,
+    ) -> Option<ScopeDraft> {
         if resources.is_empty() {
             return None;
         }
@@ -268,9 +368,46 @@ impl LlmReranker {
             return None;
         };
         let preamble = build_scope_prompt(resources);
+        let request = serde_json::json!({
+            "kind": "scope",
+            "system": preamble,
+            "user": message,
+            "catalog_size": resources.len(),
+        });
+        let model = self.model_id.as_deref();
+        let started_at = Utc::now();
+        let clock = Instant::now();
+
         match provider.prompt(&preamble, message).await {
-            Ok(reply) => parse_scope_reply(&reply, resources),
-            Err(_) => None,
+            Ok(reply) => {
+                let draft = parse_scope_reply(&reply, resources);
+                if let Some(ctx) = trace {
+                    ctx.record_ok(
+                        model,
+                        started_at,
+                        clock.elapsed().as_millis() as i64,
+                        &request,
+                        &serde_json::json!({
+                            "kind": "scope",
+                            "text": reply,
+                            "parsed": draft.is_some(),
+                        }),
+                    );
+                }
+                draft
+            }
+            Err(error) => {
+                if let Some(ctx) = trace {
+                    ctx.record_err(
+                        model,
+                        started_at,
+                        clock.elapsed().as_millis() as i64,
+                        &request,
+                        &error.to_string(),
+                    );
+                }
+                None
+            }
         }
     }
 }
@@ -303,6 +440,34 @@ impl IntentDecomposer for LlmReranker {
 
     async fn clarify_question(&self, clarify: &ClarifyContext) -> Option<String> {
         LlmReranker::clarify_question(self, clarify).await
+    }
+
+    async fn decompose_traced(
+        &self,
+        message: &str,
+        recent_messages: &[Message],
+        candidates: &[IntentRecord],
+        clarify: Option<&ClarifyContext>,
+        trace: Option<&TraceCtx>,
+    ) -> DecomposeOutcome {
+        LlmReranker::decompose_with_clarify_traced(
+            self,
+            message,
+            recent_messages,
+            candidates,
+            clarify,
+            trace,
+        )
+        .await
+    }
+
+    async fn narrow_scope_traced(
+        &self,
+        message: &str,
+        resources: &[CatalogTool],
+        trace: Option<&TraceCtx>,
+    ) -> Option<ScopeDraft> {
+        LlmReranker::narrow_scope_traced(self, message, resources, trace).await
     }
 }
 

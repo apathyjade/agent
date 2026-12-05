@@ -368,6 +368,31 @@ impl Database {
 
             CREATE INDEX IF NOT EXISTS idx_turn_logs_session
                 ON session_turn_logs(session_id, started_at DESC);
+
+            -- 每次 LLM 子调用的完整原文留痕；与 8KB/512KB 上限解耦。
+            CREATE TABLE IF NOT EXISTS session_llm_traces (
+                id              TEXT PRIMARY KEY,
+                turn_id         TEXT NOT NULL,
+                session_id      TEXT NOT NULL,
+                seq             INTEGER NOT NULL,
+                stage           TEXT NOT NULL,
+                round           INTEGER,
+                model_id        TEXT,
+                started_at      TEXT NOT NULL,
+                elapsed_ms      INTEGER,
+                request_tokens  INTEGER,
+                response_tokens INTEGER,
+                request_json    TEXT NOT NULL,
+                response_json   TEXT NOT NULL,
+                is_truncated    INTEGER NOT NULL DEFAULT 0,
+                is_error        INTEGER NOT NULL DEFAULT 0,
+                error           TEXT
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_llm_traces_turn
+                ON session_llm_traces(turn_id, seq);
+            CREATE INDEX IF NOT EXISTS idx_llm_traces_session
+                ON session_llm_traces(session_id, started_at DESC);
             ",
         )?;
 

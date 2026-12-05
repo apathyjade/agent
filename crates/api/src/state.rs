@@ -97,6 +97,8 @@ pub struct AppState {
     pub approval: Arc<agent_engine::tools::approval::ToolApprovalService>,
     /// 回合日志收集器：回合进行中只存内存，回合结束才落库。
     pub turn_logs: Arc<TurnLogBook>,
+    /// LLM 原文留痕收集器：与 `turn_logs` 同生命周期，供各调用点投递。
+    pub llm_traces: Arc<TurnTraceBook>,
 }
 
 impl AppState {
@@ -191,10 +193,12 @@ impl AppState {
             tool_resolver.clone(),
         ));
 
+        let turn_logs = Arc::new(TurnLogBook::new(events.clone()));
+        let llm_traces = turn_logs.traces();
+
         Ok(Self {
             paths,
-            events: events.clone(),
-            db: db_arc,
+            events: events.clone(),            db: db_arc,
             config,
             providers: providers_arc,
             tools: tools_arc,
@@ -209,7 +213,8 @@ impl AppState {
             orchestrator,
             active_executions: Arc::new(Mutex::new(HashMap::new())),
             approval,
-            turn_logs: Arc::new(TurnLogBook::new(events.clone())),
+            turn_logs,
+            llm_traces,
         })
     }
 }
@@ -220,6 +225,122 @@ const TURN_LOG_MAX_ENTRIES: usize = 200;
 const TURN_LOG_MAX_DETAIL_BYTES: usize = 8 * 1024;
 /// 整份 `entries_json` 的字节上限。
 const TURN_LOG_MAX_JSON_BYTES: usize = 512 * 1024;
+
+/// 单回合的 LLM 调用原文缓冲。
+struct LlmTraceBuffer {
+    session_id: String,
+    emit: bool,
+    /// 本回合已分配的调用序号。
+    seq: i64,
+    records: Vec<agent_core::db::models::LlmTraceRecord>,
+}
+
+/// 回合内 LLM 原文留痕的收集器。
+///
+/// 作为 [`agent_core::llm_trace::LlmTraceSink`] 被 router / planner / 执行循环投递：
+/// `record` 只入内存并发一条**摘要**事件，原文随 `finish` 批量落库，避免每个
+/// 子调用都去抢一次 DB 锁。回合结束由 [`TurnLogBook::finish`] 统一 drain。
+pub struct TurnTraceBook {
+    /// 为 `None` 时（单测）不推事件。
+    events: Option<Arc<dyn agent_core::events::EventSink>>,
+    buffers: StdMutex<HashMap<String, LlmTraceBuffer>>,
+}
+
+impl TurnTraceBook {
+    /// 生产环境构造：实时摘要事件发往前端。
+    pub fn new(events: Arc<dyn agent_core::events::EventSink>) -> Self {
+        Self {
+            events: Some(events),
+            buffers: StdMutex::new(HashMap::new()),
+        }
+    }
+
+    /// 无事件通道的构造，仅供单测使用。
+    #[cfg(test)]
+    pub fn headless() -> Self {
+        Self {
+            events: None,
+            buffers: StdMutex::new(HashMap::new()),
+        }
+    }
+
+    /// 为一个回合开启原文缓冲；已存在时保持原状（不重置序号与已有记录）。
+    pub fn begin(&self, turn_id: &str, session_id: &str, emit: bool) {
+        let mut buffers = self
+            .buffers
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        buffers.entry(turn_id.to_string()).or_insert(LlmTraceBuffer {
+            session_id: session_id.to_string(),
+            emit,
+            seq: 0,
+            records: Vec::new(),
+        });
+    }
+
+    /// 取出并清空某回合的全部记录，供 `finish` 批量落库。
+    pub fn drain(&self, turn_id: &str) -> Vec<agent_core::db::models::LlmTraceRecord> {
+        let mut buffers = self
+            .buffers
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        buffers
+            .remove(turn_id)
+            .map(|buffer| buffer.records)
+            .unwrap_or_default()
+    }
+
+    /// 批量落库；单条失败只记 `warn`，不影响其它记录与回答返回。
+    pub fn persist(
+        db: &agent_core::db::repository::Database,
+        records: Vec<agent_core::db::models::LlmTraceRecord>,
+    ) {
+        for record in records {
+            if let Err(e) = db.insert_llm_trace(&record) {
+                log::warn!("failed to persist llm trace {}: {}", record.id, e);
+            }
+        }
+    }
+}
+
+impl agent_core::llm_trace::LlmTraceSink for TurnTraceBook {
+    fn record(&self, mut rec: agent_core::db::models::LlmTraceRecord) {
+        let (payload, emit) = {
+            let mut buffers = self
+                .buffers
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            // 未显式 begin 时按需建缓冲：finish 仍会 drain 落库，不丢数据。
+            let buffer = buffers
+                .entry(rec.turn_id.clone())
+                .or_insert(LlmTraceBuffer {
+                    session_id: rec.session_id.clone(),
+                    emit: true,
+                    seq: 0,
+                    records: Vec::new(),
+                });
+            buffer.seq += 1;
+            rec.seq = buffer.seq;
+            let summary = rec.to_summary();
+            let turn_id = rec.turn_id.clone();
+            buffer.records.push(rec);
+            (
+                json!({
+                    "session_id": buffer.session_id,
+                    "turn_id": turn_id,
+                    "trace": summary,
+                }),
+                buffer.emit,
+            )
+        };
+
+        if emit {
+            if let Some(events) = &self.events {
+                events.emit("llm_trace", None, None, payload);
+            }
+        }
+    }
+}
 
 /// 回合日志的内存缓冲。`emit` 为 false 时只落库、不推实时事件。
 struct TurnLogBuffer {
@@ -245,14 +366,17 @@ pub struct TurnLogBook {
     /// 为 `None` 时（单测）不推事件。
     events: Option<Arc<dyn agent_core::events::EventSink>>,
     buffers: StdMutex<HashMap<String, TurnLogBuffer>>,
+    /// 同一回合的 LLM 原文留痕；与日志同生共死，`finish` 时一并落库。
+    traces: Arc<TurnTraceBook>,
 }
 
 impl TurnLogBook {
     /// 生产环境构造：实时事件发往前端。
     pub fn new(events: Arc<dyn agent_core::events::EventSink>) -> Self {
         Self {
-            events: Some(events),
+            events: Some(events.clone()),
             buffers: StdMutex::new(HashMap::new()),
+            traces: Arc::new(TurnTraceBook::new(events)),
         }
     }
 
@@ -262,7 +386,13 @@ impl TurnLogBook {
         Self {
             events: None,
             buffers: StdMutex::new(HashMap::new()),
+            traces: Arc::new(TurnTraceBook::headless()),
         }
+    }
+
+    /// 共享的原文收集器：供调用链构造 [`agent_core::llm_trace::TraceCtx`]。
+    pub fn traces(&self) -> Arc<TurnTraceBook> {
+        self.traces.clone()
     }
 
     /// 开始（或复用）一个回合，返回 `turn_id`。
@@ -307,6 +437,9 @@ impl TurnLogBook {
             },
         );
         drop(buffers);
+
+        // 原文留痕与日志共用同一回合生命周期。
+        self.traces.begin(&id, session_id, emit);
 
         // 回合的第一条永远是「收到提问」，完整正文只进 detail。
         self.push(
@@ -472,15 +605,25 @@ impl TurnLogBook {
         status: &str,
         path: &str,
     ) -> bool {
-        let record = {
+        // 先取出原文记录：即便日志缓冲已不存在（重复 finish），也照常落库。
+        let traces = self.traces.drain(turn_id);
+
+        // 锁只用于取走缓冲，取值后立刻释放，避免跨 `.await` 持锁。
+        let removed = {
             let mut buffers = self
                 .buffers
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
-            let Some(mut buffer) = buffers.remove(turn_id) else {
-                return false;
-            };
+            buffers.remove(turn_id)
+        };
 
+        let Some(mut buffer) = removed else {
+            let db = db.lock().await;
+            TurnTraceBook::persist(&db, traces);
+            return false;
+        };
+
+        let record = {
             enforce_limits(&mut buffer.entries);
             let finished_at = Utc::now();
             let path = if path.is_empty() || path == "unknown" {
@@ -532,6 +675,7 @@ impl TurnLogBook {
         if let Err(e) = db.insert_turn_log(&record) {
             log::warn!("failed to persist turn log {}: {}", record.turn_id, e);
         }
+        TurnTraceBook::persist(&db, traces);
         true
     }
 }
@@ -945,5 +1089,74 @@ mod tests {
         assert_eq!(first, second);
 
         assert_eq!(book.turn_for_session("s1").as_deref(), Some("t1"));
+    }
+
+    // ── LLM 原文留痕 ──
+
+    use super::TurnTraceBook;
+    use agent_core::db::models::LlmTraceRecord;
+    use agent_core::llm_trace::LlmTraceSink;
+
+    fn trace(turn_id: &str, stage: &str) -> LlmTraceRecord {
+        LlmTraceRecord {
+            id: uuid::Uuid::new_v4().to_string(),
+            turn_id: turn_id.to_string(),
+            session_id: "s1".to_string(),
+            seq: 0,
+            stage: stage.to_string(),
+            round: None,
+            model_id: Some("model-a".to_string()),
+            started_at: "2026-01-01T00:00:00Z".to_string(),
+            elapsed_ms: Some(5),
+            request_tokens: Some(1),
+            response_tokens: Some(1),
+            request_json: r#"{"user":"你好"}"#.to_string(),
+            response_json: r#"{"text":"你好"}"#.to_string(),
+            is_truncated: false,
+            is_error: false,
+            error: None,
+        }
+    }
+
+    #[test]
+    fn trace_record_assigns_increasing_seq_per_turn() {
+        let book = TurnTraceBook::headless();
+        book.begin("t1", "s1", false);
+
+        book.record(trace("t1", "route"));
+        book.record(trace("t1", "plan"));
+
+        let drained = book.drain("t1");
+        assert_eq!(drained.len(), 2);
+        assert_eq!(drained[0].seq, 1);
+        assert_eq!(drained[1].seq, 2);
+        assert_eq!(drained[0].stage, "route");
+    }
+
+    #[test]
+    fn trace_drain_empties_buffer() {
+        let book = TurnTraceBook::headless();
+        book.begin("t1", "s1", false);
+        book.record(trace("t1", "route"));
+
+        assert_eq!(book.drain("t1").len(), 1);
+        assert!(book.drain("t1").is_empty(), "第二次 drain 必须为空");
+    }
+
+    #[test]
+    fn trace_event_carries_summary_without_raw() {
+        let sink = Arc::new(agent_core::events::RecordingSink::default());
+        let book = TurnTraceBook::new(sink.clone());
+        book.begin("t1", "s1", true);
+        book.record(trace("t1", "execute"));
+
+        let events = sink.events();
+        let event = events
+            .iter()
+            .find(|e| &e.0 == "llm_trace")
+            .expect("必须推 llm_trace 事件");
+        let payload = event.3.to_string();
+        assert!(!payload.contains("request_json"), "摘要事件不得含原文");
+        assert_eq!(event.3["trace"]["stage"], serde_json::json!("execute"));
     }
 }

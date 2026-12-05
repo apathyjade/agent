@@ -63,7 +63,13 @@ pub async fn execute_plan(
         state.db.clone(),
     )
     .with_resolver(state.tool_resolver.clone())
-    .with_usage_sink(state.usage_sink());
+    .with_usage_sink(state.usage_sink())
+    .with_trace(Some(agent_core::llm_trace::TraceCtx {
+        sink: state.llm_traces.clone(),
+        turn_id: turn_id.clone(),
+        session_id: session_id.clone(),
+        stage: "execute".to_string(),
+    }));
 
     let (event_tx, mut event_rx) = mpsc::channel::<PlanProgressEvent>(32);
 

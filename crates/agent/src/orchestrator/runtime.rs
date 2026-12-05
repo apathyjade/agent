@@ -66,6 +66,8 @@ pub struct ExecutionRuntime {
     usage_sink: Option<Arc<dyn ScopeUsageSink>>,
     /// 本次运行实际调用过的工具（规范名，去重）。
     used_tools: std::sync::Mutex<Vec<String>>,
+    /// 原文留痕出口；`None` 表示不记录（内部调用与测试）。
+    trace: Option<agent_core::llm_trace::TraceCtx>,
 }
 
 impl ExecutionRuntime {
@@ -90,7 +92,14 @@ impl ExecutionRuntime {
             resolver: None,
             usage_sink: None,
             used_tools: std::sync::Mutex::new(Vec::new()),
+            trace: None,
         }
+    }
+
+    /// 绑定原文留痕出口：执行计划里每次子调用都会投递一条记录。
+    pub fn with_trace(mut self, trace: Option<agent_core::llm_trace::TraceCtx>) -> Self {
+        self.trace = trace;
+        self
     }
 
     /// 注入按需解析钩子（MCP 按需连接）。
