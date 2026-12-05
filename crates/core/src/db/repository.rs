@@ -399,21 +399,102 @@ impl Database {
         Ok(())
     }
 
-    /// 按版本逐项补齐历史库缺失的列与表，并在需要时重建 FTS 索引。
+    /// 清理 v1 重建失败留下的 `sessions_old` 残留表。
     ///
-    /// 每一步都先探测目标列/表是否存在，因此对已是最新结构的库是空操作。
-    /// 迁移失败时错误向上传播，不会继续执行后续步骤。
-    fn migrate_tables(conn: &Connection) -> Result<()> {
-        // 迁移 v1：重命名 provider 列（旧结构）。
+    /// - `sessions` 为空：直接丢弃空壳并把旧表改名回来（原结构、原数据）。
+    /// - `sessions` 已有新数据：按列名把旧表里缺失的行补进来，再删旧表。
+    ///
+    /// 旧表若不含 `provider` 列（v14 之前的结构），说明不是本次中断留下的，
+    /// 保留给后续迁移处理。
+    fn recover_sessions_old(conn: &Connection) -> Result<()> {
+        let has_old = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='sessions_old'",
+                [],
+                |row| row.get::<_, i32>(0),
+            )
+            .unwrap_or(0);
+        if has_old == 0 {
+            return Ok(());
+        }
+
         let has_provider = conn
+            .query_row(
+                "SELECT COUNT(*) FROM pragma_table_info('sessions_old') WHERE name='provider'",
+                [],
+                |row| row.get::<_, i32>(0),
+            )
+            .unwrap_or(0);
+        if has_provider == 0 {
+            return Ok(());
+        }
+
+        let new_rows: i64 = conn.query_row("SELECT COUNT(*) FROM sessions", [], |row| row.get(0))?;
+        if new_rows == 0 {
+            conn.execute_batch(
+                "DROP TABLE sessions;
+                 ALTER TABLE sessions_old RENAME TO sessions;",
+            )?;
+            log::warn!("db: restored sessions from leftover sessions_old");
+            return Ok(());
+        }
+
+        // `provider` 是最后新增的列：主表若有它，其余列必然齐全。
+        // 主表缺 provider 说明还停留在重建后的空壳阶段，只能按核心列合并。
+        let has_new_provider = conn
             .query_row(
                 "SELECT COUNT(*) FROM pragma_table_info('sessions') WHERE name='provider'",
                 [],
                 |row| row.get::<_, i32>(0),
             )
             .unwrap_or(0);
+        if has_new_provider > 0 {
+            conn.execute_batch(
+                "INSERT OR IGNORE INTO sessions
+                     (id, title, model_id, system_prompt, created_at, updated_at, project_id,
+                      title_source, archived, persona_id, config, mode, execution_status,
+                      active_plan_id, intent_domain_id, intent_domain_mode, provider)
+                 SELECT
+                     id, title, model_id, system_prompt, created_at, updated_at, project_id,
+                     title_source, archived, persona_id, config, mode, execution_status,
+                     active_plan_id, intent_domain_id, intent_domain_mode, provider
+                 FROM sessions_old;",
+            )?;
+        } else {
+            conn.execute_batch(
+                "INSERT OR IGNORE INTO sessions
+                     (id, title, model_id, system_prompt, created_at, updated_at)
+                 SELECT id, title, model_id, system_prompt, created_at, updated_at
+                 FROM sessions_old;",
+            )?;
+        }
+        conn.execute_batch("DROP TABLE sessions_old;")?;
+        log::warn!("db: merged leftover sessions_old into sessions");
+        Ok(())
+    }
 
-        if has_provider > 0 {
+    /// 按版本逐项补齐历史库缺失的列与表，并在需要时重建 FTS 索引。
+    ///
+    /// 每一步都先探测目标列/表是否存在，因此对已是最新结构的库是空操作。
+    /// 迁移失败时错误向上传播，不会继续执行后续步骤。
+    fn migrate_tables(conn: &Connection) -> Result<()> {
+        // 修复历史中断：v1 重建若在 INSERT 阶段失败，真实数据会留在
+        // `sessions_old`，而 `sessions` 只剩空壳；之后每次启动都会卡在
+        // 重命名上。先把残留表并回主表。
+        Self::recover_sessions_old(conn)?;
+
+        // 迁移 v1：把远古库的 `model` 列改名为 `model_id`。
+        // 不能用「有 provider 列」判断旧结构——v14 之后 sessions 本来就带
+        // provider，否则每次启动都会误触发重建。
+        let has_legacy_model = conn
+            .query_row(
+                "SELECT COUNT(*) FROM pragma_table_info('sessions') WHERE name='model'",
+                [],
+                |row| row.get::<_, i32>(0),
+            )
+            .unwrap_or(0);
+
+        if has_legacy_model > 0 {
             conn.execute_batch(
                 "
                 ALTER TABLE sessions RENAME TO sessions_old;
@@ -1119,6 +1200,89 @@ mod tests {
             mode, "none",
             "既有会话的 intent_domain_mode 必须默认为 none"
         );
+    }
+
+    #[test]
+    fn leftover_sessions_old_is_restored_when_sessions_empty() {
+        let conn = Connection::open_in_memory().unwrap();
+        Database::init_tables(&conn).unwrap();
+        Database::migrate_tables(&conn).unwrap();
+        conn.execute(
+            "INSERT INTO sessions (id, title, model_id, created_at, updated_at, provider)
+             VALUES ('kept', '旧会话', 'gpt-x', ?1, ?1, 'openai')",
+            params![TEST_TS],
+        )
+        .unwrap();
+
+        // 复现 v1 重建在 INSERT 阶段失败后的现场：真实表被改名，主表只剩空壳。
+        conn.execute_batch(
+            "ALTER TABLE sessions RENAME TO sessions_old;
+             CREATE TABLE sessions (
+                 id TEXT PRIMARY KEY,
+                 title TEXT NOT NULL,
+                 model_id TEXT NOT NULL,
+                 system_prompt TEXT,
+                 created_at TEXT NOT NULL,
+                 updated_at TEXT NOT NULL
+             );",
+        )
+        .unwrap();
+
+        Database::migrate_tables(&conn).expect("迁移必须能从 sessions_old 恢复");
+        Database::migrate_tables(&conn).expect("恢复后再次迁移必须幂等");
+
+        let (title, provider): (String, String) = conn
+            .query_row(
+                "SELECT title, provider FROM sessions WHERE id='kept'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(title, "旧会话");
+        assert_eq!(provider, "openai");
+        let leftover: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='sessions_old'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(leftover, 0, "恢复后不能残留 sessions_old");
+    }
+
+    #[test]
+    fn leftover_sessions_old_merges_when_sessions_has_rows() {
+        let conn = Connection::open_in_memory().unwrap();
+        Database::init_tables(&conn).unwrap();
+        Database::migrate_tables(&conn).unwrap();
+        conn.execute(
+            "INSERT INTO sessions (id, title, model_id, created_at, updated_at, provider)
+             VALUES ('old-row', '旧行', 'gpt-x', ?1, ?1, 'openai')",
+            params![TEST_TS],
+        )
+        .unwrap();
+
+        // 真实表被改名；主表保留并已写入一条新行。
+        conn.execute("ALTER TABLE sessions RENAME TO sessions_old", [])
+            .unwrap();
+        Database::init_tables(&conn).unwrap();
+        conn.execute(
+            "INSERT INTO sessions (id, title, model_id, created_at, updated_at)
+             VALUES ('new-row', '新行', 'gpt-y', ?1, ?1)",
+            params![TEST_TS],
+        )
+        .unwrap();
+
+        Database::migrate_tables(&conn).expect("合并残留表不能失败");
+
+        let ids: Vec<String> = conn
+            .prepare("SELECT id FROM sessions ORDER BY id")
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<std::result::Result<_, _>>()
+            .unwrap();
+        assert_eq!(ids, vec!["new-row".to_string(), "old-row".to_string()]);
     }
 
     #[test]
