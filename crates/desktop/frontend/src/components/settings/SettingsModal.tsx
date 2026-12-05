@@ -149,6 +149,7 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
       siliconflow: 'bg-indigo-100 text-indigo-700',
       ollama: 'bg-gray-100 text-gray-700',
       lmstudio: 'bg-pink-100 text-pink-700',
+      llamacpp: 'bg-teal-100 text-teal-700',
     };
     return colors[providerId] || 'bg-gray-100 text-gray-700';
   };

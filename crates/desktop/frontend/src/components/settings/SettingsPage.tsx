@@ -203,6 +203,7 @@ export function SettingsPage() {
       siliconflow: 'bg-indigo-100 text-indigo-700 dark:bg-indigo-900/30 dark:text-indigo-400',
       ollama: 'bg-gray-100 text-gray-700 dark:bg-gray-700/60 dark:text-gray-300',
       lmstudio: 'bg-pink-100 text-pink-700 dark:bg-pink-900/30 dark:text-pink-400',
+      llamacpp: 'bg-teal-100 text-teal-700 dark:bg-teal-900/30 dark:text-teal-400',
     };
     return colors[providerId] || 'bg-gray-100 text-gray-700 dark:bg-gray-700/60 dark:text-gray-300';
   };
@@ -219,6 +220,10 @@ export function SettingsPage() {
     siliconflow: { hint: '硅基流动 API Key，支持多种开源模型' },
     ollama: { hint: '本地 Ollama 服务，无需 API Key', docs: 'http://localhost:11434' },
     lmstudio: { hint: '本地 LM Studio 服务，无需 API Key', docs: 'http://localhost:1234' },
+    llamacpp: {
+      hint: '本地 Llama 桌面 App / llama-server，无需 API Key（默认 9931，旧版 8080）',
+      docs: 'http://localhost:9931',
+    },
     custom: { hint: '自定义 OpenAI 兼容 API，可设置任意 Base URL' },
   };
 
