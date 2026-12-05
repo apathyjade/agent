@@ -15,6 +15,42 @@ use agent_core::error::{AppError, Result};
 use agent_features::mcp::config::McpServerConfig;
 use agent_llm::model::{ModelConfig, ModelProvider};
 
+/// 系统默认模型 / 功能模型的引用：provider id + 发给 provider 的模型名。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ModelRef {
+    pub provider: String,
+    pub model_id: String,
+}
+
+/// provider 拉取到的模型缓存项。
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+pub struct CachedModel {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub context_window: Option<u32>,
+}
+
+/// 单个 provider 的凭证 + 模型缓存（v2 起取代按模型分散存储的凭证）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProviderConfig {
+    pub id: String,
+    #[serde(default)]
+    pub api_key: String,
+    #[serde(default)]
+    pub base_url: String,
+    #[serde(default = "default_enabled")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub models: Vec<CachedModel>,
+    #[serde(default)]
+    pub models_fetched_at: Option<i64>,
+}
+
+fn default_enabled() -> bool {
+    true
+}
+
 /// 应用级配置，序列化为 `<config_dir>/agent/config.json`。
 ///
 /// 字段全部是「用户可见设置」；运行时状态（缓存、连接句柄）不放这里。
@@ -22,7 +58,14 @@ use agent_llm::model::{ModelConfig, ModelProvider};
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppConfig {
     /// 已配置的模型。`is_default` 全为 false 时由 `default_model()` 兜底。
+    #[serde(default)]
     pub models: Vec<ModelConfig>,
+    /// provider 凭证 + 模型缓存（v2 起为唯一数据源）。
+    #[serde(default)]
+    pub providers: Vec<ProviderConfig>,
+    /// 系统默认模型；非聊天功能回退用。
+    #[serde(default)]
+    pub default_model: Option<ModelRef>,
     /// 全局启用的工具名，与 `ToolRegistry` 中的注册名一致。
     pub enabled_tools: Vec<String>,
     /// 配置 schema 版本，用于一次性迁移；缺字段视为 0（旧配置）。
@@ -262,6 +305,8 @@ impl Default for AppConfig {
                 "now".to_string(),
             ],
             schema_version: 1,
+            providers: Vec::new(),
+            default_model: None,
             mcp_servers: vec![],
             workflow_vars: std::collections::HashMap::new(),
             workflow_secrets: std::collections::HashMap::new(),
@@ -363,12 +408,25 @@ impl AppConfig {
                     log::warn!("config: failed to persist builtin tool migration: {error}");
                 }
             }
+            if config.schema_version < 2 {
+                // 迁移前备份原配置，失败可回滚。
+                let backup = config_path.with_extension("json.bak");
+                if let Err(error) = std::fs::copy(&config_path, &backup) {
+                    log::warn!("config: failed to back up before v2 migration: {error}");
+                }
+                config.migrate_config();
+                log::info!("config: migrated to schema v2 (providers)");
+                if let Err(error) = config.save() {
+                    log::warn!("config: failed to persist provider migration: {error}");
+                }
+            }
             Ok(config)
         } else {
-            let config = Self {
+            let mut config = Self {
                 config_dir: Some(config_dir.to_path_buf()),
                 ..Self::default()
             };
+            config.migrate_config();
             config.save()?;
             Ok(config)
         }
@@ -424,6 +482,73 @@ impl AppConfig {
         }
         self.schema_version = 1;
         true
+    }
+
+    /// 按 id 取 provider。
+    pub fn get_provider(&self, id: &str) -> Option<&ProviderConfig> {
+        self.providers.iter().find(|p| p.id == id)
+    }
+
+    /// 按 id 取可变 provider。
+    pub fn get_provider_mut(&mut self, id: &str) -> Option<&mut ProviderConfig> {
+        self.providers.iter_mut().find(|p| p.id == id)
+    }
+
+    /// 插入或覆盖 provider（按 id）。
+    pub fn upsert_provider(&mut self, provider: ProviderConfig) {
+        if let Some(slot) = self.providers.iter_mut().find(|p| p.id == provider.id) {
+            *slot = provider;
+        } else {
+            self.providers.push(provider);
+        }
+    }
+
+    /// v1→v2：把按模型存凭证的 `models` 归并为按 provider 存凭证的 `providers`。
+    /// 幂等：`schema_version >= 2` 直接返回。
+    pub fn migrate_config(&mut self) {
+        if self.schema_version >= 2 {
+            return;
+        }
+        let mut providers: Vec<ProviderConfig> = Vec::new();
+        for model in &self.models {
+            let pid = model.provider.to_string();
+            let cached = CachedModel {
+                id: model.name.clone(),
+                name: model.display_name.clone(),
+                context_window: model.context_window,
+            };
+            match providers.iter_mut().find(|p| p.id == pid) {
+                Some(p) => {
+                    if p.api_key.is_empty() && !model.api_key.is_empty() {
+                        p.api_key = model.api_key.clone();
+                    }
+                    if p.base_url.is_empty() {
+                        if let Some(url) = model.base_url.as_ref().filter(|u| !u.is_empty()) {
+                            p.base_url = url.clone();
+                        }
+                    }
+                    p.models.push(cached);
+                }
+                None => providers.push(ProviderConfig {
+                    id: pid,
+                    api_key: model.api_key.clone(),
+                    base_url: model.base_url.clone().unwrap_or_default(),
+                    enabled: true,
+                    models: vec![cached],
+                    models_fetched_at: None,
+                }),
+            }
+        }
+        if self.default_model.is_none() {
+            if let Some(dm) = agent_llm::model::default_model(&self.models) {
+                self.default_model = Some(ModelRef {
+                    provider: dm.provider.to_string(),
+                    model_id: dm.name.clone(),
+                });
+            }
+        }
+        self.providers = providers;
+        self.schema_version = 2;
     }
 
     pub fn save(&self) -> Result<()> {
@@ -684,5 +809,44 @@ mod tests {
         config.enabled_tools.retain(|name| name != "now");
         assert!(!config.migrate_builtin_tools_v1());
         assert!(!config.enabled_tools.contains(&"now".to_string()));
+    }
+}
+
+#[cfg(test)]
+mod decouple_tests {
+    use super::*;
+
+    #[test]
+    fn v1_models_migrate_to_providers() {
+        let json = r#"{
+          "models": [
+            {"id":"m1","name":"gpt-4o","display_name":"GPT","provider":"openai","api_key":"sk-1","base_url":null,"is_default":true,"enabled":true,"context_window":null,"max_tokens":null},
+            {"id":"m2","name":"gpt-4o-mini","display_name":"mini","provider":"openai","api_key":"","base_url":null,"is_default":false,"enabled":true,"context_window":null,"max_tokens":null}
+          ],
+          "enabled_tools": [], "schema_version": 1, "intent": {}
+        }"#;
+        let mut cfg: AppConfig = serde_json::from_str(json).expect("v1 loads");
+        cfg.migrate_config();
+        assert_eq!(cfg.schema_version, 2);
+        let p = cfg.get_provider("openai").expect("openai provider");
+        assert_eq!(p.api_key, "sk-1");
+        assert_eq!(p.models.len(), 2);
+        assert_eq!(
+            cfg.default_model,
+            Some(ModelRef {
+                provider: "openai".into(),
+                model_id: "gpt-4o".into()
+            })
+        );
+    }
+
+    #[test]
+    fn migration_is_idempotent() {
+        let json =
+            r#"{"models":[],"providers":[],"default_model":null,"enabled_tools":[],"schema_version":2,"intent":{}}"#;
+        let mut cfg: AppConfig = serde_json::from_str(json).expect("v2 loads");
+        cfg.migrate_config();
+        assert_eq!(cfg.schema_version, 2);
+        assert!(cfg.providers.is_empty());
     }
 }
