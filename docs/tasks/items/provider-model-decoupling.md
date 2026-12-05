@@ -1,8 +1,10 @@
 ---
 type: task
-status: 待办
+status: 已完成
 req: "[[prd/provider-model-decoupling]]"
 id: provider-model-decoupling#1
+verified: ece302f
+completed: 2026-12-05
 ---
 # Provider 凭证与模型解耦
 
