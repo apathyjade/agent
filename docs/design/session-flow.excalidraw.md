@@ -10,106 +10,224 @@ tags: [excalidraw]
 新建会话 ^txt-create
 选择意图领域（首条消息前必选） ^txt-domain
 发送用户消息 ^txt-send
+
 意图路由 ^txt-route
 写入回合意图 ^txt-log
 判定结果 ^txt-decide
 unavailable：普通对话兜底 ^txt-unavailable
 chat：直接回答 ^txt-chat
+
 clarify：追问用户 ^txt-clarify
 用户回答 ^txt-answer
 task：计划预览与确认 ^txt-task
+
 执行计划 ^txt-exec
+
 完成 ^txt-done
+
 首条消息后领域锁定 ^txt-lock
+
 意图只属于当次问题 ^txt-intent
 会话流程：每轮意图路由与领域锁定 ^title
 桌面端与常驻 daemon 协作 ^subtitle
+
 回答后重新路由 ^lbl-loop
-图例 ^legend
 
+会话流程：每轮意图路由与领域锁定 ^title
+
+新建会话 ^21cE0cwc
+
+选择意图领域（首条消息前必选） ^qW5Zu6S8
+
+意图路由
+bind_turn_intent（强制工具调用） ^ByhH8P6Y
+
+写入回合意图 session_turn_logs.intent_json ^txt-log
+
+判定结果
+chat / clarify / task / unavailable ^9yI7R29y
+
+unavailable：普通对话兜底 ^IYPQ4zDB
+
+clarify：追问用户
+（最多 N 轮） ^NC3VQFQ5
+
+用户回答 ^libW26Rr
+
+意图只属于当次问题
+不写会话字段 ^1CyZfqlO
+
+会话流程：每轮意图路由与领域锁定 ^title
+
+写入回合意图 session_turn_logs.intent_json ^txt-log
+
+图例
+蓝：固定流程
+黄：路由判定
+橙：澄清循环
+紫：计划与执行
+绿：结束
+灰：兜底 ^legend
+
+%%
 ## Drawing
-```json
-{
-  "type": "excalidraw",
-  "version": 2,
-  "source": "https://github.com/zsviczian/obsidian-excalidraw-plugin",
-  "elements": [
-    {"id":"title","type":"text","x":280,"y":20,"width":640,"height":40,"angle":0,"strokeColor":"#1e1e1e","backgroundColor":"transparent","fillStyle":"solid","strokeWidth":2,"strokeStyle":"solid","roughness":1,"opacity":100,"groupIds":[],"frameId":null,"roundness":null,"seed":200001,"version":1,"versionNonce":200001,"isDeleted":false,"boundElements":[],"updated":1,"link":null,"locked":false,"text":"会话流程：每轮意图路由与领域锁定","originalText":"会话流程：每轮意图路由与领域锁定","fontSize":28,"fontFamily":2,"textAlign":"left","verticalAlign":"middle","containerId":null,"lineHeight":1.25,"baseline":34},
-    {"id":"subtitle","type":"text","x":280,"y":68,"width":660,"height":24,"angle":0,"strokeColor":"#868e96","backgroundColor":"transparent","fillStyle":"solid","strokeWidth":2,"strokeStyle":"solid","roughness":1,"opacity":100,"groupIds":[],"frameId":null,"roundness":null,"seed":200002,"version":1,"versionNonce":200002,"isDeleted":false,"boundElements":[],"updated":1,"link":null,"locked":false,"text":"桌面端与常驻 daemon 协作：消息 → 路由 → 四类结局","originalText":"桌面端与常驻 daemon 协作：消息 → 路由 → 四类结局","fontSize":14,"fontFamily":2,"textAlign":"left","verticalAlign":"middle","containerId":null,"lineHeight":1.25,"baseline":18},
+```compressed-json
+N4KAkARALgngDgUwgLgAQQQDwMYEMA2AlgCYBOuA7hADTgQBuCpAzoQPYB2KqATLZMzYBXUtiRoIACyhQ4zZAHoFAc0JRJQgEYA6bGwC2CgF7N6hbEcK4OCtptbErHALRY8RMpWdx8Q1TdIEfARcZgRmBShcZQUebR4ATm0AFho6IIR9BA4oZm4AbXAwUDBSiBJuaDVgtNLIWERKqCwoWrLMbh4ADgAGfjKYTriAVn7IChJ1bmTkrrGpBEJlaW4A
 
-    {"id":"box-create","type":"rectangle","x":280,"y":140,"width":300,"height":60,"angle":0,"strokeColor":"#1971c2","backgroundColor":"#a5d8ff","fillStyle":"solid","strokeWidth":2,"strokeStyle":"solid","roughness":1,"opacity":100,"groupIds":[],"frameId":null,"roundness":{"type":3},"seed":200003,"version":1,"versionNonce":200003,"isDeleted":false,"boundElements":[{"type":"text","id":"txt-create"},{"type":"arrow","id":"a1"}],"updated":1,"link":null,"locked":false},
-    {"id":"txt-create","type":"text","x":296,"y":155,"width":268,"height":30,"angle":0,"strokeColor":"#1e1e1e","backgroundColor":"transparent","fillStyle":"solid","strokeWidth":2,"strokeStyle":"solid","roughness":1,"opacity":100,"groupIds":[],"frameId":null,"roundness":null,"seed":200004,"version":1,"versionNonce":200004,"isDeleted":false,"boundElements":[],"updated":1,"link":null,"locked":false,"text":"新建会话","originalText":"新建会话","fontSize":14,"fontFamily":2,"textAlign":"center","verticalAlign":"middle","containerId":"box-create","lineHeight":1.25,"baseline":18},
+ZlGiyGtlGrQ+zYhmKFI2AGsEAGE2fDZSSoBiAEYEZ+e2yE1cbFPlE6EOYhXG53CTHazMOC4QI5d4QABmhHw+AAyrBduhBB5YUcTucAOqTSSdeY4s4IVEwdGHa4VeZ/ZYccJ5NCPeZsSHYNSDFk9fZ1CC/YRwACSxGZqHyAF15nDyFlRdwOEIkXThADGcxxUqVQcwghiJ1ebzWQdGCx2Fw0HxTUxWJwAHKcMTcR5dVaPHiPADsCQ2/MIzAAIhlmga
 
-    {"id":"box-domain","type":"rectangle","x":280,"y":260,"width":300,"height":60,"angle":0,"strokeColor":"#1971c2","backgroundColor":"#a5d8ff","fillStyle":"solid","strokeWidth":2,"strokeStyle":"solid","roughness":1,"opacity":100,"groupIds":[],"frameId":null,"roundness":{"type":3},"seed":200005,"version":1,"versionNonce":200005,"isDeleted":false,"boundElements":[{"type":"text","id":"txt-domain"},{"type":"arrow","id":"a1"},{"type":"arrow","id":"a2"},{"type":"arrow","id":"a13"}],"updated":1,"link":null,"locked":false},
-    {"id":"txt-domain","type":"text","x":296,"y":275,"width":268,"height":30,"angle":0,"strokeColor":"#1e1e1e","backgroundColor":"transparent","fillStyle":"solid","strokeWidth":2,"strokeStyle":"solid","roughness":1,"opacity":100,"groupIds":[],"frameId":null,"roundness":null,"seed":200006,"version":1,"versionNonce":200006,"isDeleted":false,"boundElements":[],"updated":1,"link":null,"locked":false,"text":"选择意图领域（首条消息前必选）","originalText":"选择意图领域（首条消息前必选）","fontSize":14,"fontFamily":2,"textAlign":"center","verticalAlign":"middle","containerId":"box-domain","lineHeight":1.25,"baseline":18},
+0HCCGF5po1cQAKLBLI5cVS+ZCODEXChl0+gBsyR6qwSPGGjyL8yIHFOiuV+ArbG++u4EfwUYOzUwrQkgCx5QC70YBBW0A0F6ALH/APPWgDt4wDwhoA/tUA97GARldAHBygDCMwD76oBAVMAWdqw25LQgcAgAFRalT7Q7HU7nS7XW9hcM4UGRhCM4l4cwO95yADFcPpEdzeHmDsoAAQSIZRLXQYI4VaeYzSgcwCDApZIIgP9iGIGp5j0HJcH3JgFT
 
-    {"id":"box-send","type":"rectangle","x":280,"y":380,"width":300,"height":60,"angle":0,"strokeColor":"#1971c2","backgroundColor":"#a5d8ff","fillStyle":"solid","strokeWidth":2,"strokeStyle":"solid","roughness":1,"opacity":100,"groupIds":[],"frameId":null,"roundness":{"type":3},"seed":200007,"version":1,"versionNonce":200007,"isDeleted":false,"boundElements":[{"type":"text","id":"txt-send"},{"type":"arrow","id":"a2"},{"type":"arrow","id":"a3"}],"updated":1,"link":null,"locked":false},
-    {"id":"txt-send","type":"text","x":296,"y":395,"width":268,"height":30,"angle":0,"strokeColor":"#1e1e1e","backgroundColor":"transparent","fillStyle":"solid","strokeWidth":2,"strokeStyle":"solid","roughness":1,"opacity":100,"groupIds":[],"frameId":null,"roundness":null,"seed":200008,"version":1,"versionNonce":200008,"isDeleted":false,"boundElements":[],"updated":1,"link":null,"locked":false,"text":"发送用户消息","originalText":"发送用户消息","fontSize":14,"fontFamily":2,"textAlign":"center","verticalAlign":"middle","containerId":"box-send","lineHeight":1.25,"baseline":18},
+QbU6wOSsEAACUWZYu1QR54j9MpPjCMi1mSeZcCEKA2AAJXCZ9X2OIQEHmfdiCwSpcB6WFsECLMmyI2t5kkUJj07AAZfdq3DSNhIOcgKFUmiIFhfBcE0IIAAU2FYBDOBrHV+SYhAvwfJ8X3s/AigAX36EoygqCRmC0BCoCw9t4FfaAT3mDorV6eYAOGVZtC9BjxkJTphlzeJklLb1XVSpSqJWNBhhGdiOB2V8+TKUlziBW4Hi6XMugQBJc1hT5vkF
 
-    {"id":"box-route","type":"rectangle","x":280,"y":500,"width":300,"height":90,"angle":0,"strokeColor":"#1971c2","backgroundColor":"#a5d8ff","fillStyle":"solid","strokeWidth":2,"strokeStyle":"solid","roughness":1,"opacity":100,"groupIds":[],"frameId":null,"roundness":{"type":3},"seed":200009,"version":1,"versionNonce":200009,"isDeleted":false,"boundElements":[{"type":"text","id":"txt-route"},{"type":"arrow","id":"a3"},{"type":"arrow","id":"a4"},{"type":"arrow","id":"a12"}],"updated":1,"link":null,"locked":false},
-    {"id":"txt-route","type":"text","x":296,"y":523,"width":268,"height":44,"angle":0,"strokeColor":"#1e1e1e","backgroundColor":"transparent","fillStyle":"solid","strokeWidth":2,"strokeStyle":"solid","roughness":1,"opacity":100,"groupIds":[],"frameId":null,"roundness":null,"seed":200010,"version":1,"versionNonce":200010,"isDeleted":false,"boundElements":[],"updated":1,"link":null,"locked":false,"text":"意图路由\nbind_turn_intent（强制工具调用）","originalText":"意图路由\nbind_turn_intent（强制工具调用）","fontSize":14,"fontFamily":2,"textAlign":"center","verticalAlign":"middle","containerId":"box-route","lineHeight":1.25,"baseline":18},
+f5AWuRrQXIDgIShbJYI/REUTRSLMVpXVjjJAliCmK0SQW84KSpWaDVVPxJA1cUTX5dkvi5F1eXmHqRTFAppQ/OUEEI1BiN29UmQ8kkEHk3gjR6a1+TNO1IP+spAYtR0OGdNBkkSZIvQ9L0vREoMQ2+ls20c2ME0yMaUzu/l00zbMWTzAsixLMsEgrTSPtIhtzjDVB0d0/lgMqGdACvlQA9HUAOLlAGV9QBCa0AO9TAAyM1AAD0oE7Zx92aHIAB0O
 
-    {"id":"box-log","type":"rectangle","x":280,"y":670,"width":300,"height":60,"angle":0,"strokeColor":"#1971c2","backgroundColor":"#a5d8ff","fillStyle":"solid","strokeWidth":2,"strokeStyle":"solid","roughness":1,"opacity":100,"groupIds":[],"frameId":null,"roundness":{"type":3},"seed":200011,"version":1,"versionNonce":200011,"isDeleted":false,"boundElements":[{"type":"text","id":"txt-log"},{"type":"arrow","id":"a4"},{"type":"arrow","id":"a5"},{"type":"arrow","id":"a14"}],"updated":1,"link":null,"locked":false},
-    {"id":"txt-log","type":"text","x":296,"y":685,"width":268,"height":30,"angle":0,"strokeColor":"#1e1e1e","backgroundColor":"transparent","fillStyle":"solid","strokeWidth":2,"strokeStyle":"solid","roughness":1,"opacity":100,"groupIds":[],"frameId":null,"roundness":null,"seed":200012,"version":1,"versionNonce":200012,"isDeleted":false,"boundElements":[],"updated":1,"link":null,"locked":false,"text":"写入回合意图 session_turn_logs.intent_json","originalText":"写入回合意图 session_turn_logs.intent_json","fontSize":14,"fontFamily":2,"textAlign":"center","verticalAlign":"middle","containerId":"box-log","lineHeight":1.25,"baseline":18},
+DPEcJxnBcVw3TcJZC4JFcAGQtACN0wB7r0XQAOPUAbyzUEzTJOFQQB5ZUAHXkd1IPcD3wQz2enbn+eFsXJel2WxsV5WLzV69Ne16oEH142zct639Ftx271c/iXTYj8Hx/P98AAkH6haZCIMqaDxoBpgEPcIvUPQzCkGwh88MZUgnpe0j8MopYSto+jo1CIJ8Jdd9+Q4rjeNYdy0EElmyn0j2JE53nBdF7WA5yIOlYHFXL3Vm8tclqOY5Ni2rdwG2
 
-    {"id":"box-decide","type":"diamond","x":270,"y":790,"width":320,"height":130,"angle":0,"strokeColor":"#f08c00","backgroundColor":"#ffec99","fillStyle":"solid","strokeWidth":2,"strokeStyle":"solid","roughness":1,"opacity":100,"groupIds":[],"frameId":null,"roundness":{"type":2},"seed":200013,"version":1,"versionNonce":200013,"isDeleted":false,"boundElements":[{"type":"text","id":"txt-decide"},{"type":"arrow","id":"a5"},{"type":"arrow","id":"a6"},{"type":"arrow","id":"a7"},{"type":"arrow","id":"a8"},{"type":"arrow","id":"a9"}],"updated":1,"link":null,"locked":false},
-    {"id":"txt-decide","type":"text","x":320,"y":833,"width":240,"height":44,"angle":0,"strokeColor":"#1e1e1e","backgroundColor":"transparent","fillStyle":"solid","strokeWidth":2,"strokeStyle":"solid","roughness":1,"opacity":100,"groupIds":[],"frameId":null,"roundness":null,"seed":200014,"version":1,"versionNonce":200014,"isDeleted":false,"boundElements":[],"updated":1,"link":null,"locked":false,"text":"判定结果\nchat / clarify / task / unavailable","originalText":"判定结果\nchat / clarify / task / unavailable","fontSize":13,"fontFamily":2,"textAlign":"center","verticalAlign":"middle","containerId":"box-decide","lineHeight":1.25,"baseline":17},
+OHtp2lJUloNKrZsdJEgFxIkXBHmk2TieexTSLMyzrLUBaWmjl+4uRyG5V8xFvK+QOAFdAMZMDOBkiEZosIGiRUCNgKIlUwr8lim+GqkAAKPALPMCYy0iRoFWBdA4khio0VzKsCqVVuCEMOOtS4/UQToCeAkeG2AeCdS+D8P4AIGrcIgPcXAwxiBdDhHCO8k1NozRpDteauIEBLRWoBdRZJlGVG2rCek+13osjZByM6PI2FXVFHjGUD1W4/35KI4g
 
-    {"id":"box-unavailable","type":"rectangle","x":760,"y":690,"width":300,"height":60,"angle":0,"strokeColor":"#868e96","backgroundColor":"#e9ecef","fillStyle":"solid","strokeWidth":2,"strokeStyle":"solid","roughness":1,"opacity":100,"groupIds":[],"frameId":null,"roundness":{"type":3},"seed":200015,"version":1,"versionNonce":200015,"isDeleted":false,"boundElements":[{"type":"text","id":"txt-unavailable"},{"type":"arrow","id":"a6"}],"updated":1,"link":null,"locked":false},
-    {"id":"txt-unavailable","type":"text","x":776,"y":705,"width":268,"height":30,"angle":0,"strokeColor":"#1e1e1e","backgroundColor":"transparent","fillStyle":"solid","strokeWidth":2,"strokeStyle":"solid","roughness":1,"opacity":100,"groupIds":[],"frameId":null,"roundness":null,"seed":200016,"version":1,"versionNonce":200016,"isDeleted":false,"boundElements":[],"updated":1,"link":null,"locked":false,"text":"unavailable：普通对话兜底","originalText":"unavailable：普通对话兜底","fontSize":14,"fontFamily":2,"textAlign":"center","verticalAlign":"middle","containerId":"box-unavailable","lineHeight":1.25,"baseline":18},
+B1uB+TKOgtYmwfK6i+ozHgv0mE2nNHZKhcFbTgydK+UsXRZjDCShnf0KNghf2ZtGLGiZcYFE2MUXJ9QIpNGivk8ojMICemwHGHo2AKDYAgLk3xdQ8lNIKY0V+pAThUDGP5Mpb96lNK8psfGZRCZyUZt6dqMwSFdFdAkYeZRKxaW/g5BZ9M0aPwONgIQRwDCBizLgdxuSIDBGUF8GAhk8TkDgNwaePin5iXwRAXAgjsKf2+m3fkylmCGTvks5m0Ci
 
-    {"id":"box-chat","type":"rectangle","x":760,"y":780,"width":300,"height":60,"angle":0,"strokeColor":"#2f9e44","backgroundColor":"#b2f2bb","fillStyle":"solid","strokeWidth":2,"strokeStyle":"solid","roughness":1,"opacity":100,"groupIds":[],"frameId":null,"roundness":{"type":3},"seed":200017,"version":1,"versionNonce":200017,"isDeleted":false,"boundElements":[{"type":"text","id":"txt-chat"},{"type":"arrow","id":"a7"}],"updated":1,"link":null,"locked":false},
-    {"id":"txt-chat","type":"text","x":776,"y":795,"width":268,"height":30,"angle":0,"strokeColor":"#1e1e1e","backgroundColor":"transparent","fillStyle":"solid","strokeWidth":2,"strokeStyle":"solid","roughness":1,"opacity":100,"groupIds":[],"frameId":null,"roundness":null,"seed":200018,"version":1,"versionNonce":200018,"isDeleted":false,"boundElements":[],"updated":1,"link":null,"locked":false,"text":"chat：直接回答","originalText":"chat：直接回答","fontSize":14,"fontFamily":2,"textAlign":"center","verticalAlign":"middle","containerId":"box-chat","lineHeight":1.25,"baseline":18},
+geNKZUCpVSal1KAoU0ExS8FrB6HRLoiMpkFlzCWBK6dhi9wOOQ7RJZso8Fyo8fKiK0oLC7jRMq2hSXbHRGwuqnDgQPFeC8euBwuoiNjOIpoQ0RrQjLmUBESJ9GBVUdiDhWjKE6P5PS4VGJRW7QZKY2i5jTqwHOtYv4107H3V/I9RmHzZ6xjcQpFZAh/GGiNEk0GkSwmoGCeXUJHAIZQ1oo8YYzUiUJLYQGYMqT1mthnh8TJONky3TTBmMZOZJnJG
 
-    {"id":"box-clarify","type":"rectangle","x":760,"y":870,"width":300,"height":70,"angle":0,"strokeColor":"#e8590c","backgroundColor":"#ffd8a8","fillStyle":"solid","strokeWidth":2,"strokeStyle":"solid","roughness":1,"opacity":100,"groupIds":[],"frameId":null,"roundness":{"type":3},"seed":200019,"version":1,"versionNonce":200019,"isDeleted":false,"boundElements":[{"type":"text","id":"txt-clarify"},{"type":"arrow","id":"a8"},{"type":"arrow","id":"a15"}],"updated":1,"link":null,"locked":false},
-    {"id":"txt-clarify","type":"text","x":776,"y":883,"width":268,"height":44,"angle":0,"strokeColor":"#1e1e1e","backgroundColor":"transparent","fillStyle":"solid","strokeWidth":2,"strokeStyle":"solid","roughness":1,"opacity":100,"groupIds":[],"frameId":null,"roundness":null,"seed":200020,"version":1,"versionNonce":200020,"isDeleted":false,"boundElements":[],"updated":1,"link":null,"locked":false,"text":"clarify：追问用户\n（最多 N 轮）","originalText":"clarify：追问用户\n（最多 N 轮）","fontSize":14,"fontFamily":2,"textAlign":"center","verticalAlign":"middle","containerId":"box-clarify","lineHeight":1.25,"baseline":18},
+mbM+ZkBFnANWY2Rm6T2wnh7FvUOV4NZbkjqFaOHBFaAAbTQAX3p9mdq7I8Gb0Ah1Vjmve+bdZFo4GWitMpU6T1olayAn4oDZ3/MSdNnZq6VDEOvO4ETSCVyQuBGuJA67SUbvhFuZSEFILeSZDu9CXRYpAcxQeLJ41PM4jxPiXbp73JfugXAqwP4oPeU4soXyfk020gGuklB561qzfW3eEcD4FsViW8tvYTJ/3wFZGyQCTUkX3c5TtkDawAtKECuB
 
-    {"id":"box-answer","type":"rectangle","x":1150,"y":870,"width":220,"height":70,"angle":0,"strokeColor":"#e8590c","backgroundColor":"#ffd8a8","fillStyle":"solid","strokeWidth":2,"strokeStyle":"solid","roughness":1,"opacity":100,"groupIds":[],"frameId":null,"roundness":{"type":3},"seed":200021,"version":1,"versionNonce":200021,"isDeleted":false,"boundElements":[{"type":"text","id":"txt-answer"},{"type":"arrow","id":"a15"},{"type":"arrow","id":"a12"}],"updated":1,"link":null,"locked":false},
-    {"id":"txt-answer","type":"text","x":1166,"y":895,"width":188,"height":30,"angle":0,"strokeColor":"#1e1e1e","backgroundColor":"transparent","fillStyle":"solid","strokeWidth":2,"strokeStyle":"solid","roughness":1,"opacity":100,"groupIds":[],"frameId":null,"roundness":null,"seed":200022,"version":1,"versionNonce":200022,"isDeleted":false,"boundElements":[],"updated":1,"link":null,"locked":false,"text":"用户回答","originalText":"用户回答","fontSize":14,"fontFamily":2,"textAlign":"center","verticalAlign":"middle","containerId":"box-answer","lineHeight":1.25,"baseline":18},
+EB13EAME3NBUL0CYOwSwmKnR4oHDzrmNhOLJXULYXQ8l3AKPMNpWtDRXKJC8P4S8tlwiepiK4Q8aRsj5GKKFdNAx8rdH4gyqtST5IxMiqxAqkxmoXQqs5Gqqxl1NW2LDTq+U+qn2QBcca1AHjWmvlWHcvx31AlGlJWDW1+cGA2qddEnMXQ5neiSlTWBKSEBpI2ZjXq2Mky5ByU0sz5mimdneD0yoABHPEwwABaQhczIi6P0uojS6iRegHhp5HS2B
 
-    {"id":"box-task","type":"rectangle","x":760,"y":1000,"width":300,"height":70,"angle":0,"strokeColor":"#6741d9","backgroundColor":"#d0bfff","fillStyle":"solid","strokeWidth":2,"strokeStyle":"solid","roughness":1,"opacity":100,"groupIds":[],"frameId":null,"roundness":{"type":3},"seed":200023,"version":1,"versionNonce":200023,"isDeleted":false,"boundElements":[{"type":"text","id":"txt-task"},{"type":"arrow","id":"a9"},{"type":"arrow","id":"a10"}],"updated":1,"link":null,"locked":false},
-    {"id":"txt-task","type":"text","x":776,"y":1020,"width":268,"height":30,"angle":0,"strokeColor":"#1e1e1e","backgroundColor":"transparent","fillStyle":"solid","strokeWidth":2,"strokeStyle":"solid","roughness":1,"opacity":100,"groupIds":[],"frameId":null,"roundness":null,"seed":200024,"version":1,"versionNonce":200024,"isDeleted":false,"boundElements":[],"updated":1,"link":null,"locked":false,"text":"task：计划预览与确认","originalText":"task：计划预览与确认","fontSize":14,"fontFamily":2,"textAlign":"center","verticalAlign":"middle","containerId":"box-task","lineHeight":1.25,"baseline":18},
+dJKehvpDTul5a8e0zpsXIBlcERV3JVWCtQlq90+rvSyxZdKIMuowzICjK/hM/MhZiylnLO3e+sH6wpofh+zZ2yuL6D2VEQ5TTjkIFOdgc5LRLm4GuVPUgQkrP+mfo83AqRXkPoM6aqQN91JvqZjpFDzS4sSESyltLGXcNtPQGzYjVC0VkZI3RYH/IqOdEeLRndJMqVMeqixskbGeHMreH3bqLiUfQB5ZCPlImpqUhUYp2TEqh3So4bK6kJPnHCEV
 
-    {"id":"box-exec","type":"rectangle","x":760,"y":1120,"width":300,"height":70,"angle":0,"strokeColor":"#6741d9","backgroundColor":"#d0bfff","fillStyle":"solid","strokeWidth":2,"strokeStyle":"solid","roughness":1,"opacity":100,"groupIds":[],"frameId":null,"roundness":{"type":3},"seed":200025,"version":1,"versionNonce":200025,"isDeleted":false,"boundElements":[{"type":"text","id":"txt-exec"},{"type":"arrow","id":"a10"},{"type":"arrow","id":"a11"}],"updated":1,"link":null,"locked":false},
-    {"id":"txt-exec","type":"text","x":776,"y":1133,"width":268,"height":44,"angle":0,"strokeColor":"#1e1e1e","backgroundColor":"transparent","fillStyle":"solid","strokeWidth":2,"strokeStyle":"solid","roughness":1,"opacity":100,"groupIds":[],"frameId":null,"roundness":null,"seed":200026,"version":1,"versionNonce":200026,"isDeleted":false,"boundElements":[],"updated":1,"link":null,"locked":false,"text":"执行计划\n失败步可重试 / 跳过","originalText":"执行计划\n失败步可重试 / 跳过","fontSize":14,"fontFamily":2,"textAlign":"center","verticalAlign":"middle","containerId":"box-exec","lineHeight":1.25,"baseline":18},
+SpsxBwTrqeITQ/kNibpoFTHpvVSajNGqVQas1Nnfq5inUDcn1rHXOtfM1RGXQeCrBmcjX1/n/UY0YsG0L2qCYRuG6TMbFNJv8kTTNumc330a4LjFiQgBIBMAJdGM41yAAh/wAaZmAENzQAEbaAHsDQAskqAFH9W3gBIf8rf4atNv0AO6d6uN3Xu/eB5Dx28BacWQ9vhFnX8g6ZOs0LnOsdY0mCwngohfAo6JC11wWUHCUQV1PQw2wRBWH9A4epoy
 
-    {"id":"box-done","type":"rectangle","x":760,"y":1240,"width":300,"height":60,"angle":0,"strokeColor":"#2f9e44","backgroundColor":"#b2f2bb","fillStyle":"solid","strokeWidth":2,"strokeStyle":"solid","roughness":1,"opacity":100,"groupIds":[],"frameId":null,"roundness":{"type":3},"seed":200027,"version":1,"versionNonce":200027,"isDeleted":false,"boundElements":[{"type":"text","id":"txt-done"},{"type":"arrow","id":"a11"}],"updated":1,"link":null,"locked":false},
-    {"id":"txt-done","type":"text","x":776,"y":1255,"width":268,"height":30,"angle":0,"strokeColor":"#1e1e1e","backgroundColor":"transparent","fillStyle":"solid","strokeWidth":2,"strokeStyle":"solid","roughness":1,"opacity":100,"groupIds":[],"frameId":null,"roundness":null,"seed":200028,"version":1,"versionNonce":200028,"isDeleted":false,"boundElements":[],"updated":1,"link":null,"locked":false,"text":"完成","originalText":"完成","fontSize":14,"fontFamily":2,"textAlign":"center","verticalAlign":"middle","containerId":"box-done","lineHeight":1.25,"baseline":18},
+Tu1Fd3g8Yv3FiR72KnvHin1Al7YHnYksMe9kazefIe1AX582rcQDnjWiAUfpwu49z7gPwfwPmUgwA2ykEhcYdAYhjyr20Nrob84MIAJfsYIQFgmlrLYVxTYQBJXlHpN2rZ8+2HqBGEEdWEkd6p+N2NHg+FHgBEhFMdOUwCeFBM5EFEZQlF5M5UadapxVv8nMZU0Dqc5pac9oTMjoyhmdLFaJf9IAOcdcBUHFbs4NDVeoTMzN8s/tLNstPoRcjQkY
 
-    {"id":"note-lock","type":"rectangle","x":20,"y":260,"width":240,"height":70,"angle":0,"strokeColor":"#e03131","backgroundColor":"#fff5f5","fillStyle":"solid","strokeWidth":2,"strokeStyle":"dashed","roughness":1,"opacity":100,"groupIds":[],"frameId":null,"roundness":{"type":3},"seed":200029,"version":1,"versionNonce":200029,"isDeleted":false,"boundElements":[{"type":"text","id":"txt-lock"},{"type":"arrow","id":"a13"}],"updated":1,"link":null,"locked":false},
-    {"id":"txt-lock","type":"text","x":34,"y":273,"width":212,"height":44,"angle":0,"strokeColor":"#c92a2a","backgroundColor":"transparent","fillStyle":"solid","strokeWidth":2,"strokeStyle":"solid","roughness":1,"opacity":100,"groupIds":[],"frameId":null,"roundness":null,"seed":200030,"version":1,"versionNonce":200030,"isDeleted":false,"boundElements":[],"updated":1,"link":null,"locked":false,"text":"首条消息后领域锁定\n不可修改","originalText":"首条消息后领域锁定\n不可修改","fontSize":13,"fontFamily":2,"textAlign":"center","verticalAlign":"middle","containerId":"note-lock","lineHeight":1.25,"baseline":17},
+QkJdwleColIYYkeguguhhgZhcoVdUZU1AtNdgsslQ0udmsSlqt/sYUNt0MpYoAb9sgDQmsIsVDWsisSsWlgVX5GsBlKtDC/tCt2tStek70Gkhlw0iZvoRsyZxsCV7UFkntj8bgLdnsFt+QtkdkVt9l1sTctszkLkrkbljsEBTt/Ix9X4Oprsp9lkGDIAX1b4nt/lesYF/QyktCdC79IUbCAcDh8FugvRtAegEgywRDhgEhVhCoQcqExC90yhIc4p
 
-    {"id":"note-intent","type":"rectangle","x":20,"y":670,"width":240,"height":60,"angle":0,"strokeColor":"#e03131","backgroundColor":"#fff5f5","fillStyle":"solid","strokeWidth":2,"strokeStyle":"dashed","roughness":1,"opacity":100,"groupIds":[],"frameId":null,"roundness":{"type":3},"seed":200031,"version":1,"versionNonce":200031,"isDeleted":false,"boundElements":[{"type":"text","id":"txt-intent"},{"type":"arrow","id":"a14"}],"updated":1,"link":null,"locked":false},
-    {"id":"txt-intent","type":"text","x":34,"y":683,"width":212,"height":34,"angle":0,"strokeColor":"#c92a2a","backgroundColor":"transparent","fillStyle":"solid","strokeWidth":2,"strokeStyle":"solid","roughness":1,"opacity":100,"groupIds":[],"frameId":null,"roundness":null,"seed":200032,"version":1,"versionNonce":200032,"isDeleted":false,"boundElements":[],"updated":1,"link":null,"locked":false,"text":"意图只属于当次问题\n不写会话字段","originalText":"意图只属于当次问题\n不写会话字段","fontSize":13,"fontFamily":2,"textAlign":"center","verticalAlign":"middle","containerId":"note-intent","lineHeight":1.25,"baseline":17},
+MUZkvQldugPRSU6MO9SpyoDhn9gDZNscngWV0duNYDepscwRho8cxoCcqdDEQDNFsDtjNiJNCD6dDo1NyDocNUhQdMucBt4Q6C+cl8BcGcMjOCAlfpj0HNIJvDIB3iZduA5kyoKMZlPjyg/MAsgi5CAQQtskriXD0j3DDcypkggTTcnjzcGYF9A0ooI8IA21exV5tDkE5JFY18N849t8g88TnAm8m5FZABF5UAEAEwACldAB2Ix91D33HDyMhxIp
 
-    {"id":"legend","type":"text","x":20,"y":1000,"width":240,"height":150,"angle":0,"strokeColor":"#495057","backgroundColor":"transparent","fillStyle":"solid","strokeWidth":1,"strokeStyle":"solid","roughness":1,"opacity":100,"groupIds":[],"frameId":null,"roundness":null,"seed":200033,"version":1,"versionNonce":200033,"isDeleted":false,"boundElements":[],"updated":1,"link":null,"locked":false,"text":"图例\n蓝：固定流程\n黄：路由判定\n橙：澄清循环\n紫：计划与执行\n绿：结束\n灰：兜底","originalText":"图例\n蓝：固定流程\n黄：路由判定\n橙：澄清循环\n紫：计划与执行\n绿：结束\n灰：兜底","fontSize":12,"fontFamily":2,"textAlign":"left","verticalAlign":"top","containerId":null,"lineHeight":1.4,"baseline":15},
+IJOaCJMd3Xxj033j2DwpKpP3FpMZJZO9xTmTy7RIST37Uz1zkl2t1AjzwkHHWaEnRCRnVL3VPQArxfyr2XWbjr3XVvzURN23XoxZE6I+B70PVomPVHjPQngEniM/QMhXy5P9nxLeT5Oj1jy3wT1FOw3FI4HpOZNZOvm+RyOm0CMX1EmvSeS9Eny/j8Igyg0AVtWPycjAUfCHygXyMBVgSv0QT+FQTKIfyfxwSNMgCqNI35ESkoIgG6J/xhxtNQAS
 
-    {"id":"lbl-loop","type":"text","x":1270,"y":690,"width":140,"height":20,"angle":0,"strokeColor":"#e8590c","backgroundColor":"transparent","fillStyle":"solid","strokeWidth":1,"strokeStyle":"solid","roughness":1,"opacity":100,"groupIds":[],"frameId":null,"roundness":null,"seed":200034,"version":1,"versionNonce":200034,"isDeleted":false,"boundElements":[],"updated":1,"link":null,"locked":false,"text":"回答后重新路由","originalText":"回答后重新路由","fontSize":12,"fontFamily":2,"textAlign":"left","verticalAlign":"middle","containerId":null,"lineHeight":1.25,"baseline":15},
+DYUmL2G2JmIgM4xgI5SWPgMkUQOExQNEyJ3EwwIECwIoRVPYQ0X2LnPuKIKVRIMgDII0woPOPTEuIlGuNlF1UcTu2MyVRYNUPYOLOlXNStF+h8wdT4KlSlyBh+NT1WBmHakLCkL9RkLBKDXkJDTCyUIMNMNUMxP5UKMqAACEYBJByIugLJcwABNHrMAHLVDawyKNrYrOrMwm9Rwyw5QiCowuw0wsrVIfQ3LHCiSYwgisrD0DCvrUoa4obNwg3cmC
 
-    {"id":"a1","type":"arrow","x":430,"y":200,"width":0,"height":60,"angle":0,"strokeColor":"#1971c2","backgroundColor":"transparent","fillStyle":"solid","strokeWidth":2,"strokeStyle":"solid","roughness":1,"opacity":100,"groupIds":[],"frameId":null,"roundness":{"type":2},"seed":200035,"version":1,"versionNonce":200035,"isDeleted":false,"boundElements":[],"updated":1,"link":null,"locked":false,"points":[[0,0],[0,60]],"lastCommittedPoint":null,"startBinding":{"elementId":"box-create","focus":0,"gap":4},"endBinding":{"elementId":"box-domain","focus":0,"gap":4},"startArrowhead":null,"endArrowhead":"arrow"},
-    {"id":"a2","type":"arrow","x":430,"y":320,"width":0,"height":60,"angle":0,"strokeColor":"#1971c2","backgroundColor":"transparent","fillStyle":"solid","strokeWidth":2,"strokeStyle":"solid","roughness":1,"opacity":100,"groupIds":[],"frameId":null,"roundness":{"type":2},"seed":200036,"version":1,"versionNonce":200036,"isDeleted":false,"boundElements":[],"updated":1,"link":null,"locked":false,"points":[[0,0],[0,60]],"lastCommittedPoint":null,"startBinding":{"elementId":"box-domain","focus":0,"gap":4},"endBinding":{"elementId":"box-send","focus":0,"gap":4},"startArrowhead":null,"endArrowhead":"arrow"},
-    {"id":"a3","type":"arrow","x":430,"y":440,"width":0,"height":60,"angle":0,"strokeColor":"#1971c2","backgroundColor":"transparent","fillStyle":"solid","strokeWidth":2,"strokeStyle":"solid","roughness":1,"opacity":100,"groupIds":[],"frameId":null,"roundness":{"type":2},"seed":200037,"version":1,"versionNonce":200037,"isDeleted":false,"boundElements":[],"updated":1,"link":null,"locked":false,"points":[[0,0],[0,60]],"lastCommittedPoint":null,"startBinding":{"elementId":"box-send","focus":0,"gap":4},"endBinding":{"elementId":"box-route","focus":0,"gap":4},"startArrowhead":null,"endArrowhead":"arrow"},
-    {"id":"a4","type":"arrow","x":430,"y":590,"width":0,"height":80,"angle":0,"strokeColor":"#1971c2","backgroundColor":"transparent","fillStyle":"solid","strokeWidth":2,"strokeStyle":"solid","roughness":1,"opacity":100,"groupIds":[],"frameId":null,"roundness":{"type":2},"seed":200038,"version":1,"versionNonce":200038,"isDeleted":false,"boundElements":[],"updated":1,"link":null,"locked":false,"points":[[0,0],[0,80]],"lastCommittedPoint":null,"startBinding":{"elementId":"box-route","focus":0,"gap":4},"endBinding":{"elementId":"box-log","focus":0,"gap":4},"startArrowhead":null,"endArrowhead":"arrow"},
-    {"id":"a5","type":"arrow","x":430,"y":730,"width":0,"height":60,"angle":0,"strokeColor":"#f08c00","backgroundColor":"transparent","fillStyle":"solid","strokeWidth":2,"strokeStyle":"solid","roughness":1,"opacity":100,"groupIds":[],"frameId":null,"roundness":{"type":2},"seed":200039,"version":1,"versionNonce":200039,"isDeleted":false,"boundElements":[],"updated":1,"link":null,"locked":false,"points":[[0,0],[0,60]],"lastCommittedPoint":null,"startBinding":{"elementId":"box-log","focus":0,"gap":4},"endBinding":{"elementId":"box-decide","focus":0,"gap":4},"startArrowhead":null,"endArrowhead":"arrow"},
+bJ8nw+MvwtZACxfEI5bVbA5NAFgk5aIvbWIo7E7Dg0fB5CSTLNI9Mwze7WMx7eMvIzCgo97dAeCxC5CtC+/aLaCiAfBVYRXFKZo3KL0QsIY9FMYmo0lNsz0OIGNahMQ5o1oz5f/dYIAvs6Ysc2Y5lYc3jPqRlQacENYmEKcwnLaA4zAjRMnbPZKvRPArYvSOnZTY4pnCxXcs4rTC4znI8+xU8+g16VxQXdSvUF440Nhd4pc74tzNAdqMQnof4rc4
 
-    {"id":"a6","type":"arrow","x":590,"y":855,"width":170,"height":135,"angle":0,"strokeColor":"#868e96","backgroundColor":"transparent","fillStyle":"solid","strokeWidth":2,"strokeStyle":"solid","roughness":1,"opacity":100,"groupIds":[],"frameId":null,"roundness":{"type":2},"seed":200040,"version":1,"versionNonce":200040,"isDeleted":false,"boundElements":[],"updated":1,"link":null,"locked":false,"points":[[0,0],[170,-135]],"lastCommittedPoint":null,"startBinding":{"elementId":"box-decide","focus":0,"gap":4},"endBinding":{"elementId":"box-unavailable","focus":0,"gap":4},"startArrowhead":null,"endArrowhead":"arrow"},
-    {"id":"a7","type":"arrow","x":590,"y":855,"width":170,"height":45,"angle":0,"strokeColor":"#2f9e44","backgroundColor":"transparent","fillStyle":"solid","strokeWidth":2,"strokeStyle":"solid","roughness":1,"opacity":100,"groupIds":[],"frameId":null,"roundness":{"type":2},"seed":200041,"version":1,"versionNonce":200041,"isDeleted":false,"boundElements":[],"updated":1,"link":null,"locked":false,"points":[[0,0],[170,-45]],"lastCommittedPoint":null,"startBinding":{"elementId":"box-decide","focus":0,"gap":4},"endBinding":{"elementId":"box-chat","focus":0,"gap":4},"startArrowhead":null,"endArrowhead":"arrow"},
-    {"id":"a8","type":"arrow","x":590,"y":855,"width":170,"height":50,"angle":0,"strokeColor":"#e8590c","backgroundColor":"transparent","fillStyle":"solid","strokeWidth":2,"strokeStyle":"solid","roughness":1,"opacity":100,"groupIds":[],"frameId":null,"roundness":{"type":2},"seed":200042,"version":1,"versionNonce":200042,"isDeleted":false,"boundElements":[],"updated":1,"link":null,"locked":false,"points":[[0,0],[170,50]],"lastCommittedPoint":null,"startBinding":{"elementId":"box-decide","focus":0,"gap":4},"endBinding":{"elementId":"box-clarify","focus":0,"gap":4},"startArrowhead":null,"endArrowhead":"arrow"},
-    {"id":"a9","type":"arrow","x":590,"y":855,"width":170,"height":180,"angle":0,"strokeColor":"#6741d9","backgroundColor":"transparent","fillStyle":"solid","strokeWidth":2,"strokeStyle":"solid","roughness":1,"opacity":100,"groupIds":[],"frameId":null,"roundness":{"type":2},"seed":200043,"version":1,"versionNonce":200043,"isDeleted":false,"boundElements":[],"updated":1,"link":null,"locked":false,"points":[[0,0],[170,180]],"lastCommittedPoint":null,"startBinding":{"elementId":"box-decide","focus":0,"gap":4},"endBinding":{"elementId":"box-task","focus":0,"gap":4},"startArrowhead":null,"endArrowhead":"arrow"},
+E1XUExfGMYC7XXTXXVw8ZLi8bSmVvJZASgItNHPLEsORWTQUSAAfSgBEA4BWsDhyGd0AC59QANiVABT3UAHdFQAYBiGTE8mcXYw93YV9FqOBlqAQ1qNqtr14dqDqTrzrLr+Q+0IF04FSB1lS0rVSy90BNTC8p1dTQa0IF1K9IBq8m4CIyznAKy6zjlrTRie4u97SD1GQh5+8x5z13ShIr0LsEg0zH07tsitK/lZCjMv07qrwlrVr1rSBNrtqoA9q
 
-    {"id":"a10","type":"arrow","x":910,"y":1070,"width":0,"height":50,"angle":0,"strokeColor":"#6741d9","backgroundColor":"transparent","fillStyle":"solid","strokeWidth":2,"strokeStyle":"solid","roughness":1,"opacity":100,"groupIds":[],"frameId":null,"roundness":{"type":2},"seed":200044,"version":1,"versionNonce":200044,"isDeleted":false,"boundElements":[],"updated":1,"link":null,"locked":false,"points":[[0,0],[0,50]],"lastCommittedPoint":null,"startBinding":{"elementId":"box-task","focus":0,"gap":4},"endBinding":{"elementId":"box-exec","focus":0,"gap":4},"startArrowhead":null,"endArrowhead":"arrow"},
-    {"id":"a11","type":"arrow","x":910,"y":1190,"width":0,"height":50,"angle":0,"strokeColor":"#2f9e44","backgroundColor":"transparent","fillStyle":"solid","strokeWidth":2,"strokeStyle":"solid","roughness":1,"opacity":100,"groupIds":[],"frameId":null,"roundness":{"type":2},"seed":200045,"version":1,"versionNonce":200045,"isDeleted":false,"boundElements":[],"updated":1,"link":null,"locked":false,"points":[[0,0],[0,50]],"lastCommittedPoint":null,"startBinding":{"elementId":"box-exec","focus":0,"gap":4},"endBinding":{"elementId":"box-done","focus":0,"gap":4},"startArrowhead":null,"endArrowhead":"arrow"},
+jqzqLrd9/5oMcz1K8yz9YML9SzKh10bhlBTKJACNJjAcCEnKAD7KyFv8aMipOzGMJjaypiKdWMQrByoCuMQFFi+MoqECZEkCNjMqkr5yUrdjZNVyCDGCjjVN8rVVWd9ytVhraCKq7iLzHiry8MbzdLrN6r4VuqmrgbnNpdWreASEmjAkY1eL6sQT1cMSBqISFDQKJRSKNtIKKjKKijpYpaWKrCyKbC8KTCNDelqKSLwL87yL8KOtCKnkJ8aLsKK7
 
-    {"id":"a15","type":"arrow","x":1060,"y":905,"width":90,"height":0,"angle":0,"strokeColor":"#e8590c","backgroundColor":"transparent","fillStyle":"solid","strokeWidth":2,"strokeStyle":"solid","roughness":1,"opacity":100,"groupIds":[],"frameId":null,"roundness":{"type":2},"seed":200046,"version":1,"versionNonce":200046,"isDeleted":false,"boundElements":[],"updated":1,"link":null,"locked":false,"points":[[0,0],[90,0]],"lastCommittedPoint":null,"startBinding":{"elementId":"box-clarify","focus":0,"gap":4},"endBinding":{"elementId":"box-answer","focus":0,"gap":4},"startArrowhead":null,"endArrowhead":"arrow"},
-    {"id":"a12","type":"arrow","x":1260,"y":870,"width":680,"height":325,"angle":0,"strokeColor":"#e8590c","backgroundColor":"transparent","fillStyle":"solid","strokeWidth":2,"strokeStyle":"dashed","roughness":1,"opacity":100,"groupIds":[],"frameId":null,"roundness":{"type":2},"seed":200047,"version":1,"versionNonce":200047,"isDeleted":false,"boundElements":[],"updated":1,"link":null,"locked":false,"points":[[0,0],[0,-325],[-680,-325]],"lastCommittedPoint":null,"startBinding":{"elementId":"box-answer","focus":0,"gap":4},"endBinding":{"elementId":"box-route","focus":0,"gap":4},"startArrowhead":null,"endArrowhead":"arrow"},
-    {"id":"a13","type":"arrow","x":260,"y":295,"width":20,"height":5,"angle":0,"strokeColor":"#e03131","backgroundColor":"transparent","fillStyle":"solid","strokeWidth":2,"strokeStyle":"dashed","roughness":1,"opacity":100,"groupIds":[],"frameId":null,"roundness":{"type":2},"seed":200048,"version":1,"versionNonce":200048,"isDeleted":false,"boundElements":[],"updated":1,"link":null,"locked":false,"points":[[0,0],[20,-5]],"lastCommittedPoint":null,"startBinding":{"elementId":"note-lock","focus":0,"gap":2},"endBinding":{"elementId":"box-domain","focus":0,"gap":2},"startArrowhead":null,"endArrowhead":"arrow"},
-    {"id":"a14","type":"arrow","x":260,"y":700,"width":20,"height":0,"angle":0,"strokeColor":"#e03131","backgroundColor":"transparent","fillStyle":"solid","strokeWidth":2,"strokeStyle":"dashed","roughness":1,"opacity":100,"groupIds":[],"frameId":null,"roundness":{"type":2},"seed":200049,"version":1,"versionNonce":200049,"isDeleted":false,"boundElements":[],"updated":1,"link":null,"locked":false,"points":[[0,0],[20,0]],"lastCommittedPoint":null,"startBinding":{"elementId":"note-intent","focus":0,"gap":2},"endBinding":{"elementId":"box-log","focus":0,"gap":2},"startArrowhead":null,"endArrowhead":"arrow"}
-  ],
-  "appState": {
-    "gridSize": null,
-    "viewBackgroundColor": "#ffffff"
-  },
-  "files": {}
-}
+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
 ```
 %%

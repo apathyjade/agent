@@ -1,6 +1,6 @@
 ---
 type: task
-status: 待验收
+status: 已完成
 req: "[[prd/intent-per-turn-clarification]]"
 change: intent-routing-frontend-adapt
 verified: 6d6b535
