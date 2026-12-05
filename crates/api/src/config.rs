@@ -666,6 +666,36 @@ impl AppConfig {
         }
         self.models.iter().any(|m| m.id == id)
     }
+
+    /// 按 `(provider, 模型名)` 设置默认模型；返回该模型是否在 provider 缓存中。
+    ///
+    /// `provider` 为空时取第一个包含该模型名的 provider；找不到返回 `false`，
+    /// 且不改动现有默认值。
+    pub fn set_default_model_ref(&mut self, provider: &str, model_id: &str) -> bool {
+        let resolved = if provider.is_empty() {
+            self.providers
+                .iter()
+                .find(|entry| entry.models.iter().any(|model| model.id == model_id))
+                .map(|entry| entry.id.clone())
+        } else {
+            self.providers
+                .iter()
+                .find(|entry| {
+                    entry.id == provider && entry.models.iter().any(|m| m.id == model_id)
+                })
+                .map(|entry| entry.id.clone())
+        };
+        match resolved {
+            Some(provider_id) => {
+                self.default_model = Some(ModelRef {
+                    provider: provider_id,
+                    model_id: model_id.to_string(),
+                });
+                true
+            }
+            None => false,
+        }
+    }
 }
 
 #[cfg(test)]

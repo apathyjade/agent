@@ -2,6 +2,8 @@
   id: string;
   title: string;
   model_id: string;
+  /** 会话使用的 provider id；旧会话可能为空串。 */
+  provider?: string;
   system_prompt?: string | null;
   persona_id?: string | null;
   title_source?: string;
@@ -57,6 +59,7 @@ export interface ProviderStatus {
   id: string;
   name: string;
   configured: boolean;
+  enabled?: boolean;
   base_url?: string;
   enabled_models: string[];
   available_models: ModelInfo[];
@@ -67,7 +70,8 @@ export interface ProviderSetupParams {
   provider: string;
   apiKey: string;
   baseUrl?: string;
-  enabledModels: string[];
+  /** 已废弃：模型由 `/models` 派生，保留字段仅兼容旧调用。 */
+  enabledModels?: string[];
 }
 
 export interface ToolInfo {

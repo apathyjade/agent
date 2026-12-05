@@ -1,6 +1,7 @@
 import { Sparkles, Search, Code, PenTool, Image, Globe } from 'lucide-react';
 import { Row } from '@jelper/component';
 import { useStore } from '../../store';
+import { parseModelValue } from '../../modelOptions';
 import { ChatInput } from '../session/ChatInput';
 
 export function WelcomePage() {
@@ -11,12 +12,13 @@ export function WelcomePage() {
   const setPendingProjectId = useStore((state) => state.setPendingProjectId);
 
   const handleQuickStart = async (prompt: string) => {
-    const modelId = defaultModel || '';
+    if (!defaultModel) return;
+    const { provider, modelId } = parseModelValue(defaultModel);
     if (!modelId) return;
     const projectId = pendingProjectId ?? undefined;
     // 默认：会话标题截取第一个问题的内容
     const title = prompt.trim().slice(0, 30) || 'New Chat';
-    await createSession(title, modelId, undefined, undefined, projectId);
+    await createSession(title, modelId, undefined, undefined, projectId, provider || undefined);
     setPendingProjectId(null);
     setTimeout(() => sendMessageStream(prompt), 100);
   };

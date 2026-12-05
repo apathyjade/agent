@@ -8,10 +8,12 @@ export async function createSession(
   systemPrompt?: string,
   personaId?: string,
   projectId?: string,
+  provider?: string,
 ): Promise<Session> {
   return rpc('session.create_session', {
     title,
     model_id: modelId,
+    provider,
     system_prompt: systemPrompt,
     persona_id: personaId,
     project_id: projectId,
@@ -37,8 +39,12 @@ export async function updateSessionTitle(id: string, title: string): Promise<voi
   return rpc('session.update_session_title', { id, title });
 }
 
-export async function updateSessionModel(id: string, modelId: string): Promise<void> {
-  return rpc('session.update_session_model', { id, model_id: modelId });
+export async function updateSessionModel(
+  id: string,
+  modelId: string,
+  provider?: string,
+): Promise<void> {
+  return rpc('session.update_session_model', { id, model_id: modelId, provider });
 }
 
 export async function clearSession(sessionId: string): Promise<void> {

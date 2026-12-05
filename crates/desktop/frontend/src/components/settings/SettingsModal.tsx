@@ -89,7 +89,6 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
       provider: selectedProvider,
       apiKey: newApiKey ? newApiKey : undefined,
       baseUrl: newBaseUrl || undefined,
-      enabledModels: newModels.length > 0 ? newModels : undefined,
     });
     // 显式刷新以确保 UI 立即反映最新状态
     await fetchProviders();

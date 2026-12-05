@@ -60,11 +60,15 @@ pub async fn update_model(state: &AppState, params: &Value) -> Result<Value, Rpc
     Ok(Value::Null)
 }
 
-/// 把指定模型设为唯一默认模型。
+/// 把指定 `(provider, 模型)` 设为默认模型。
 pub async fn set_default_model(state: &AppState, params: &Value) -> Result<Value, RpcError> {
-    agent_api::model::set_default_model(state, required_str(params, "id")?)
-        .await
-        .map_err(internal)?;
+    agent_api::model::set_default_model(
+        state,
+        optional_str(params, "provider")?.unwrap_or_default(),
+        required_str(params, "id")?,
+    )
+    .await
+    .map_err(internal)?;
     Ok(Value::Null)
 }
 

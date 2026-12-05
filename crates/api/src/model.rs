@@ -141,24 +141,20 @@ pub async fn update_model(
     config.save()
 }
 
-/// 把指定模型设为唯一默认模型；不存在时返回 `NotFound`。
-pub async fn set_default_model(state: &AppState, id: String) -> Result<()> {
+/// 把指定 `(provider, 模型)` 设为默认模型；不在 provider 缓存中时返回 `NotFound`。
+pub async fn set_default_model(state: &AppState, provider: String, id: String) -> Result<()> {
     let mut config = state.config.lock().await;
-    let found = config.set_default_model(&id);
-    if !found {
-        return Err(AppError::NotFound(format!("Model {} not found", id)));
+    if !config.set_default_model_ref(&provider, &id) {
+        return Err(AppError::NotFound(format!(
+            "Model {} not found under provider {}",
+            id, provider
+        )));
     }
     config.save()
 }
 
-/// 读取当前默认模型；未设置时返回 `Ok(None)`。
-///
-/// 注意这里不校验 provider 注册状态，可能与 `get_models` 的结果不一致。
-pub async fn get_default_model(state: &AppState) -> Result<Option<ModelInfo>> {
+/// 读取当前默认模型引用；未设置时返回 `Ok(None)`。
+pub async fn get_default_model(state: &AppState) -> Result<Option<crate::config::ModelRef>> {
     let config = state.config.lock().await;
-    Ok(config
-        .models
-        .iter()
-        .find(|m| m.is_default)
-        .map(ModelInfo::from))
+    Ok(config.default_model.clone())
 }

@@ -25,12 +25,18 @@ export async function getProviderModels(
   return rpc('provider.get_provider_models', { provider });
 }
 
+/** 让 provider 重新拉取 `/models`，返回最新缓存。失败时后端保留旧缓存。 */
+export async function fetchProviderModels(
+  provider: string,
+): Promise<Array<{ id: string; name: string; context_window?: number }>> {
+  return rpc('provider.fetch_models', { provider });
+}
+
 export async function setupProvider(params: ProviderSetupParams): Promise<void> {
   return rpc('provider.setup_provider', {
     provider: params.provider,
     api_key: params.apiKey,
     base_url: params.baseUrl,
-    enabled_models: params.enabledModels,
   });
 }
 
@@ -38,13 +44,11 @@ export async function updateProviderConfig(params: {
   provider: string;
   apiKey?: string;
   baseUrl?: string;
-  enabledModels?: string[];
 }): Promise<void> {
   return rpc('provider.update_provider_config', {
     provider: params.provider,
     api_key: params.apiKey,
     base_url: params.baseUrl,
-    enabled_models: params.enabledModels,
   });
 }
 
@@ -58,12 +62,12 @@ export async function getModels(): Promise<ModelConfig[]> {
   return rpc('model.get_models');
 }
 
-export async function getDefaultModel(): Promise<ModelConfig | null> {
+export async function getDefaultModel(): Promise<{ provider: string; model_id: string } | null> {
   return rpc('model.get_default_model');
 }
 
-export async function setDefaultModel(model: string): Promise<void> {
-  return rpc('model.set_default_model', { id: model });
+export async function setDefaultModel(provider: string, model: string): Promise<void> {
+  return rpc('model.set_default_model', { provider, id: model });
 }
 
 export async function getAvailableModels(): Promise<

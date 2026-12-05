@@ -15,11 +15,13 @@ import {
   Server,
   FolderOpen,
   Globe,
+  RefreshCw,
 } from 'lucide-react';
 import { Row } from '@jelper/component';
 import { Select, Switch, InputNumber } from 'antd';
 import { useStore } from '../../store';
 import * as api from '../../api/tauri';
+import { buildModelOptions } from '../../modelOptions';
 import { ManagerPageLayout } from '../common/ManagerPageLayout';
 import { DirectoryPicker } from '../common/DirectoryPicker';
 
@@ -40,7 +42,6 @@ export function SettingsPage() {
   const [activeTab, setActiveTab] = useState<TabId>('providers');
   const {
     providers,
-    fetchProviders,
     setupProvider,
     updateProviderConfig,
     removeProvider,
@@ -48,10 +49,10 @@ export function SettingsPage() {
     fetchSystemPrompts,
     deleteSystemPrompt,
     setDefaultSystemPrompt,
-    models,
     fetchModels,
     defaultModel,
     setDefaultModel,
+    fetchProviderModels,
     installDir,
     fetchInstallDir,
     setInstallDir,
@@ -64,15 +65,12 @@ export function SettingsPage() {
   const [showApiKey, setShowApiKey] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
 
-  const [, setEditApiKey] = useState('');
-  const [, setEditBaseUrl] = useState('');
-  const [, setEditModels] = useState<string[]>([]);
   const [isEditing, setIsEditing] = useState(false);
 
   const [newApiKey, setNewApiKey] = useState('');
   const [newBaseUrl, setNewBaseUrl] = useState('');
-  const [newModels, setNewModels] = useState<string[]>([]);
   const [showAddForm, setShowAddForm] = useState(false);
+  const [refreshingModels, setRefreshingModels] = useState(false);
 
   const [editingDir, setEditingDir] = useState(false);
   const [dirValue, setDirValue] = useState('');
@@ -118,7 +116,6 @@ export function SettingsPage() {
   };
 
   useEffect(() => {
-    fetchProviders();
     fetchSystemPrompts();
     fetchModels();
     fetchInstallDir();
@@ -128,17 +125,13 @@ export function SettingsPage() {
   }, []);
 
   const selected = providers.find((p) => p.id === selectedProvider);
+  const modelOptions = buildModelOptions(providers);
 
   const handleSelectProvider = (provider: (typeof providers)[0]) => {
     setSelectedProvider(provider.id);
     setIsEditing(false);
     setShowAddForm(false);
     setSaveError(null);
-    if (provider.configured) {
-      setEditApiKey(provider.configured ? '••••••••' : '');
-      setEditBaseUrl(provider.base_url || '');
-      setEditModels(provider.enabled_models);
-    }
   };
 
   const handleSaveEdit = async () => {
@@ -147,30 +140,25 @@ export function SettingsPage() {
       provider: selectedProvider,
       apiKey: newApiKey ? newApiKey : undefined,
       baseUrl: newBaseUrl || undefined,
-      enabledModels: newModels.length > 0 ? newModels : undefined,
     });
-    await fetchProviders();
     await fetchModels();
     setIsEditing(false);
     setNewApiKey('');
   };
 
   const handleSetupProvider = async () => {
-    if (!selectedProvider || newModels.length === 0) return;
+    if (!selectedProvider) return;
     setSaveError(null);
     try {
       await setupProvider({
         provider: selectedProvider,
         apiKey: newApiKey,
         baseUrl: newBaseUrl || undefined,
-        enabledModels: newModels,
       });
-      await fetchProviders();
       await fetchModels();
       setShowAddForm(false);
       setNewApiKey('');
       setNewBaseUrl('');
-      setNewModels([]);
     } catch (err) {
       setSaveError(String(err));
     }
@@ -182,12 +170,18 @@ export function SettingsPage() {
     setIsEditing(false);
     setNewApiKey('');
     setNewBaseUrl(provider.configured ? provider.base_url || '' : '');
-    setNewModels(provider.available_models.map((m) => m.id));
   };
 
-  const toggleModel = (modelId: string, checked: boolean) => {
-    if (isEditing || showAddForm) {
-      setNewModels((prev) => (checked ? [...prev, modelId] : prev.filter((m) => m !== modelId)));
+  const handleRefreshModels = async (providerId: string) => {
+    setRefreshingModels(true);
+    setSaveError(null);
+    try {
+      await fetchProviderModels(providerId);
+      await fetchModels();
+    } catch (err) {
+      setSaveError(String(err));
+    } finally {
+      setRefreshingModels(false);
     }
   };
 
@@ -280,21 +274,20 @@ export function SettingsPage() {
               }}
               className="flex-1"
               placeholder="选择默认模型..."
-              options={models
-                .filter((m) => m.enabled)
-                .map((m) => ({
-                  value: m.id,
-                  label: `${m.display_name} (${m.provider})`,
-                }))}
+              options={modelOptions.map((option) => ({
+                value: option.value,
+                label: `${option.label} (${option.provider})`,
+              }))}
             />
             {defaultModel && (
               <span className="text-xs bg-purple-100 dark:bg-purple-900/40 text-purple-600 dark:text-purple-400 px-2 py-1 rounded-full whitespace-nowrap">
-                当前: {models.find((m) => m.id === defaultModel)?.display_name || defaultModel}
+                当前:{' '}
+                {modelOptions.find((option) => option.value === defaultModel)?.label || defaultModel}
               </span>
             )}
           </div>
-          {models.filter((m) => m.enabled).length === 0 && (
-            <p className="text-xs text-red-500 mt-2">请先配置模型提供商并启用至少一个模型</p>
+          {modelOptions.length === 0 && (
+            <p className="text-xs text-red-500 mt-2">请先配置模型提供商并刷新模型列表</p>
           )}
         </div>
 
@@ -358,19 +351,25 @@ export function SettingsPage() {
                 {selected.configured && (
                   <>
                     <div>
-                      <label className="text-xs text-gray-500 dark:text-gray-400 mb-1 block">
-                        已启用模型
-                      </label>
-                      <div className="space-y-1">
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="text-xs text-gray-500 dark:text-gray-400">
+                          已拉取的模型（{selected.available_models.length}）
+                        </label>
+                        <button
+                          onClick={() => handleRefreshModels(selected.id)}
+                          disabled={refreshingModels}
+                          className="inline-flex items-center gap-1 text-xs text-purple-600 dark:text-purple-400 hover:text-purple-700 disabled:opacity-50"
+                        >
+                          <RefreshCw size={12} className={refreshingModels ? 'animate-spin' : ''} />
+                          刷新模型
+                        </button>
+                      </div>
+                      <div className="space-y-1 max-h-64 overflow-y-auto">
                         {selected.available_models.map((model) => (
                           <div
                             key={model.id}
                             className="flex items-center gap-2 px-3 py-1.5 rounded bg-gray-50 dark:bg-gray-700/50"
                           >
-                            <Check
-                              size={14}
-                              className={`flex-shrink-0 ${selected.enabled_models.includes(model.id) ? 'text-green-500' : 'text-gray-300 dark:text-gray-600'}`}
-                            />
                             <span className="text-sm text-gray-700 dark:text-gray-300">
                               {model.name}
                             </span>
@@ -384,6 +383,11 @@ export function SettingsPage() {
                             )}
                           </div>
                         ))}
+                        {selected.available_models.length === 0 && (
+                          <p className="text-xs text-gray-400 px-3 py-1.5">
+                            暂无模型，点击「刷新模型」从 provider 拉取
+                          </p>
+                        )}
                       </div>
                     </div>
                     <div className="flex gap-2 pt-2">
@@ -392,7 +396,6 @@ export function SettingsPage() {
                           setIsEditing(true);
                           setNewApiKey('');
                           setNewBaseUrl(selected.base_url || '');
-                          setNewModels(selected.available_models.map((m) => m.id));
                         }}
                         className="flex-1 bg-purple-600 hover:bg-purple-700 text-white px-4 py-2 rounded-lg text-sm transition-colors"
                       >
@@ -473,32 +476,9 @@ export function SettingsPage() {
                     </p>
                   )}
                 </div>
-                <div>
-                  <label className="text-xs text-gray-500 dark:text-gray-400 mb-1 block">
-                    选择模型
-                  </label>
-                  <div className="space-y-1 max-h-48 overflow-y-auto">
-                    {selected.available_models.map((model) => (
-                      <label
-                        key={model.id}
-                        className="flex items-center gap-2 px-3 py-1.5 rounded hover:bg-gray-50 dark:hover:bg-gray-700/50 cursor-pointer"
-                      >
-                        <input
-                          type="checkbox"
-                          checked={newModels.includes(model.id)}
-                          onChange={(e) => toggleModel(model.id, e.target.checked)}
-                          className="rounded border-gray-300 dark:border-gray-600 text-purple-600 focus:ring-purple-500"
-                        />
-                        <span className="text-sm text-gray-700 dark:text-gray-300">
-                          {model.name}
-                        </span>
-                        <span className="text-xs text-gray-400 dark:text-gray-500 ml-auto">
-                          {model.id}
-                        </span>
-                      </label>
-                    ))}
-                  </div>
-                </div>
+                <p className="text-xs text-gray-400 dark:text-gray-500">
+                  保存后会从 provider 的 <span className="font-mono">/models</span> 拉取模型清单。
+                </p>
                 {saveError && (
                   <div className="p-3 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700">
                     {saveError}
@@ -507,9 +487,7 @@ export function SettingsPage() {
                 <div className="flex gap-2 pt-2">
                   <button
                     onClick={handleSetupProvider}
-                    disabled={
-                      (selected.requires_api_key && !newApiKey.trim()) || newModels.length === 0
-                    }
+                    disabled={selected.requires_api_key && !newApiKey.trim()}
                     className="flex-1 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-700 hover:to-indigo-700 disabled:opacity-50 text-white px-4 py-2 rounded-lg text-sm transition-all"
                   >
                     保存配置
@@ -576,36 +554,12 @@ export function SettingsPage() {
                     </p>
                   )}
                 </div>
-                <div>
-                  <label className="text-xs text-gray-500 dark:text-gray-400 mb-1 block">
-                    选择模型
-                  </label>
-                  <div className="space-y-1 max-h-48 overflow-y-auto">
-                    {selected.available_models.map((model) => (
-                      <label
-                        key={model.id}
-                        className="flex items-center gap-2 px-3 py-1.5 rounded hover:bg-gray-50 dark:hover:bg-gray-700/50 cursor-pointer"
-                      >
-                        <input
-                          type="checkbox"
-                          checked={newModels.includes(model.id)}
-                          onChange={(e) => toggleModel(model.id, e.target.checked)}
-                          className="rounded border-gray-300 dark:border-gray-600 text-purple-600 focus:ring-purple-500"
-                        />
-                        <span className="text-sm text-gray-700 dark:text-gray-300">
-                          {model.name}
-                        </span>
-                        <span className="text-xs text-gray-400 dark:text-gray-500 ml-auto">
-                          {model.id}
-                        </span>
-                      </label>
-                    ))}
-                  </div>
-                </div>
+                <p className="text-xs text-gray-400 dark:text-gray-500">
+                  模型清单随 provider 缓存自动更新，可回到详情页点击「刷新模型」。
+                </p>
                 <div className="flex gap-2 pt-2">
                   <button
                     onClick={handleSaveEdit}
-                    disabled={newModels.length === 0}
                     className="flex-1 bg-purple-600 hover:bg-purple-700 disabled:opacity-50 text-white px-4 py-2 rounded-lg text-sm transition-colors"
                   >
                     保存

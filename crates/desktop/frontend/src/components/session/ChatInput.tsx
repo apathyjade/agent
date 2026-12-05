@@ -2,6 +2,7 @@ import { useState, useRef, useEffect, useCallback } from 'react';
 import { Send, Loader2, X, Sparkles } from 'lucide-react';
 import { Dropdown, Select } from 'antd';
 import { useStore } from '../../store';
+import { buildModelOptions, parseModelValue, toModelValue } from '../../modelOptions';
 import type { PersonaInfo } from '../../types';
 
 interface ChatInputProps {
@@ -26,7 +27,8 @@ export function ChatInput({ onSend, disabled, placeholder }: ChatInputProps) {
   const messages = useStore((s) => s.messages);
   const intentDomainMode = useStore((s) => s.intentDomainMode);
   const requestIntentDomainFocus = useStore((s) => s.requestIntentDomainFocus);
-  const models = useStore((s) => s.models);
+  const providers = useStore((s) => s.providers);
+  const fetchProviders = useStore((s) => s.fetchProviders);
   const defaultModel = useStore((s) => s.defaultModel);
   const updateSessionModel = useStore((s) => s.updateSessionModel);
   const [selectedModel, setSelectedModel] = useState(defaultModel || '');
@@ -38,14 +40,22 @@ export function ChatInput({ onSend, disabled, placeholder }: ChatInputProps) {
 
   useEffect(() => {
     if (personas.length === 0) fetchPersonas();
+    if (providers.length === 0) fetchProviders();
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Sync model selector with session when it changes
   useEffect(() => {
-    if (currentSession?.model_id) {
-      setSelectedModel(currentSession.model_id);
+    if (!currentSession?.model_id) return;
+    if (currentSession.provider) {
+      setSelectedModel(toModelValue(currentSession.provider, currentSession.model_id));
+      return;
     }
-  }, [currentSession?.model_id]);
+    // 旧会话没有 provider：尝试按裸 model_id 匹配当前缓存，匹配不到就保留原值。
+    const match = buildModelOptions(providers).find(
+      (option) => option.modelId === currentSession.model_id,
+    );
+    setSelectedModel(match ? match.value : currentSession.model_id);
+  }, [currentSession?.model_id, currentSession?.provider, providers]);
 
   const handleSend = useCallback(async () => {
     const trimmed = input.trim();
@@ -120,13 +130,14 @@ export function ChatInput({ onSend, disabled, placeholder }: ChatInputProps) {
     async (value: string) => {
       setSelectedModel(value);
       if (currentSession) {
-        await updateSessionModel(currentSession.id, value);
+        const { provider, modelId } = parseModelValue(value);
+        await updateSessionModel(currentSession.id, modelId, provider || undefined);
       }
     },
     [currentSession, updateSessionModel],
   );
 
-  const enabledModels = models.filter((m) => m.enabled);
+  const modelOptions = buildModelOptions(providers);
 
   return (
     <div>
@@ -220,10 +231,10 @@ export function ChatInput({ onSend, disabled, placeholder }: ChatInputProps) {
             popupMatchSelectWidth={false}
             className="text-[11px] min-w-[80px]"
             dropdownStyle={{ minWidth: 200 }}
-            options={enabledModels.map((m) => ({
-              value: m.id,
-              label: m.display_name,
-              provider: m.provider,
+            options={modelOptions.map((option) => ({
+              value: option.value,
+              label: option.label,
+              provider: option.provider,
             }))}
             optionRender={(option) => (
               <div className="flex items-center justify-between gap-4 py-0.5">

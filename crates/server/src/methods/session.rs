@@ -14,6 +14,7 @@ pub async fn create_session(state: &AppState, params: &Value) -> Result<Value, R
         state,
         required_str(params, "title")?,
         required_str(params, "model_id")?,
+        optional_str(params, "provider")?.unwrap_or_default(),
         optional_str(params, "system_prompt")?,
         optional_str(params, "persona_id")?,
         optional_str(params, "project_id")?,

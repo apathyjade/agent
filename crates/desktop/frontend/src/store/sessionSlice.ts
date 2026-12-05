@@ -98,11 +98,12 @@ export interface SessionSlice {
     systemPrompt?: string,
     personaId?: string,
     projectId?: string,
+    provider?: string,
   ) => Promise<void>;
   selectSession: (id: string) => Promise<void>;
   deleteSession: (id: string) => Promise<void>;
   updateSessionTitle: (id: string, title: string) => Promise<void>;
-  updateSessionModel: (id: string, modelId: string) => Promise<void>;
+  updateSessionModel: (id: string, modelId: string, provider?: string) => Promise<void>;
   clearSession: () => Promise<void>;
   newChat: () => void;
   sendMessage: (content: string) => Promise<void>;
@@ -191,10 +192,17 @@ export const createSessionSlice: StateCreator<any, [], [], SessionSlice> = (set,
     }
   },
 
-  createSession: async (title, modelId, systemPrompt, personaId, projectId) => {
+  createSession: async (title, modelId, systemPrompt, personaId, projectId, provider) => {
     get().setLoading(true);
     try {
-      const conv = await api.createSession(title, modelId, systemPrompt, personaId, projectId);
+      const conv = await api.createSession(
+        title,
+        modelId,
+        systemPrompt,
+        personaId,
+        projectId,
+        provider,
+      );
       await get().fetchSessionIntentState(conv.id);
 
       set((state: any) => ({
@@ -288,16 +296,20 @@ export const createSessionSlice: StateCreator<any, [], [], SessionSlice> = (set,
     }
   },
 
-  updateSessionModel: async (id, modelId) => {
+  updateSessionModel: async (id, modelId, provider) => {
     try {
-      await api.updateSessionModel(id, modelId);
+      await api.updateSessionModel(id, modelId, provider);
       set((state: any) => ({
         sessions: state.sessions.map((c: Session) =>
-          c.id === id ? { ...c, model_id: modelId } : c,
+          c.id === id ? { ...c, model_id: modelId, provider: provider ?? c.provider } : c,
         ),
         currentSession:
           state.currentSession?.id === id
-            ? { ...state.currentSession, model_id: modelId }
+            ? {
+                ...state.currentSession,
+                model_id: modelId,
+                provider: provider ?? state.currentSession.provider,
+              }
             : state.currentSession,
       }));
     } catch (err) {
