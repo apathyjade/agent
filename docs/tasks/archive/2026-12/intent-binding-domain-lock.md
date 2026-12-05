@@ -1,7 +1,7 @@
 ---
 type: task
 
-status: 已完成
+status: 已归档
 completed: 2026-12-05
 req: "[[prd/intent-per-turn-clarification]]"
 change: intent-turn-binding

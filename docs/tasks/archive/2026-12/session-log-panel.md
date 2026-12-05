@@ -1,6 +1,8 @@
 ---
 type: task
-status: 进行中
+status: 已归档
+verified: 2604549
+completed: 2026-12-05
 req: "[[prd/session-trace-panel]]"
 change: session-llm-trace
 id: session-log-panel#1
