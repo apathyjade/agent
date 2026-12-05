@@ -56,6 +56,11 @@ pub fn resolve_api_key(model_id: &str, fallback: &str) -> String {
 /// provider 级钥匙串键前缀，与旧的按模型 id 存储区分。
 const PROVIDER_PREFIX: &str = "provider:";
 
+/// 删除 provider 级 API Key；不存在或钥匙串不可用时静默成功（幂等）。
+pub fn delete_provider_key(provider_id: &str) -> Result<(), String> {
+    delete_api_key(&format!("{PROVIDER_PREFIX}{provider_id}"))
+}
+
 /// 把 provider 的 API Key 写入钥匙串（键 = `provider:<id>`）。
 pub fn store_provider_key(provider_id: &str, api_key: &str) -> Result<(), String> {
     store_api_key(&format!("{PROVIDER_PREFIX}{provider_id}"), api_key)

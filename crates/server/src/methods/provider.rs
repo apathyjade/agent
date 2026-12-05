@@ -5,8 +5,7 @@ use agent_protocol::jsonrpc::RpcError;
 use serde_json::Value;
 
 use super::params::{
-    internal, optional_str, optional_string_array, required_str, required_string_array,
-    serialization_failure,
+    internal, optional_str, optional_string_array, required_str, serialization_failure,
 };
 
 /// 列出所有内置 provider 的配置状态。
@@ -24,7 +23,7 @@ pub async fn setup_provider(state: &AppState, params: &Value) -> Result<Value, R
         required_str(params, "provider")?,
         required_str(params, "api_key")?,
         optional_str(params, "base_url")?,
-        required_string_array(params, "enabled_models")?,
+        optional_string_array(params, "enabled_models")?.unwrap_or_default(),
     )
     .await
     .map_err(internal)?;

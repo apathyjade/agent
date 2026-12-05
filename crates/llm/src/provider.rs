@@ -393,6 +393,32 @@ impl ProviderRegistry {
         Ok(provider)
     }
 
+    /// 用最新一批模型配置重建运行时客户端（provider 缓存变化时调用）。
+    ///
+    /// 整体替换，避免遗留已删除的模型；模型数量级很小，重建成本可接受。
+    pub fn sync_configs(&mut self, models: &[ModelConfig]) {
+        let mut built: HashMap<String, Arc<dyn ProviderBox>> = HashMap::new();
+        for model in models {
+            if !model.enabled {
+                continue;
+            }
+            match create_rig_provider_with_approval(model, self.approval.clone()) {
+                Ok(provider) => {
+                    built.insert(model.id.clone(), Arc::from(provider));
+                }
+                Err(error) => {
+                    log::warn!(
+                        "Failed to create Rig provider for '{}' ({}): {}",
+                        model.id,
+                        model.provider,
+                        error
+                    );
+                }
+            }
+        }
+        self.providers = built;
+    }
+
     /// 按 `model_id` 解析供应商；`None` 时回退到默认模型。
     ///
     /// 默认模型也为空（即没有任何可用配置）时报错。
