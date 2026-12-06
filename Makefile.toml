@@ -142,9 +142,15 @@ dependencies = ["ui-typecheck", "ui-lint", "ui-test"]
 
 # ─────────────────────────── Tauri ──────────────────────────
 
-[tasks.tauri-dev]
-description = "启动 Tauri 桌面开发（自动拉起 Vite 前端）"
+[tasks.daemon-reset]
+description = "结束常驻 agent-server，确保开发时拉起刚构建的二进制"
 category = "tauri"
+script = ["node scripts/reset-daemon.mjs"]
+
+[tasks.tauri-dev]
+description = "启动 Tauri 桌面开发（先重建 daemon，自动拉起 Vite 前端）"
+category = "tauri"
+dependencies = ["daemon-reset", "server-build"]
 command = "cargo"
 args = ["tauri", "dev"]
 cwd = "${RUST_DIR}"

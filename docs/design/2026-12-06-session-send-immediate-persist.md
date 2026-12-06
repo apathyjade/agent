@@ -50,6 +50,13 @@
   自动结束（`settle_stale_turn`），不需要重启也能恢复。
 - Busy 错误改为直白的用户提示，不再输出 `Busy: session ... busy with turn ...`。
 
+## 开发期生效前提
+
+桌面端连接常驻 `agent-server`，协议版本不变时会**复用已有进程**。所以只重编 desktop
+不会改变服务端行为——旧的 daemon 会继续用旧逻辑报告 Busy，Windows 上还会锁住
+`agent-server.exe` 让链接失败。`cargo make tauri-dev` 现在先结束旧 daemon
+（`scripts/reset-daemon.mjs`）再构建 server，保证 dev 启动的是最新代码。
+
 ## 涉及文件
 
 - `crates/api/src/state.rs`（回合缓冲记录 `user_message_id`）
