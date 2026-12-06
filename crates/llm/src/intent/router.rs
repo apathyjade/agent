@@ -949,6 +949,7 @@ mod tests {
             system_prompt_appendix: String::new(),
             model_id: String::new(),
             max_iterations: None,
+            role_config: Default::default(),
             sort_order: 0,
             created_at: TS.to_string(),
             updated_at: TS.to_string(),

@@ -232,6 +232,7 @@ impl Database {
                 system_prompt_appendix TEXT NOT NULL DEFAULT '',
                 model_id TEXT NOT NULL DEFAULT '',
                 max_iterations INTEGER,
+                role_config TEXT NOT NULL DEFAULT '',
                 sort_order INTEGER NOT NULL DEFAULT 0,
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL,
@@ -709,6 +710,20 @@ impl Database {
 
         if has_intent_json == 0 {
             conn.execute_batch("ALTER TABLE session_turn_logs ADD COLUMN intent_json TEXT;")?;
+        }
+
+        // 迁移 v14：为 intents 增加角色配置 JSON。
+        // 旧库补空串，读取时解析为空配置并按旧列回落，不丢既有语义。
+        let has_role_config = conn
+            .query_row(
+                "SELECT COUNT(*) FROM pragma_table_info('intents') WHERE name='role_config'",
+                [],
+                |row| row.get::<_, i32>(0),
+            )
+            .unwrap_or(0);
+
+        if has_role_config == 0 {
+            conn.execute_batch("ALTER TABLE intents ADD COLUMN role_config TEXT NOT NULL DEFAULT '';")?;
         }
 
         // 迁移 v5：为尚未建立索引的历史记忆重建 FTS5 索引。

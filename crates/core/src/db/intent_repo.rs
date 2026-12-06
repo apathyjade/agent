@@ -5,7 +5,16 @@
 
 use rusqlite::{params, OptionalExtension};
 
-use crate::db::models::{IntentDomainRecord, IntentRecord};
+use crate::db::models::{IntentDomainRecord, IntentRecord, RoleConfig};
+
+/// 把角色配置序列化为 JSON；空配置存空串，避免库里出现无意义的默认对象。
+fn role_config_json(config: &RoleConfig) -> Result<String> {
+    if *config == RoleConfig::default() {
+        Ok(String::new())
+    } else {
+        Ok(serde_json::to_string(config)?)
+    }
+}
 use crate::db::repository::Database;
 use crate::error::{AppError, Result};
 
@@ -162,12 +171,14 @@ impl Database {
         "id, domain_id, name, description, examples, workflow, allowed_tools, \
          default_agent, scope, enabled, version, confidence_threshold, fallback_intent, \
          path, auto_escalate, system_prompt_appendix, model_id, max_iterations, \
-         sort_order, created_at, updated_at";
+         sort_order, created_at, updated_at, role_config";
 
     fn map_intent_row(row: &rusqlite::Row) -> rusqlite::Result<IntentRecord> {
         let examples: String = row.get(4)?;
         let allowed_tools: String = row.get(6)?;
         let max_iterations: Option<i64> = row.get(17)?;
+        // 空串与损坏的 JSON 都退化为默认配置，读取方再按旧列回落。
+        let role_config: String = row.get(21)?;
         Ok(IntentRecord {
             id: row.get(0)?,
             domain_id: row.get(1)?,
@@ -188,6 +199,7 @@ impl Database {
             system_prompt_appendix: row.get(15)?,
             model_id: row.get(16)?,
             max_iterations: max_iterations.map(|v| v as usize),
+            role_config: serde_json::from_str(&role_config).unwrap_or_default(),
             sort_order: row.get(18)?,
             created_at: row.get(19)?,
             updated_at: row.get(20)?,
@@ -257,9 +269,9 @@ impl Database {
             "INSERT INTO intents (id, domain_id, name, description, examples, workflow,
                  allowed_tools, default_agent, scope, enabled, version, confidence_threshold,
                  fallback_intent, path, auto_escalate, system_prompt_appendix, model_id,
-                 max_iterations, sort_order, created_at, updated_at)
+                 max_iterations, sort_order, created_at, updated_at, role_config)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
-                 ?17, ?18, ?19, ?20, ?21)",
+                 ?17, ?18, ?19, ?20, ?21, ?22)",
             params![
                 i.id,
                 i.domain_id,
@@ -282,6 +294,7 @@ impl Database {
                 i.sort_order,
                 i.created_at,
                 i.updated_at,
+                role_config_json(&i.role_config)?,
             ],
         )?;
         Ok(())
@@ -326,9 +339,9 @@ impl Database {
                 "INSERT INTO intents (id, domain_id, name, description, examples, workflow,
                      allowed_tools, default_agent, scope, enabled, version, confidence_threshold,
                      fallback_intent, path, auto_escalate, system_prompt_appendix, model_id,
-                     max_iterations, sort_order, created_at, updated_at)
+                     max_iterations, sort_order, created_at, updated_at, role_config)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
-                     ?17, ?18, ?19, ?20, ?21)",
+                     ?17, ?18, ?19, ?20, ?21, ?22)",
                 params![
                     i.id,
                     i.domain_id,
@@ -351,6 +364,7 @@ impl Database {
                     i.sort_order,
                     i.created_at,
                     i.updated_at,
+                    role_config_json(&i.role_config)?,
                 ],
             )?;
         }
@@ -399,9 +413,9 @@ impl Database {
                 "INSERT INTO intents (id, domain_id, name, description, examples, workflow,
                      allowed_tools, default_agent, scope, enabled, version, confidence_threshold,
                      fallback_intent, path, auto_escalate, system_prompt_appendix, model_id,
-                     max_iterations, sort_order, created_at, updated_at)
+                     max_iterations, sort_order, created_at, updated_at, role_config)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
-                     ?17, ?18, ?19, ?20, ?21)",
+                     ?17, ?18, ?19, ?20, ?21, ?22)",
                 params![
                     i.id,
                     i.domain_id,
@@ -424,6 +438,7 @@ impl Database {
                     i.sort_order,
                     i.created_at,
                     i.updated_at,
+                    role_config_json(&i.role_config)?,
                 ],
             )?;
         }
@@ -460,7 +475,8 @@ impl Database {
                  allowed_tools = ?6, default_agent = ?7, scope = ?8, enabled = ?9,
                  version = ?10, confidence_threshold = ?11, fallback_intent = ?12, path = ?13,
                  auto_escalate = ?14, system_prompt_appendix = ?15, model_id = ?16,
-                 max_iterations = ?17, sort_order = ?18, updated_at = ?19
+                 max_iterations = ?17, sort_order = ?18, updated_at = ?19,
+                 role_config = ?20
              WHERE id = ?1",
             params![
                 i.id,
@@ -482,6 +498,7 @@ impl Database {
                 i.max_iterations.map(|v| v as i64),
                 i.sort_order,
                 i.updated_at,
+                role_config_json(&i.role_config)?,
             ],
         )?;
         if changed == 0 {
@@ -638,7 +655,7 @@ mod tests {
         let domains = db.count_columns("intent_domains");
         let intents = db.count_columns("intents");
         assert_eq!(domains, 8, "intent_domains 列数不符");
-        assert_eq!(intents, 21, "intents 列数不符");
+        assert_eq!(intents, 22, "intents 列数不符");
     }
 
     #[test]
@@ -739,6 +756,7 @@ mod tests {
             system_prompt_appendix: String::new(),
             model_id: String::new(),
             max_iterations: None,
+            role_config: RoleConfig::default(),
             sort_order: 0,
             created_at: TEST_TS.to_string(),
             updated_at: TEST_TS.to_string(),
@@ -1123,5 +1141,48 @@ mod tests {
             "未引用被删领域的会话不得被改动"
         );
         assert_eq!(kept.intent_domain_mode, "pinned");
+    }
+
+    #[test]
+    fn role_config_round_trips_and_defaults_stay_empty() {
+        let db = Database::new_test().unwrap();
+        db.insert_intent_domain(&mk_domain("role-domain", "角色领域"))
+            .unwrap();
+
+        let mut configured = mk_intent("role-intent", "role-domain", "角色意图");
+        configured.role_config = RoleConfig {
+            preferred_roles: vec!["explorer".to_string()],
+            model_override: "model-x".to_string(),
+            budget_cap: Some(4),
+            task_appendix: "补充".to_string(),
+            escalation_policy: "auto".to_string(),
+        };
+        db.insert_intent(&configured).unwrap();
+
+        let stored = db.get_intent("role-intent").unwrap().unwrap();
+        assert_eq!(stored.role_config, configured.role_config);
+
+        // 默认配置必须存空串，读回归零，旧列回落不受影响。
+        let legacy = mk_intent("legacy-intent", "role-domain", "旧意图");
+        db.insert_intent(&legacy).unwrap();
+        let stored = db.get_intent("legacy-intent").unwrap().unwrap();
+        assert_eq!(stored.role_config, RoleConfig::default());
+
+        let raw: String = db
+            .conn
+            .query_row(
+                "SELECT role_config FROM intents WHERE id = ?1",
+                rusqlite::params!["legacy-intent"],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(raw.is_empty(), "默认角色配置必须存空串");
+
+        // 更新路径也要写入角色配置，否则编辑后配置会被丢弃。
+        let mut edited = stored.clone();
+        edited.role_config.budget_cap = Some(9);
+        db.update_intent(&edited).unwrap();
+        let stored = db.get_intent("legacy-intent").unwrap().unwrap();
+        assert_eq!(stored.role_config.budget_cap, Some(9));
     }
 }

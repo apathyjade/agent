@@ -12,7 +12,7 @@ use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
-use agent_core::db::models::IntentRecord;
+use agent_core::db::models::{IntentRecord, RoleConfig};
 use agent_core::error::{AppError, Result};
 
 /// `path` 缺省为 `fast`，使只带 `name` 的条目仍然合法。
@@ -75,6 +75,17 @@ pub struct IntentJson {
     pub model_id: String,
     #[serde(default)]
     pub max_iterations: Option<usize>,
+    /// 角色偏好与资源上限；旧数据缺失这些字段时按旧列语义回落。
+    #[serde(default)]
+    pub preferred_roles: Vec<String>,
+    #[serde(default)]
+    pub model_override: String,
+    #[serde(default)]
+    pub budget_cap: Option<usize>,
+    #[serde(default)]
+    pub task_appendix: String,
+    #[serde(default)]
+    pub escalation_policy: String,
 }
 
 /// 把导入文本解析成传输条目。
@@ -202,6 +213,13 @@ pub fn to_records(domain_id: &str, inputs: &[IntentJson], now: &str) -> Result<V
             system_prompt_appendix: input.system_prompt_appendix.clone(),
             model_id: input.model_id.clone(),
             max_iterations: input.max_iterations,
+            role_config: RoleConfig {
+                preferred_roles: input.preferred_roles.clone(),
+                model_override: input.model_override.clone(),
+                budget_cap: input.budget_cap,
+                task_appendix: input.task_appendix.clone(),
+                escalation_policy: input.escalation_policy.clone(),
+            },
             sort_order: index as i64 * 10,
             created_at: now.to_string(),
             updated_at: now.to_string(),
@@ -235,6 +253,11 @@ pub fn to_json_array(intents: &[IntentRecord]) -> Result<String> {
             system_prompt_appendix: record.system_prompt_appendix.clone(),
             model_id: record.model_id.clone(),
             max_iterations: record.max_iterations,
+            preferred_roles: record.role_config.preferred_roles.clone(),
+            model_override: record.role_config.model_override.clone(),
+            budget_cap: record.role_config.budget_cap,
+            task_appendix: record.role_config.task_appendix.clone(),
+            escalation_policy: record.role_config.escalation_policy.clone(),
         })
         .collect();
 
@@ -278,6 +301,11 @@ mod tests {
             system_prompt_appendix: String::new(),
             model_id: String::new(),
             max_iterations: None,
+            preferred_roles: Vec::new(),
+            model_override: String::new(),
+            budget_cap: None,
+            task_appendix: String::new(),
+            escalation_policy: String::new(),
         }
     }
 
@@ -490,6 +518,26 @@ mod tests {
         assert!(
             first_ids.is_disjoint(&originals.iter().map(|record| record.id.as_str()).collect()),
             "导入不得复用导出文件里的 id"
+        );
+    }
+
+    #[test]
+    fn roundtrip_preserves_role_config() {
+        let mut intent = entry("角色意图", "");
+        intent.preferred_roles = vec!["explorer".to_string(), "reviewer".to_string()];
+        intent.model_override = "model-x".to_string();
+        intent.budget_cap = Some(3);
+        intent.task_appendix = "补充说明".to_string();
+        intent.escalation_policy = "auto".to_string();
+
+        let records = to_records("domain", &[intent], NOW).unwrap();
+        let json = to_json_array(&records).unwrap();
+        let restored = to_records("domain", &parse_intent_array(&json).unwrap(), NOW).unwrap();
+
+        assert_eq!(restored[0].role_config, records[0].role_config);
+        assert_eq!(
+            restored[0].role_config.preferred_roles,
+            vec!["explorer".to_string(), "reviewer".to_string()]
         );
     }
 }

@@ -309,6 +309,27 @@ pub struct IntentDomainRecord {
     pub updated_at: String,
 }
 
+/// 意图的角色偏好与资源上限。
+///
+/// 与旧的单值字段（`default_agent`、`model_id`、`max_iterations`、
+/// `system_prompt_appendix`、`auto_escalate`）并存：旧记录解析出全默认值，
+/// 由 [`IntentRecord`] 上的 `effective_*` 方法回落到旧列。所有字段都有默认值，
+/// 缺失字段不会让整份配置解析失败。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RoleConfig {
+    /// 偏好角色名（如 "explorer"、"editor"）；空表示沿用 `default_agent`。
+    pub preferred_roles: Vec<String>,
+    /// 模型覆盖；空表示沿用 `model_id`。
+    pub model_override: String,
+    /// 预算上限（节点数或轮数，由消费方解释）；`None` 表示沿用 `max_iterations`。
+    pub budget_cap: Option<usize>,
+    /// 任务补充说明；空表示沿用 `system_prompt_appendix`。
+    pub task_appendix: String,
+    /// 升级策略（如 "auto" / "none"）；空表示由 `auto_escalate` 推导。
+    pub escalation_policy: String,
+}
+
 /// `intents` 表的记录：领域内的一条具体处理路径。
 ///
 /// `examples` 与 `allowed_tools` 在 SQLite 中以 JSON 文本存储。
@@ -349,10 +370,65 @@ pub struct IntentRecord {
     pub model_id: String,
     /// 该意图允许的最大迭代轮数；`None` 表示沿用全局默认。
     pub max_iterations: Option<usize>,
+    /// 角色偏好与资源上限；与上面的旧字段双读，见 [`IntentRecord::preferred_roles`]。
+    pub role_config: RoleConfig,
     /// 领域内的展示与路由顺序，越小越靠前；读取时按此升序。
     pub sort_order: i64,
     pub created_at: String,
     pub updated_at: String,
+}
+
+impl IntentRecord {
+    /// 工具上限：`allowed_tools` 就是新的 `tool_ceiling`，语义不变。
+    pub fn tool_ceiling(&self) -> &[String] {
+        &self.allowed_tools
+    }
+
+    /// 偏好角色：新配置优先，否则把旧的 `default_agent` 当成单个偏好。
+    pub fn preferred_roles(&self) -> Vec<String> {
+        if !self.role_config.preferred_roles.is_empty() {
+            self.role_config.preferred_roles.clone()
+        } else if self.default_agent.is_empty() {
+            Vec::new()
+        } else {
+            vec![self.default_agent.clone()]
+        }
+    }
+
+    /// 模型覆盖：新配置优先，否则回落到 `model_id`。
+    pub fn model_override(&self) -> Option<&str> {
+        let value = if self.role_config.model_override.is_empty() {
+            self.model_id.as_str()
+        } else {
+            self.role_config.model_override.as_str()
+        };
+        (!value.is_empty()).then_some(value)
+    }
+
+    /// 预算上限：新配置优先，否则回落到 `max_iterations`。
+    pub fn budget_cap(&self) -> Option<usize> {
+        self.role_config.budget_cap.or(self.max_iterations)
+    }
+
+    /// 任务补充说明：新配置优先，否则回落到 `system_prompt_appendix`。
+    pub fn task_appendix(&self) -> &str {
+        if self.role_config.task_appendix.is_empty() {
+            &self.system_prompt_appendix
+        } else {
+            &self.role_config.task_appendix
+        }
+    }
+
+    /// 升级策略：新配置优先，否则把 `auto_escalate` 映射成 `"auto"` / `"none"`。
+    pub fn escalation_policy(&self) -> &str {
+        if !self.role_config.escalation_policy.is_empty() {
+            &self.role_config.escalation_policy
+        } else if self.auto_escalate {
+            "auto"
+        } else {
+            "none"
+        }
+    }
 }
 
 /// 会话回合日志中的单条记录。
@@ -574,5 +650,81 @@ mod tests {
             normalize_intent_domain_mode(Some("domain-a"), "pinned"),
             "pinned"
         );
+    }
+
+    /// 构造一条只填旧字段的意图，模拟升级前落库的数据。
+    fn legacy_intent() -> IntentRecord {
+        IntentRecord {
+            id: "intent-a".to_string(),
+            domain_id: "domain-a".to_string(),
+            name: "旧意图".to_string(),
+            description: String::new(),
+            examples: Vec::new(),
+            workflow: String::new(),
+            allowed_tools: vec!["read".to_string()],
+            default_agent: "thinker".to_string(),
+            scope: "global".to_string(),
+            enabled: true,
+            version: 1,
+            confidence_threshold: 0.7,
+            fallback_intent: String::new(),
+            path: "fast".to_string(),
+            auto_escalate: true,
+            system_prompt_appendix: "旧附录".to_string(),
+            model_id: "model-old".to_string(),
+            max_iterations: Some(5),
+            role_config: RoleConfig::default(),
+            sort_order: 0,
+            created_at: "2026-11-05T00:00:00Z".to_string(),
+            updated_at: "2026-11-05T00:00:00Z".to_string(),
+        }
+    }
+
+    #[test]
+    fn role_config_falls_back_to_legacy_columns() {
+        let intent = legacy_intent();
+
+        assert_eq!(intent.preferred_roles(), vec!["thinker".to_string()]);
+        assert_eq!(intent.model_override(), Some("model-old"));
+        assert_eq!(intent.budget_cap(), Some(5));
+        assert_eq!(intent.task_appendix(), "旧附录");
+        assert_eq!(intent.escalation_policy(), "auto");
+        assert_eq!(intent.tool_ceiling(), ["read".to_string()]);
+    }
+
+    #[test]
+    fn role_config_overrides_legacy_columns() {
+        let mut intent = legacy_intent();
+        intent.role_config = RoleConfig {
+            preferred_roles: vec!["editor".to_string(), "reviewer".to_string()],
+            model_override: "model-new".to_string(),
+            budget_cap: Some(3),
+            task_appendix: "新附录".to_string(),
+            escalation_policy: "none".to_string(),
+        };
+
+        assert_eq!(
+            intent.preferred_roles(),
+            vec!["editor".to_string(), "reviewer".to_string()]
+        );
+        assert_eq!(intent.model_override(), Some("model-new"));
+        assert_eq!(intent.budget_cap(), Some(3));
+        assert_eq!(intent.task_appendix(), "新附录");
+        // 显式 none 必须胜过旧字段的 auto_escalate = true。
+        assert_eq!(intent.escalation_policy(), "none");
+    }
+
+    #[test]
+    fn empty_legacy_fields_resolve_to_none() {
+        let mut intent = legacy_intent();
+        intent.default_agent = String::new();
+        intent.model_id = String::new();
+        intent.max_iterations = None;
+        intent.auto_escalate = false;
+
+        assert!(intent.preferred_roles().is_empty());
+        assert!(intent.model_override().is_none());
+        assert!(intent.budget_cap().is_none());
+        assert_eq!(intent.escalation_policy(), "none");
     }
 }

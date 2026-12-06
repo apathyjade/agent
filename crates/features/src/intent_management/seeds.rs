@@ -1,6 +1,6 @@
 use chrono::Utc;
 
-use agent_core::db::models::{IntentDomainRecord, IntentRecord};
+use agent_core::db::models::{IntentDomainRecord, IntentRecord, RoleConfig};
 use agent_core::db::repository::Database;
 use agent_core::error::Result;
 
@@ -50,6 +50,7 @@ pub fn builtin_software_dev() -> (IntentDomainRecord, Vec<IntentRecord>) {
         system_prompt_appendix: String::new(),
         model_id: String::new(),
         max_iterations: None,
+        role_config: RoleConfig::default(),
         sort_order: 0,
         created_at: now.clone(),
         updated_at: now.clone(),
@@ -469,6 +470,7 @@ mod tests {
             system_prompt_appendix: String::new(),
             model_id: String::new(),
             max_iterations: None,
+            role_config: RoleConfig::default(),
             sort_order: 0,
             created_at: ts.clone(),
             updated_at: ts,
