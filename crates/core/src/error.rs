@@ -89,7 +89,9 @@ pub enum AppError {
     Mcp(String),
 
     /// 目标会话已有一个进行中的回合（并发发送被拒绝）。
-    #[error("Busy: {0}")]
+    ///
+    /// 直接展示调用方给出的可读说明，不再加英文前缀。
+    #[error("{0}")]
     Busy(String),
 }
 

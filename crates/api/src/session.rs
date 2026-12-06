@@ -195,6 +195,30 @@ async fn persist_transcript_rows(state: &AppState, rows: &[DbMessage]) {
     }
 }
 
+/// 结束一个长时间无活动的回合（异常退出残留），避免会话永久卡在 busy。
+///
+/// 返回被结束的回合 id；没有可清理的回合时返回 `None`。
+pub(crate) async fn settle_stale_turn(state: &AppState, session_id: &str) -> Option<String> {
+    /// 超过这个空闲时长就视为残留；正常执行中的回合会不断产生日志。
+    const MAX_IDLE: std::time::Duration = std::time::Duration::from_secs(15 * 60);
+
+    let turn_id = state.turn_logs.stale_turn_for_session(session_id, MAX_IDLE)?;
+    log_turn(
+        state,
+        Some(&turn_id),
+        "notice",
+        "warn",
+        "上一回合已超时",
+        "长时间没有活动，自动结束这个回合",
+        None,
+    );
+    state
+        .turn_logs
+        .finish(&state.db, &turn_id, "failed", "stale")
+        .await;
+    Some(turn_id)
+}
+
 /// 组装一条用户消息行；拆解与发送入口共用同一构造，避免字段漂移。
 pub(crate) fn user_row(session_id: &str, content: &str) -> DbMessage {
     DbMessage {
@@ -411,12 +435,15 @@ pub async fn send_message(
     tools_enabled: Option<bool>,
     active_persona_id: Option<String>,
 ) -> Result<DbMessage> {
+    if state.turn_logs.turn_for_session(&session_id).is_some() {
+        settle_stale_turn(state, &session_id).await;
+    }
     if let Some(active) = state.turn_logs.turn_for_session(&session_id) {
         return Err(AppError::Busy(format!(
-            "session {session_id} busy with turn {active}"
+            "这个会话还有一条消息正在处理（回合 {active}）。请等它结束，或重启应用后再试。"
         )));
     }
-    let turn = match prepare_turn(
+    let prepared = prepare_turn(
         state,
         &session_id,
         &content,
@@ -427,8 +454,21 @@ pub async fn send_message(
         // 非流式入口（脚本）只落库，不推实时日志事件。
         false,
     )
-    .await?
-    {
+    .await;
+    // 路由/落库失败也要收尾，否则残留回合会让会话永久 busy。
+    let resolution = match prepared {
+        Ok(resolution) => resolution,
+        Err(error) => {
+            if let Some(turn_id) = state.turn_logs.turn_for_session(&session_id) {
+                state
+                    .turn_logs
+                    .finish(&state.db, &turn_id, "failed", "unknown")
+                    .await;
+            }
+            return Err(error);
+        }
+    };
+    let turn = match resolution {
         TurnResolution::Ready(turn) => turn,
         TurnResolution::Clarify(clarify) => {
             let row = assistant_row(&clarify.session_id, clarify.question.clone());
@@ -575,8 +615,13 @@ pub async fn send_message_stream(
     // 同一个 `turn_id`；只有确实不同的回合才视为并发发送。
     if let Some(active) = state.turn_logs.turn_for_session(&session_id) {
         if turn_id.as_deref() != Some(active.as_str()) {
+            settle_stale_turn(state, &session_id).await;
+        }
+    }
+    if let Some(active) = state.turn_logs.turn_for_session(&session_id) {
+        if turn_id.as_deref() != Some(active.as_str()) {
             return Err(AppError::Busy(format!(
-                "session {session_id} busy with turn {active}"
+                "这个会话还有一条消息正在处理（回合 {active}）。请等它结束，或重启应用后再试。"
             )));
         }
     }
@@ -4402,7 +4447,7 @@ mod tests {
             crate::intent_plan::persist_pending_plan(&db, &plan).expect("persist");
         }
 
-        let turn = prepare_planned_turn(&state, &session.id, &plan.id)
+        let turn = prepare_planned_turn(&state, &session.id, &plan.id, None)
             .await
             .expect("prepare planned turn");
 

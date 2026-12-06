@@ -767,10 +767,6 @@ pub async fn decompose_message(
     turn_id: Option<String>,
     existing_user_message_id: Option<String>,
 ) -> Result<DecomposeMessageResult> {
-    // 前端提交时生成 turn_id 并贯穿确认流程；缺省时后端自建。
-    let turn_id = state
-        .turn_logs
-        .begin(&session_id, turn_id.as_deref(), &content, true);
     let (session, mut messages) = {
         let db = state.db.lock().await;
         let session = db
@@ -781,11 +777,20 @@ pub async fn decompose_message(
     };
 
     // 领域必须在首条消息前选定，与发送入口保持同一约束（否则先落库再失败）。
+    // 这一步放在建回合之前，避免一次失败留下永不结束的回合。
     if session.intent_domain_id.is_none() && messages.is_empty() {
         return Err(AppError::InvalidInput(
             "intent domain must be selected before the first message".to_string(),
         ));
     }
+
+    // 前端提交时生成 turn_id 并贯穿确认流程；缺省时后端自建。
+    let turn_id = state
+        .turn_logs
+        .begin(&session_id, turn_id.as_deref(), &content, true);
+
+    // 拆解中途失败也必须收尾，否则残留回合会让这个会话永久 busy。
+    let outcome: Result<DecomposeMessageResult> = async {
 
     // 发送即落库：拆解只决定回合产物，不改变消息是否已经发出。
     let user_message = ensure_user_message(
@@ -909,15 +914,25 @@ pub async fn decompose_message(
         );
     }
 
-    Ok(DecomposeMessageResult {
-        plan_id: cached.as_ref().map(|plan| plan.id.clone()),
-        intents,
-        confidence: decomposition.confidence,
-        uncertain: decomposition.uncertain,
-        unavailable: decomposition.source == DecisionSource::Unavailable,
-        scope: scope_payload(&decomposition),
-        user_message,
-    })
+        Ok(DecomposeMessageResult {
+            plan_id: cached.as_ref().map(|plan| plan.id.clone()),
+            intents,
+            confidence: decomposition.confidence,
+            uncertain: decomposition.uncertain,
+            unavailable: decomposition.source == DecisionSource::Unavailable,
+            scope: scope_payload(&decomposition),
+            user_message,
+        })
+    }
+    .await;
+
+    if outcome.is_err() {
+        state
+            .turn_logs
+            .finish(&state.db, &turn_id, "failed", "planned")
+            .await;
+    }
+    outcome
 }
 
 /// 改写某个待确认步骤的指令。
@@ -981,16 +996,42 @@ pub async fn cancel_plan(state: &AppState, plan_id: String) -> Result<()> {
 /// 归属、绑定 `active_plan_id`，然后按计划步骤跑完这一回合，绝不写第二条
 /// 用户消息；执行结果由 `execute_planned_turn` 落成 assistant 消息。
 pub async fn execute_plan(state: &AppState, session_id: &str, plan_id: &str) -> Result<String> {
+    // 疑似异常退出残留的回合先清理，避免会话永久 busy。
+    if state.turn_logs.turn_for_session(session_id).is_some() {
+        crate::session::settle_stale_turn(state, session_id).await;
+    }
     // 拆解回合仍在会话上等待确认；确认执行的正是这一轮，不能当成并发冲突。
     // 仅当活跃回合不是本计划的拆解回合时才拒绝。
     let existing_turn = state.turn_logs.turn_for_session(session_id);
     if let Some(active) = existing_turn.as_deref() {
         if state.turn_logs.turn_for_plan(plan_id).as_deref() != Some(active) {
-            return Err(AppError::Busy(format!(
-                "session {session_id} busy with turn {active}"
-            )));
+            return Err(AppError::Busy(
+                "这个会话有另一个任务正在运行，请等它结束后再确认计划。".to_string(),
+            ));
         }
     }
+
+    let result =
+        execute_plan_inner(state, session_id, plan_id, existing_turn.as_deref()).await;
+    // 准备阶段失败时也必须收尾，否则这个回合会一直占着会话。
+    if result.is_err() {
+        if let Some(turn_id) = state.turn_logs.turn_for_session(session_id) {
+            state
+                .turn_logs
+                .finish(&state.db, &turn_id, "failed", "planned")
+                .await;
+        }
+    }
+    result
+}
+
+/// [`execute_plan`] 的回合体；内容与原来一致，便于外层统一在错误时收尾。
+async fn execute_plan_inner(
+    state: &AppState,
+    session_id: &str,
+    plan_id: &str,
+    existing_turn: Option<&str>,
+) -> Result<String> {
     {
         let db = state.db.lock().await;
         load_confirmable_plan(&db, session_id, plan_id)?;
@@ -998,8 +1039,7 @@ pub async fn execute_plan(state: &AppState, session_id: &str, plan_id: &str) -> 
     }
 
     let turn =
-        crate::session::prepare_planned_turn(state, session_id, plan_id, existing_turn.as_deref())
-            .await?;
+        crate::session::prepare_planned_turn(state, session_id, plan_id, existing_turn).await?;
     let turn_id = turn.turn_id.clone();
     let ui = crate::ui::Ui::from_state(state);
     let result = crate::session::execute_planned_turn(state, &ui, &turn, plan_id).await;
@@ -1068,7 +1108,7 @@ async fn resume_plan_after(
             .get_execution_plan(plan_id)?
             .ok_or_else(|| AppError::NotFound(format!("计划不存在: {plan_id}")))?;
         if record.status == PlanStatus::Running.as_str() {
-            return Err(AppError::Busy("计划正在执行，无法跳过或重试".to_string()));
+            return Err(AppError::Busy("计划正在执行，请等它结束后再跳过或重试步骤。".to_string()));
         }
 
         let mut plan: ExecutionPlan = serde_json::from_str(&record.plan_json)?;

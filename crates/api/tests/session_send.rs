@@ -184,6 +184,11 @@ async fn execute_plan_reuses_decompose_turn() {
         assert_ne!(error.code(), 1001, "确认自己计划的回合不应触发 busy");
     }
 
+    assert!(
+        state.turn_logs.turn_for_session(&session.id).is_none(),
+        "执行结束后不应残留活跃回合"
+    );
+
     state
         .turn_logs
         .finish(&state.db, &turn_id, "failed", "test")
@@ -252,6 +257,44 @@ async fn decompose_persists_user_message_once() {
     let messages = db.get_messages(&session.id).expect("messages");
     let user_count = messages.iter().filter(|m| m.role == "user").count();
     assert_eq!(user_count, 1, "同一回合只应落一条用户消息");
+}
+
+/// 拆解失败不能留下活跃回合，否则这个会话之后每次发送都会被 busy 挡住。
+#[tokio::test]
+async fn decompose_error_does_not_leave_turn_busy() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = test_state(dir.path());
+    let session = agent_api::session::create_session(
+        &state,
+        "t".into(),
+        "test-model".into(),
+        String::new(),
+        None,
+        None,
+        None,
+    )
+    .await
+    .expect("session");
+    // 明确清空领域：新会话可能继承默认领域，这里模拟「未选领域就发送」。
+    agent_api::intent::set_session_intent_domain(&state, session.id.clone(), None)
+        .await
+        .expect("clear domain");
+
+    // 新会话没有领域、也没有历史消息：拆解会在落库前被拒绝。
+    agent_api::intent_plan::decompose_message(
+        &state,
+        session.id.clone(),
+        "hi".into(),
+        Some("turn-fail".into()),
+        None,
+    )
+    .await
+    .expect_err("缺少领域时必须拒绝");
+
+    assert!(
+        state.turn_logs.turn_for_session(&session.id).is_none(),
+        "失败的拆解不应留下活跃回合"
+    );
 }
 
 #[tokio::test]

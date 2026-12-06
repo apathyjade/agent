@@ -39,6 +39,17 @@
 - 直接调用非流式 `send_message`（无拆解）仍由 `load_turn_inputs` 落库，不受影响。
 - 取消后消息保留是产品确认过的语义变化。
 
+## 失败收尾（补充）
+
+回合缓冲一旦创建就必须在所有错误路径上结束，否则会话会永久卡在 busy：
+
+- `decompose_message`：领域校验放在建回合之前；建回合后的任何错误都 `finish(failed)`。
+- `execute_plan`：准备阶段失败由外层兜底结束回合。
+- `send_message`：`prepare_turn` 失败时结束已创建的回合。
+- 兜底：若某回合超过 15 分钟没有任何日志活动，视为异常残留，在下一次发送/确认时
+  自动结束（`settle_stale_turn`），不需要重启也能恢复。
+- Busy 错误改为直白的用户提示，不再输出 `Busy: session ... busy with turn ...`。
+
 ## 涉及文件
 
 - `crates/api/src/state.rs`（回合缓冲记录 `user_message_id`）

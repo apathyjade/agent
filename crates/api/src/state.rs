@@ -602,6 +602,37 @@ impl TurnLogBook {
             .map(|(id, _)| id.clone())
     }
 
+    /// 查找本会话中空闲超过 `max_idle` 的回合（疑似异常退出后残留）。
+    ///
+    /// 以最后一条日志的时间为准；没有日志时退回回合开始时间。调用方负责
+    /// 结束这个回合，避免一个报错把会话永久卡在 busy。
+    pub fn stale_turn_for_session(
+        &self,
+        session_id: &str,
+        max_idle: std::time::Duration,
+    ) -> Option<String> {
+        let now = Utc::now();
+        let buffers = self
+            .buffers
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        buffers
+            .iter()
+            .find(|(_, buffer)| {
+                if buffer.session_id != session_id {
+                    return false;
+                }
+                let last = buffer
+                    .entries
+                    .last()
+                    .and_then(|entry| chrono::DateTime::parse_from_rfc3339(&entry.at).ok())
+                    .map(|at| at.with_timezone(&Utc))
+                    .unwrap_or(buffer.started_at);
+                (now - last).to_std().map(|idle| idle > max_idle).unwrap_or(false)
+            })
+            .map(|(id, _)| id.clone())
+    }
+
     /// 是否有进行中的回合。
     ///
     /// 服务端据此在 `initialize` 里报告 `busy`：有回合时不得静默终止旧 daemon。
@@ -1087,6 +1118,27 @@ mod tests {
         let detail = sanitize_detail(Some(serde_json::json!({ "text": "x".repeat(20_000) })))
             .expect("仍应保留截断说明");
         assert_eq!(detail["truncated"], serde_json::json!(true));
+    }
+
+    #[test]
+    fn stale_turn_detection_uses_last_activity() {
+        let book = TurnLogBook::headless();
+        let turn_id = book.begin("s1", Some("t1"), "你好", false);
+
+        // 刚活动过的回合不算残留。
+        assert!(book
+            .stale_turn_for_session("s1", std::time::Duration::from_secs(60))
+            .is_none());
+        // 阈值为 0 时任何回合都算残留，并返回正确的 turn id。
+        assert_eq!(
+            book.stale_turn_for_session("s1", std::time::Duration::ZERO)
+                .as_deref(),
+            Some(turn_id.as_str())
+        );
+        // 其它会话不受影响。
+        assert!(book
+            .stale_turn_for_session("s2", std::time::Duration::ZERO)
+            .is_none());
     }
 
     #[tokio::test]
