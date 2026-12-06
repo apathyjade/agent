@@ -107,6 +107,153 @@ fn pending_plan(session_id: &str) -> ExecutionPlan {
     }
 }
 
+/// 拆解与随后的普通聊天属于同一逻辑回合：前端会沿用同一个 `turn_id`，
+/// 后端不能把它误判成并发发送而拒绝。
+#[tokio::test]
+async fn send_stream_reuses_turn_of_same_request() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = test_state(dir.path());
+    let session = agent_api::session::create_session(
+        &state,
+        "t".into(),
+        "test-model".into(),
+        String::new(),
+        None,
+        None,
+        None,
+    )
+    .await
+    .expect("session");
+
+    let turn_id = state
+        .turn_logs
+        .begin(&session.id, Some("turn-1"), "hi", true);
+
+    // 未配置 provider，执行本身可能失败（或把失败写进回答后返回 Ok）；
+    // 这里只关心它没有被 busy 守卫拒绝。
+    let result = agent_api::session::send_message_stream(
+        &state,
+        session.id.clone(),
+        "hi".into(),
+        Some(false),
+        None,
+        None,
+        Some(turn_id.clone()),
+    )
+    .await;
+    if let Err(error) = result {
+        assert_ne!(error.code(), 1001, "同一 turn_id 不应触发 busy");
+    }
+
+    state
+        .turn_logs
+        .finish(&state.db, &turn_id, "failed", "test")
+        .await;
+}
+
+/// 确认计划时，拆解回合仍挂在会话上；execute_plan 必须复用它而不是报 busy。
+#[tokio::test]
+async fn execute_plan_reuses_decompose_turn() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = test_state(dir.path());
+    let session = agent_api::session::create_session(
+        &state,
+        "t".into(),
+        "test-model".into(),
+        String::new(),
+        None,
+        None,
+        None,
+    )
+    .await
+    .expect("session");
+    let plan = pending_plan(&session.id);
+    {
+        let db = state.db.lock().await;
+        agent_api::intent_plan::persist_pending_plan(&db, &plan).expect("persist");
+    }
+
+    // 模拟 decompose_message 留下的、带有 plan_id 的待确认回合。
+    let turn_id = state
+        .turn_logs
+        .begin(&session.id, Some("turn-1"), "hi", true);
+    state.turn_logs.bind_plan(&turn_id, &plan.id);
+
+    let result = agent_api::intent_plan::execute_plan(&state, &session.id, &plan.id).await;
+    if let Err(error) = result {
+        assert_ne!(error.code(), 1001, "确认自己计划的回合不应触发 busy");
+    }
+
+    state
+        .turn_logs
+        .finish(&state.db, &turn_id, "failed", "test")
+        .await;
+}
+
+/// 发送即落库：拆解在返回前就把用户消息写入数据库，且同一回合重复拆解不重复落。
+#[tokio::test]
+async fn decompose_persists_user_message_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = test_state(dir.path());
+    let session = agent_api::session::create_session(
+        &state,
+        "t".into(),
+        "test-model".into(),
+        String::new(),
+        None,
+        None,
+        None,
+    )
+    .await
+    .expect("session");
+
+    // 跳过「首条消息前必须选领域」的检查：先放一条历史消息。
+    {
+        let db = state.db.lock().await;
+        db.insert_message(&agent_core::db::models::Message {
+            id: "history-1".to_string(),
+            session_id: session.id.clone(),
+            role: "assistant".to_string(),
+            content: "历史".to_string(),
+            tool_calls: None,
+            tool_call_id: None,
+            tool_name: None,
+            tokens: None,
+            created_at: "2026-12-06T00:00:00Z".to_string(),
+        })
+        .expect("history");
+    }
+
+    let first = agent_api::intent_plan::decompose_message(
+        &state,
+        session.id.clone(),
+        "新消息".into(),
+        Some("turn-persist".into()),
+        None,
+    )
+    .await
+    .expect("decompose");
+    assert_eq!(first.user_message.role, "user");
+    assert_eq!(first.user_message.content, "新消息");
+
+    // 同一 turn 重复拆解（重新规划）：复用同一条消息。
+    let again = agent_api::intent_plan::decompose_message(
+        &state,
+        session.id.clone(),
+        "新消息".into(),
+        Some("turn-persist".into()),
+        None,
+    )
+    .await
+    .expect("decompose again");
+    assert_eq!(again.user_message.id, first.user_message.id);
+
+    let db = state.db.lock().await;
+    let messages = db.get_messages(&session.id).expect("messages");
+    let user_count = messages.iter().filter(|m| m.role == "user").count();
+    assert_eq!(user_count, 1, "同一回合只应落一条用户消息");
+}
+
 #[tokio::test]
 async fn execute_plan_rejects_non_pending_plan() {
     let dir = tempfile::tempdir().unwrap();

@@ -360,6 +360,8 @@ struct TurnLogBuffer {
     plan_id: Option<String>,
     /// 本回合意图路由结果（`{ intents, source, confidence, at }`）。
     intent_json: Option<String>,
+    /// 本回合已落库的用户消息 id；拆解先落库后，发送入口据此跳过重复插入。
+    user_message_id: Option<String>,
     started_at: DateTime<Utc>,
     emit: bool,
     entries: Vec<agent_core::db::models::TurnLogEntry>,
@@ -438,6 +440,7 @@ impl TurnLogBook {
                 persona_name: None,
                 plan_id: None,
                 intent_json: None,
+                user_message_id: None,
                 started_at: Utc::now(),
                 emit,
                 entries: Vec::new(),
@@ -555,9 +558,30 @@ impl TurnLogBook {
         }
     }
 
-    /// 把待确认计划绑定到回合，`cancel_plan` 据此找到要关闭的回合。
-    pub fn bind_plan(&self, turn_id: &str, plan_id: &str) {
+    /// 记录本回合已落库的用户消息 id（拆解阶段先落库）。
+    pub fn set_user_message(&self, turn_id: &str, message_id: &str) {
         let mut buffers = self
+            .buffers
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(buffer) = buffers.get_mut(turn_id) {
+            buffer.user_message_id = Some(message_id.to_string());
+        }
+    }
+
+    /// 取本回合已落库的用户消息 id；没有则 `None`。
+    pub fn user_message_for_turn(&self, turn_id: &str) -> Option<String> {
+        let buffers = self
+            .buffers
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        buffers
+            .get(turn_id)
+            .and_then(|buffer| buffer.user_message_id.clone())
+    }
+
+    /// 把待确认计划绑定到回合，`cancel_plan` 据此找到要关闭的回合。
+    pub fn bind_plan(&self, turn_id: &str, plan_id: &str) {        let mut buffers = self
             .buffers
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());

@@ -13,6 +13,7 @@ pub async fn decompose_message(state: &AppState, params: &Value) -> Result<Value
         required_str(params, "session_id")?,
         required_str(params, "content")?,
         optional_str(params, "turn_id")?,
+        optional_str(params, "existing_user_message_id")?,
     )
     .await
     .map_err(internal)?;

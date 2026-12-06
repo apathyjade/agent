@@ -195,6 +195,21 @@ async fn persist_transcript_rows(state: &AppState, rows: &[DbMessage]) {
     }
 }
 
+/// 组装一条用户消息行；拆解与发送入口共用同一构造，避免字段漂移。
+pub(crate) fn user_row(session_id: &str, content: &str) -> DbMessage {
+    DbMessage {
+        id: Uuid::new_v4().to_string(),
+        session_id: session_id.to_string(),
+        role: "user".to_string(),
+        content: content.to_string(),
+        tool_calls: None,
+        tool_call_id: None,
+        tool_name: None,
+        tokens: None,
+        created_at: Utc::now().to_rfc3339(),
+    }
+}
+
 /// 组装一条最终的 assistant 行（transcript 为空时的兜底）。
 fn assistant_row(session_id: &str, content: String) -> DbMessage {
     DbMessage {
@@ -556,10 +571,14 @@ pub async fn send_message_stream(
     if let Some(plan_id) = plan_id {
         return crate::intent_plan::execute_plan(state, &session_id, &plan_id).await;
     }
+    // 拆解（decompose_message）与随后的普通聊天是同一逻辑回合，前端复用
+    // 同一个 `turn_id`；只有确实不同的回合才视为并发发送。
     if let Some(active) = state.turn_logs.turn_for_session(&session_id) {
-        return Err(AppError::Busy(format!(
-            "session {session_id} busy with turn {active}"
-        )));
+        if turn_id.as_deref() != Some(active.as_str()) {
+            return Err(AppError::Busy(format!(
+                "session {session_id} busy with turn {active}"
+            )));
+        }
     }
     let ui = Ui::from_state(state);
     // 外层持有回合 id：内部函数体返回 `Ok/Err` 时都能收尾（写库 + 推 done）。
@@ -1073,7 +1092,10 @@ pub(crate) async fn prepare_turn(
     turn_id: Option<&str>,
     emit_log: bool,
 ) -> Result<TurnResolution> {
-    let inputs = load_turn_inputs(state, session_id, content).await?;
+    // 拆解阶段可能已经落库本条用户消息；发送时复用，不再重复插入。
+    let existing_user_message = turn_id.and_then(|id| state.turn_logs.user_message_for_turn(id));
+    let inputs =
+        load_turn_inputs(state, session_id, content, existing_user_message.as_deref()).await?;
     prepare_turn_with_inputs(
         state,
         inputs,
@@ -1092,6 +1114,7 @@ pub(crate) async fn prepare_planned_turn(
     state: &AppState,
     session_id: &str,
     plan_id: &str,
+    turn_id: Option<&str>,
 ) -> Result<PreparedTurn> {
     let inputs = load_session_inputs(state, session_id).await?;
     let content = planned_turn_content(&inputs);
@@ -1102,7 +1125,7 @@ pub(crate) async fn prepare_planned_turn(
         None,
         None,
         Some(plan_id),
-        None,
+        turn_id,
         true,
     )
     .await?;
@@ -1713,7 +1736,12 @@ pub(crate) struct TurnInputs {
 ///
 /// 必须先写后读：`messages` 里要包含本轮用户输入，fast 与 deep 两条路径都
 /// 直接复用这份列表。
-async fn load_turn_inputs(state: &AppState, session_id: &str, content: &str) -> Result<TurnInputs> {
+async fn load_turn_inputs(
+    state: &AppState,
+    session_id: &str,
+    content: &str,
+    existing_user_message_id: Option<&str>,
+) -> Result<TurnInputs> {
     let db = state.db.lock().await;
 
     let session = db
@@ -1728,19 +1756,21 @@ async fn load_turn_inputs(state: &AppState, session_id: &str, content: &str) -> 
         ));
     }
 
-    let user_msg = DbMessage {
-        id: Uuid::new_v4().to_string(),
-        session_id: session_id.to_string(),
-        role: "user".to_string(),
-        content: content.to_string(),
-        tool_calls: None,
-        tool_call_id: None,
-        tool_name: None,
-        tokens: None,
-        created_at: Utc::now().to_rfc3339(),
+    // 拆解已落库时复用原消息；记录不可信（查不到）才回退插入，避免重复。
+    let existing = existing_user_message_id.and_then(|id| {
+        db.get_messages(session_id)
+            .ok()
+            .and_then(|messages| messages.into_iter().find(|message| message.id == id))
+    });
+    let user_msg = match existing {
+        Some(message) => message,
+        None => {
+            let row = user_row(session_id, content);
+            db.insert_message(&row)?;
+            row
+        }
     };
 
-    db.insert_message(&user_msg)?;
     let messages = db.get_messages(session_id)?;
 
     Ok(TurnInputs {

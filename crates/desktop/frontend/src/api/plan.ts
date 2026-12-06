@@ -1,5 +1,5 @@
 import { rpc } from './rpc';
-import type { ExecutionPlan, PlanDetail } from '../types';
+import type { ExecutionPlan, Message, PlanDetail } from '../types';
 
 /** `decompose_message` 返回的单个意图；`allowed_tools` 已是与会话白名单的交集。 */
 export interface DecomposedIntentPayload {
@@ -45,6 +45,8 @@ export interface DecomposeMessageResult {
   unavailable: boolean;
   /** 本回合资源作用域；未解析时工具/提示词为空，`status` 说明原因。 */
   scope?: ScopePayload;
+  /** 本条已落库的用户消息；发送即落库，前端用它替换本地乐观显示的消息。 */
+  user_message?: Message;
 }
 
 /** 确认卡里的一行：一个可执行步骤 + 拆解阶段的意图元数据。 */
@@ -61,16 +63,18 @@ export interface PlanConfirmIntent {
   probe_evidence: string | null;
 }
 
-/** 拆解一条消息并落一条待确认计划（不产生任何副作用）。 */
+/** 拆解一条消息并落一条待确认计划；发送即落库用户消息。 */
 export async function decomposeMessage(
   sessionId: string,
   content: string,
   turnId?: string,
+  existingUserMessageId?: string,
 ): Promise<DecomposeMessageResult> {
   return rpc('intent_plan.decompose_message', {
     session_id: sessionId,
     content,
     turn_id: turnId ?? null,
+    existing_user_message_id: existingUserMessageId ?? null,
   });
 }
 

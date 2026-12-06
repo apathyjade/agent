@@ -60,6 +60,58 @@ describe('sessionSlice plan confirmation', () => {
     vi.clearAllMocks();
   });
 
+  it('发送即显示：拆解前就出现用户消息，落库后替换为真实 id', async () => {
+    apiMock.decomposeMessage.mockResolvedValue({
+      ...emptyResult,
+      user_message: {
+        id: 'db-msg-1',
+        session_id: 'session-1',
+        role: 'user',
+        content: '你好',
+        created_at: '2026-12-06T00:00:00Z',
+      },
+    });
+    const { store } = testStore();
+    seedSession(store);
+
+    await store.getState().requestPlan('你好');
+
+    const messages = store.getState().messages;
+    expect(messages).toHaveLength(1);
+    expect(messages[0].content).toBe('你好');
+    expect(messages[0].id).toBe('db-msg-1');
+    expect(store.getState().planUserMessageId).toBe('db-msg-1');
+  });
+
+  it('取消确认保留已发送的消息', async () => {
+    apiMock.decomposeMessage.mockResolvedValue({
+      ...emptyResult,
+      plan_id: 'plan-1',
+      intents: [
+        {
+          intent_id: 'test.a',
+          intent_name: '实现功能',
+          instruction: '实现 CSV 导出',
+          confidence: 0.9,
+          uncertain: false,
+          allowed_tools: [],
+          model_id: null,
+          max_iterations: null,
+          path: 'fast',
+          probe_evidence: null,
+        },
+      ],
+    });
+    apiMock.getPlanDetail.mockResolvedValue(null);
+    const { store } = testStore();
+    seedSession(store);
+
+    await store.getState().requestPlan('实现 CSV 导出');
+    await store.getState().cancelPlanConfirmation();
+
+    expect(store.getState().messages.map((message) => message.content)).toContain('实现 CSV 导出');
+  });
+
   it('零意图时不弹确认卡，返回 chat', async () => {
     apiMock.decomposeMessage.mockResolvedValue(emptyResult);
     const { store } = testStore();
@@ -72,6 +124,7 @@ describe('sessionSlice plan confirmation', () => {
       'session-1',
       '今天天气怎么样',
       expect.any(String),
+      undefined,
     );
     expect(apiMock.getPlanDetail).not.toHaveBeenCalled();
     expect(store.getState().planConfirmOpen).toBe(false);

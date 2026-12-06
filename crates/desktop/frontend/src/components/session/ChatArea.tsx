@@ -162,7 +162,7 @@ export function ChatArea() {
     // 先拆解：有意图则弹确认卡（消息暂不发送），零意图直接走普通聊天。
     const outcome = await state.requestPlan(content);
     if (outcome === 'chat') {
-      await state.sendMessageStream(content, undefined, pid ?? undefined);
+      await state.sendMessageStream(content, undefined, pid ?? undefined, undefined, true);
     }
   }, []);
 

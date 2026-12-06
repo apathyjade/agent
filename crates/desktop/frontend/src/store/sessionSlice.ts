@@ -63,6 +63,8 @@ export interface SessionSlice {
   planConfirmLoading: boolean;
   /** 等待确认的原始消息；取消即不发送。 */
   planDraftContent: string | null;
+  /** 待确认消息已落库的 id；重新规划时据此复用，不重复落库。 */
+  planUserMessageId: string | null;
 
   // ── 会话日志（回合时间线）──
   /** 本回合 id；由 `beginTurn` 生成并贯穿拆解 / 流式 / 执行。 */
@@ -84,7 +86,7 @@ export interface SessionSlice {
   appendLlmTrace: (payload: LlmTraceEvent) => void;
   fetchLlmTraces: (turnId: string) => Promise<void>;
 
-  requestPlan: (content: string) => Promise<'chat' | 'confirm'>;
+  requestPlan: (content: string, reuseUserMessage?: boolean) => Promise<'chat' | 'confirm'>;
   confirmPlan: () => Promise<void>;
   cancelPlanConfirmation: () => Promise<void>;
   replanPlan: () => Promise<void>;
@@ -168,6 +170,7 @@ export const createSessionSlice: StateCreator<any, [], [], SessionSlice> = (set,
   planConfirmOpen: false,
   planConfirmLoading: false,
   planDraftContent: null,
+  planUserMessageId: null,
   activeTurnId: null,
   liveTurnLog: null,
   sessionLogs: [],
@@ -341,6 +344,7 @@ export const createSessionSlice: StateCreator<any, [], [], SessionSlice> = (set,
       planScope: null,
       planConfirmOpen: false,
       planDraftContent: null,
+      planUserMessageId: null,
       clarifyPrompt: null,
     });
   },
@@ -532,14 +536,44 @@ export const createSessionSlice: StateCreator<any, [], [], SessionSlice> = (set,
 
   // ── 拆解确认（plan）──
 
-  requestPlan: async (content) => {
+  requestPlan: async (content, reuseUserMessage) => {
     const session: Session | null = get().currentSession;
     if (!session) return 'chat';
 
     set({ planConfirmLoading: true, error: null });
+    // 发送即显示：先本地追加，拆解返回后用落库消息替换（真实 id）。
+    const tempMessageId = reuseUserMessage ? null : `pending-${Date.now()}`;
+    if (tempMessageId) {
+      const userMessage: Message = {
+        id: tempMessageId,
+        session_id: session.id,
+        role: 'user',
+        content,
+        created_at: new Date().toISOString(),
+      };
+      set({ messages: [...get().messages, userMessage] });
+    }
     try {
       const turnId = get().activeTurnId ?? get().beginTurn();
-      const result = await api.decomposeMessage(session.id, content, turnId);
+      const result = await api.decomposeMessage(
+        session.id,
+        content,
+        turnId,
+        reuseUserMessage ? (get().planUserMessageId ?? undefined) : undefined,
+      );
+      const storedMessage = result.user_message;
+      if (storedMessage) {
+        set({
+          planUserMessageId: storedMessage.id,
+          ...(tempMessageId
+            ? {
+                messages: get().messages.map((message: Message) =>
+                  message.id === tempMessageId ? storedMessage : message,
+                ),
+              }
+            : {}),
+        });
+      }
       // 分解器不可用（超时 / 调用失败）：不弹确认卡，也不缓存——提示用户，
       // 本条消息照常按普通聊天发送，下一条消息会重试拆解。
       if (result.unavailable) {
@@ -653,6 +687,7 @@ export const createSessionSlice: StateCreator<any, [], [], SessionSlice> = (set,
       planScope: null,
       pendingPlan: null,
       planDraftContent: null,
+      planUserMessageId: null,
       currentTurnIntent: null,
       activeTurnId: null,
       liveTurnLog: null,
@@ -683,11 +718,11 @@ export const createSessionSlice: StateCreator<any, [], [], SessionSlice> = (set,
       currentTurnIntent: null,
     });
 
-    const outcome = await get().requestPlan(planDraftContent);
+    const outcome = await get().requestPlan(planDraftContent, true);
     if (outcome === 'chat') {
       // 重新拆解后零意图：按普通聊天发送，用户本来就打算发这条消息。
       const personaId = (get().activePersonaId as string | null) ?? undefined;
-      await get().sendMessageStream(planDraftContent, undefined, personaId);
+      await get().sendMessageStream(planDraftContent, undefined, personaId, undefined, true);
     }
   },
 

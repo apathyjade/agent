@@ -1,11 +1,11 @@
 //! 会话级计划：拆解结果 → 执行计划 → 用户确认 → 顺序执行。
 //!
 //! 本模块负责确认卡所需的后端能力：
-//! - [`decompose_message`]：拆解一条消息并落一条 `pending` 计划（无任何副作用）；
+//! - [`decompose_message`]：拆解一条消息并落一条 `pending` 计划；用户消息在拆解前落库；
 //! - [`update_plan_step`] / [`remove_plan_step`] / [`cancel_plan`]：确认卡编辑操作；
 //! - 把拆解结果组装成 [`ExecutionPlan`]（工具白名单取交集，deep 意图展开为子步骤）。
 //!
-//! 「确认前无副作用」是硬约束：本模块只写计划与步骤记录，从不执行步骤。
+//! 「确认前不执行」是硬约束：本模块只落用户消息、写计划与步骤记录，从不执行步骤。
 
 use serde::Serialize;
 
@@ -670,6 +670,8 @@ pub struct DecomposeMessageResult {
     pub unavailable: bool,
     /// 本回合资源作用域；`resolved` 为 `None` 时工具/提示词为空，`status` 说明原因。
     pub scope: ScopePayload,
+    /// 本条已落库的用户消息；前端用它替换本地乐观显示的消息。
+    pub user_message: agent_core::db::models::Message,
 }
 
 fn intent_payload(
@@ -716,21 +718,60 @@ pub(crate) fn scope_payload(decomposition: &Decomposition) -> ScopePayload {
     }
 }
 
+/// 确保本回合的用户消息已经落库；同一回合或已存在消息时复用。
+///
+/// 幂等键优先用回合缓冲里记录的 id（同一 turn 重复调用），其次是调用方显式
+/// 传入的已有消息 id（重新规划）。都找不到时才新插一条。
+async fn ensure_user_message(
+    state: &AppState,
+    session_id: &str,
+    content: &str,
+    turn_id: &str,
+    existing_user_message_id: Option<&str>,
+) -> Result<agent_core::db::models::Message> {
+    let reuse_id = state
+        .turn_logs
+        .user_message_for_turn(turn_id)
+        .or_else(|| existing_user_message_id.map(str::to_string));
+
+    let db = state.db.lock().await;
+    if let Some(id) = reuse_id {
+        if let Some(message) = db
+            .get_messages(session_id)?
+            .into_iter()
+            .find(|message| message.id == id && message.role == "user")
+        {
+            drop(db);
+            state.turn_logs.set_user_message(turn_id, &message.id);
+            return Ok(message);
+        }
+    }
+
+    let row = crate::session::user_row(session_id, content);
+    db.insert_message(&row)?;
+    drop(db);
+    state.turn_logs.set_user_message(turn_id, &row.id);
+    Ok(row)
+}
+
 /// 拆解一条消息并落一条待确认计划。
 ///
-/// 合法零意图也会落一条 0 步计划并挂到会话上作为拆解缓存；只有分解器
-/// 不可用（超时 / 调用失败）才完全不落库，且结果标记 `unavailable`。
+/// 发送即落库：用户消息在拆解前写入（重复调用复用同一条），所以确认卡
+/// 期间页面上和库里都能看到这条消息。合法零意图也会落一条 0 步计划并挂到
+/// 会话上作为拆解缓存；只有分解器不可用（超时 / 调用失败）时结果标记
+/// `unavailable`，但消息仍然保留。
 pub async fn decompose_message(
     state: &AppState,
     session_id: String,
     content: String,
     turn_id: Option<String>,
+    existing_user_message_id: Option<String>,
 ) -> Result<DecomposeMessageResult> {
     // 前端提交时生成 turn_id 并贯穿确认流程；缺省时后端自建。
     let turn_id = state
         .turn_logs
         .begin(&session_id, turn_id.as_deref(), &content, true);
-    let (session, messages) = {
+    let (session, mut messages) = {
         let db = state.db.lock().await;
         let session = db
             .get_session(&session_id)?
@@ -739,7 +780,26 @@ pub async fn decompose_message(
         (session, messages)
     };
 
-    // 拆解发生在「发送之前」：本轮用户消息**不落库**（取消 = 消息没发出去）。
+    // 领域必须在首条消息前选定，与发送入口保持同一约束（否则先落库再失败）。
+    if session.intent_domain_id.is_none() && messages.is_empty() {
+        return Err(AppError::InvalidInput(
+            "intent domain must be selected before the first message".to_string(),
+        ));
+    }
+
+    // 发送即落库：拆解只决定回合产物，不改变消息是否已经发出。
+    let user_message = ensure_user_message(
+        state,
+        &session_id,
+        &content,
+        &turn_id,
+        existing_user_message_id.as_deref(),
+    )
+    .await?;
+    // 拆解用的是「本条之前」的历史；本轮消息已单独落库，不能重复当上下文。
+    messages.retain(|message| message.id != user_message.id);
+
+    // 拆解只决定回合产物；本轮用户消息已经在上面落库，不再参与历史上下文。
     let decomposition = crate::session::resolve_decomposition(
         state.intent_router.as_ref(),
         &state.db,
@@ -856,6 +916,7 @@ pub async fn decompose_message(
         uncertain: decomposition.uncertain,
         unavailable: decomposition.source == DecisionSource::Unavailable,
         scope: scope_payload(&decomposition),
+        user_message,
     })
 }
 
@@ -920,10 +981,15 @@ pub async fn cancel_plan(state: &AppState, plan_id: String) -> Result<()> {
 /// 归属、绑定 `active_plan_id`，然后按计划步骤跑完这一回合，绝不写第二条
 /// 用户消息；执行结果由 `execute_planned_turn` 落成 assistant 消息。
 pub async fn execute_plan(state: &AppState, session_id: &str, plan_id: &str) -> Result<String> {
-    if let Some(active) = state.turn_logs.turn_for_session(session_id) {
-        return Err(AppError::Busy(format!(
-            "session {session_id} busy with turn {active}"
-        )));
+    // 拆解回合仍在会话上等待确认；确认执行的正是这一轮，不能当成并发冲突。
+    // 仅当活跃回合不是本计划的拆解回合时才拒绝。
+    let existing_turn = state.turn_logs.turn_for_session(session_id);
+    if let Some(active) = existing_turn.as_deref() {
+        if state.turn_logs.turn_for_plan(plan_id).as_deref() != Some(active) {
+            return Err(AppError::Busy(format!(
+                "session {session_id} busy with turn {active}"
+            )));
+        }
     }
     {
         let db = state.db.lock().await;
@@ -931,7 +997,9 @@ pub async fn execute_plan(state: &AppState, session_id: &str, plan_id: &str) -> 
         db.set_session_active_plan(session_id, Some(plan_id))?;
     }
 
-    let turn = crate::session::prepare_planned_turn(state, session_id, plan_id).await?;
+    let turn =
+        crate::session::prepare_planned_turn(state, session_id, plan_id, existing_turn.as_deref())
+            .await?;
     let turn_id = turn.turn_id.clone();
     let ui = crate::ui::Ui::from_state(state);
     let result = crate::session::execute_planned_turn(state, &ui, &turn, plan_id).await;

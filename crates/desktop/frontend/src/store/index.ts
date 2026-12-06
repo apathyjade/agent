@@ -26,6 +26,7 @@ export interface StreamSlice {
     toolsEnabled?: boolean,
     activePersonaId?: string,
     planId?: string,
+    skipUserMessage?: boolean,
   ) => Promise<void>;
 }
 
@@ -92,6 +93,7 @@ export const useStore = create<AppState>()((set, get, store) => ({
     toolsEnabled?: boolean,
     activePersonaId?: string,
     planId?: string,
+    skipUserMessage?: boolean,
   ) => {
     const { currentSession } = get();
     if (!currentSession) return;
@@ -107,7 +109,8 @@ export const useStore = create<AppState>()((set, get, store) => ({
     };
 
     set({
-      messages: [...get().messages, userMessage],
+      // 拆解阶段已落库并显示过这条消息时不再重复追加。
+      ...(skipUserMessage ? { messages: get().messages } : { messages: [...get().messages, userMessage] }),
       loading: true,
       error: null,
       isStreaming: true,
