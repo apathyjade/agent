@@ -60,6 +60,8 @@ pub struct ExecutionRuntime {
     system_prompt: Option<String>,
     /// agent 任务未单独指定时的默认迭代上限。
     max_iterations: Option<usize>,
+    /// 会话当前模型；步骤未指定 `model_id` 时优先用它，而不是全局默认模型。
+    session_model_id: Option<String>,
     /// 按需解析钩子（MCP 按需连接）；`None` 表示不做按需连接。
     resolver: Option<Arc<dyn crate::tools::registry::ToolResolver>>,
     /// 资源使用反馈接收端；`None` 表示不采集。
@@ -89,6 +91,7 @@ impl ExecutionRuntime {
             workspace: None,
             system_prompt: None,
             max_iterations: None,
+            session_model_id: None,
             resolver: None,
             usage_sink: None,
             used_tools: std::sync::Mutex::new(Vec::new()),
@@ -147,10 +150,18 @@ impl ExecutionRuntime {
     }
 
     /// 覆盖 `AgentTask` 步骤使用的系统提示词。
-    ///
     /// 缺省或为空时使用内置的 agent 任务提示词。
     pub fn with_system_prompt(mut self, system_prompt: Option<String>) -> Self {
         self.system_prompt = system_prompt;
+        self
+    }
+
+    /// 绑定会话当前模型：步骤未指定 `model_id` 时优先用它。
+    ///
+    /// 缺省时才回退到全局默认模型。旧计划或模型生成的计划常常不带
+    /// `model_id`，没有这一层会静默改用全局默认（例如 OpenAI）。
+    pub fn with_session_model(mut self, model_id: Option<String>) -> Self {
+        self.session_model_id = model_id.filter(|id| !id.is_empty());
         self
     }
 

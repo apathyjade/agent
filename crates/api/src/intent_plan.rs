@@ -141,18 +141,24 @@ pub async fn assemble_plan(
         }
     }
 
-    // 步骤没指定模型时统一补成会话模型：执行器对 `None` 会退回全局默认模型，
-    // 选本地模型的会话会因此误调 OpenAI。
+    // 步骤没指定模型时统一补成会话模型：执行器会优先用步骤模型，但旧计划
+    // 和模型生成的计划常常不带 `model_id`，缺了它就会退回全局默认模型。
     if let Some(model_id) = ctx.model_id {
         for step in &mut steps {
-            if let crate::intent_plan::ExecStep::AgentTask {
-                model_id: step_model,
-                ..
-            } = &mut step.execution
-            {
-                if step_model.is_none() {
-                    *step_model = Some(model_id.to_string());
+            match &mut step.execution {
+                ExecStep::AgentTask {
+                    model_id: step_model,
+                    ..
                 }
+                | ExecStep::LlmCall {
+                    model_id: step_model,
+                    ..
+                } => {
+                    if step_model.is_none() {
+                        *step_model = Some(model_id.to_string());
+                    }
+                }
+                _ => {}
             }
         }
     }

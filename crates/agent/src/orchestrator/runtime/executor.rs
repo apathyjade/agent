@@ -12,6 +12,20 @@ const DEFAULT_AGENT_TASK_SYSTEM_PROMPT: &str =
     Use the available tools to complete the task step by step. \
     When you are done, provide a clear summary of what you accomplished.";
 
+/// 解析本次调用使用的模型 id：步骤模型 → 会话模型 → 全局默认模型。
+///
+/// 会话模型必须优先于全局默认：用户在会话里选了本地模型，而步骤没有写
+/// `model_id`（模型生成计划时很常见），不能因此悄悄改用全局默认模型。
+fn resolve_model_id<'a>(
+    step: Option<&'a str>,
+    session: Option<&'a str>,
+    global: &'a str,
+) -> &'a str {
+    step.filter(|id| !id.is_empty())
+        .or_else(|| session.filter(|id| !id.is_empty()))
+        .unwrap_or(global)
+}
+
 impl ExecutionRuntime {
     /// 执行单个 ExecStep。
     ///
@@ -294,9 +308,11 @@ impl ExecutionRuntime {
         max_tokens: Option<u32>,
     ) -> Result<Value, ExecutionError> {
         let providers = self.providers.lock().await;
-        let mid = model_id
-            .as_deref()
-            .unwrap_or_else(|| providers.default_model_id());
+        let mid = resolve_model_id(
+            model_id.as_deref(),
+            self.session_model_id.as_deref(),
+            providers.default_model_id(),
+        );
         if mid.is_empty() {
             return Err(ExecutionError::Internal(
                 "No model ID configured for LLM call".to_string(),
@@ -377,9 +393,11 @@ impl ExecutionRuntime {
             }
 
             let providers = self.providers.lock().await;
-            let mid = model_id
-                .as_deref()
-                .unwrap_or_else(|| providers.default_model_id());
+            let mid = resolve_model_id(
+                model_id.as_deref(),
+                self.session_model_id.as_deref(),
+                providers.default_model_id(),
+            );
             let mid = mid.to_string();
             drop(providers);
 
@@ -488,5 +506,31 @@ impl ExecutionRuntime {
         let is_truthy = !expression.is_empty()
             && !matches!(trimmed.as_str(), "false" | "no" | "0" | "" | "null");
         Ok(Value::Bool(is_truthy))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::resolve_model_id;
+
+    #[test]
+    fn session_model_wins_over_global_default() {
+        assert_eq!(
+            resolve_model_id(None, Some("local-model"), "gpt-4o"),
+            "local-model"
+        );
+    }
+
+    #[test]
+    fn step_model_wins_over_session_model() {
+        assert_eq!(
+            resolve_model_id(Some("step-model"), Some("local-model"), "gpt-4o"),
+            "step-model"
+        );
+    }
+
+    #[test]
+    fn empty_values_fall_through_to_global_default() {
+        assert_eq!(resolve_model_id(Some(""), Some(""), "gpt-4o"), "gpt-4o");
     }
 }

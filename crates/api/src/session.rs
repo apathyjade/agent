@@ -3017,6 +3017,8 @@ async fn run_deep_turn(
     .with_tool_policy(turn.allowed_tools.clone(), turn.tools_enabled)
     .with_system_prompt(Some(turn.agent_task_system_prompt()))
     .with_max_iterations(turn.max_iterations)
+    // 步骤没写模型的旧计划也要跑会话模型，别退回全局默认。
+    .with_session_model(Some(turn.model_id.clone()))
     .with_workspace(turn.workspace.clone())
     .with_trace(Some(TraceCtx {
         sink: state.llm_traces.clone(),
@@ -3160,6 +3162,8 @@ pub(crate) async fn execute_planned_turn(
     .with_tool_policy(None, turn.tools_enabled)
     .with_system_prompt(Some(turn.agent_task_system_prompt()))
     .with_max_iterations(turn.max_iterations)
+    // 计划步骤不是模型自己生成就是旧版本落库的；缺 `model_id` 时用会话模型。
+    .with_session_model(Some(turn.model_id.clone()))
     .with_workspace(turn.workspace.clone())
     .with_trace(Some(TraceCtx {
         sink: state.llm_traces.clone(),
