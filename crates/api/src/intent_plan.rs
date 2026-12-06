@@ -154,9 +154,7 @@ pub async fn assemble_plan(
                     model_id: step_model,
                     ..
                 } => {
-                    if step_model.is_none() {
-                        *step_model = Some(model_id.to_string());
-                    }
+                    step_model.get_or_insert_with(|| model_id.to_string());
                 }
                 _ => {}
             }

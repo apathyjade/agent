@@ -1,0 +1,9 @@
+---
+type: task
+status: 进行中
+req: "[[prd/thinking-chain-and-multi-agent]]"
+change: intent-role-profile
+---
+# 收敛意图配置为角色偏好与资源上限
+
+需求见 PRD 的 FR-2、FR-7 与 AC-3；change 见 `openspec/changes/intent-role-profile/`。
