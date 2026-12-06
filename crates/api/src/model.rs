@@ -34,7 +34,15 @@ pub async fn set_default_model(state: &AppState, provider: String, id: String) -
             id, provider
         )));
     }
-    config.save()
+    config.save()?;
+    drop(config);
+    // 运行时注册表的兜底模型立即跟随系统设置，不必等重启。
+    state
+        .providers
+        .lock()
+        .await
+        .set_default_model_id(Some(&id));
+    Ok(())
 }
 
 /// 读取当前默认模型引用；未设置时返回 `Ok(None)`。

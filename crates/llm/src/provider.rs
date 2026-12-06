@@ -353,13 +353,21 @@ impl ProviderRegistry {
             }
         }
 
-        let default_id = crate::model::default_model(models).map(|m| m.id.clone());
-
+        // 不在构造时推断默认模型：默认模型由系统设置显式提供，
+        // 未配置就保持为空，避免悄悄用「列表第一个」顶替。
         Self {
             providers,
-            default_model_id: default_id,
+            default_model_id: None,
             approval,
         }
+    }
+
+    /// 设置兜底默认模型（来自系统设置）；空值等同未设置。
+    pub fn set_default_model_id(&mut self, model_id: Option<&str>) {
+        self.default_model_id = model_id
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+            .map(str::to_string);
     }
 
     /// 共享的人工确认通道。
@@ -510,6 +518,26 @@ mod tests {
 
         assert!(Arc::ptr_eq(&first, &second));
         assert!(registry.is_registered(&target.id));
+    }
+
+    #[test]
+    fn registry_does_not_infer_a_default_model() {
+        let mut model = provider_test_config(crate::model::ModelProvider::LMStudio, "local-model");
+        model.is_default = true;
+        let registry = ProviderRegistry::new(&[model]);
+
+        // 即便模型标了 `is_default`，注册表也不再自行挑默认；只认系统设置。
+        assert_eq!(registry.default_model_id(), "");
+    }
+
+    #[test]
+    fn default_model_id_follows_the_explicit_setting() {
+        let mut registry = ProviderRegistry::new(&[]);
+        registry.set_default_model_id(Some(" local-model "));
+        assert_eq!(registry.default_model_id(), "local-model");
+
+        registry.set_default_model_id(Some("   "));
+        assert_eq!(registry.default_model_id(), "");
     }
 
     #[test]

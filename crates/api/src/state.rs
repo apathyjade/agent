@@ -135,10 +135,10 @@ impl AppState {
             events.clone(),
             agent_llm::provider::ToolPolicy::default(),
         ));
-        let providers_arc = Arc::new(Mutex::new(ProviderRegistry::new_with_approval(
-            &models,
-            Some(approval.clone()),
-        )));
+        let mut providers = ProviderRegistry::new_with_approval(&models, Some(approval.clone()));
+        // 兜底模型只认系统设置；未配置时保持为空，不再猜「第一个可用模型」。
+        providers.set_default_model_id(config.default_model_id(&models).as_deref());
+        let providers_arc = Arc::new(Mutex::new(providers));
         // 内置工具的启用状态来自配置；MCP 工具在注册时自行决定，不受影响。
         let (tools_arc, builtin_catalog) = {
             let mut registry = ToolRegistry::new();

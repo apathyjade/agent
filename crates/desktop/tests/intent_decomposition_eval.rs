@@ -75,7 +75,10 @@ async fn intent_decomposition_eval() {
             .collect()
     };
 
-    let providers = Arc::new(Mutex::new(ProviderRegistry::new(&models)));
+    let mut providers = ProviderRegistry::new(&models);
+    // 兜底模型来自系统设置；没有设置时保持为空，不再取「第一个模型」。
+    providers.set_default_model_id(app_config.default_model_id(&models).as_deref());
+    let providers = Arc::new(Mutex::new(providers));
     // 允许用 `INTENT_EVAL_MODEL_ID` 覆盖拆解模型，便于横向比较不同模型的
     // 准确率与延迟（例如换用更快的模型来消除超时）。
     let eval_model_id = std::env::var("INTENT_EVAL_MODEL_ID")

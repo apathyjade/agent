@@ -610,8 +610,18 @@ impl AppConfig {
         out
     }
 
-    pub fn save(&self) -> Result<()> {
-        let config_path =
+    /// 系统设置的默认模型，且必须存在于当前可用模型清单内。
+    ///
+    /// 运行时注册表的兜底模型只认这里；清单里找不到就返回 `None`，
+    /// 不再回退到「列表里第一个可用模型」。
+    pub fn default_model_id(&self, models: &[ModelConfig]) -> Option<String> {
+        let reference = self.default_model.as_ref()?;
+        models
+            .iter()
+            .any(|model| model.id == reference.model_id)
+            .then(|| reference.model_id.clone())
+    }
+    pub fn save(&self) -> Result<()> {        let config_path =
             config_path_in(self.config_dir.as_deref().unwrap_or(&default_config_dir()));
         if let Some(parent) = config_path.parent() {
             std::fs::create_dir_all(parent)?;

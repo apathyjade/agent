@@ -108,9 +108,16 @@ pub async fn list_providers(state: &AppState) -> Result<Vec<ProviderStatus>> {
 
 /// 把 provider 缓存展开进运行时注册表（按裸模型名建客户端）。
 async fn resync_registry(state: &AppState) {
-    let models = state.config.lock().await.resolved_model_configs();
+    let (models, default_model_id) = {
+        let config = state.config.lock().await;
+        let models = config.resolved_model_configs();
+        let default_model_id = config.default_model_id(&models);
+        (models, default_model_id)
+    };
     let mut registry = state.providers.lock().await;
     registry.sync_configs(&models);
+    // 默认模型也跟着配置走：删掉或被禁用时自动清空，避免指向不存在的 id。
+    registry.set_default_model_id(default_model_id.as_deref());
 }
 
 /// 从 provider 的 `/models` 拉取模型清单并写入配置缓存。
