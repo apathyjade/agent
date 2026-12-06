@@ -1,9 +1,10 @@
 ---
 type: task
-status: 待验收
+status: 已归档
 req: "[[prd/intent-per-turn-clarification]]"
 change: session-send-immediate-persist
-verified: 70ac078
+verified: 4ef9fc8
+completed: 2026-12-06
 ---
 # 发送消息时立刻落库并显示
 
