@@ -65,6 +65,9 @@ impl DeepExpander for LlmPlanner {
 /// 组装计划所需的会话级输入。
 pub struct PlanAssemblyContext<'a> {
     pub session_id: &'a str,
+    /// 会话当前模型；意图与步骤都没指定模型时用它，避免退回全局默认模型
+    /// （否则选了本地模型也会去调 OpenAI）。
+    pub model_id: Option<&'a str>,
     /// 会话工具白名单；步骤白名单与它取交集。
     pub session_tools: Option<Vec<String>>,
     pub tools_enabled: bool,
@@ -97,11 +100,18 @@ pub async fn assemble_plan(
         };
 
         if policy.intent.path == PathSelection::Deep {
+            // 意图自己没指定模型时沿用会话模型，避免展开时退回全局默认模型。
+            let model_id = policy
+                .intent
+                .config
+                .model_id
+                .as_deref()
+                .or(ctx.model_id);
             match expander
                 .expand(
                     &policy.instruction,
                     ctx.session_id,
-                    policy.intent.config.model_id.as_deref(),
+                    model_id,
                     allowed_tools.as_deref(),
                     ctx.tools_enabled,
                 )
@@ -128,6 +138,22 @@ pub async fn assemble_plan(
             }
         } else {
             steps.push(single_step(&policy, allowed_tools));
+        }
+    }
+
+    // 步骤没指定模型时统一补成会话模型：执行器对 `None` 会退回全局默认模型，
+    // 选本地模型的会话会因此误调 OpenAI。
+    if let Some(model_id) = ctx.model_id {
+        for step in &mut steps {
+            if let crate::intent_plan::ExecStep::AgentTask {
+                model_id: step_model,
+                ..
+            } = &mut step.execution
+            {
+                if step_model.is_none() {
+                    *step_model = Some(model_id.to_string());
+                }
+            }
         }
     }
 
@@ -446,6 +472,7 @@ pub fn persist_pending_plan(db: &Database, plan: &ExecutionPlan) -> Result<()> {
 pub(crate) async fn cache_decomposition_plan(
     db: &std::sync::Arc<tokio::sync::Mutex<Database>>,
     session_id: &str,
+    model_id: Option<&str>,
     decomposition: &Decomposition,
     session_tools: Option<Vec<String>>,
     expander: &dyn DeepExpander,
@@ -454,7 +481,8 @@ pub(crate) async fn cache_decomposition_plan(
         return Ok(None);
     }
 
-    let plan = persist_preview_plan(db, session_id, decomposition, session_tools, expander).await?;
+    let plan = persist_preview_plan(db, session_id, model_id, decomposition, session_tools, expander)
+        .await?;
 
     {
         let db = db.lock().await;
@@ -470,6 +498,7 @@ pub(crate) async fn cache_decomposition_plan(
 pub(crate) async fn persist_preview_plan(
     db: &std::sync::Arc<tokio::sync::Mutex<Database>>,
     session_id: &str,
+    model_id: Option<&str>,
     decomposition: &Decomposition,
     session_tools: Option<Vec<String>>,
     expander: &dyn DeepExpander,
@@ -478,6 +507,7 @@ pub(crate) async fn persist_preview_plan(
         decomposition,
         &PlanAssemblyContext {
             session_id,
+            model_id,
             session_tools,
             tools_enabled: true,
         },
@@ -888,6 +918,7 @@ pub async fn decompose_message(
     let cached = cache_decomposition_plan(
         &state.db,
         &session_id,
+        Some(session.model_id.as_str()),
         &decomposition,
         session_tools,
         &planner,
@@ -1222,6 +1253,7 @@ mod tests {
     fn ctx<'a>(session_tools: Option<Vec<String>>) -> PlanAssemblyContext<'a> {
         PlanAssemblyContext {
             session_id: "session-1",
+            model_id: None,
             session_tools,
             tools_enabled: true,
         }
@@ -1358,6 +1390,39 @@ mod tests {
                     vec!["read".to_string(), "shell".to_string()]
                 );
                 assert_eq!(system_prompt_appendix.as_deref(), Some("be strict"));
+            }
+            other => panic!("expected an agent task, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn plan_steps_inherit_session_model_when_unspecified() {
+        // 意图本身没指定模型（本地模型会话常见情况），应继承会话模型。
+        let mut item = intent("test.a", PathSelection::Fast);
+        item.config.model_id = None;
+        let decomposition = decomposition(vec![DecomposedIntent::new(
+            item,
+            "实现 CSV 导出",
+            0.9,
+            false,
+        )]);
+        let expander = FixedExpander::failing();
+
+        let plan = assemble_plan(
+            &decomposition,
+            &PlanAssemblyContext {
+                session_id: "session-1",
+                model_id: Some("local-model"),
+                session_tools: None,
+                tools_enabled: true,
+            },
+            &expander,
+        )
+        .await;
+
+        match &plan.steps[0].execution {
+            ExecStep::AgentTask { model_id, .. } => {
+                assert_eq!(model_id.as_deref(), Some("local-model"));
             }
             other => panic!("expected an agent task, got {other:?}"),
         }
@@ -1717,6 +1782,7 @@ mod tests {
             &decomposition(items),
             &PlanAssemblyContext {
                 session_id,
+                model_id: None,
                 session_tools: None,
                 tools_enabled: true,
             },
@@ -1792,6 +1858,7 @@ mod tests {
         let plan = persist_preview_plan(
             &db,
             "session-preview",
+            None,
             &decomposition,
             None,
             &FixedExpander::failing(),
@@ -2032,6 +2099,7 @@ mod tests {
         let cached = cache_decomposition_plan(
             &db,
             "session-1",
+            None,
             &unavailable,
             None,
             &FixedExpander::failing(),
@@ -2067,7 +2135,7 @@ mod tests {
         );
 
         let cached =
-            cache_decomposition_plan(&db, "session-1", &zero, None, &FixedExpander::failing())
+            cache_decomposition_plan(&db, "session-1", None, &zero, None, &FixedExpander::failing())
                 .await
                 .expect("cache zero intent")
                 .expect("合法零意图必须落缓存");

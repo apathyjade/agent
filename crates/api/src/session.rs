@@ -1286,6 +1286,7 @@ async fn build_plan_preview(
     let plan = crate::intent_plan::persist_preview_plan(
         &state.db,
         session_id,
+        Some(inputs.session.model_id.as_str()),
         decomposition,
         session_tools.clone(),
         &planner,
