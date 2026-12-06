@@ -73,7 +73,12 @@ describe('plan api', () => {
 
     expect(invokeMock).toHaveBeenCalledWith('rpc', {
       method: 'intent_plan.decompose_message',
-      params: { session_id: 'session-1', content: '你好', turn_id: null },
+      params: {
+        session_id: 'session-1',
+        content: '你好',
+        turn_id: null,
+        existing_user_message_id: null,
+      },
     });
   });
 
