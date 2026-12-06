@@ -44,6 +44,11 @@ schemars = "1.2"
 rig = "0.46"
 rig-tools = "0.46"
 
+# WebView2 导航兜底：监听 NavigationCompleted，失败时改显示本地兜底页。
+[target.'cfg(target_os = "windows")'.dependencies]
+webview2-com = "0.39"
+windows = { version = "0.62", features = ["Win32_Foundation"] }
+
 [dev-dependencies]
 tempfile = "3"
 agent-core = { path = "../core", features = ["test-util"] }

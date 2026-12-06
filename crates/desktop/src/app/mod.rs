@@ -6,6 +6,7 @@
 pub mod cli;
 pub mod commands;
 pub mod remote;
+pub mod webview_guard;
 
 use agent_core::error::Result;
 use cli::{toolchain, Cli, Command};

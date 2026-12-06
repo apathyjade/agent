@@ -3,7 +3,7 @@
 // Note: the `windows_subsystem` attribute hides the console in release builds.
 // Toolchain CLI output therefore requires a debug build (`cargo run -- toolchain status`).
 
-use agent_lib::app::{cli::Cli, commands, remote, run};
+use agent_lib::app::{cli::Cli, commands, remote, run, webview_guard};
 use clap::Parser;
 use tauri::Manager;
 
@@ -52,6 +52,9 @@ pub fn main() {
 /// 连接失败直接让启动失败——静默退回进程内运行会变成双所有者。
 fn setup(app: &mut tauri::App) -> std::result::Result<(), Box<dyn std::error::Error>> {
     let app_handle = app.handle().clone();
+    // 先装导航兜底：dev server 掉线时页面显示可重试的本地兜底页，而不是
+    // WebView2/Edge 自带的错误页。
+    webview_guard::install(app);
     let db_file = agent_core::db::repository::Database::default_db_path();
     let paths = agent_api::state::Paths {
         // `<data_dir>/agent/agent.db` 的父目录，即 `<data_dir>/agent`。
