@@ -3,7 +3,7 @@ type: task
 status: 待验收
 req: "[[prd/intent-per-turn-clarification]]"
 change: session-send-immediate-persist
-verified: 8a9d555
+verified: 70ac078
 ---
 # 发送消息时立刻落库并显示
 
