@@ -1,8 +1,9 @@
 ---
 type: task
-status: 进行中
+status: 待验收
 req: "[[prd/thinking-chain-and-multi-agent]]"
 change: intent-role-profile
+verified: 51fac63
 ---
 # 收敛意图配置为角色偏好与资源上限
 
