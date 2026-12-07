@@ -87,7 +87,7 @@ fn pending_plan(session_id: &str) -> ExecutionPlan {
                 max_iterations: Some(1),
                 allowed_tools: Some(Vec::new()),
                 temperature: None,
-                system_prompt_appendix: None,
+                task_appendix: None,
             },
             status: StepStatus::Pending,
             result: None,

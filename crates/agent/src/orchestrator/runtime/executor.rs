@@ -81,7 +81,7 @@ impl ExecutionRuntime {
                 max_iterations,
                 allowed_tools,
                 temperature,
-                system_prompt_appendix,
+                task_appendix,
             } => {
                 self.execute_agent_task(
                     instruction,
@@ -89,7 +89,7 @@ impl ExecutionRuntime {
                     *max_iterations,
                     allowed_tools,
                     *temperature,
-                    system_prompt_appendix.as_deref(),
+                    task_appendix.as_deref(),
                     cancel_flag,
                 )
                 .await
@@ -347,7 +347,7 @@ impl ExecutionRuntime {
         max_iterations: Option<usize>,
         allowed_tools: &Option<Vec<String>>,
         _temperature: Option<f32>,
-        system_prompt_appendix: Option<&str>,
+        task_appendix: Option<&str>,
         cancel_flag: Arc<AtomicBool>,
     ) -> Result<Value, ExecutionError> {
         let effective_allowed_tools = self.effective_allowed_tools(allowed_tools);
@@ -361,7 +361,7 @@ impl ExecutionRuntime {
             effective_max_iterations,
             &effective_allowed_tools,
             _temperature,
-            system_prompt_appendix,
+            task_appendix,
             cancel_flag,
         )
         .await
@@ -377,7 +377,7 @@ impl ExecutionRuntime {
         max_iterations: Option<usize>,
         allowed_tools: &Option<Vec<String>>,
         _temperature: Option<f32>,
-        system_prompt_appendix: Option<&str>,
+        task_appendix: Option<&str>,
         cancel_flag: Arc<AtomicBool>,
     ) -> Result<Value, ExecutionError> {
         // 采样参数暂时保留，ProviderBox 尚未暴露对应接口。
@@ -417,8 +417,7 @@ impl ExecutionRuntime {
                 instruction.to_string()
             };
 
-            let messages =
-                self.agent_task_messages_with(&final_instruction, system_prompt_appendix);
+            let messages = self.agent_task_messages_with(&final_instruction, task_appendix);
 
             let agent = ToolLoop::new(self.providers.clone(), self.tools.clone())
                 .with_workspace(self.workspace.clone())
@@ -466,14 +465,15 @@ impl ExecutionRuntime {
         self.agent_task_messages_with(instruction, None)
     }
 
-    /// 构造带步骤级提示词附录的 agent 消息列表。
+    /// 构造带步骤级任务补充说明的 agent 消息列表。
     ///
-    /// 附录来自意图的 `system_prompt_appendix`：它是**步骤级**配方，必须合并进
-    /// 这一步 agent 的 system prompt，而不是只停留在运行级提示词里。
+    /// 补充说明来自意图的 `task_appendix`（旧名 `system_prompt_appendix`）。它是
+    /// **任务上下文**而不是角色身份：并入用户消息，避免污染步骤 agent 的
+    /// system 提示；system 提示只保留运行级/角色级身份。
     pub(super) fn agent_task_messages_with(
         &self,
         instruction: &str,
-        appendix: Option<&str>,
+        task_appendix: Option<&str>,
     ) -> Vec<Message> {
         let base = self
             .system_prompt
@@ -481,15 +481,12 @@ impl ExecutionRuntime {
             .filter(|prompt| !prompt.trim().is_empty())
             .unwrap_or(DEFAULT_AGENT_TASK_SYSTEM_PROMPT);
 
-        let system_msg = match appendix.map(str::trim).filter(|text| !text.is_empty()) {
-            Some(appendix) => format!("{base}\n\n{appendix}"),
-            None => base.to_string(),
+        let user = match task_appendix.map(str::trim).filter(|text| !text.is_empty()) {
+            Some(appendix) => format!("{instruction}\n\n[Task context]\n{appendix}"),
+            None => instruction.to_string(),
         };
 
-        vec![
-            Message::system(system_msg),
-            Message::user(instruction.to_string()),
-        ]
+        vec![Message::system(base.to_string()), Message::user(user)]
     }
 
     /// 求值一个条件表达式。

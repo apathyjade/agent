@@ -342,7 +342,7 @@ fn parse_step_execution(
             max_iterations: Some(15),
             allowed_tools: None,
             temperature: None,
-            system_prompt_appendix: None,
+            task_appendix: None,
         },
         "llm_call" => ExecStep::LlmCall {
             prompt: params
@@ -373,7 +373,7 @@ fn parse_step_execution(
             max_iterations: Some(10),
             allowed_tools: None,
             temperature: None,
-            system_prompt_appendix: None,
+            task_appendix: None,
         },
     }
 }
@@ -386,7 +386,7 @@ fn agent_task_step(instruction: &str, max_iterations: Option<usize>) -> ExecStep
         max_iterations,
         allowed_tools: None,
         temperature: None,
-        system_prompt_appendix: None,
+        task_appendix: None,
     }
 }
 

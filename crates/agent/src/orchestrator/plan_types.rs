@@ -92,9 +92,11 @@ pub enum ExecStep {
         allowed_tools: Option<Vec<String>>,
         #[serde(default)]
         temperature: Option<f32>,
-        /// 该步骤独有的提示词附录；执行时合并进步骤 agent 的 system prompt。
-        #[serde(default)]
-        system_prompt_appendix: Option<String>,
+        /// 该步骤的任务补充说明；执行时并入任务上下文，不进入角色 system 提示。
+        ///
+        /// 旧计划把同一内容写在 `system_prompt_appendix` 里，别名保证仍可读取。
+        #[serde(default, rename = "task_appendix", alias = "system_prompt_appendix")]
+        task_appendix: Option<String>,
     },
     LlmCall {
         prompt: String,
@@ -420,10 +422,7 @@ mod tests {
         assert!(!step.uncertain);
 
         match step.execution {
-            ExecStep::AgentTask {
-                system_prompt_appendix,
-                ..
-            } => assert!(system_prompt_appendix.is_none()),
+            ExecStep::AgentTask { task_appendix, .. } => assert!(task_appendix.is_none()),
             other => panic!("expected agent task, got {other:?}"),
         }
     }
@@ -440,7 +439,7 @@ mod tests {
                 max_iterations: Some(5),
                 allowed_tools: Some(vec!["read".to_string()]),
                 temperature: None,
-                system_prompt_appendix: Some("be strict".to_string()),
+                task_appendix: Some("be strict".to_string()),
             },
             status: StepStatus::Pending,
             result: None,
@@ -470,10 +469,9 @@ mod tests {
         assert_eq!(restored.prompt_appendix.as_deref(), Some("只改路由"));
         assert_eq!(restored.workflow.as_deref(), Some("tool_execute"));
         match restored.execution {
-            ExecStep::AgentTask {
-                system_prompt_appendix,
-                ..
-            } => assert_eq!(system_prompt_appendix.as_deref(), Some("be strict")),
+            ExecStep::AgentTask { task_appendix, .. } => {
+                assert_eq!(task_appendix.as_deref(), Some("be strict"))
+            }
             other => panic!("expected agent task, got {other:?}"),
         }
     }

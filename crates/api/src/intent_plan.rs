@@ -75,7 +75,7 @@ pub struct PlanAssemblyContext<'a> {
 
 /// 把拆解结果组装成执行计划：一个意图 = 一个顺序步骤。
 ///
-/// - `instruction` / `model_id` / `max_iterations` / `system_prompt_appendix` 取自意图；
+/// - `instruction` / `model_id` / `max_iterations` / `task_appendix` 取自意图；
 /// - 工具白名单 = `session_tools ∩ intent.allowed_tools`，**不放宽**；
 /// - `path = deep` 的意图先经 planner 展开，失败时退化为单个步骤。
 pub async fn assemble_plan(
@@ -226,7 +226,7 @@ fn deep_sub_steps(
                 max_iterations,
                 allowed_tools,
                 temperature,
-                system_prompt_appendix,
+                task_appendix,
             } => {
                 let narrowed = match (intent_tools.as_ref(), allowed_tools.as_ref()) {
                     (Some(intent), Some(step_tools)) => {
@@ -236,19 +236,20 @@ fn deep_sub_steps(
                     (None, _) => allowed_tools,
                 };
                 let model_id = policy.intent.config.model_id.clone().or(model_id);
-                let system_prompt_appendix = policy
+                // 意图附录只是任务上下文，落到节点的 `task_appendix`，不进 system 提示。
+                let task_appendix = policy
                     .intent
                     .config
                     .system_prompt_appendix
                     .clone()
-                    .or(system_prompt_appendix);
+                    .or(task_appendix);
                 ExecStep::AgentTask {
                     instruction,
                     model_id,
                     max_iterations,
                     allowed_tools: narrowed,
                     temperature,
-                    system_prompt_appendix,
+                    task_appendix,
                 }
             }
             other => other,
@@ -287,7 +288,7 @@ fn single_step(policy: &IntentPolicy, allowed_tools: Option<Vec<String>>) -> Pla
             max_iterations: policy.intent.config.max_iterations,
             allowed_tools,
             temperature: None,
-            system_prompt_appendix: policy.intent.config.system_prompt_appendix.clone(),
+            task_appendix: policy.intent.config.system_prompt_appendix.clone(),
         },
         status: StepStatus::Pending,
         result: None,
@@ -389,13 +390,13 @@ fn projected_intent(db: &Database, intent_id: &str, step: &PlanStep) -> IntentRe
             allowed_tools,
             model_id,
             max_iterations,
-            system_prompt_appendix,
+            task_appendix,
             ..
         } => (
             allowed_tools.clone(),
             model_id.clone(),
             *max_iterations,
-            system_prompt_appendix.clone(),
+            task_appendix.clone(),
         ),
         _ => (None, None, None, None),
     };
@@ -1350,7 +1351,7 @@ mod tests {
             max_iterations: Some(3),
             allowed_tools,
             temperature: None,
-            system_prompt_appendix: None,
+            task_appendix: None,
         }
     }
 
@@ -1387,7 +1388,7 @@ mod tests {
                 model_id,
                 max_iterations,
                 allowed_tools,
-                system_prompt_appendix,
+                task_appendix,
                 ..
             } => {
                 assert_eq!(instruction, "实现 CSV 导出");
@@ -1397,7 +1398,7 @@ mod tests {
                     allowed_tools.clone().unwrap_or_default(),
                     vec!["read".to_string(), "shell".to_string()]
                 );
-                assert_eq!(system_prompt_appendix.as_deref(), Some("be strict"));
+                assert_eq!(task_appendix.as_deref(), Some("be strict"));
             }
             other => panic!("expected an agent task, got {other:?}"),
         }
@@ -1704,7 +1705,7 @@ mod tests {
                 instruction,
                 model_id,
                 allowed_tools,
-                system_prompt_appendix,
+                task_appendix,
                 ..
             } => {
                 assert_eq!(instruction, "先读文件");
@@ -1713,7 +1714,7 @@ mod tests {
                     allowed_tools.clone().unwrap_or_default(),
                     vec!["read".to_string()]
                 );
-                assert_eq!(system_prompt_appendix.as_deref(), Some("be strict"));
+                assert_eq!(task_appendix.as_deref(), Some("be strict"));
             }
             other => panic!("expected an agent task, got {other:?}"),
         }

@@ -1083,7 +1083,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn step_level_appendix_is_merged_into_the_agent_prompt() {
+    async fn step_level_appendix_is_merged_into_the_task_context() {
         let (runtime, _db) = test_runtime();
         let runtime = runtime.with_system_prompt(Some("BASE PROMPT".to_string()));
 
@@ -1093,9 +1093,19 @@ mod tests {
             Message::System { content } => Some(content.clone()),
             _ => None,
         });
-        let system = system.expect("system message");
-        assert!(system.contains("BASE PROMPT"));
-        assert!(system.contains("STEP APPENDIX"));
+        // 任务补充说明不得进入 system 提示，避免污染角色身份。
+        assert_eq!(system.as_deref(), Some("BASE PROMPT"));
+
+        let user = messages.iter().find_map(|m| match m {
+            Message::User { content } => content.iter().find_map(|item| match item {
+                rig::message::UserContent::Text(text) => Some(text.text.clone()),
+                _ => None,
+            }),
+            _ => None,
+        });
+        let user = user.expect("user message");
+        assert!(user.contains("do it"));
+        assert!(user.contains("STEP APPENDIX"));
     }
 
     #[tokio::test]
