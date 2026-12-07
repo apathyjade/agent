@@ -9,7 +9,7 @@ use tokio::sync::Mutex;
 
 use crate::critic::{CriticAgent, CritiqueDecision};
 use crate::orchestrator::dispatcher::Dispatcher;
-use crate::orchestrator::plan_types::{PlanProgressEvent, PlanRunMode};
+use crate::orchestrator::plan_types::{PlanBudget, PlanProgressEvent, PlanRunMode};
 use crate::orchestrator::planner::LlmPlanner;
 use crate::orchestrator::runtime::ExecutionRuntime;
 use crate::orchestrator::task_graph::{NodeStatus, TaskGraph};
@@ -430,6 +430,9 @@ impl OrchestratorAgent {
             .generate_plan(goal, session_id, model_id)
             .await
             .map_err(|error| AppError::Orchestrator(format!("Plan generation failed: {}", error)))?;
+        PlanBudget::default()
+            .check(&plan)
+            .map_err(|reason| AppError::Orchestrator(format!("Plan exceeds budget: {}", reason)))?;
 
         let runtime =
             ExecutionRuntime::new(deps.providers.clone(), deps.tools.clone(), deps.db.clone());

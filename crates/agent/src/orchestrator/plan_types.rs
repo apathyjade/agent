@@ -217,6 +217,60 @@ pub struct ExecutionPlan {
     pub edges: Vec<PlanEdge>,
 }
 
+/// 计划级预算：节点数、重规划次数与 LLM 型步骤上限。
+///
+/// `max_llm_calls` 按「计划的 LLM 型步骤数 + 1 次规划调用」估算，不统计
+/// `ToolLoop` 内部的每轮调用。
+#[derive(Debug, Clone, Copy)]
+pub struct PlanBudget {
+    pub max_nodes: usize,
+    pub max_replans: usize,
+    pub max_llm_calls: Option<usize>,
+}
+
+impl Default for PlanBudget {
+    fn default() -> Self {
+        Self {
+            max_nodes: 5,
+            max_replans: 1,
+            max_llm_calls: Some(12),
+        }
+    }
+}
+
+impl PlanBudget {
+    /// 校验计划是否在预算内；返回可读的超限原因。
+    pub fn check(&self, plan: &ExecutionPlan) -> Result<(), String> {
+        if plan.steps.len() > self.max_nodes {
+            return Err(format!(
+                "plan has {} steps, budget allows at most {}",
+                plan.steps.len(),
+                self.max_nodes
+            ));
+        }
+        if let Some(max) = self.max_llm_calls {
+            let llm_steps = plan
+                .steps
+                .iter()
+                .filter(|step| {
+                    matches!(
+                        step.execution,
+                        ExecStep::AgentTask { .. } | ExecStep::LlmCall { .. }
+                    )
+                })
+                .count();
+            let estimated = llm_steps + 1;
+            if estimated > max {
+                return Err(format!(
+                    "plan needs about {} LLM calls, budget allows at most {}",
+                    estimated, max
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
 pub enum PlanStatus {
@@ -504,6 +558,84 @@ mod tests {
             }
             other => panic!("expected agent task, got {other:?}"),
         }
+    }
+
+    fn plan_with_llm_steps(total: usize, llm_steps: usize) -> ExecutionPlan {
+        ExecutionPlan {
+            id: "plan-budget".to_string(),
+            session_id: "s1".to_string(),
+            source: PlanSource::Dynamic {
+                goal: "g".to_string(),
+                generated_by: "test".to_string(),
+            },
+            steps: (0..total)
+                .map(|i| PlanStep {
+                    id: format!("step-{i}"),
+                    label: format!("Step {i}"),
+                    execution: if i < llm_steps {
+                        ExecStep::LlmCall {
+                            prompt: "p".to_string(),
+                            system_prompt: None,
+                            model_id: None,
+                            temperature: None,
+                            max_tokens: None,
+                        }
+                    } else {
+                        ExecStep::Condition {
+                            expression: "true".to_string(),
+                            on_true: BranchTarget::Continue,
+                            on_false: BranchTarget::End,
+                        }
+                    },
+                    status: StepStatus::Pending,
+                    result: None,
+                    error: None,
+                    started_at: None,
+                    duration_ms: None,
+                    intent_id: None,
+                    confidence: None,
+                    uncertain: false,
+                    scope: None,
+                    prompt_appendix: None,
+                    workflow: None,
+                })
+                .collect(),
+            status: PlanStatus::Pending,
+            created_at: "2026-01-01T00:00:00Z".to_string(),
+            finished_at: None,
+            rationale: None,
+            edges: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn budget_rejects_too_many_nodes() {
+        let budget = PlanBudget::default();
+
+        assert!(budget.check(&plan_with_llm_steps(5, 1)).is_ok());
+        let error = budget.check(&plan_with_llm_steps(6, 1)).expect_err("超节点必须拒绝");
+        assert!(error.contains("steps"), "{error}");
+    }
+
+    #[test]
+    fn budget_rejects_too_many_llm_steps() {
+        let budget = PlanBudget {
+            max_nodes: 10,
+            max_replans: 1,
+            max_llm_calls: Some(2),
+        };
+
+        // 2 个 LLM 型步骤 + 1 次规划调用 = 3 > 2。
+        let error = budget
+            .check(&plan_with_llm_steps(3, 2))
+            .expect_err("超 LLM 预算必须拒绝");
+        assert!(error.contains("LLM"), "{error}");
+
+        let unlimited = PlanBudget {
+            max_llm_calls: None,
+            ..budget
+        };
+        assert!(unlimited.check(&plan_with_llm_steps(3, 3)).is_ok());
     }
 
     /// 旧 `plan_json` 没有 rationale 时必须能反序列化，字段为 `None`。

@@ -20,6 +20,7 @@ use tokio::sync::{mpsc, Mutex};
 use crate::fast_loop::ToolLoop;
 use crate::orchestrator::plan_error::ExecutionError;
 use crate::orchestrator::plan_types::*;
+use crate::orchestrator::planner::LlmPlanner;
 use crate::tools::registry::ToolRegistry;
 use crate::workers::profile::{AgentProfile, ConcurrencyClass};
 use agent_core::db::repository::Database;
@@ -73,6 +74,10 @@ pub struct ExecutionRuntime {
     used_tools: std::sync::Mutex<Vec<String>>,
     /// 原文留痕出口；`None` 表示不记录（内部调用与测试）。
     trace: Option<agent_core::llm_trace::TraceCtx>,
+    /// 运行预算：节点数、重规划次数与 LLM 型步骤估算。
+    budget: PlanBudget,
+    /// 本运行时实例是否已用过重规划机会，防止递归重规划。
+    replan_used: AtomicBool,
 }
 
 impl ExecutionRuntime {
@@ -99,7 +104,15 @@ impl ExecutionRuntime {
             usage_sink: None,
             used_tools: std::sync::Mutex::new(Vec::new()),
             trace: None,
+            budget: PlanBudget::default(),
+            replan_used: AtomicBool::new(false),
         }
+    }
+
+    /// 覆盖默认运行预算。
+    pub fn with_budget(mut self, budget: PlanBudget) -> Self {
+        self.budget = budget;
+        self
     }
 
     /// 绑定原文留痕出口：执行计划里每次子调用都会投递一条记录。
@@ -205,12 +218,98 @@ impl ExecutionRuntime {
         .map_err(|failure| failure.to_execution_error())
     }
 
-    /// 执行一个 Plan，并在失败时保留已经完成的部分进度。
+    /// 执行一个 Plan；节点失败时最多用「已完成结果 + 错误」重规划一次。
     ///
-    /// 需要展示「失败前已完成的步骤」的调用方应使用本方法。取消同样通过
-    /// [`PlanFailure`] 返回，`message` 为旧版的 cancelled 文案，便于
-    /// [`Self::execute`] 映射回 [`ExecutionError::Cancelled`]。
+    /// 取消不触发重规划；重规划后的计划仍需通过运行预算。两次都失败时返回
+    /// 第一次的 `PlanFailure`（partial）；重规划成功则合并两段已完成步骤。
     pub async fn run(
+        &self,
+        plan: ExecutionPlan,
+        event_tx: mpsc::Sender<PlanProgressEvent>,
+        cancel_flag: Arc<AtomicBool>,
+        pause_flag: Arc<AtomicBool>,
+        mode: PlanRunMode,
+    ) -> Result<PlanOutcome, PlanFailure> {
+        let first = self
+            .run_once(
+                plan.clone(),
+                event_tx.clone(),
+                cancel_flag.clone(),
+                pause_flag.clone(),
+                mode,
+            )
+            .await;
+
+        let failure = match first {
+            Ok(outcome) => return Ok(outcome),
+            Err(failure) => failure,
+        };
+        if failure.message == ExecutionError::Cancelled.to_string()
+            || self.budget.max_replans == 0
+            || self.replan_used.swap(true, Ordering::SeqCst)
+        {
+            return Err(failure);
+        }
+
+        let Some(replanned) = self.build_replan(&plan, &failure).await else {
+            return Err(failure);
+        };
+        if let Err(reason) = self.budget.check(&replanned) {
+            log::warn!("replanned plan exceeds budget, returning partial: {}", reason);
+            return Err(failure);
+        }
+
+        match self
+            .run_once(replanned, event_tx, cancel_flag, pause_flag, mode)
+            .await
+        {
+            Ok(mut outcome) => {
+                let mut completed = failure.completed.clone();
+                completed.extend(outcome.completed);
+                outcome.completed = completed;
+                Ok(outcome)
+            }
+            Err(second) => {
+                log::warn!("replanned plan also failed: {}", second.message);
+                Err(failure)
+            }
+        }
+    }
+
+    /// 用已完成结果与失败原因生成一次修订计划；没有目标文本或规划失败时返回 `None`。
+    async fn build_replan(
+        &self,
+        plan: &ExecutionPlan,
+        failure: &PlanFailure,
+    ) -> Option<ExecutionPlan> {
+        let PlanSource::Dynamic { goal, .. } = &plan.source else {
+            return None;
+        };
+        let done = upstream_context(&failure.completed).unwrap_or_else(|| "none".to_string());
+        let prompt = format!(
+            "Original goal: {goal}\n\nCompleted steps:\n{done}\n\nStep '{}' failed: {}\n\n\
+             Produce a revised plan that keeps the completed work and avoids this failure.",
+            failure.failed_step, failure.message
+        );
+
+        let planner = LlmPlanner::new(self.providers.clone(), self.tools.clone());
+        match planner
+            .generate_plan(&prompt, &plan.session_id, self.session_model_id.as_deref())
+            .await
+        {
+            Ok(plan) => Some(plan),
+            Err(error) => {
+                log::warn!("replan failed to generate a plan: {}", error);
+                None
+            }
+        }
+    }
+
+    /// 单次执行（不重规划），失败时保留已完成进度。
+    ///
+    /// 取消同样通过 [`PlanFailure`] 返回，`message` 为旧版的 cancelled 文案，
+    /// 便于 [`Self::execute`] 映射回 [`ExecutionError::Cancelled`]。
+    async fn run_once(
         &self,
         plan: ExecutionPlan,
         event_tx: mpsc::Sender<PlanProgressEvent>,
