@@ -12,6 +12,7 @@ use agent_core::db::clarification_repo::ClarificationSession;
 use agent_core::db::models::{IntentDomainRecord, IntentRecord};
 use agent_core::db::repository::Database;
 use agent_core::error::{AppError, Result};
+use agent_engine::workers::profile::AgentProfile;
 use agent_features::intent_management::json::{parse_intent_array, to_json_array, to_records};
 
 // ── DTO（传输对象） ──
@@ -46,7 +47,9 @@ impl From<IntentDomainRecord> for IntentDomainInfo {
 
 /// 意图的传输形状，逐字段镜像 [`IntentRecord`]。
 ///
-/// `examples` 与 `allowed_tools` 是真正的数组，前端不需要再解析 JSON 字符串。
+/// `examples` 与 `allowed_tools` 是真正的数组，前端不需要再解析 JSON 字符串；
+/// 角色配置字段（`preferred_roles` / `model_override` / `budget_cap`）平铺展开，
+/// 旧字段（`model_id` / `max_iterations`）同时保留，供前端双读展示。
 #[derive(serde::Serialize)]
 pub struct IntentInfo {
     pub id: String,
@@ -67,6 +70,12 @@ pub struct IntentInfo {
     pub system_prompt_appendix: String,
     pub model_id: String,
     pub max_iterations: Option<usize>,
+    /// 偏好角色名；空表示不按角色收窄工具集与轮数。
+    pub preferred_roles: Vec<String>,
+    /// 角色配置里的模型覆盖；空表示沿用 `model_id`。
+    pub model_override: String,
+    /// 角色配置里的轮数上限；`None` 表示沿用 `max_iterations`。
+    pub budget_cap: Option<usize>,
     pub sort_order: i64,
     pub created_at: String,
     pub updated_at: String,
@@ -93,6 +102,9 @@ impl From<IntentRecord> for IntentInfo {
             system_prompt_appendix: record.system_prompt_appendix,
             model_id: record.model_id,
             max_iterations: record.max_iterations,
+            preferred_roles: record.role_config.preferred_roles,
+            model_override: record.role_config.model_override,
+            budget_cap: record.role_config.budget_cap,
             sort_order: record.sort_order,
             created_at: record.created_at,
             updated_at: record.updated_at,
@@ -269,6 +281,13 @@ pub struct IntentInput {
     /// `Some(None)` 表示清空该值；`None` 表示保留已存储值。
     #[serde(default, deserialize_with = "deserialize_some")]
     pub max_iterations: Option<Option<usize>>,
+    /// 偏好角色名；发送 `[]` 表示清空。
+    pub preferred_roles: Option<Vec<String>>,
+    /// 模型覆盖；发送 `""` 表示清空。
+    pub model_override: Option<String>,
+    /// `Some(None)` 表示清空该值；`None` 表示保留已存储值。
+    #[serde(default, deserialize_with = "deserialize_some")]
+    pub budget_cap: Option<Option<usize>>,
     pub sort_order: Option<i64>,
 }
 
@@ -315,6 +334,21 @@ impl IntentInput {
                     "confidence_threshold 必须在 [0.0, 1.0] 之间，实际为 {threshold}"
                 )));
             }
+        }
+
+        // 角色名只接受内置角色；未知名称在运行时会静默保留上限，写库前就拦下。
+        if let Some(roles) = self.preferred_roles.as_deref() {
+            for role in roles {
+                if AgentProfile::by_name(role).is_none() {
+                    return Err(AppError::InvalidInput(format!(
+                        "未知角色「{role}」；可用角色：planner、explorer、editor、runner、reviewer、researcher"
+                    )));
+                }
+            }
+        }
+
+        if matches!(self.budget_cap, Some(Some(0))) {
+            return Err(AppError::InvalidInput("budget_cap 必须大于 0".to_string()));
         }
 
         Ok(())
@@ -367,6 +401,15 @@ impl IntentInput {
         }
         if let Some(max_iterations) = self.max_iterations {
             record.max_iterations = max_iterations;
+        }
+        if let Some(preferred_roles) = self.preferred_roles {
+            record.role_config.preferred_roles = preferred_roles;
+        }
+        if let Some(model_override) = self.model_override {
+            record.role_config.model_override = model_override;
+        }
+        if let Some(budget_cap) = self.budget_cap {
+            record.role_config.budget_cap = budget_cap;
         }
         if let Some(sort_order) = self.sort_order {
             record.sort_order = sort_order;
@@ -1071,6 +1114,9 @@ mod tests {
             system_prompt_appendix: None,
             model_id: None,
             max_iterations: None,
+            preferred_roles: None,
+            model_override: None,
+            budget_cap: None,
             sort_order: None,
         }
     }
@@ -1123,6 +1169,44 @@ mod tests {
             ..blank_input()
         };
         assert!(deep_without_tools_field.validate(true).is_ok());
+    }
+
+    #[test]
+    fn role_name_must_be_a_builtin_role() {
+        let unknown = IntentInput {
+            preferred_roles: Some(vec!["nobody".to_string()]),
+            ..blank_input()
+        };
+        let err = unknown.validate(false).unwrap_err();
+        match err {
+            AppError::InvalidInput(message) => {
+                assert!(message.contains("nobody"), "错误必须点名未知角色：{message}")
+            }
+            other => panic!("expected InvalidInput, got {other:?}"),
+        }
+
+        let known = IntentInput {
+            preferred_roles: Some(vec!["explorer".to_string(), "editor".to_string()]),
+            ..blank_input()
+        };
+        assert!(known.validate(false).is_ok());
+    }
+
+    #[test]
+    fn zero_budget_cap_is_rejected_but_null_clears_it() {
+        assert!(IntentInput {
+            budget_cap: Some(Some(0)),
+            ..blank_input()
+        }
+        .validate(false)
+        .is_err());
+        // 显式 null 表示清空，不应被当成非法值。
+        assert!(IntentInput {
+            budget_cap: Some(None),
+            ..blank_input()
+        }
+        .validate(false)
+        .is_ok());
     }
 
     #[test]

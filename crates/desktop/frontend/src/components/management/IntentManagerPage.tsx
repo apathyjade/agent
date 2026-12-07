@@ -33,6 +33,16 @@ const PATH_OPTIONS = [
   { value: 'deep', label: '深度' },
 ];
 
+/** 内置角色名必须与 `workers::profile::BUILTIN_PROFILES` 一致。 */
+const ROLE_OPTIONS = [
+  { value: 'planner', label: '规划' },
+  { value: 'explorer', label: '探查' },
+  { value: 'editor', label: '编辑' },
+  { value: 'runner', label: '执行' },
+  { value: 'reviewer', label: '评审' },
+  { value: 'researcher', label: '研究' },
+];
+
 const PATH_LABELS: Record<string, string> = {
   fast: '快速',
   deep: '深度',
@@ -355,6 +365,13 @@ function IntentEditorDrawer({
   const [path, setPath] = useState(editing?.path === 'deep' ? 'deep' : 'fast');
   const [threshold, setThreshold] = useState(editing?.confidence_threshold ?? 0.7);
   const [appendix, setAppendix] = useState(editing?.system_prompt_appendix ?? '');
+  const [preferredRoles, setPreferredRoles] = useState<string[]>(
+    editing?.preferred_roles ?? [],
+  );
+  const [modelOverride, setModelOverride] = useState(editing?.model_override ?? '');
+  const [budgetCap, setBudgetCap] = useState(
+    editing?.budget_cap == null ? '' : String(editing.budget_cap),
+  );
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -375,6 +392,22 @@ function IntentEditorDrawer({
     );
   };
 
+  // Imported role names outside the built-in set stay visible so saving the
+  // form never silently drops them.
+  const roleOptions = useMemo(() => {
+    const known = ROLE_OPTIONS.map((option) => ({ ...option }));
+    const extras = (editing?.preferred_roles ?? [])
+      .filter((value) => !ROLE_OPTIONS.some((option) => option.value === value))
+      .map((value) => ({ value, label: value }));
+    return [...known, ...extras];
+  }, [editing]);
+
+  const toggleRole = (value: string) => {
+    setPreferredRoles((prev) =>
+      prev.includes(value) ? prev.filter((item) => item !== value) : [...prev, value],
+    );
+  };
+
   const handleSave = async () => {
     if (!name.trim()) {
       setFormError('名称不能为空');
@@ -383,11 +416,20 @@ function IntentEditorDrawer({
     const normalizedThreshold = Number.isFinite(threshold)
       ? Math.min(1, Math.max(0, threshold))
       : 0.7;
+    const trimmedModel = modelOverride.trim();
+    const trimmedBudget = budgetCap.trim();
+    const parsedBudget = trimmedBudget === '' ? null : Number(trimmedBudget);
+    if (parsedBudget !== null && (!Number.isInteger(parsedBudget) || parsedBudget < 1)) {
+      setFormError('轮数上限必须是正整数');
+      return;
+    }
     const examples = parseExamples(examplesText);
     const allowedTools = toolOptions
       .map((option) => option.value)
       .filter((value) => selectedTools.includes(value));
-
+    const roles = roleOptions
+      .map((option) => option.value)
+      .filter((value) => preferredRoles.includes(value));
     setSaving(true);
     setFormError('');
     try {
@@ -405,6 +447,9 @@ function IntentEditorDrawer({
         if (appendix !== editing.system_prompt_appendix) {
           patch.system_prompt_appendix = appendix;
         }
+        if (!sameSet(roles, editing.preferred_roles)) patch.preferred_roles = roles;
+        if (trimmedModel !== editing.model_override) patch.model_override = trimmedModel;
+        if (parsedBudget !== editing.budget_cap) patch.budget_cap = parsedBudget;
         if (Object.keys(patch).length > 0) {
           await api.updateIntent(editing.id, patch);
           await onSaved();
@@ -418,6 +463,9 @@ function IntentEditorDrawer({
           path,
           confidence_threshold: normalizedThreshold,
           system_prompt_appendix: appendix,
+          preferred_roles: roles,
+          model_override: trimmedModel,
+          budget_cap: parsedBudget,
         });
         await onSaved();
       }
@@ -543,6 +591,48 @@ function IntentEditorDrawer({
           </div>
         </div>
 
+        <div>
+          <label className={labelClass}>角色（按职责收窄工具与轮数）</label>
+          <div className="grid grid-cols-3 gap-2">
+            {roleOptions.map((option) => {
+              const checked = preferredRoles.includes(option.value);
+              return (
+                <label
+                  key={option.value}
+                  className={`flex items-center gap-2 px-2.5 py-1.5 rounded-lg border cursor-pointer transition-colors ${
+                    checked
+                      ? 'border-purple-200 dark:border-purple-800 bg-purple-50 dark:bg-purple-900/20'
+                      : 'border-gray-200 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-700/50'
+                  }`}
+                >
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    aria-label={`角色 ${option.label}`}
+                    onChange={() => toggleRole(option.value)}
+                    className="rounded border-gray-300 dark:border-gray-600"
+                  />
+                  <span className="text-xs text-gray-700 dark:text-gray-200 truncate">
+                    {option.label}
+                  </span>
+                  <code className="text-[10px] text-gray-400 dark:text-gray-500 ml-auto">
+                    {option.value}
+                  </code>
+                </label>
+              );
+            })}
+          </div>
+          <p className="text-[11px] text-gray-400 dark:text-gray-500 mt-1">
+            角色工具集与意图、会话上限取交集；空交集按「无工具」执行并记警告。
+          </p>
+          {editing && (editing.model_id !== '' || editing.max_iterations !== null) && (
+            <p className="text-[11px] text-amber-600 dark:text-amber-400 mt-1">
+              旧字段仍生效：model_id={editing.model_id || '—'} · max_iterations=
+              {editing.max_iterations ?? '—'}；填写新字段后以新值为准。
+            </p>
+          )}
+        </div>
+
         <div className="grid grid-cols-2 gap-4">
           <div>
             <label className={labelClass}>路径</label>
@@ -573,6 +663,38 @@ function IntentEditorDrawer({
             />
             <p className="text-[11px] text-gray-400 dark:text-gray-500 mt-1">
               LLM 重排给出意图时，置信度低于该值视为不确定。
+            </p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 gap-4">
+          <div>
+            <label className={labelClass}>模型覆盖</label>
+            <input
+              value={modelOverride}
+              aria-label="模型覆盖"
+              onChange={(e) => setModelOverride(e.target.value)}
+              placeholder={editing?.model_id || '沿用会话模型'}
+              className={`${inputClass} font-mono text-xs`}
+            />
+            <p className="text-[11px] text-gray-400 dark:text-gray-500 mt-1">
+              留空时回落到旧 model_id 或会话模型。
+            </p>
+          </div>
+          <div>
+            <label className={labelClass}>轮数上限</label>
+            <input
+              type="number"
+              min={1}
+              step={1}
+              value={budgetCap}
+              aria-label="轮数上限"
+              onChange={(e) => setBudgetCap(e.target.value)}
+              placeholder={editing?.max_iterations == null ? '默认' : String(editing.max_iterations)}
+              className={inputClass}
+            />
+            <p className="text-[11px] text-gray-400 dark:text-gray-500 mt-1">
+              与所选角色的轮数上限取较小值。
             </p>
           </div>
         </div>

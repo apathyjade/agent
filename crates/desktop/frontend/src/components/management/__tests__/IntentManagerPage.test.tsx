@@ -56,6 +56,9 @@ function makeIntent(overrides: Partial<IntentInfo> = {}): IntentInfo {
     system_prompt_appendix: '',
     model_id: '',
     max_iterations: null,
+    preferred_roles: [],
+    model_override: '',
+    budget_cap: null,
     sort_order: 0,
     created_at: '',
     updated_at: '',
@@ -255,5 +258,44 @@ describe('IntentManagerPage', () => {
 
     expect(screen.queryByLabelText(/自动升级/i)).toBeNull();
     expect(screen.queryByText(/auto_escalate/i)).toBeNull();
+  });
+
+  it('sends role config fields when editing an intent', async () => {
+    vi.mocked(api.listIntentDomains).mockResolvedValue([makeDomain()]);
+    vi.mocked(api.getActiveIntentDomain).mockResolvedValue(makeDomain());
+    vi.mocked(api.listIntents).mockResolvedValue([makeIntent({ name: '规划方案' })]);
+    vi.mocked(api.updateIntent).mockResolvedValue(makeIntent());
+
+    const user = userEvent.setup();
+    render(<IntentManagerPage />);
+
+    await user.click(await screen.findByText('规划方案'));
+    await user.click(screen.getByLabelText('角色 探查'));
+    fireEvent.change(screen.getByLabelText('模型覆盖'), { target: { value: 'gpt-5' } });
+    fireEvent.change(screen.getByLabelText('轮数上限'), { target: { value: '4' } });
+    await user.click(screen.getByRole('button', { name: '保存' }));
+
+    await waitFor(() => expect(api.updateIntent).toHaveBeenCalledTimes(1));
+    expect(api.updateIntent).toHaveBeenCalledWith('intent-1', {
+      preferred_roles: ['explorer'],
+      model_override: 'gpt-5',
+      budget_cap: 4,
+    });
+  });
+
+  it('shows legacy model fields when the new config is empty', async () => {
+    vi.mocked(api.listIntentDomains).mockResolvedValue([makeDomain()]);
+    vi.mocked(api.getActiveIntentDomain).mockResolvedValue(makeDomain());
+    vi.mocked(api.listIntents).mockResolvedValue([
+      makeIntent({ name: '规划方案', model_id: 'legacy-model', max_iterations: 7 }),
+    ]);
+
+    const user = userEvent.setup();
+    render(<IntentManagerPage />);
+
+    await user.click(await screen.findByText('规划方案'));
+
+    expect(screen.getByText(/旧字段仍生效：model_id=legacy-model/)).toBeTruthy();
+    expect(screen.getByText(/max_iterations=7/)).toBeTruthy();
   });
 });

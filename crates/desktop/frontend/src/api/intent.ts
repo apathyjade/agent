@@ -34,6 +34,12 @@ export interface IntentInfo {
   system_prompt_appendix: string;
   model_id: string;
   max_iterations: number | null;
+  /** 偏好角色名；空数组表示不按角色收窄工具与轮数。 */
+  preferred_roles: string[];
+  /** 角色配置的模型覆盖；空字符串表示沿用 `model_id`。 */
+  model_override: string;
+  /** 角色配置的轮数上限；`null` 表示沿用 `max_iterations`。 */
+  budget_cap: number | null;
   sort_order: number;
   created_at: string;
   updated_at: string;
@@ -145,8 +151,8 @@ export interface RouteTrace {
 /**
  * Editable intent fields. Every field is optional: absent on create means the
  * schema default, absent on update means "keep the stored value". To clear a
- * string send `""`, to clear a list send `[]`, to clear `max_iterations` send
- * `null`.
+ * string send `""`, to clear a list send `[]`, to clear `max_iterations` or
+ * `budget_cap` send `null`.
  */
 export type IntentInput = Partial<
   Omit<IntentInfo, 'id' | 'domain_id' | 'version' | 'created_at' | 'updated_at'>
