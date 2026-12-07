@@ -9,7 +9,9 @@ use tokio::sync::Mutex;
 
 use crate::critic::{CriticAgent, CritiqueDecision};
 use crate::orchestrator::dispatcher::Dispatcher;
-use crate::orchestrator::plan_types::{PlanBudget, PlanProgressEvent, PlanRunMode};
+use crate::orchestrator::plan_types::{
+    append_verify_step, PlanBudget, PlanProgressEvent, PlanRunMode,
+};
 use crate::orchestrator::planner::LlmPlanner;
 use crate::orchestrator::runtime::ExecutionRuntime;
 use crate::orchestrator::task_graph::{NodeStatus, TaskGraph};
@@ -430,6 +432,9 @@ impl OrchestratorAgent {
             .generate_plan(goal, session_id, model_id)
             .await
             .map_err(|error| AppError::Orchestrator(format!("Plan generation failed: {}", error)))?;
+        let mut plan = plan;
+        // FR-5.2：末尾补验证步骤；验证失败同样触发一次重规划。
+        append_verify_step(&mut plan, PlanBudget::default().max_nodes);
         PlanBudget::default()
             .check(&plan)
             .map_err(|reason| AppError::Orchestrator(format!("Plan exceeds budget: {}", reason)))?;

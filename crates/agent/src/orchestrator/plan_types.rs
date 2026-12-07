@@ -271,6 +271,78 @@ impl PlanBudget {
     }
 }
 
+/// 计划末尾自动附加的验证步骤 id（幂等标记）。
+pub const VERIFY_STEP_ID: &str = "step_verify";
+
+/// 在计划末尾追加一个 `reviewer` 角色的验证步骤。
+///
+/// 返回是否追加：计划为空、已存在验证步骤或会超出 `max_nodes` 时不追加。
+/// 计划带依赖边时，把所有没有后继的终端步骤连到验证步骤，确保它最后执行；
+/// 没有依赖边时保持数组顺序，验证步骤天然在末尾。
+pub fn append_verify_step(plan: &mut ExecutionPlan, max_nodes: usize) -> bool {
+    if plan.steps.is_empty()
+        || plan.steps.len() >= max_nodes
+        || plan.steps.iter().any(|step| step.id == VERIFY_STEP_ID)
+    {
+        return false;
+    }
+
+    let goal = match &plan.source {
+        PlanSource::Dynamic { goal, .. } => goal.as_str(),
+        _ => "",
+    };
+    let instruction = if goal.is_empty() {
+        "Verify the whole result against the original request. Report concrete gaps as a list; \
+         reply with `PASS` only when every requirement is met."
+            .to_string()
+    } else {
+        format!(
+            "Verify the whole result against the original goal: {goal}\n\
+             Report concrete gaps as a list; reply with `PASS` only when every requirement is met."
+        )
+    };
+
+    let terminal_ids: Vec<String> = if plan.edges.is_empty() {
+        Vec::new()
+    } else {
+        let sources: Vec<&str> = plan.edges.iter().map(|edge| edge.from.as_str()).collect();
+        plan.steps
+            .iter()
+            .filter(|step| !sources.iter().any(|source| *source == step.id))
+            .map(|step| step.id.clone())
+            .collect()
+    };
+
+    plan.steps.push(PlanStep {
+        id: VERIFY_STEP_ID.to_string(),
+        label: "验证结果".to_string(),
+        execution: ExecStep::AgentTask {
+            instruction,
+            model_id: None,
+            max_iterations: None,
+            allowed_tools: None,
+            temperature: None,
+            task_appendix: None,
+            role: Some("reviewer".to_string()),
+        },
+        status: StepStatus::Pending,
+        result: None,
+        error: None,
+        started_at: None,
+        duration_ms: None,
+        intent_id: None,
+        confidence: None,
+        uncertain: false,
+        scope: None,
+        prompt_appendix: None,
+        workflow: None,
+    });
+    for terminal in terminal_ids {
+        plan.edges.push(PlanEdge::new(terminal, VERIFY_STEP_ID));
+    }
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
 pub enum PlanStatus {
@@ -636,6 +708,60 @@ mod tests {
             ..budget
         };
         assert!(unlimited.check(&plan_with_llm_steps(3, 3)).is_ok());
+    }
+
+    #[test]
+    fn append_verify_step_adds_reviewer_at_tail() {
+        let mut plan = plan_with_llm_steps(2, 1);
+
+        assert!(append_verify_step(&mut plan, 5));
+
+        assert_eq!(plan.steps.len(), 3);
+        let verify = plan.steps.last().expect("应追加验证步骤");
+        assert_eq!(verify.id, VERIFY_STEP_ID);
+        match &verify.execution {
+            ExecStep::AgentTask { role, instruction, .. } => {
+                assert_eq!(role.as_deref(), Some("reviewer"));
+                assert!(instruction.contains("original goal: g"), "{instruction}");
+            }
+            other => panic!("验证步骤应为 agent_task，实际 {other:?}"),
+        }
+        // 无依赖边的旧计划保持顺序语义。
+        assert!(plan.edges.is_empty());
+    }
+
+    #[test]
+    fn append_verify_step_respects_node_budget() {
+        let mut plan = plan_with_llm_steps(5, 0);
+
+        assert!(!append_verify_step(&mut plan, 5));
+        assert_eq!(plan.steps.len(), 5);
+    }
+
+    #[test]
+    fn append_verify_step_is_idempotent() {
+        let mut plan = plan_with_llm_steps(2, 1);
+
+        assert!(append_verify_step(&mut plan, 5));
+        assert!(!append_verify_step(&mut plan, 5));
+        assert_eq!(plan.steps.len(), 3);
+    }
+
+    #[test]
+    fn append_verify_step_links_terminal_steps_into_dag() {
+        let mut plan = plan_with_llm_steps(3, 1);
+        // 0 → 1，2 独立：两个终端都要连到验证步骤，否则验证会提前并发运行。
+        plan.edges = vec![PlanEdge::new("step-0", "step-1")];
+
+        assert!(append_verify_step(&mut plan, 5));
+
+        let to_verify: Vec<&str> = plan
+            .edges
+            .iter()
+            .filter(|edge| edge.to == VERIFY_STEP_ID)
+            .map(|edge| edge.from.as_str())
+            .collect();
+        assert_eq!(to_verify, vec!["step-1", "step-2"]);
     }
 
     /// 旧 `plan_json` 没有 rationale 时必须能反序列化，字段为 `None`。

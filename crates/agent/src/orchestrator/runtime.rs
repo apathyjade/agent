@@ -297,7 +297,11 @@ impl ExecutionRuntime {
             .generate_plan(&prompt, &plan.session_id, self.session_model_id.as_deref())
             .await
         {
-            Ok(plan) => Some(plan),
+            Ok(mut plan) => {
+                // 重规划计划同样以验证步骤收尾，仍受运行预算约束。
+                append_verify_step(&mut plan, self.budget.max_nodes);
+                Some(plan)
+            }
             Err(error) => {
                 log::warn!("replan failed to generate a plan: {}", error);
                 None

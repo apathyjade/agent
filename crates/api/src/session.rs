@@ -19,8 +19,8 @@ use uuid::Uuid;
 use agent_engine::fast_loop::ToolLoop;
 use agent_engine::workers::profile::{effective_tools_for_role, AgentProfile};
 use agent_engine::orchestrator::plan_types::{
-    CompletedStep, ExecutionHandle, ExecutionLogEntry, PlanBudget, PlanFailure, PlanProgressEvent,
-    PlanRunMode,
+    append_verify_step, CompletedStep, ExecutionHandle, ExecutionLogEntry, PlanBudget, PlanFailure,
+    PlanProgressEvent, PlanRunMode,
 };
 use agent_engine::orchestrator::planner::LlmPlanner;
 use agent_engine::orchestrator::runtime::ExecutionRuntime;
@@ -3408,6 +3408,9 @@ async fn plan_deep_turn(
         let vars = HashMap::from([("goal".to_string(), turn.user_content.clone())]);
         match LlmPlanner::plan_from_template(&name, &turn.session.id, &vars) {
             Ok(plan) => {
+                let mut plan = plan;
+                // FR-5.2：模板计划同样补验证步骤（受节点预算约束）。
+                append_verify_step(&mut plan, PlanBudget::default().max_nodes);
                 if let Err(reason) = PlanBudget::default().check(&plan) {
                     log::warn!("template plan exceeds budget, degrading: {}", reason);
                     return Err(reason);
@@ -3446,13 +3449,18 @@ async fn plan_deep_turn(
         )
         .await
     {
-        Ok(plan) => match PlanBudget::default().check(&plan) {
-            Ok(()) => Ok(plan),
-            Err(reason) => {
-                log::warn!("generated plan exceeds budget, degrading: {}", reason);
-                Err(reason)
+        Ok(plan) => {
+            let mut plan = plan;
+            // FR-5.2：末尾补验证步骤，失败会走既有的一次重规划。
+            append_verify_step(&mut plan, PlanBudget::default().max_nodes);
+            match PlanBudget::default().check(&plan) {
+                Ok(()) => Ok(plan),
+                Err(reason) => {
+                    log::warn!("generated plan exceeds budget, degrading: {}", reason);
+                    Err(reason)
+                }
             }
-        },
+        }
         Err(error) => match deep_failure_action(false) {
             DeepFailureAction::FallbackToFast => Err(error.to_string()),
             DeepFailureAction::ReturnPartial => unreachable!(),
