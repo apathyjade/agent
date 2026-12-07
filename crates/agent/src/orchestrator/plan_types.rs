@@ -97,6 +97,12 @@ pub enum ExecStep {
         /// 旧计划把同一内容写在 `system_prompt_appendix` 里，别名保证仍可读取。
         #[serde(default, rename = "task_appendix", alias = "system_prompt_appendix")]
         task_appendix: Option<String>,
+        /// 该步骤承担的内置角色名（如 `explorer`、`editor`）。
+        ///
+        /// 执行时按角色注入身份提示、轮数上限与工具边界；旧计划没有该字段，
+        /// 缺省时按无角色执行。
+        #[serde(default)]
+        role: Option<String>,
     },
     LlmCall {
         prompt: String,
@@ -440,6 +446,7 @@ mod tests {
                 allowed_tools: Some(vec!["read".to_string()]),
                 temperature: None,
                 task_appendix: Some("be strict".to_string()),
+                role: Some("editor".to_string()),
             },
             status: StepStatus::Pending,
             result: None,

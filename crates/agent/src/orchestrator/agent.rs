@@ -9,9 +9,16 @@ use tokio::sync::Mutex;
 
 use crate::critic::{CriticAgent, CritiqueDecision};
 use crate::orchestrator::dispatcher::Dispatcher;
+use crate::orchestrator::plan_types::{PlanProgressEvent, PlanRunMode};
+use crate::orchestrator::planner::LlmPlanner;
+use crate::orchestrator::runtime::ExecutionRuntime;
 use crate::orchestrator::task_graph::{NodeStatus, TaskGraph};
+use crate::tools::registry::ToolRegistry;
 use crate::workers::WorkerKind;
+use agent_core::db::repository::Database;
 use agent_core::error::{AppError, Result};
+use agent_llm::provider::ProviderRegistry;
+use std::sync::atomic::AtomicBool;
 
 /// 节点结果摘要的最大字符数。
 const NODE_SUMMARY_CHARS: usize = 120;
@@ -69,6 +76,15 @@ pub struct OrchestratorAgent {
     critic: Arc<CriticAgent>,
     event_tx: Arc<Mutex<Option<tokio::sync::mpsc::Sender<OrchestrationEvent>>>>,
     max_critique_rounds: u32,
+    /// 目标编译依赖；未注入时 `process_goal` 无法生成并执行计划。
+    compiler: Option<CompilerDeps>,
+}
+
+/// 目标编译所需的共享依赖（provider、工具注册表、数据库）。
+struct CompilerDeps {
+    providers: Arc<Mutex<ProviderRegistry>>,
+    tools: Arc<Mutex<ToolRegistry>>,
+    db: Arc<Mutex<Database>>,
 }
 
 impl OrchestratorAgent {
@@ -79,7 +95,24 @@ impl OrchestratorAgent {
             critic,
             event_tx: Arc::new(Mutex::new(None)),
             max_critique_rounds: 3,
+            compiler: None,
         }
+    }
+
+    /// 注入目标编译依赖，使 [`Self::process_goal`] 能用 `LlmPlanner` 生成计划
+    /// 并由 `ExecutionRuntime` 执行。
+    pub fn with_compiler(
+        mut self,
+        providers: Arc<Mutex<ProviderRegistry>>,
+        tools: Arc<Mutex<ToolRegistry>>,
+        db: Arc<Mutex<Database>>,
+    ) -> Self {
+        self.compiler = Some(CompilerDeps {
+            providers,
+            tools,
+            db,
+        });
+        self
     }
 
     /// 绑定事件通道；通道被占用时记录警告并放弃本次绑定。
@@ -375,25 +408,52 @@ impl OrchestratorAgent {
         Ok(output)
     }
 
-    /// 便捷入口：单个目标 → 完整编排流程。
+    /// 便捷入口：单个目标 → 编译为计划 → 顺序执行。
     ///
-    /// 接收自然语言目标，自动拆解、执行并返回结果。当前只创建一个 Thinker
-    /// 任务；后续阶段会改为基于 LLM 的拆解。
-    pub async fn process_goal(&self, goal: &str, model_id: Option<&str>) -> Result<String> {
-        let mut graph = TaskGraph::new("goal_1".into(), goal.into());
+    /// 计划由 `LlmPlanner` 生成（节点携带角色），由 `ExecutionRuntime` 执行；
+    /// 不再创建单 Thinker 的 `TaskGraph`。
+    pub async fn process_goal(
+        &self,
+        goal: &str,
+        session_id: &str,
+        model_id: Option<&str>,
+    ) -> Result<String> {
+        let deps = self.compiler.as_ref().ok_or_else(|| {
+            AppError::Orchestrator(
+                "OrchestratorAgent has no compiler dependencies; call with_compiler() first"
+                    .to_string(),
+            )
+        })?;
 
-        let mut node = crate::orchestrator::task_graph::TaskNode::new(
-            "task_1".into(),
-            format!("Process: {}", goal),
-            WorkerKind::Thinker,
-            goal.into(),
-        );
-        if let Some(mid) = model_id {
-            node = node.with_model_id(mid.to_string());
-        }
-        graph.add_node(node);
+        let planner = LlmPlanner::new(deps.providers.clone(), deps.tools.clone());
+        let plan = planner
+            .generate_plan(goal, session_id, model_id)
+            .await
+            .map_err(|error| AppError::Orchestrator(format!("Plan generation failed: {}", error)))?;
 
-        self.execute_graph(&mut graph).await
+        let runtime =
+            ExecutionRuntime::new(deps.providers.clone(), deps.tools.clone(), deps.db.clone());
+        // 该入口没有会话执行状态可接管，用 Interactive 只持久化计划与进度。
+        let (event_tx, _event_rx) = tokio::sync::mpsc::channel::<PlanProgressEvent>(16);
+        let outcome = runtime
+            .run(
+                plan,
+                event_tx,
+                Arc::new(AtomicBool::new(false)),
+                Arc::new(AtomicBool::new(false)),
+                PlanRunMode::Interactive,
+            )
+            .await
+            .map_err(|failure| {
+                AppError::Orchestrator(format!(
+                    "Plan failed at step '{}': {}",
+                    failure.failed_step, failure.message
+                ))
+            })?;
+
+        Ok(outcome
+            .combined_result()
+            .unwrap_or_else(|| format!("Completed {} steps", outcome.completed.len())))
     }
 }
 

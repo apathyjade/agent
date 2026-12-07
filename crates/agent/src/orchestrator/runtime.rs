@@ -305,10 +305,12 @@ impl ExecutionRuntime {
             );
 
             let step_start = Instant::now();
+            let upstream = upstream_context(&completed);
             let result = self
                 .execute_step(
                     &step.execution,
                     &step.id,
+                    upstream.as_deref(),
                     cancel_flag.clone(),
                     event_tx.clone(),
                 )
@@ -820,6 +822,25 @@ fn result_summary(value: &Value) -> Option<String> {
         .map(|s| truncate_chars(s, RESULT_SUMMARY_CHARS).to_string())
 }
 
+/// 把已完成步骤的结果摘要拼成 `[Upstream results]` 段落。
+///
+/// 只为顺序执行提供「上一步产出」上下文；没有可展示摘要时返回 `None`，
+/// 不注入空段落。
+fn upstream_context(completed: &[CompletedStep]) -> Option<String> {
+    let lines: Vec<String> = completed
+        .iter()
+        .filter_map(|step| {
+            result_summary(&step.result).map(|summary| format!("- {}: {}", step.label, summary))
+        })
+        .collect();
+
+    if lines.is_empty() {
+        None
+    } else {
+        Some(lines.join("\n"))
+    }
+}
+
 /// 构造「已取消」的失败结果，`message` 沿用旧版 cancelled 文案。
 fn cancelled_failure(completed: &[CompletedStep], failed_step: &str) -> PlanFailure {
     PlanFailure {
@@ -1087,7 +1108,7 @@ mod tests {
         let (runtime, _db) = test_runtime();
         let runtime = runtime.with_system_prompt(Some("BASE PROMPT".to_string()));
 
-        let messages = runtime.agent_task_messages_with("do it", Some("STEP APPENDIX"));
+        let messages = runtime.agent_task_messages_with("do it", Some("STEP APPENDIX"), None, None);
 
         let system = messages.iter().find_map(|m| match m {
             Message::System { content } => Some(content.clone()),
@@ -1113,13 +1134,103 @@ mod tests {
         let (runtime, _db) = test_runtime();
         let runtime = runtime.with_system_prompt(Some("BASE PROMPT".to_string()));
 
-        let messages = runtime.agent_task_messages_with("do it", Some("   "));
+        let messages = runtime.agent_task_messages_with("do it", Some("   "), None, None);
 
         let system = messages.iter().find_map(|m| match m {
             Message::System { content } => Some(content.clone()),
             _ => None,
         });
         assert_eq!(system.as_deref(), Some("BASE PROMPT"));
+    }
+
+    #[tokio::test]
+    async fn role_prompt_is_appended_after_the_runtime_prompt() {
+        let (runtime, _db) = test_runtime();
+        let runtime = runtime.with_system_prompt(Some("BASE PROMPT".to_string()));
+
+        let messages = runtime.agent_task_messages_with(
+            "do it",
+            None,
+            Some(crate::workers::profile::EDITOR.system_prompt),
+            None,
+        );
+
+        let system = messages.iter().find_map(|m| match m {
+            Message::System { content } => Some(content.clone()),
+            _ => None,
+        });
+        let system = system.expect("system message");
+        assert!(system.starts_with("BASE PROMPT"), "运行级提示必须在前");
+        assert!(system.contains("code editing agent"), "角色提示必须被拼接");
+    }
+
+    #[tokio::test]
+    async fn upstream_results_are_injected_into_the_user_message() {
+        let (runtime, _db) = test_runtime();
+
+        let messages = runtime.agent_task_messages_with(
+            "do it",
+            None,
+            None,
+            Some("- 读取配置: found 3 files"),
+        );
+
+        let user = messages.iter().find_map(|m| match m {
+            Message::User { content } => content.iter().find_map(|item| match item {
+                rig::message::UserContent::Text(text) => Some(text.text.clone()),
+                _ => None,
+            }),
+            _ => None,
+        });
+        let user = user.expect("user message");
+        assert!(user.contains("do it"));
+        assert!(user.contains("[Upstream results]"));
+        assert!(user.contains("found 3 files"));
+    }
+
+    #[test]
+    fn role_round_budget_takes_the_smaller_cap() {
+        use crate::workers::profile::{EDITOR, PLANNER};
+
+        // 角色上限更小时被角色压住。
+        assert_eq!(
+            super::executor::role_max_iterations(Some(&EDITOR), Some(9)),
+            Some(EDITOR.max_rounds as usize)
+        );
+        // 调用方上限更小时保留调用方上限。
+        assert_eq!(
+            super::executor::role_max_iterations(Some(&EDITOR), Some(1)),
+            Some(1)
+        );
+        // 没有调用方上限时用角色上限；没有角色时保持原值。
+        assert_eq!(
+            super::executor::role_max_iterations(Some(&PLANNER), None),
+            Some(PLANNER.max_rounds as usize)
+        );
+        assert_eq!(super::executor::role_max_iterations(None, Some(4)), Some(4));
+    }
+
+    #[test]
+    fn upstream_context_skips_steps_without_text_results() {
+        let completed = vec![
+            CompletedStep {
+                index: 0,
+                id: "step_1".to_string(),
+                label: "读取配置".to_string(),
+                result: Value::String("found 3 files".to_string()),
+            },
+            CompletedStep {
+                index: 1,
+                id: "step_2".to_string(),
+                label: "无输出".to_string(),
+                result: Value::Null,
+            },
+        ];
+
+        let context = upstream_context(&completed).expect("应有上游摘要");
+        assert!(context.contains("读取配置: found 3 files"));
+        assert!(!context.contains("无输出"));
+        assert!(upstream_context(&[]).is_none());
     }
 
     #[test]

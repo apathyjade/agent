@@ -128,7 +128,7 @@ pub const RESEARCHER: AgentProfile = AgentProfile {
     kinds: &[WorkerKind::Web, WorkerKind::Memory],
     system_prompt: "You are a research agent. Retrieve external references or stored memory \
                     and report sources with quotes.",
-    tools: &["web", "memory"],
+    tools: &["fetch"],
     output_schema: "sources[{uri,quote}]",
     concurrency: ConcurrencyClass::ReadParallel,
     review_rubric: &["来源是否可追溯", "是否与目标相关"],

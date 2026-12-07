@@ -4,6 +4,7 @@
 //! 分派：工具调用、LLM 调用、agent 任务、条件判断、子 Pipeline。
 
 use super::*;
+use crate::workers::profile::{effective_tools, AgentProfile};
 use agent_core::error::AppError;
 
 /// `AgentTask` 未指定系统提示词时使用的内置文案。
@@ -26,6 +27,22 @@ fn resolve_model_id<'a>(
         .unwrap_or(global)
 }
 
+/// 角色轮数上限：取角色 `max_rounds` 与调用方上限的较小值。
+///
+/// 调用方上限缺失时用角色上限；无角色时保持调用方上限不变。
+pub(super) fn role_max_iterations(
+    profile: Option<&AgentProfile>,
+    requested: Option<usize>,
+) -> Option<usize> {
+    match profile {
+        Some(profile) => {
+            let cap = profile.max_rounds as usize;
+            Some(requested.map(|limit| limit.min(cap)).unwrap_or(cap))
+        }
+        None => requested,
+    }
+}
+
 impl ExecutionRuntime {
     /// 执行单个 ExecStep。
     ///
@@ -35,6 +52,7 @@ impl ExecutionRuntime {
         &self,
         step: &ExecStep,
         _step_id: &str,
+        upstream: Option<&str>,
         cancel_flag: Arc<AtomicBool>,
         event_tx: mpsc::Sender<PlanProgressEvent>,
     ) -> Result<Value, ExecutionError> {
@@ -43,7 +61,7 @@ impl ExecutionRuntime {
                 self.execute_pipeline(name, params, event_tx, cancel_flag.clone())
                     .await
             }
-            other => self.execute_sub_step(other, cancel_flag).await,
+            other => self.execute_sub_step(other, upstream, cancel_flag).await,
         }
     }
 
@@ -53,6 +71,7 @@ impl ExecutionRuntime {
     async fn execute_sub_step(
         &self,
         step: &ExecStep,
+        upstream: Option<&str>,
         cancel_flag: Arc<AtomicBool>,
     ) -> Result<Value, ExecutionError> {
         match step {
@@ -82,6 +101,7 @@ impl ExecutionRuntime {
                 allowed_tools,
                 temperature,
                 task_appendix,
+                role,
             } => {
                 self.execute_agent_task(
                     instruction,
@@ -90,6 +110,8 @@ impl ExecutionRuntime {
                     allowed_tools,
                     *temperature,
                     task_appendix.as_deref(),
+                    role.as_deref(),
+                    upstream,
                     cancel_flag,
                 )
                 .await
@@ -153,7 +175,7 @@ impl ExecutionRuntime {
             .await;
 
             let result = self
-                .execute_sub_step(&step.execution, cancel_flag.clone())
+                .execute_sub_step(&step.execution, None, cancel_flag.clone())
                 .await;
 
             match result {
@@ -338,7 +360,7 @@ impl ExecutionRuntime {
         Ok(Value::String(content))
     }
 
-    /// 执行一个 `AgentTask` 步骤：先套用运行级策略，再进入带重试的 agent 循环。
+    /// 执行一个 `AgentTask` 步骤：先套用角色与运行级策略，再进入带重试的 agent 循环。
     #[allow(clippy::too_many_arguments)]
     pub(super) async fn execute_agent_task(
         &self,
@@ -348,11 +370,35 @@ impl ExecutionRuntime {
         allowed_tools: &Option<Vec<String>>,
         _temperature: Option<f32>,
         task_appendix: Option<&str>,
+        role: Option<&str>,
+        upstream: Option<&str>,
         cancel_flag: Arc<AtomicBool>,
     ) -> Result<Value, ExecutionError> {
-        let effective_allowed_tools = self.effective_allowed_tools(allowed_tools);
+        // 未知角色降级为无角色执行，但必须留下告警，不能静默扩权。
+        let profile = role.and_then(|name| {
+            let found = AgentProfile::by_name(name);
+            if found.is_none() {
+                log::warn!(
+                    "Unknown agent role '{}'; falling back to unroled execution",
+                    name
+                );
+            }
+            found
+        });
+
+        // 角色工具边界先与步骤白名单取交集，再受运行级上限约束。
+        let step_allowed = match profile {
+            Some(profile) => effective_tools(profile, allowed_tools.as_deref(), None),
+            None => allowed_tools.clone(),
+        };
+        let effective_allowed_tools = self.effective_allowed_tools(&step_allowed);
         self.validate_agent_task(&effective_allowed_tools)?;
-        let effective_max_iterations = self.effective_max_iterations(max_iterations);
+
+        // 轮数取 `min(角色上限, 运行/步骤上限)`；任一侧缺失时用另一侧。
+        let effective_max_iterations = role_max_iterations(
+            profile,
+            self.effective_max_iterations(max_iterations),
+        );
 
         self.run_agent(
             instruction,
@@ -362,6 +408,8 @@ impl ExecutionRuntime {
             &effective_allowed_tools,
             _temperature,
             task_appendix,
+            profile.map(|profile| profile.system_prompt),
+            upstream,
             cancel_flag,
         )
         .await
@@ -378,6 +426,8 @@ impl ExecutionRuntime {
         allowed_tools: &Option<Vec<String>>,
         _temperature: Option<f32>,
         task_appendix: Option<&str>,
+        role_prompt: Option<&str>,
+        upstream: Option<&str>,
         cancel_flag: Arc<AtomicBool>,
     ) -> Result<Value, ExecutionError> {
         // 采样参数暂时保留，ProviderBox 尚未暴露对应接口。
@@ -417,7 +467,8 @@ impl ExecutionRuntime {
                 instruction.to_string()
             };
 
-            let messages = self.agent_task_messages_with(&final_instruction, task_appendix);
+            let messages =
+                self.agent_task_messages_with(&final_instruction, task_appendix, role_prompt, upstream);
 
             let agent = ToolLoop::new(self.providers.clone(), self.tools.clone())
                 .with_workspace(self.workspace.clone())
@@ -462,31 +513,45 @@ impl ExecutionRuntime {
     /// 覆盖值为空时回落到内置提示词。
     #[cfg(test)]
     pub(super) fn agent_task_messages(&self, instruction: &str) -> Vec<Message> {
-        self.agent_task_messages_with(instruction, None)
+        self.agent_task_messages_with(instruction, None, None, None)
     }
 
-    /// 构造带步骤级任务补充说明的 agent 消息列表。
+    /// 构造带步骤级任务补充说明、角色提示与上游结果的 agent 消息列表。
     ///
-    /// 补充说明来自意图的 `task_appendix`（旧名 `system_prompt_appendix`）。它是
-    /// **任务上下文**而不是角色身份：并入用户消息，避免污染步骤 agent 的
-    /// system 提示；system 提示只保留运行级/角色级身份。
+    /// - `task_appendix` 来自意图的 `task_appendix`（旧名 `system_prompt_appendix`），
+    ///   是**任务上下文**而不是角色身份，并入用户消息；
+    /// - `role_prompt` 是角色身份，和运行级提示一起构成 system 提示：
+    ///   运行级提示在前、角色提示在后；
+    /// - `upstream` 是已完成步骤的结果摘要，作为 `[Upstream results]` 并入用户消息。
     pub(super) fn agent_task_messages_with(
         &self,
         instruction: &str,
         task_appendix: Option<&str>,
+        role_prompt: Option<&str>,
+        upstream: Option<&str>,
     ) -> Vec<Message> {
-        let base = self
+        let runtime_prompt = self
             .system_prompt
             .as_deref()
-            .filter(|prompt| !prompt.trim().is_empty())
-            .unwrap_or(DEFAULT_AGENT_TASK_SYSTEM_PROMPT);
+            .filter(|prompt| !prompt.trim().is_empty());
+        let role_prompt = role_prompt.filter(|prompt| !prompt.trim().is_empty());
 
-        let user = match task_appendix.map(str::trim).filter(|text| !text.is_empty()) {
-            Some(appendix) => format!("{instruction}\n\n[Task context]\n{appendix}"),
-            None => instruction.to_string(),
+        let base = match (runtime_prompt, role_prompt) {
+            (Some(runtime), Some(role)) => format!("{}\n\n{}", runtime, role),
+            (Some(runtime), None) => runtime.to_string(),
+            (None, Some(role)) => role.to_string(),
+            (None, None) => DEFAULT_AGENT_TASK_SYSTEM_PROMPT.to_string(),
         };
 
-        vec![Message::system(base.to_string()), Message::user(user)]
+        let mut user = instruction.to_string();
+        if let Some(appendix) = task_appendix.map(str::trim).filter(|text| !text.is_empty()) {
+            user.push_str(&format!("\n\n[Task context]\n{}", appendix));
+        }
+        if let Some(upstream) = upstream.map(str::trim).filter(|text| !text.is_empty()) {
+            user.push_str(&format!("\n\n[Upstream results]\n{}", upstream));
+        }
+
+        vec![Message::system(base), Message::user(user)]
     }
 
     /// 求值一个条件表达式。

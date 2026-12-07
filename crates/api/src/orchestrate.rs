@@ -31,7 +31,10 @@ pub async fn orchestrate_message(
     state.orchestrator.set_event_tx(tx);
 
     // 执行。
-    let result = state.orchestrator.process_goal(&goal, None).await?;
+    let result = state
+        .orchestrator
+        .process_goal(&goal, &_session_id, None)
+        .await?;
 
     // 发出结束事件。
     ui.emit("orchestrator_done", &result);

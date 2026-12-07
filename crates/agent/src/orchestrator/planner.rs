@@ -343,6 +343,12 @@ fn parse_step_execution(
             allowed_tools: None,
             temperature: None,
             task_appendix: None,
+            role: params
+                .and_then(|p| p.get("role"))
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+                .map(|name| name.to_string()),
         },
         "llm_call" => ExecStep::LlmCall {
             prompt: params
@@ -374,6 +380,7 @@ fn parse_step_execution(
             allowed_tools: None,
             temperature: None,
             task_appendix: None,
+            role: None,
         },
     }
 }
@@ -387,6 +394,7 @@ fn agent_task_step(instruction: &str, max_iterations: Option<usize>) -> ExecStep
         allowed_tools: None,
         temperature: None,
         task_appendix: None,
+        role: None,
     }
 }
 
@@ -457,7 +465,7 @@ Respond with a JSON object ONLY, no other text:
       "params": {{
         // type-specific parameters:
         // for tool_call: {{"tool": "tool_name", "params": {{...}}}}
-        // for agent_task: {{"instruction": "what the agent should do"}}
+        // for agent_task: {{"instruction": "what the agent should do", "role": "explorer"}}
         // for llm_call: {{"prompt": "prompt text"}}
         // for condition: {{"expression": "template expression"}}
       }}
@@ -466,6 +474,17 @@ Respond with a JSON object ONLY, no other text:
 }}
 ```
 
+## Roles
+
+Every `agent_task` MUST carry a `params.role` from this list. The role decides the
+executor's system prompt, tool boundary and round budget:
+
+planner: decompose the goal; no file or shell access
+explorer: locate code and read evidence (read/search/list); never modifies files
+editor: change files (read/write/edit/move/delete); make the smallest diff
+runner: execute commands (shell) and report exit codes faithfully
+reviewer: review what was done (read/search/list); never modifies files
+researcher: fetch external references and quote sources (fetch)
 ## Guidelines
 1. Each step should be atomic and focused
 {tool_guidelines}4. Use llm_call for pure text generation (no tools needed)
@@ -639,6 +658,32 @@ mod tests {
         let message = build_planner_user_message("do it", Some("   \n  "));
 
         assert!(!message.contains("Recent conversation"));
+    }
+
+    /// 规划器给出的角色名必须原样落到执行步骤上，执行器才能按角色注入约束。
+    #[test]
+    fn agent_task_keeps_the_planned_role() {
+        let params = serde_json::json!({"instruction": "locate the parser", "role": "explorer"});
+
+        let execution = parse_step_execution("agent_task", Some(&params), "定位解析器", "goal");
+
+        match execution {
+            ExecStep::AgentTask { role, .. } => assert_eq!(role.as_deref(), Some("explorer")),
+            other => panic!("expected agent_task, got {other:?}"),
+        }
+    }
+
+    /// 没有角色时保持 `None`，旧计划与不支持角色的调用方不受影响。
+    #[test]
+    fn agent_task_without_role_stays_unroled() {
+        let params = serde_json::json!({"instruction": "do it"});
+
+        let execution = parse_step_execution("agent_task", Some(&params), "做", "goal");
+
+        match execution {
+            ExecStep::AgentTask { role, .. } => assert!(role.is_none()),
+            other => panic!("expected agent_task, got {other:?}"),
+        }
     }
 
     #[test]

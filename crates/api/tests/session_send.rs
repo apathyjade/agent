@@ -88,6 +88,7 @@ fn pending_plan(session_id: &str) -> ExecutionPlan {
                 allowed_tools: Some(Vec::new()),
                 temperature: None,
                 task_appendix: None,
+                role: None,
             },
             status: StepStatus::Pending,
             result: None,

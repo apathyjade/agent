@@ -227,6 +227,7 @@ fn deep_sub_steps(
                 allowed_tools,
                 temperature,
                 task_appendix,
+                role,
             } => {
                 let narrowed = match (intent_tools.as_ref(), allowed_tools.as_ref()) {
                     (Some(intent), Some(step_tools)) => {
@@ -250,6 +251,7 @@ fn deep_sub_steps(
                     allowed_tools: narrowed,
                     temperature,
                     task_appendix,
+                    role,
                 }
             }
             other => other,
@@ -289,6 +291,7 @@ fn single_step(policy: &IntentPolicy, allowed_tools: Option<Vec<String>>) -> Pla
             allowed_tools,
             temperature: None,
             task_appendix: policy.intent.config.system_prompt_appendix.clone(),
+            role: policy.intent.config.preferred_roles.first().cloned(),
         },
         status: StepStatus::Pending,
         result: None,
@@ -1352,6 +1355,7 @@ mod tests {
             allowed_tools,
             temperature: None,
             task_appendix: None,
+            role: None,
         }
     }
 

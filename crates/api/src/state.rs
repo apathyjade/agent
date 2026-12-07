@@ -990,17 +990,26 @@ fn build_orchestrator(
 ) -> OrchestratorAgent {
     let mut dispatcher = Dispatcher::new();
     dispatcher.register(Box::new(ThinkerWorker::new(providers.clone())));
-    dispatcher.register(Box::new(CodeExplorerWorker::new(providers.clone())));
-    dispatcher.register(Box::new(CodeEditorWorker::new(providers.clone())));
-    dispatcher.register(Box::new(ShellWorker::new(providers.clone())));
+    dispatcher.register(Box::new(CodeExplorerWorker::new(
+        providers.clone(),
+        tools.clone(),
+    )));
+    dispatcher.register(Box::new(CodeEditorWorker::new(
+        providers.clone(),
+        tools.clone(),
+    )));
+    dispatcher.register(Box::new(ShellWorker::new(
+        providers.clone(),
+        tools.clone(),
+    )));
     dispatcher.register(Box::new(WebWorker));
-    dispatcher.register(Box::new(MemoryWorker::new(db)));
+    dispatcher.register(Box::new(MemoryWorker::new(db.clone())));
     dispatcher.register(Box::new(
-        MCPBridgeWorker::new(providers.clone(), tools).with_resolver(resolver),
+        MCPBridgeWorker::new(providers.clone(), tools.clone()).with_resolver(resolver),
     ));
 
-    let critic = Arc::new(CriticAgent::new(providers));
-    OrchestratorAgent::new(dispatcher, critic)
+    let critic = Arc::new(CriticAgent::new(providers.clone()));
+    OrchestratorAgent::new(dispatcher, critic).with_compiler(providers, tools, db)
 }
 
 #[cfg(test)]
