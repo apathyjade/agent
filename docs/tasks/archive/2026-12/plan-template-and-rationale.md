@@ -1,9 +1,10 @@
 ---
 type: task
-status: 待验收
+status: 已归档
 req: "[[prd/thinking-chain-and-multi-agent]]"
 change: plan-template-and-rationale
 verified: 45e098d
+completed: 2026-12-07
 ---
 # 计划模板优先消费与 rationale 留痕
 
