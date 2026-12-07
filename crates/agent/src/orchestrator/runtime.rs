@@ -754,12 +754,20 @@ impl ExecutionRuntime {
         Ok(())
     }
 
-    /// 计算 agent 任务实际生效的工具白名单：步骤级配置优先于运行级默认值。
+    /// 计算 agent 任务实际生效的工具白名单：运行级上限与步骤级列表取交集。
+    ///
+    /// `None` 表示该层不限制；任一侧给出列表即视为上限，步骤级列表不能借此
+    /// 放宽运行级的意图/会话上限。交集为空是「没有任何工具」，只记告警，
+    /// 不得静默扩权。
     pub(super) fn effective_allowed_tools(
         &self,
         step_allowed: &Option<Vec<String>>,
     ) -> Option<Vec<String>> {
-        step_allowed.clone().or_else(|| self.allowed_tools.clone())
+        let effective = intersect_whitelists(self.allowed_tools.as_ref(), step_allowed.as_ref());
+        if effective.as_ref().is_some_and(|tools| tools.is_empty()) {
+            log::warn!("effective tool whitelist is empty; the step runs without tools");
+        }
+        effective
     }
 
     /// 计算 agent 任务实际生效的迭代上限：步骤级配置优先于运行级默认值。
@@ -818,6 +826,27 @@ fn cancelled_failure(completed: &[CompletedStep], failed_step: &str) -> PlanFail
         completed: completed.to_vec(),
         failed_step: failed_step.to_string(),
         message: ExecutionError::Cancelled.to_string(),
+    }
+}
+
+/// 运行级上限与步骤级白名单取交集；`None` 表示该层不限制。
+///
+/// 保持运行级顺序（它是上限的来源），只保留步骤列表里也出现的工具。
+fn intersect_whitelists(
+    runtime: Option<&Vec<String>>,
+    step: Option<&Vec<String>>,
+) -> Option<Vec<String>> {
+    match (runtime, step) {
+        (Some(runtime), Some(step)) => Some(
+            runtime
+                .iter()
+                .filter(|tool| step.contains(tool))
+                .cloned()
+                .collect(),
+        ),
+        (Some(runtime), None) => Some(runtime.clone()),
+        (None, Some(step)) => Some(step.clone()),
+        (None, None) => None,
     }
 }
 
@@ -1095,12 +1124,32 @@ mod tests {
             Some(vec!["calculator".to_string()])
         );
         assert_eq!(runtime.effective_max_iterations(None), Some(3));
-        // 步骤级配置优先于运行级默认值。
-        assert_eq!(
-            runtime.effective_allowed_tools(&Some(vec!["web_search".to_string()])),
-            Some(vec!["web_search".to_string()])
-        );
         assert_eq!(runtime.effective_max_iterations(Some(7)), Some(7));
+    }
+
+    #[test]
+    fn step_whitelist_can_only_narrow_the_runtime_ceiling() {
+        let (runtime, _db) = test_runtime();
+        let runtime = runtime.with_tool_policy(
+            Some(vec!["read".to_string(), "write".to_string()]),
+            true,
+        );
+
+        // 子集原样保留。
+        assert_eq!(
+            runtime.effective_allowed_tools(&Some(vec!["read".to_string()])),
+            Some(vec!["read".to_string()])
+        );
+        // 交集为空表示没有工具，而不是放宽成步骤自己的列表。
+        assert_eq!(
+            runtime.effective_allowed_tools(&Some(vec!["shell".to_string()])),
+            Some(Vec::new())
+        );
+        // 步骤省略白名单时仍受运行级上限约束。
+        assert_eq!(
+            runtime.effective_allowed_tools(&None),
+            Some(vec!["read".to_string(), "write".to_string()])
+        );
     }
 
     #[tokio::test]

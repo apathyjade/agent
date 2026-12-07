@@ -754,6 +754,7 @@ impl IntentRouter {
                 max_iterations: record.max_iterations,
                 auto_escalate: record.auto_escalate,
                 workflow: optional(&record.workflow),
+                preferred_roles: record.role_config.preferred_roles.clone(),
             },
             path: if record.path.eq_ignore_ascii_case("deep") {
                 PathSelection::Deep

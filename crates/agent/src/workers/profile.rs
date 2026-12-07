@@ -174,6 +174,66 @@ pub fn effective_tools(
     Some(effective)
 }
 
+impl AgentProfile {
+    /// 按角色名或 worker 类型名查找内置角色。
+    ///
+    /// 角色名优先；worker 类型名（如 "code_explorer"）只在唯一对应一个角色时
+    /// 生效——`thinker` 同时对应 Planner 与 Reviewer，属于歧义，返回 `None`，
+    /// 由调用方记录告警并保留原上限。
+    pub fn by_name(name: &str) -> Option<&'static AgentProfile> {
+        let name = name.trim();
+        if name.is_empty() {
+            return None;
+        }
+        if let Some(exact) = BUILTIN_PROFILES
+            .iter()
+            .find(|profile| profile.name.eq_ignore_ascii_case(name))
+        {
+            return Some(exact);
+        }
+
+        let mut matches = BUILTIN_PROFILES.iter().filter(|profile| {
+            profile
+                .kinds
+                .iter()
+                .any(|kind| kind.as_str().eq_ignore_ascii_case(name))
+        });
+        let first = matches.next()?;
+        matches.next().is_none().then_some(first)
+    }
+}
+
+/// 两层工具上限取交集；`None` 表示该层不限制。
+fn converge(a: Option<&[String]>, b: Option<&[String]>) -> Option<Vec<String>> {
+    match (a, b) {
+        (Some(a), Some(b)) => Some(a.iter().filter(|tool| b.contains(tool)).cloned().collect()),
+        (Some(a), None) => Some(a.to_vec()),
+        (None, Some(b)) => Some(b.to_vec()),
+        (None, None) => None,
+    }
+}
+
+/// 解析角色名并计算该角色可用的工具。
+///
+/// 未知或歧义角色不静默放行：记录告警后保留传入的上限。交集为空同样记录
+/// 告警，并按「无任何工具」返回——不得静默扩权。
+pub fn effective_tools_for_role(
+    role: &str,
+    intent_ceiling: Option<&[String]>,
+    session_ceiling: Option<&[String]>,
+) -> Option<Vec<String>> {
+    let Some(profile) = AgentProfile::by_name(role) else {
+        log::warn!("unknown agent role '{role}'; keeping the caller's tool ceiling");
+        return converge(intent_ceiling, session_ceiling);
+    };
+
+    let tools = effective_tools(profile, intent_ceiling, session_ceiling);
+    if tools.as_ref().is_some_and(|list| list.is_empty()) {
+        log::warn!("role '{role}' has no tools after intersecting the ceiling");
+    }
+    tools
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -245,5 +305,38 @@ mod tests {
         assert_eq!(REVIEWER.model_tier, ModelTier::Strong);
         assert_eq!(EDITOR.model_tier, ModelTier::Fast);
         assert_eq!(RUNNER.model_tier, ModelTier::Fast);
+    }
+
+    #[test]
+    fn by_name_prefers_exact_role_and_rejects_ambiguous_kind() {
+        assert_eq!(
+            AgentProfile::by_name("explorer").map(|profile| profile.name),
+            Some("explorer")
+        );
+        assert_eq!(
+            AgentProfile::by_name("code_explorer").map(|profile| profile.name),
+            Some("explorer")
+        );
+        // thinker 同时是 Planner 与 Reviewer 的 worker 类型，无法判定。
+        assert!(AgentProfile::by_name("thinker").is_none());
+        assert!(AgentProfile::by_name("nope").is_none());
+    }
+
+    #[test]
+    fn effective_tools_for_role_applies_profile_then_ceiling() {
+        let ceiling = names(&["read", "write", "shell"]);
+
+        let tools = effective_tools_for_role("explorer", Some(&ceiling), None).expect("已知角色");
+        assert_eq!(tools, names(&["read"]));
+
+        // 未知角色保留调用方上限，既不静默放行也不清空。
+        let kept = effective_tools_for_role("nope", Some(&ceiling), None).expect("未知角色");
+        assert_eq!(kept, names(&["read", "write", "shell"]));
+
+        // 空交集显式返回空列表，不静默放宽。
+        let read_only = names(&["read"]);
+        let empty =
+            effective_tools_for_role("runner", Some(&read_only), None).expect("已知角色");
+        assert!(empty.is_empty());
     }
 }

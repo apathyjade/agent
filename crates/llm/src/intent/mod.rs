@@ -41,6 +41,9 @@ pub struct IntentConfig {
     /// 该意图绑定的工作流名；空字符串或缺失表示不使用工作流。
     #[serde(default)]
     pub workflow: Option<String>,
+    /// 偏好角色名（如 "explorer"）；空表示不按角色收窄工具集。
+    #[serde(default)]
+    pub preferred_roles: Vec<String>,
 }
 
 /// 完整路由决策的结果（面向调用方投影出的意图行）。
@@ -456,6 +459,7 @@ mod tests {
                 max_iterations: None,
                 auto_escalate: false,
                 workflow: None,
+                preferred_roles: Vec::new(),
             },
             path: PathSelection::Fast,
             confidence: 0.0,

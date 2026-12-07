@@ -16,6 +16,7 @@ use tokio::sync::Mutex;
 use uuid::Uuid;
 
 use agent_engine::fast_loop::ToolLoop;
+use agent_engine::workers::profile::effective_tools_for_role;
 use agent_engine::orchestrator::plan_types::{
     CompletedStep, ExecutionHandle, ExecutionLogEntry, PlanFailure, PlanProgressEvent, PlanRunMode,
 };
@@ -2341,9 +2342,11 @@ pub(crate) fn session_enabled_tools(session: &DbSession) -> Option<Vec<String>> 
     })
 }
 
-/// 工具白名单：会话配置与各已选意图白名单的并集取交集。
+/// 工具白名单：`会话上限 ∩ 意图上限 ∩ 偏好角色工具集`。
 ///
-/// 没有意图时退回会话白名单本身；存在意图时不允许借「多意图」放宽任何一项。
+/// 前两层沿用并集取交集，不允许借「多意图」放宽任何一项；角色层只在新配置
+/// 显式给出 `preferred_roles` 时生效——旧意图的 `default_agent` 是 worker
+/// 类型而非角色，映射过去会让单 agent 路径丢掉它需要的能力（如 shell）。
 fn resolve_allowed_tools(
     state: &AppState,
     session: &DbSession,
@@ -2355,9 +2358,19 @@ fn resolve_allowed_tools(
         .iter()
         .map(|item| item.intent.config.enabled_tools.clone())
         .collect();
-    state
+    let ceiling = state
         .intent_router
-        .resolve_union_tools(session_allowed_tools, &intent_tools)
+        .resolve_union_tools(session_allowed_tools, &intent_tools);
+
+    let role = policy
+        .intents
+        .iter()
+        .find_map(|item| item.intent.config.preferred_roles.first().cloned());
+
+    match role {
+        Some(role) => effective_tools_for_role(&role, ceiling.as_deref(), None),
+        None => ceiling,
+    }
 }
 
 /// 本轮记忆上下文；召回失败时静默降级为「无记忆」。
@@ -3733,6 +3746,7 @@ mod tests {
                 max_iterations: Some(7),
                 auto_escalate: false,
                 workflow: None,
+                preferred_roles: Vec::new(),
             },
             path,
             confidence: 0.4,
