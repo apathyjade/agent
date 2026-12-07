@@ -8,6 +8,7 @@ pub mod code_explorer;
 pub mod kernel;
 pub mod mcp_bridge;
 pub mod memory;
+pub mod output;
 pub mod profile;
 pub mod shell;
 pub mod thinker;

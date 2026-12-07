@@ -12,12 +12,23 @@ use tokio::sync::Mutex;
 
 use crate::fast_loop::ToolLoop;
 use crate::tools::registry::ToolRegistry;
+use crate::workers::output::{build_metadata, context_prompt, metadata_instruction, split_metadata};
 use crate::workers::profile::{effective_tools, AgentProfile};
 use crate::workers::SubTask;
 use crate::workers::WorkerKind;
 use agent_core::error::{AppError, Result};
 use agent_llm::provider::ProviderRegistry;
 use rig::completion::Message;
+use serde_json::Value;
+
+/// 角色系统提示 = 角色身份 + 产出 metadata 约定。
+pub fn role_system_prompt(profile: &AgentProfile) -> String {
+    format!(
+        "{}\n\n{}",
+        profile.system_prompt,
+        metadata_instruction(profile)
+    )
+}
 
 /// 把 worker 类型映射到内置角色；没有真实工具集的类型返回 `None`。
 pub fn profile_for_kind(kind: &WorkerKind) -> Option<&'static AgentProfile> {
@@ -42,10 +53,12 @@ pub fn effective_worker_tools(
 /// 一次内核执行的结果。
 #[derive(Debug, Clone)]
 pub struct KernelOutcome {
-    /// 模型最终回答。
+    /// 模型最终回答（已去掉 metadata 围栏块）。
     pub content: String,
     /// 本轮产生的工具调用数。
     pub tool_calls: usize,
+    /// 固定 schema 的角色产出 metadata。
+    pub metadata: Option<Value>,
 }
 
 /// worker 统一工具内核。
@@ -96,18 +109,30 @@ impl WorkerKernel {
         }
 
         let messages = vec![
-            Message::system(profile.system_prompt.to_string()),
-            Message::user(task.instruction.clone()),
+            Message::system(role_system_prompt(profile)),
+            Message::user(task_user_message(task.context.as_ref(), &task.instruction)),
         ];
         let agent = ToolLoop::new(self.providers.clone(), self.tools.clone())
             .with_workspace(self.workspace.clone())
             .with_max_iterations(profile.max_rounds as usize);
         let outcome = agent.run(&model_id, messages, true, allowed).await?;
 
+        let (content, payload) = split_metadata(&outcome.output);
         Ok(KernelOutcome {
-            content: outcome.output,
+            content,
             tool_calls: outcome.decisions.len(),
+            metadata: Some(build_metadata(profile, payload)),
         })
+    }
+}
+
+/// 把上游上下文（metadata JSON + 摘要）拼在指令之前。
+///
+/// 没有上下文时只返回指令原文，不产生空段落。
+pub fn task_user_message(context: Option<&Value>, instruction: &str) -> String {
+    match context_prompt(context, None) {
+        Some(prefix) => format!("{}\n\n{}", prefix, instruction),
+        None => instruction.to_string(),
     }
 }
 
@@ -164,6 +189,27 @@ mod tests {
     fn kernel_requires_a_configured_model() {
         // 没有角色映射或 provider 时不能静默成功。
         assert!(profile_for_kind(&WorkerKind::McpBridge).is_none());
+    }
+
+    #[test]
+    fn role_system_prompt_carries_identity_and_metadata_contract() {
+        let prompt = role_system_prompt(&EDITOR);
+
+        assert!(prompt.starts_with(EDITOR.system_prompt));
+        assert!(prompt.contains("files_changed"));
+        assert!(prompt.contains("```metadata"));
+    }
+
+    #[test]
+    fn task_user_message_prepends_upstream_context() {
+        let context = serde_json::json!({"findings": [{"path": "lib.rs"}]});
+
+        let message = task_user_message(Some(&context), "edit the function");
+
+        assert!(message.starts_with("[Upstream metadata]"));
+        assert!(message.contains("lib.rs"));
+        assert!(message.ends_with("edit the function"));
+        assert_eq!(task_user_message(None, "edit the function"), "edit the function");
     }
 
     fn kernel_without_models() -> WorkerKernel {

@@ -64,7 +64,7 @@ impl WorkerAgent for CodeEditorWorker {
             worker: WorkerKind::CodeEditor,
             task_id: task.id,
             content: outcome.content,
-            metadata: Some(serde_json::json!({ "tool_calls": outcome.tool_calls })),
+            metadata: outcome.metadata,
             duration_ms: Some(start.elapsed().as_millis() as u64),
         })
     }
