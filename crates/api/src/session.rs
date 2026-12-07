@@ -3802,6 +3802,9 @@ mod tests {
         assert_eq!(resolve_max_iterations(&policy_with(None, &["planner"])), Some(2));
         // 两者都没有则沿用全局默认。
         assert_eq!(resolve_max_iterations(&policy_with(None, &[])), None);
+        // 歧义或未知角色不参与收窄，预算仍然生效。
+        assert_eq!(resolve_max_iterations(&policy_with(Some(5), &["thinker"])), Some(5));
+        assert_eq!(resolve_max_iterations(&policy_with(Some(5), &["nope"])), Some(5));
     }
 
     fn decomposition_of(intents: Vec<DecomposedIntent>) -> Decomposition {

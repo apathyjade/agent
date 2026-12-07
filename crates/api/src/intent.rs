@@ -1299,6 +1299,49 @@ mod tests {
     }
 
     #[test]
+    fn budget_cap_follows_the_same_null_semantics_as_max_iterations() {
+        let explicit: IntentInput = serde_json::from_str(r#"{"budget_cap": null}"#).unwrap();
+        assert_eq!(explicit.budget_cap, Some(None));
+
+        let value: IntentInput = serde_json::from_str(r#"{"budget_cap": 3}"#).unwrap();
+        assert_eq!(value.budget_cap, Some(Some(3)));
+
+        let absent: IntentInput = serde_json::from_str("{}").unwrap();
+        assert_eq!(absent.budget_cap, None);
+    }
+
+    #[test]
+    fn role_fields_only_touch_the_record_when_present() {
+        let mut record = mk_record();
+        record.role_config.preferred_roles = vec!["editor".to_string()];
+        record.role_config.model_override = "old-model".to_string();
+        record.role_config.budget_cap = Some(2);
+
+        // 缺省字段保留已存储值。
+        let untouched: IntentInput = serde_json::from_str("{}").unwrap();
+        untouched.apply_to(&mut record);
+        assert_eq!(
+            record.role_config.preferred_roles,
+            vec!["editor".to_string()]
+        );
+        assert_eq!(record.role_config.model_override, "old-model");
+        assert_eq!(record.role_config.budget_cap, Some(2));
+
+        // 显式值覆盖，显式 null / 空数组清空。
+        let patch: IntentInput = serde_json::from_str(
+            r#"{"preferred_roles": ["explorer"], "model_override": "new-model", "budget_cap": null}"#,
+        )
+        .unwrap();
+        patch.apply_to(&mut record);
+        assert_eq!(
+            record.role_config.preferred_roles,
+            vec!["explorer".to_string()]
+        );
+        assert_eq!(record.role_config.model_override, "new-model");
+        assert_eq!(record.role_config.budget_cap, None);
+    }
+
+    #[test]
     fn fallback_resolves_by_name_and_by_id() {
         let mut target = mk_record();
         target.id = "target".to_string();
