@@ -1,9 +1,10 @@
 ---
 type: task
-status: 待验收
+status: 已归档
 req: "[[prd/thinking-chain-and-multi-agent]]"
 change: dag-concurrency-scheduling
 verified: c19c0e4
+completed: 2026-12-07
 ---
 # 依赖感知调度：读角色并行、写角色串行
 
