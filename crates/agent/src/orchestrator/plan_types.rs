@@ -181,6 +181,23 @@ pub enum PlanSource {
     Static { workflow_name: String },
 }
 
+/// 两个计划步骤之间的依赖边：`to` 依赖 `from`。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PlanEdge {
+    pub from: String,
+    pub to: String,
+}
+
+impl PlanEdge {
+    /// 创建一条从 `from` 指向 `to` 的依赖边。
+    pub fn new(from: impl Into<String>, to: impl Into<String>) -> Self {
+        Self {
+            from: from.into(),
+            to: to.into(),
+        }
+    }
+}
+
 /// 执行计划
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ExecutionPlan {
@@ -195,6 +212,9 @@ pub struct ExecutionPlan {
     /// 计划拆解的取舍理由；旧计划没有该字段。
     #[serde(default)]
     pub rationale: Option<String>,
+    /// 步骤依赖边；空表示按数组顺序执行（旧计划与旧 `plan_json`）。
+    #[serde(default)]
+    pub edges: Vec<PlanEdge>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

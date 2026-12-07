@@ -7,11 +7,13 @@
 //!
 //! 约束：进度事件字段与写入 DB 的状态取值是前端与断点续跑的依据，不可随意改动。
 
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 
 use chrono::Utc;
+use futures::future::join_all;
 use serde_json::Value;
 use tokio::sync::{mpsc, Mutex};
 
@@ -19,6 +21,7 @@ use crate::fast_loop::ToolLoop;
 use crate::orchestrator::plan_error::ExecutionError;
 use crate::orchestrator::plan_types::*;
 use crate::tools::registry::ToolRegistry;
+use crate::workers::profile::{AgentProfile, ConcurrencyClass};
 use agent_core::db::repository::Database;
 use agent_core::events::emit_serde;
 use agent_core::util::truncate_chars;
@@ -228,6 +231,22 @@ impl ExecutionRuntime {
         // 自主模式接管 `sessions.mode`；会话级计划只写活跃计划与执行状态。
         if writes_session_state {
             self.mark_session_running(&session_id, &plan_id, writes_session_mode)
+                .await;
+        }
+
+        // 带依赖边时走 ready 集合调度；无依赖边的旧计划保持严格顺序执行。
+        if !plan.edges.is_empty() {
+            return self
+                .run_dag(
+                    &plan,
+                    &plan_id,
+                    &session_id,
+                    total_steps,
+                    writes_session_state,
+                    cancel_flag,
+                    pause_flag,
+                    event_tx,
+                )
                 .await;
         }
 
@@ -466,6 +485,455 @@ impl ExecutionRuntime {
             session_id,
             completed,
         })
+    }
+
+    /// 依赖感知调度：反复执行依赖已完成的 ready 步骤。
+    ///
+    /// 读角色（`ConcurrencyClass::ReadParallel`）的 ready 步骤并发执行；写角色、
+    /// 未知角色与非 agent 步骤一次一个串行执行。计划成环时返回失败。
+    #[allow(clippy::too_many_arguments)]
+    async fn run_dag(
+        &self,
+        plan: &ExecutionPlan,
+        plan_id: &str,
+        session_id: &str,
+        total_steps: usize,
+        writes_session_state: bool,
+        cancel_flag: Arc<AtomicBool>,
+        pause_flag: Arc<AtomicBool>,
+        event_tx: mpsc::Sender<PlanProgressEvent>,
+    ) -> Result<PlanOutcome, PlanFailure> {
+        let deps = dependency_table(&plan.steps, &plan.edges);
+        let mut done = vec![false; plan.steps.len()];
+        let mut pending: Vec<usize> = Vec::new();
+        for (i, step) in plan.steps.iter().enumerate() {
+            if matches!(step.status, StepStatus::Completed | StepStatus::Skipped) {
+                done[i] = true;
+            } else {
+                pending.push(i);
+            }
+        }
+
+        let mut completed: Vec<CompletedStep> = Vec::new();
+
+        while !pending.is_empty() {
+            let first_pending = pending[0];
+            if cancel_flag.load(Ordering::Relaxed) {
+                return Err(self
+                    .abort_cancelled(
+                        plan_id,
+                        session_id,
+                        first_pending,
+                        &plan.steps[first_pending].label,
+                        total_steps,
+                        &completed,
+                        writes_session_state,
+                        &event_tx,
+                    )
+                    .await);
+            }
+            while pause_flag.load(Ordering::Relaxed) {
+                if writes_session_state {
+                    self.set_session_status(
+                        session_id,
+                        ExecStatus::Paused {
+                            step_index: first_pending,
+                            reason: "user_paused".to_string(),
+                        },
+                    )
+                    .await;
+                }
+                tokio::time::sleep(tokio::time::Duration::from_millis(200)).await;
+                if cancel_flag.load(Ordering::Relaxed) {
+                    return Err(self
+                        .abort_cancelled(
+                            plan_id,
+                            session_id,
+                            first_pending,
+                            &plan.steps[first_pending].label,
+                            total_steps,
+                            &completed,
+                            writes_session_state,
+                            &event_tx,
+                        )
+                        .await);
+                }
+            }
+
+            let ready = ready_steps(&deps, &done, &pending);
+            if ready.is_empty() {
+                let waiting: Vec<&str> = pending
+                    .iter()
+                    .map(|&i| plan.steps[i].label.as_str())
+                    .collect();
+                let message = format!(
+                    "dependency cycle detected among steps: {}",
+                    waiting.join(", ")
+                );
+                self.fail_dag_plan(
+                    plan_id,
+                    session_id,
+                    total_steps,
+                    &plan.steps[first_pending].label,
+                    first_pending,
+                    &message,
+                    &completed,
+                    writes_session_state,
+                    &event_tx,
+                )
+                .await;
+                return Err(PlanFailure {
+                    completed,
+                    failed_step: plan.steps[first_pending].label.clone(),
+                    message,
+                });
+            }
+
+            let (parallel, serial): (Vec<usize>, Vec<usize>) = ready
+                .into_iter()
+                .partition(|&i| is_parallel_safe(&plan.steps[i].execution));
+
+            if !parallel.is_empty() {
+                let upstreams: Vec<Option<String>> = parallel
+                    .iter()
+                    .map(|&i| upstream_for(i, &deps, &completed))
+                    .collect();
+                let futures = parallel
+                    .iter()
+                    .zip(upstreams.iter())
+                    .map(|(&i, upstream)| {
+                        self.execute_dag_step(
+                            plan_id,
+                            session_id,
+                            total_steps,
+                            &plan.steps[i],
+                            i,
+                            completed.len(),
+                            upstream.as_deref(),
+                            cancel_flag.clone(),
+                            event_tx.clone(),
+                            writes_session_state,
+                        )
+                    });
+                let results = join_all(futures).await;
+
+                let mut first_error: Option<(usize, String)> = None;
+                for (offset, result) in results.into_iter().enumerate() {
+                    let i = parallel[offset];
+                    match result {
+                        Ok(value) => {
+                            done[i] = true;
+                            completed.push(CompletedStep {
+                                index: i,
+                                id: plan.steps[i].id.clone(),
+                                label: plan.steps[i].label.clone(),
+                                result: value,
+                            });
+                        }
+                        Err(error) => {
+                            if first_error.is_none() {
+                                first_error = Some((i, error));
+                            }
+                        }
+                    }
+                }
+
+                if let Some((i, error)) = first_error {
+                    Self::send_progress(
+                        &event_tx,
+                        PlanProgressEvent::new(
+                            plan_id,
+                            session_id,
+                            "plan_failed",
+                            total_steps,
+                            completed.len(),
+                        )
+                        .with_step_index(i)
+                        .with_error(error.clone()),
+                    )
+                    .await;
+                    return Err(PlanFailure {
+                        completed,
+                        failed_step: plan.steps[i].label.clone(),
+                        message: error,
+                    });
+                }
+            }
+
+            for i in serial {
+                if cancel_flag.load(Ordering::Relaxed) {
+                    return Err(self
+                        .abort_cancelled(
+                            plan_id,
+                            session_id,
+                            i,
+                            &plan.steps[i].label,
+                            total_steps,
+                            &completed,
+                            writes_session_state,
+                            &event_tx,
+                        )
+                        .await);
+                }
+                let upstream = upstream_for(i, &deps, &completed);
+                let result = self
+                    .execute_dag_step(
+                        plan_id,
+                        session_id,
+                        total_steps,
+                        &plan.steps[i],
+                        i,
+                        completed.len(),
+                        upstream.as_deref(),
+                        cancel_flag.clone(),
+                        event_tx.clone(),
+                        writes_session_state,
+                    )
+                    .await;
+                match result {
+                    Ok(value) => {
+                        done[i] = true;
+                        completed.push(CompletedStep {
+                            index: i,
+                            id: plan.steps[i].id.clone(),
+                            label: plan.steps[i].label.clone(),
+                            result: value,
+                        });
+                    }
+                    Err(error) => {
+                        Self::send_progress(
+                            &event_tx,
+                            PlanProgressEvent::new(
+                                plan_id,
+                                session_id,
+                                "plan_failed",
+                                total_steps,
+                                completed.len(),
+                            )
+                            .with_step_index(i)
+                            .with_error(error.clone()),
+                        )
+                        .await;
+                        return Err(PlanFailure {
+                            completed,
+                            failed_step: plan.steps[i].label.clone(),
+                            message: error,
+                        });
+                    }
+                }
+            }
+
+            pending.retain(|i| !done[*i]);
+        }
+
+        let completed_steps = completed.len();
+        self.emit_log(
+            "info",
+            "execution",
+            format!("执行计划完成: {}/{} 步成功", completed_steps, total_steps),
+        );
+        let finished_at = Utc::now().to_rfc3339();
+        self.set_plan_status(plan_id, PlanStatus::Completed, Some(&finished_at))
+            .await;
+        if writes_session_state {
+            self.set_session_status(
+                session_id,
+                ExecStatus::Completed {
+                    finished_at: finished_at.clone(),
+                },
+            )
+            .await;
+        }
+        Self::send_progress(
+            &event_tx,
+            PlanProgressEvent::new(
+                plan_id,
+                session_id,
+                "plan_completed",
+                total_steps,
+                completed_steps,
+            ),
+        )
+        .await;
+
+        self.report_usage().await;
+
+        Ok(PlanOutcome {
+            plan_id: plan_id.to_string(),
+            session_id: session_id.to_string(),
+            completed,
+        })
+    }
+
+    /// 执行 DAG 中的单个步骤，并完成进度事件与持久化。
+    ///
+    /// 返回步骤结果；失败时写失败状态并返回错误文本，计划级失败由调用方收尾。
+    #[allow(clippy::too_many_arguments)]
+    async fn execute_dag_step(
+        &self,
+        plan_id: &str,
+        session_id: &str,
+        total_steps: usize,
+        step: &PlanStep,
+        index: usize,
+        completed_count: usize,
+        upstream: Option<&str>,
+        cancel_flag: Arc<AtomicBool>,
+        event_tx: mpsc::Sender<PlanProgressEvent>,
+        writes_session_state: bool,
+    ) -> Result<Value, String> {
+        Self::send_progress(
+            &event_tx,
+            PlanProgressEvent::new(
+                plan_id,
+                session_id,
+                "step_started",
+                total_steps,
+                completed_count,
+            )
+            .with_step_index(index)
+            .with_step_label(step.label.clone()),
+        )
+        .await;
+        self.emit_log(
+            "info",
+            "execution",
+            format!("步骤 {}/{} 开始: {}", index + 1, total_steps, step.label),
+        );
+
+        let step_start = Instant::now();
+        let result = self
+            .execute_step(
+                &step.execution,
+                &step.id,
+                upstream,
+                cancel_flag,
+                event_tx.clone(),
+            )
+            .await;
+        let duration = step_start.elapsed().as_millis() as u64;
+
+        match result {
+            Ok(value) => {
+                self.emit_log(
+                    "info",
+                    "execution",
+                    format!(
+                        "步骤 {}/{} 完成 ({}ms): {}",
+                        index + 1,
+                        total_steps,
+                        duration,
+                        step.label
+                    ),
+                );
+                self.checkpoint_step_completed(plan_id, step, index, duration, &value)
+                    .await;
+
+                let mut event = PlanProgressEvent::new(
+                    plan_id,
+                    session_id,
+                    "step_completed",
+                    total_steps,
+                    completed_count + 1,
+                )
+                .with_step_index(index)
+                .with_step_label(step.label.clone());
+                if let Some(summary) = result_summary(&value) {
+                    event = event.with_result_summary(summary);
+                }
+                Self::send_progress(&event_tx, event).await;
+                Ok(value)
+            }
+            Err(error) => {
+                self.emit_log(
+                    "error",
+                    "execution",
+                    format!(
+                        "步骤 {}/{} 失败: {} — {}",
+                        index + 1,
+                        total_steps,
+                        step.label,
+                        error
+                    ),
+                );
+                self.checkpoint_step_failed(plan_id, step, index, duration, &error)
+                    .await;
+                Self::send_progress(
+                    &event_tx,
+                    PlanProgressEvent::new(
+                        plan_id,
+                        session_id,
+                        "step_failed",
+                        total_steps,
+                        completed_count,
+                    )
+                    .with_step_index(index)
+                    .with_step_label(step.label.clone())
+                    .with_error(error.to_string()),
+                )
+                .await;
+                self.set_plan_status(plan_id, PlanStatus::Failed, Some(&Utc::now().to_rfc3339()))
+                    .await;
+                if writes_session_state {
+                    self.set_session_status(
+                        session_id,
+                        ExecStatus::Failed {
+                            step_index: index,
+                            error: error.to_string(),
+                        },
+                    )
+                    .await;
+                }
+                Err(error.to_string())
+            }
+        }
+    }
+
+    /// 依赖成环时统一收尾：写失败状态并抛出 `plan_failed`。
+    #[allow(clippy::too_many_arguments)]
+    async fn fail_dag_plan(
+        &self,
+        plan_id: &str,
+        session_id: &str,
+        total_steps: usize,
+        failed_step: &str,
+        failed_index: usize,
+        message: &str,
+        completed: &[CompletedStep],
+        writes_session_state: bool,
+        event_tx: &mpsc::Sender<PlanProgressEvent>,
+    ) {
+        self.emit_log(
+            "error",
+            "execution",
+            format!("计划调度失败: {}", message),
+        );
+        self.set_plan_status(plan_id, PlanStatus::Failed, Some(&Utc::now().to_rfc3339()))
+            .await;
+        if writes_session_state {
+            self.set_session_status(
+                session_id,
+                ExecStatus::Failed {
+                    step_index: failed_index,
+                    error: message.to_string(),
+                },
+            )
+            .await;
+        }
+        Self::send_progress(
+            event_tx,
+            PlanProgressEvent::new(
+                plan_id,
+                session_id,
+                "plan_failed",
+                total_steps,
+                completed.len(),
+            )
+            .with_step_index(failed_index)
+            .with_step_label(failed_step.to_string())
+            .with_error(message.to_string()),
+        )
+        .await;
     }
 
     /// 记录一次实际工具调用（按注册表规范名去重）。
@@ -815,6 +1283,76 @@ fn serialize_session_status(status: &ExecStatus) -> String {
     }
 }
 
+/// 依赖表：第 `i` 项是步骤 `i` 依赖的前驱下标。
+///
+/// 引用不存在步骤、或自环的边会被忽略并记 warn；重复边去重。
+fn dependency_table(steps: &[PlanStep], edges: &[PlanEdge]) -> Vec<Vec<usize>> {
+    let mut index: HashMap<&str, usize> = HashMap::with_capacity(steps.len());
+    for (i, step) in steps.iter().enumerate() {
+        index.insert(step.id.as_str(), i);
+    }
+
+    let mut deps = vec![Vec::new(); steps.len()];
+    for edge in edges {
+        let (Some(&from), Some(&to)) = (
+            index.get(edge.from.as_str()),
+            index.get(edge.to.as_str()),
+        ) else {
+            log::warn!(
+                "plan edge {} -> {} references an unknown step; ignored",
+                edge.from,
+                edge.to
+            );
+            continue;
+        };
+        if from == to {
+            log::warn!("plan edge {} -> {} is a self-loop; ignored", edge.from, edge.to);
+            continue;
+        }
+        if !deps[to].contains(&from) {
+            deps[to].push(from);
+        }
+    }
+    deps
+}
+
+/// 当前 ready 的待执行步骤：所有依赖都已完成，按计划顺序返回。
+fn ready_steps(deps: &[Vec<usize>], done: &[bool], pending: &[usize]) -> Vec<usize> {
+    pending
+        .iter()
+        .copied()
+        .filter(|&i| deps[i].iter().all(|&dep| done[dep]))
+        .collect()
+}
+
+/// 读角色可以并行；写角色、未知角色与非 agent 步骤必须串行。
+fn is_parallel_safe(execution: &ExecStep) -> bool {
+    match execution {
+        ExecStep::AgentTask {
+            role: Some(role), ..
+        } => AgentProfile::by_name(role)
+            .is_some_and(|profile| profile.concurrency == ConcurrencyClass::ReadParallel),
+        _ => false,
+    }
+}
+
+/// 某个步骤的上游上下文：只取它直接依赖的已完成步骤。
+fn upstream_for(
+    index: usize,
+    deps: &[Vec<usize>],
+    completed: &[CompletedStep],
+) -> Option<String> {
+    if deps[index].is_empty() {
+        return None;
+    }
+    let subset: Vec<CompletedStep> = completed
+        .iter()
+        .filter(|step| deps[index].contains(&step.index))
+        .cloned()
+        .collect();
+    upstream_context(&subset)
+}
+
 /// 从步骤结果中提取给前端展示的摘要，按字符截断以免切断中文。
 fn result_summary(value: &Value) -> Option<String> {
     value
@@ -943,6 +1481,7 @@ mod tests {
             created_at: Utc::now().to_rfc3339(),
             finished_at: None,
             rationale: None,
+            edges: Vec::new(),
         }
     }
 
@@ -1209,6 +1748,130 @@ mod tests {
             Some(PLANNER.max_rounds as usize)
         );
         assert_eq!(super::executor::role_max_iterations(None, Some(4)), Some(4));
+    }
+
+    fn roled_agent_step(role: Option<&str>) -> ExecStep {
+        ExecStep::AgentTask {
+            instruction: "do it".to_string(),
+            model_id: None,
+            max_iterations: None,
+            allowed_tools: None,
+            temperature: None,
+            task_appendix: None,
+            role: role.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn dependency_table_maps_edges_and_ignores_unknown_steps() {
+        let mut plan = build_plan(
+            "s1",
+            vec![condition_step(), condition_step(), condition_step()],
+        );
+        plan.edges = vec![
+            PlanEdge::new("step-1", "step-3"),
+            PlanEdge::new("step-1", "step-3"), // 重复边去重
+            PlanEdge::new("ghost", "step-2"),  // 未知前驱忽略
+            PlanEdge::new("step-2", "ghost"),  // 未知后继忽略
+            PlanEdge::new("step-2", "step-2"), // 自环忽略
+        ];
+
+        let deps = dependency_table(&plan.steps, &plan.edges);
+
+        assert_eq!(deps[2], vec![0]);
+        assert!(deps[1].is_empty());
+    }
+
+    #[test]
+    fn ready_steps_follow_dependencies() {
+        let deps = vec![vec![], vec![0], vec![1]];
+        let done = vec![false, false, false];
+        let pending = vec![0, 1, 2];
+
+        assert_eq!(ready_steps(&deps, &done, &pending), vec![0]);
+
+        let done = vec![true, false, false];
+        let pending = vec![1, 2];
+        assert_eq!(ready_steps(&deps, &done, &pending), vec![1]);
+    }
+
+    #[test]
+    fn only_read_roles_are_parallel_safe() {
+        assert!(is_parallel_safe(&roled_agent_step(Some("explorer"))));
+        assert!(is_parallel_safe(&roled_agent_step(Some("reviewer"))));
+        assert!(is_parallel_safe(&roled_agent_step(Some("researcher"))));
+
+        assert!(!is_parallel_safe(&roled_agent_step(Some("editor"))));
+        assert!(!is_parallel_safe(&roled_agent_step(Some("runner"))));
+        assert!(!is_parallel_safe(&roled_agent_step(None)));
+        assert!(!is_parallel_safe(&roled_agent_step(Some("unknown-role"))));
+        assert!(!is_parallel_safe(&condition_step()));
+    }
+
+    #[test]
+    fn upstream_for_uses_only_direct_dependencies() {
+        let deps = vec![vec![], vec![0]];
+        let completed = vec![
+            CompletedStep {
+                index: 0,
+                id: "step-1".to_string(),
+                label: "读取".to_string(),
+                result: Value::String("found".to_string()),
+            },
+            CompletedStep {
+                index: 5,
+                id: "step-6".to_string(),
+                label: "无关".to_string(),
+                result: Value::String("noise".to_string()),
+            },
+        ];
+
+        let upstream = upstream_for(1, &deps, &completed).expect("应注入直接依赖");
+        assert!(upstream.contains("found"));
+        assert!(!upstream.contains("noise"));
+        assert!(upstream_for(0, &deps, &completed).is_none());
+    }
+
+    #[tokio::test]
+    async fn dag_edges_execute_steps_in_dependency_order() {
+        let (runtime, db) = test_runtime();
+        insert_session(&db, "s1").await;
+
+        let mut plan = build_plan("s1", vec![condition_step(), condition_step()]);
+        plan.edges = vec![PlanEdge::new("step-1", "step-2")];
+
+        let (tx, _rx) = mpsc::channel(64);
+        let (cf, pf) = flags();
+        let outcome = runtime
+            .run(plan, tx, cf, pf, PlanRunMode::Planned)
+            .await
+            .expect("DAG 计划应执行成功");
+
+        assert_eq!(outcome.completed.len(), 2);
+        assert_eq!(outcome.completed[0].index, 0);
+        assert_eq!(outcome.completed[1].index, 1);
+    }
+
+    #[tokio::test]
+    async fn dag_cycle_fails_without_hanging() {
+        let (runtime, db) = test_runtime();
+        insert_session(&db, "s1").await;
+
+        let mut plan = build_plan("s1", vec![condition_step(), condition_step()]);
+        plan.edges = vec![
+            PlanEdge::new("step-1", "step-2"),
+            PlanEdge::new("step-2", "step-1"),
+        ];
+
+        let (tx, _rx) = mpsc::channel(64);
+        let (cf, pf) = flags();
+        let failure = runtime
+            .run(plan, tx, cf, pf, PlanRunMode::Planned)
+            .await
+            .expect_err("成环计划必须失败");
+
+        assert!(failure.message.contains("dependency cycle"), "{}", failure.message);
+        assert!(failure.completed.is_empty());
     }
 
     #[test]

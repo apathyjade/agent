@@ -48,6 +48,8 @@ impl PipelineAdapter {
                 "compiled from plan template '{}'",
                 workflow.name
             )),
+            // 模板按 YAML 顺序执行：不声明依赖边，保持现有顺序语义。
+            edges: Vec::new(),
         }
     }
 

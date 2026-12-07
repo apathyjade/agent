@@ -4240,6 +4240,7 @@ mod tests {
             created_at: "2026-11-09T00:00:00Z".to_string(),
             finished_at: None,
             rationale: None,
+            edges: Vec::new(),
         }
     }
 
@@ -4568,6 +4569,7 @@ mod tests {
             created_at: "2026-12-04T00:00:00Z".to_string(),
             finished_at: None,
             rationale: None,
+            edges: Vec::new(),
         };
         {
             let db = state.db.lock().await;

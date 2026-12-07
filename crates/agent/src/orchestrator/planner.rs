@@ -108,6 +108,7 @@ impl LlmPlanner {
                 ExecutionError::Internal("Planner response missing 'steps' array".to_string())
             })?;
         let steps = parse_plan_steps(steps_array, goal);
+        let edges = parse_plan_edges(&plan_value);
         let rationale = parse_rationale(&plan_value);
 
         // 计划理由必须可回溯：除原始响应外，再写一条只含 rationale 的留痕。
@@ -135,6 +136,7 @@ impl LlmPlanner {
             created_at: Utc::now().to_rfc3339(),
             finished_at: None,
             rationale,
+            edges,
         })
     }
 
@@ -450,6 +452,25 @@ fn filter_allowed_tools(
     }
 }
 
+/// 从规划器 JSON 顶层取依赖边；缺失或字段不全的边被忽略。
+fn parse_plan_edges(plan_value: &serde_json::Value) -> Vec<PlanEdge> {
+    plan_value
+        .get("edges")
+        .and_then(|value| value.as_array())
+        .map(|edges| {
+            edges
+                .iter()
+                .filter_map(|edge| {
+                    let from = edge.get("from")?.as_str()?.trim();
+                    let to = edge.get("to")?.as_str()?.trim();
+                    (!from.is_empty() && !to.is_empty() && from != to)
+                        .then(|| PlanEdge::new(from, to))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// 从规划器 JSON 顶层取 `rationale`；缺失或空白视为没有理由。
 fn parse_rationale(plan_value: &serde_json::Value) -> Option<String> {
     plan_value
@@ -509,6 +530,11 @@ Respond with a JSON object ONLY, no other text:
         // for condition: {{"expression": "template expression"}}
       }}
     }}
+  ],
+  "edges": [
+    // `to` depends on `from`. Only add edges for real dependencies; steps with
+    // no incoming edge may run in parallel with other ready steps.
+    {{"from": "step_1", "to": "step_2"}}
   ]
 }}
 ```
@@ -530,7 +556,9 @@ researcher: fetch external references and quote sources (fetch)
 5. Use condition for branching logic
 6. Keep the plan focused — minimum steps needed to achieve the goal
 7. Label each step with a clear Chinese label describing what it does
-8. Always fill the top-level `rationale` with the trade-offs behind this decomposition"#,
+8. Always fill the top-level `rationale` with the trade-offs behind this decomposition
+9. Add `edges` for real dependencies only; independent read steps should have no edge
+   between them so they can run in parallel"#,
         catalog
     )
 }
@@ -745,6 +773,30 @@ mod tests {
     fn blank_rationale_is_none() {
         assert!(parse_rationale(&serde_json::json!({"steps": []})).is_none());
         assert!(parse_rationale(&serde_json::json!({"rationale": "   "})).is_none());
+    }
+
+    /// 依赖边按 from/to 解析，残缺或自环的边被丢弃。
+    #[test]
+    fn plan_edges_are_parsed_and_sanitized() {
+        let value = serde_json::json!({
+            "steps": [],
+            "edges": [
+                {"from": "step_1", "to": "step_2"},
+                {"from": "step_1"},
+                {"from": "", "to": "step_3"},
+                {"from": "step_4", "to": "step_4"}
+            ]
+        });
+
+        let edges = parse_plan_edges(&value);
+
+        assert_eq!(edges, vec![PlanEdge::new("step_1", "step_2")]);
+    }
+
+    /// 没有 edges 字段时是空边，旧计划走顺序路径。
+    #[test]
+    fn missing_plan_edges_is_empty() {
+        assert!(parse_plan_edges(&serde_json::json!({"steps": []})).is_empty());
     }
 
     /// 规划提示必须显式要求 rationale，否则模型不会主动给。

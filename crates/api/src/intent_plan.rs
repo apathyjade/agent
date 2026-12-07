@@ -193,6 +193,8 @@ pub async fn assemble_plan(
         created_at: chrono::Utc::now().to_rfc3339(),
         finished_at: None,
         rationale: Some(rationale),
+        // 意图装配保持数组顺序执行。
+        edges: Vec::new(),
     }
 }
 
@@ -1341,6 +1343,7 @@ mod tests {
                 created_at: "2026-11-09T00:00:00Z".to_string(),
                 finished_at: None,
                 rationale: None,
+                edges: Vec::new(),
             })
         }
     }
