@@ -31,6 +31,7 @@ fn intent(id: &str) -> IntentResult {
             auto_escalate: false,
             workflow: None,
             preferred_roles: Vec::new(),
+            budget_cap: None,
         },
         path: PathSelection::Fast,
         confidence: 0.9,

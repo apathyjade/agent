@@ -16,7 +16,7 @@ use tokio::sync::Mutex;
 use uuid::Uuid;
 
 use agent_engine::fast_loop::ToolLoop;
-use agent_engine::workers::profile::effective_tools_for_role;
+use agent_engine::workers::profile::{effective_tools_for_role, AgentProfile};
 use agent_engine::orchestrator::plan_types::{
     CompletedStep, ExecutionHandle, ExecutionLogEntry, PlanFailure, PlanProgressEvent, PlanRunMode,
 };
@@ -1571,9 +1571,7 @@ async fn prepare_turn_with_inputs(
     let fast_messages =
         compress_context_if_needed(state, session_id, &model_id, fast_messages).await?;
 
-    let max_iterations = policy
-        .first()
-        .and_then(|item| item.intent.config.max_iterations);
+    let max_iterations = resolve_max_iterations(&policy);
 
     let workspace = resolve_workspace(state, &inputs.session).await;
 
@@ -2370,6 +2368,29 @@ fn resolve_allowed_tools(
     match role {
         Some(role) => effective_tools_for_role(&role, ceiling.as_deref(), None),
         None => ceiling,
+    }
+}
+
+/// 本轮迭代上限：意图预算与偏好角色的轮数上限取较小值。
+///
+/// 角色只有在新配置显式给出 `preferred_roles` 时参与，旧意图保持原预算；
+/// 两侧都没有则沿用全局默认。
+fn resolve_max_iterations(policy: &ExecutionPolicy) -> Option<usize> {
+    let budget = policy
+        .first()
+        .and_then(|item| item.intent.config.budget_cap);
+    let role_rounds = policy
+        .intents
+        .iter()
+        .find_map(|item| item.intent.config.preferred_roles.first().cloned())
+        .and_then(|role| AgentProfile::by_name(&role))
+        .map(|profile| profile.max_rounds as usize);
+
+    match (budget, role_rounds) {
+        (Some(budget), Some(rounds)) => Some(budget.min(rounds)),
+        (Some(budget), None) => Some(budget),
+        (None, Some(rounds)) => Some(rounds),
+        (None, None) => None,
     }
 }
 
@@ -3747,10 +3768,40 @@ mod tests {
                 auto_escalate: false,
                 workflow: None,
                 preferred_roles: Vec::new(),
+                budget_cap: None,
             },
             path,
             confidence: 0.4,
         }
+    }
+
+    fn policy_with(budget: Option<usize>, roles: &[&str]) -> ExecutionPolicy {
+        let mut intent = intent_result("a", PathSelection::Fast);
+        intent.config.budget_cap = budget;
+        intent.config.preferred_roles = roles.iter().map(|role| (*role).to_string()).collect();
+        ExecutionPolicy {
+            intents: vec![IntentPolicy {
+                intent,
+                instruction: "do it".to_string(),
+                confidence: 0.9,
+                uncertain: false,
+            }],
+            path: PathSelection::Fast,
+        }
+    }
+
+    #[test]
+    fn max_iterations_takes_min_of_budget_and_role_rounds() {
+        // editor.max_rounds = 2，预算更大时按角色收窄。
+        assert_eq!(resolve_max_iterations(&policy_with(Some(8), &["editor"])), Some(2));
+        // 预算更小时按预算收窄。
+        assert_eq!(resolve_max_iterations(&policy_with(Some(1), &["editor"])), Some(1));
+        // 没有偏好角色时只受预算约束。
+        assert_eq!(resolve_max_iterations(&policy_with(Some(5), &[])), Some(5));
+        // 没有预算时按角色轮数上限。
+        assert_eq!(resolve_max_iterations(&policy_with(None, &["planner"])), Some(2));
+        // 两者都没有则沿用全局默认。
+        assert_eq!(resolve_max_iterations(&policy_with(None, &[])), None);
     }
 
     fn decomposition_of(intents: Vec<DecomposedIntent>) -> Decomposition {
@@ -4001,7 +4052,7 @@ mod tests {
     use agent_core::db::models::{IntentDomainRecord, IntentRecord};
     use agent_llm::intent::classifier::{DecomposeOutcome, IntentDecomposer};
     use agent_llm::intent::router::IntentRouter;
-    use agent_llm::intent::{DecomposedIntent, IntentResult, RouterConfig};
+    use agent_llm::intent::{DecomposedIntent, IntentPolicy, IntentResult, RouterConfig};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     struct CountingDecomposer {

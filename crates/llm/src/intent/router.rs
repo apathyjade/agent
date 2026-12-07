@@ -750,11 +750,13 @@ impl IntentRouter {
             config: IntentConfig {
                 system_prompt_appendix: optional(&record.system_prompt_appendix),
                 enabled_tools: Some(record.allowed_tools.clone()),
-                model_id: optional(&record.model_id),
-                max_iterations: record.max_iterations,
+                // 新配置的覆盖值优先，缺失时回落到旧的单值列。
+                model_id: record.model_override().map(str::to_string),
+                max_iterations: record.budget_cap(),
                 auto_escalate: record.auto_escalate,
                 workflow: optional(&record.workflow),
                 preferred_roles: record.role_config.preferred_roles.clone(),
+                budget_cap: record.budget_cap(),
             },
             path: if record.path.eq_ignore_ascii_case("deep") {
                 PathSelection::Deep
@@ -1843,5 +1845,31 @@ mod tests {
                 .count(),
             1
         );
+    }
+
+    #[test]
+    fn project_prefers_role_config_over_legacy_columns() {
+        let mut record = mk_intent("intent-role", "domain-a", "fast");
+        record.model_id = "model-old".to_string();
+        record.max_iterations = Some(9);
+        record.role_config.model_override = "model-new".to_string();
+        record.role_config.preferred_roles = vec!["explorer".to_string()];
+        record.role_config.budget_cap = Some(4);
+
+        let projected = IntentRouter::project(&record, "domain", 0.8);
+        assert_eq!(projected.config.model_id.as_deref(), Some("model-new"));
+        assert_eq!(projected.config.max_iterations, Some(4));
+        assert_eq!(projected.config.budget_cap, Some(4));
+        assert_eq!(
+            projected.config.preferred_roles,
+            vec!["explorer".to_string()]
+        );
+
+        // 新配置缺失时回落到旧的单值列。
+        record.role_config.model_override = String::new();
+        record.role_config.budget_cap = None;
+        let legacy = IntentRouter::project(&record, "domain", 0.8);
+        assert_eq!(legacy.config.model_id.as_deref(), Some("model-old"));
+        assert_eq!(legacy.config.max_iterations, Some(9));
     }
 }

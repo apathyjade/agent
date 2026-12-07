@@ -44,6 +44,9 @@ pub struct IntentConfig {
     /// 偏好角色名（如 "explorer"）；空表示不按角色收窄工具集。
     #[serde(default)]
     pub preferred_roles: Vec<String>,
+    /// 预算上限（轮数）；`None` 表示沿用角色或全局默认。
+    #[serde(default)]
+    pub budget_cap: Option<usize>,
 }
 
 /// 完整路由决策的结果（面向调用方投影出的意图行）。
@@ -460,6 +463,7 @@ mod tests {
                 auto_escalate: false,
                 workflow: None,
                 preferred_roles: Vec::new(),
+                budget_cap: None,
             },
             path: PathSelection::Fast,
             confidence: 0.0,
