@@ -1,9 +1,10 @@
 ---
 type: task
-status: 待验收
+status: 已归档
 req: "[[prd/thinking-chain-and-multi-agent]]"
 change: plan-compiler-and-worker-kernel
 verified: 2f9a532
+completed: 2026-12-07
 ---
 # 统一 worker 工具内核与最小 PlanCompiler
 
