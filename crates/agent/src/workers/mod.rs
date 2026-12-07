@@ -5,6 +5,7 @@
 
 pub mod code_editor;
 pub mod code_explorer;
+pub mod kernel;
 pub mod mcp_bridge;
 pub mod memory;
 pub mod profile;
