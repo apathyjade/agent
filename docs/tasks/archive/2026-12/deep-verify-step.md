@@ -1,9 +1,10 @@
 ---
 type: task
-status: 待验收
+status: 已归档
 req: "[[prd/thinking-chain-and-multi-agent]]"
 change: deep-verify-step
 verified: 6b98553
+completed: 2026-12-07
 ---
 # 思考链增强：验证步骤与 reasoning 留痕
 
