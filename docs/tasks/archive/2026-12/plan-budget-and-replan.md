@@ -1,9 +1,10 @@
 ---
 type: task
-status: 待验收
+status: 已归档
 req: "[[prd/thinking-chain-and-multi-agent]]"
 change: plan-budget-and-replan
 verified: 8b24a33
+completed: 2026-12-07
 ---
 # 计划预算与一次性失败重规划
 
