@@ -105,6 +105,7 @@ fn pending_plan(session_id: &str) -> ExecutionPlan {
         status: PlanStatus::Pending,
         created_at: "2026-12-04T00:00:00Z".to_string(),
         finished_at: None,
+        rationale: None,
     }
 }
 

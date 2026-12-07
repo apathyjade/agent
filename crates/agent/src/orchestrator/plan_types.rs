@@ -192,6 +192,9 @@ pub struct ExecutionPlan {
     pub created_at: String,
     #[serde(default)]
     pub finished_at: Option<String>,
+    /// 计划拆解的取舍理由；旧计划没有该字段。
+    #[serde(default)]
+    pub rationale: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -481,6 +484,23 @@ mod tests {
             }
             other => panic!("expected agent task, got {other:?}"),
         }
+    }
+
+    /// 旧 `plan_json` 没有 rationale 时必须能反序列化，字段为 `None`。
+    #[test]
+    fn legacy_plan_without_rationale_deserializes() {
+        let json = serde_json::json!({
+            "id": "plan-1",
+            "session_id": "s1",
+            "source": {"type": "dynamic", "goal": "g", "generated_by": "test"},
+            "steps": [],
+            "status": "pending",
+            "created_at": "2026-01-01T00:00:00Z"
+        });
+
+        let plan: ExecutionPlan = serde_json::from_value(json).expect("deserialize");
+
+        assert!(plan.rationale.is_none());
     }
 
     #[test]

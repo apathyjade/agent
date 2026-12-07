@@ -44,6 +44,10 @@ impl PipelineAdapter {
             status: PlanStatus::Pending,
             created_at: Utc::now().to_rfc3339(),
             finished_at: None,
+            rationale: Some(format!(
+                "compiled from plan template '{}'",
+                workflow.name
+            )),
         }
     }
 

@@ -4,13 +4,14 @@
 //! 约束：规划器可见的工具目录必须与本次运行的策略一致，否则会生成
 //! 运行时必然拒绝的 `tool_call` 步骤。
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Instant;
 
 use chrono::Utc;
 use tokio::sync::Mutex;
 
+use crate::orchestrator::pipeline_adapter::PipelineAdapter;
 use crate::orchestrator::plan_error::ExecutionError;
 use crate::orchestrator::plan_types::*;
 use crate::tools::registry::ToolRegistry;
@@ -107,6 +108,20 @@ impl LlmPlanner {
                 ExecutionError::Internal("Planner response missing 'steps' array".to_string())
             })?;
         let steps = parse_plan_steps(steps_array, goal);
+        let rationale = parse_rationale(&plan_value);
+
+        // 计划理由必须可回溯：除原始响应外，再写一条只含 rationale 的留痕。
+        if let (Some(trace), Some(rationale)) = (trace, rationale.as_deref()) {
+            trace.record_meta(
+                Some(mid.as_str()),
+                Utc::now(),
+                Some(0),
+                goal,
+                Some(serde_json::json!({ "rationale": rationale }).to_string()),
+                false,
+                None,
+            );
+        }
 
         Ok(ExecutionPlan {
             id: uuid::Uuid::new_v4().to_string(),
@@ -119,7 +134,20 @@ impl LlmPlanner {
             status: PlanStatus::Pending,
             created_at: Utc::now().to_rfc3339(),
             finished_at: None,
+            rationale,
         })
+    }
+
+    /// 用命名计划模板（工作流 YAML）编译计划，不调用模型。
+    ///
+    /// 模板不存在时返回 `PlanNotFound`，调用方据此回落到 LLM 生成。
+    pub fn plan_from_template(
+        name: &str,
+        session_id: &str,
+        vars: &HashMap<String, String>,
+    ) -> Result<ExecutionPlan, ExecutionError> {
+        let workflow = PipelineAdapter::load_by_name(name)?;
+        Ok(PipelineAdapter::convert(&workflow, session_id, vars))
     }
 
     /// 收集规划器可见的工具目录（在获取 provider 锁之前完成）。
@@ -422,6 +450,16 @@ fn filter_allowed_tools(
     }
 }
 
+/// 从规划器 JSON 顶层取 `rationale`；缺失或空白视为没有理由。
+fn parse_rationale(plan_value: &serde_json::Value) -> Option<String> {
+    plan_value
+        .get("rationale")
+        .and_then(|value| value.as_str())
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .map(str::to_string)
+}
+
 /// 构造规划器的系统提示词。
 ///
 /// `tool_lines` 是预渲染的工具目录条目（`- \`name\`: ...`）。工具被禁用或
@@ -457,6 +495,7 @@ Respond with a JSON object ONLY, no other text:
 
 ```json
 {{
+  "rationale": "Why this decomposition: what you split, why these roles, what you skipped",
   "steps": [
     {{
       "id": "step_1",
@@ -490,7 +529,8 @@ researcher: fetch external references and quote sources (fetch)
 {tool_guidelines}4. Use llm_call for pure text generation (no tools needed)
 5. Use condition for branching logic
 6. Keep the plan focused — minimum steps needed to achieve the goal
-7. Label each step with a clear Chinese label describing what it does"#,
+7. Label each step with a clear Chinese label describing what it does
+8. Always fill the top-level `rationale` with the trade-offs behind this decomposition"#,
         catalog
     )
 }
@@ -684,6 +724,51 @@ mod tests {
             ExecStep::AgentTask { role, .. } => assert!(role.is_none()),
             other => panic!("expected agent_task, got {other:?}"),
         }
+    }
+
+    /// 顶层 rationale 必须原样进入计划，供 trace 与前端展示。
+    #[test]
+    fn rationale_is_read_from_planner_json() {
+        let value = serde_json::json!({
+            "rationale": "  split into explore + edit because only the parser changes  ",
+            "steps": []
+        });
+
+        assert_eq!(
+            parse_rationale(&value).as_deref(),
+            Some("split into explore + edit because only the parser changes")
+        );
+    }
+
+    /// 缺失或空白 rationale 视为没有，不写一条空留痕。
+    #[test]
+    fn blank_rationale_is_none() {
+        assert!(parse_rationale(&serde_json::json!({"steps": []})).is_none());
+        assert!(parse_rationale(&serde_json::json!({"rationale": "   "})).is_none());
+    }
+
+    /// 规划提示必须显式要求 rationale，否则模型不会主动给。
+    #[test]
+    fn planner_prompt_requests_rationale() {
+        let prompt = build_planner_prompt(&[], false);
+
+        assert!(prompt.contains("\"rationale\""));
+        assert!(prompt.contains("trade-offs"));
+    }
+
+    /// 模板名不存在时返回 `PlanNotFound`，调用方据此回落 LLM。
+    #[test]
+    fn missing_plan_template_is_not_found() {
+        let vars = HashMap::new();
+
+        let error = LlmPlanner::plan_from_template(
+            "definitely-not-a-real-plan-template",
+            "session-1",
+            &vars,
+        )
+        .expect_err("不存在的模板必须报错");
+
+        assert!(matches!(error, ExecutionError::PlanNotFound(_)));
     }
 
     #[test]

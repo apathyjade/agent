@@ -166,6 +166,21 @@ pub async fn assemble_plan(
         .map(|step| step.label.clone())
         .unwrap_or_default();
 
+    let rationale = if decomposition.intents.is_empty() {
+        "zero-intent turn: nothing to execute".to_string()
+    } else {
+        let names: Vec<&str> = decomposition
+            .intents
+            .iter()
+            .map(|item| item.intent.name.as_str())
+            .collect();
+        format!(
+            "decomposed into {} intent(s): {}",
+            names.len(),
+            names.join(", ")
+        )
+    };
+
     ExecutionPlan {
         id: uuid::Uuid::new_v4().to_string(),
         session_id: ctx.session_id.to_string(),
@@ -177,6 +192,7 @@ pub async fn assemble_plan(
         status: PlanStatus::Pending,
         created_at: chrono::Utc::now().to_rfc3339(),
         finished_at: None,
+        rationale: Some(rationale),
     }
 }
 
@@ -1324,6 +1340,7 @@ mod tests {
                 status: PlanStatus::Pending,
                 created_at: "2026-11-09T00:00:00Z".to_string(),
                 finished_at: None,
+                rationale: None,
             })
         }
     }

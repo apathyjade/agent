@@ -8,6 +8,7 @@
 //! 边界：本模块负责「一个回合」的编排，具体推理在 `agent::fast_loop` 与
 //! `agent::orchestrator`；本模块不实现工具、不直接调用 LLM provider。
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use chrono::Utc;
@@ -3400,6 +3401,34 @@ async fn plan_deep_turn(
         stage: "plan".to_string(),
     };
 
+    // FR-3.4：本轮意图共同指向一个可加载的计划模板时，优先用模板编译，
+    // 不消耗规划模型调用；模板不可用则回落 LLM 生成。
+    if let Some(name) = shared_plan_template(turn) {
+        let vars = HashMap::from([("goal".to_string(), turn.user_content.clone())]);
+        match LlmPlanner::plan_from_template(&name, &turn.session.id, &vars) {
+            Ok(plan) => {
+                if let Some(rationale) = plan.rationale.as_deref() {
+                    trace.record_meta(
+                        None,
+                        Utc::now(),
+                        Some(0),
+                        &turn.user_content,
+                        Some(serde_json::json!({ "rationale": rationale }).to_string()),
+                        false,
+                        None,
+                    );
+                }
+                log::info!("plan compiled from template '{}'", name);
+                return Ok(plan);
+            }
+            Err(error) => log::warn!(
+                "plan template '{}' is not usable, falling back to LLM: {}",
+                name,
+                error
+            ),
+        }
+    }
+
     match planner
         .generate_plan_with_policy_traced(
             &turn.user_content,
@@ -3417,6 +3446,26 @@ async fn plan_deep_turn(
             DeepFailureAction::FallbackToFast => Err(error.to_string()),
             DeepFailureAction::ReturnPartial => unreachable!(),
         },
+    }
+}
+
+/// 本轮意图共同指向的计划模板名。
+///
+/// 只有所有非空 `workflow` 都指向同一个名字时才返回它：多模板合并成一张
+/// DAG 不在本期范围内，混合时交给 LLM 生成。
+fn shared_plan_template(turn: &PreparedTurn) -> Option<String> {
+    let mut names = turn
+        .policy
+        .intents
+        .iter()
+        .filter_map(|policy| policy.intent.config.workflow.as_deref())
+        .map(str::trim)
+        .filter(|name| !name.is_empty());
+    let first = names.next()?;
+    if names.all(|name| name == first) {
+        Some(first.to_string())
+    } else {
+        None
     }
 }
 
@@ -4190,6 +4239,7 @@ mod tests {
             status: PlanStatus::Pending,
             created_at: "2026-11-09T00:00:00Z".to_string(),
             finished_at: None,
+            rationale: None,
         }
     }
 
@@ -4517,6 +4567,7 @@ mod tests {
             status: PlanStatus::Pending,
             created_at: "2026-12-04T00:00:00Z".to_string(),
             finished_at: None,
+            rationale: None,
         };
         {
             let db = state.db.lock().await;
