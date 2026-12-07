@@ -1,9 +1,10 @@
 ---
 type: task
-status: 待验收
+status: 已归档
 req: "[[prd/thinking-chain-and-multi-agent]]"
 change: role-output-metadata
 verified: c948385
+completed: 2026-12-07
 ---
 # 角色产出 metadata 固定 schema 与上游上下文注入
 
