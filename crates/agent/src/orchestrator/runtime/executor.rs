@@ -51,11 +51,15 @@ impl ExecutionRuntime {
     pub(super) async fn execute_step(
         &self,
         step: &ExecStep,
-        _step_id: &str,
+        step_id: &str,
         upstream: Option<&str>,
         cancel_flag: Arc<AtomicBool>,
         event_tx: mpsc::Sender<PlanProgressEvent>,
     ) -> Result<Value, ExecutionError> {
+        // 验证步骤单独上报阶段，便于前端区分「验证」与普通执行。
+        if step_id == crate::orchestrator::plan_types::VERIFY_STEP_ID {
+            self.emit_phase("verifying");
+        }
         match step {
             ExecStep::Pipeline { name, params } => {
                 self.execute_pipeline(name, params, event_tx, cancel_flag.clone())

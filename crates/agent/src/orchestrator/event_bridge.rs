@@ -30,6 +30,7 @@ pub fn spawn_event_bridge(events: Arc<dyn EventSink>, mut rx: mpsc::Receiver<Orc
                         OrchestrationPhase::Analyzing => "analyzing",
                         OrchestrationPhase::Planning => "planning",
                         OrchestrationPhase::Executing => "executing",
+                        OrchestrationPhase::Verifying => "verifying",
                         OrchestrationPhase::Reflecting => "reflecting",
                         OrchestrationPhase::Synthesizing => "synthesizing",
                         OrchestrationPhase::Done => "done",

@@ -666,6 +666,8 @@ export interface ExecutionPlan {
   status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled';
   created_at: string;
   finished_at?: string | null;
+  /** 计划拆解的取舍理由；旧计划没有该字段。 */
+  rationale?: string | null;
 }
 
 export interface PlanProgressEvent {

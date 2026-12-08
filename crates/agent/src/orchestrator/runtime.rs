@@ -195,6 +195,19 @@ impl ExecutionRuntime {
         }
     }
 
+    /// 向前端上报当前阶段（空内容 chunk）；没有事件出口时静默跳过。
+    fn emit_phase(&self, phase: &str) {
+        if let Some(ref events) = self.events {
+            let chunk = agent_core::ipc::StreamChunk {
+                content: String::new(),
+                done: false,
+                tool_calls: None,
+                phase: Some(phase.to_string()),
+            };
+            emit_serde(events.as_ref(), "stream_chunk", None, None, &chunk);
+        }
+    }
+
     /// 执行一个 Plan，通过 event_tx 发射进度事件。
     ///
     /// 旧版入口：以 [`PlanRunMode::Autonomous`] 运行，只报告成功或

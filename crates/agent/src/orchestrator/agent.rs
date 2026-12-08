@@ -32,6 +32,7 @@ pub enum OrchestrationPhase {
     Analyzing,
     Planning,
     Executing,
+    Verifying,
     Reflecting,
     Synthesizing,
     Done,

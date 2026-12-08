@@ -13,6 +13,7 @@ import { MessageBubble } from './MessageBubble';
 import { ChatInput } from './ChatInput';
 import { ExecutionStatusBar } from '../management/ExecutionStatusBar';
 import { PlanTimeline } from './PlanTimeline';
+import { phaseLabel } from './phaseLabel';
 import { PlanConfirmDialog } from './PlanConfirmDialog';
 import { SessionIntentSelector } from './SessionIntentSelector';
 import { IntentResolvedBadge, IntentUncertaintyNotice } from './IntentResolvedBadge';
@@ -251,22 +252,8 @@ export function ChatArea() {
           {isStreaming && currentPhase && activeToolCalls.length === 0 && !streamingContent && (
             <div className="flex items-center gap-2 px-6 py-2">
               <Loader2 size={12} className="animate-spin text-purple-500" />
-              <span className="text-xs text-purple-500 dark:text-purple-400 capitalize">
-                {currentPhase === 'classifying' && '正在分析意图...'}
-                {currentPhase === 'building_context' && '正在构建上下文...'}
-                {currentPhase === 'thinking' && '正在思考...'}
-                {currentPhase === 'executing_tool' && '正在执行工具...'}
-                {currentPhase === 'waiting_confirmation' && '等待确认工具调用...'}
-                {currentPhase === 'processing_result' && '正在处理结果...'}
-                {currentPhase === 'completed' && '完成'}
-                {![
-                  'classifying',
-                  'building_context',
-                  'thinking',
-                  'executing_tool',
-                  'processing_result',
-                  'completed',
-                ].includes(currentPhase) && currentPhase}
+              <span className="text-xs text-purple-500 dark:text-purple-400">
+                {phaseLabel(currentPhase)}
               </span>
             </div>
           )}
@@ -279,26 +266,10 @@ export function ChatArea() {
                 <div className="group">
                   <hr className="tui-divider" />
                   <div className="tui-header">
-                    {currentPhase === 'classifying' && (
-                      <>
-                        <Loader2 size={12} className="animate-spin text-purple-500" />
-                        <span className="text-purple-600 dark:text-purple-400">
-                          正在分析意图...
-                        </span>
-                      </>
-                    )}
-                    {currentPhase === 'building_context' && (
-                      <>
-                        <Loader2 size={12} className="animate-spin text-blue-500" />
-                        <span className="text-blue-600 dark:text-blue-400">正在构建上下文...</span>
-                      </>
-                    )}
-                    {currentPhase === 'thinking' && (
-                      <>
-                        <Loader2 size={12} className="animate-spin text-amber-500" />
-                        <span className="text-amber-600 dark:text-amber-400">思考中...</span>
-                      </>
-                    )}
+                    <Loader2 size={12} className="animate-spin text-purple-500" />
+                    <span className="text-purple-600 dark:text-purple-400">
+                      {phaseLabel(currentPhase)}
+                    </span>
                   </div>
                 </div>
               )}

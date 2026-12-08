@@ -2965,9 +2965,9 @@ async fn execute_deep_streaming(
             log::error!("deep planning failed, falling back to fast path: {}", error);
             emit_execution_log(
                 app_handle,
-                "error",
-                "planner",
-                format!("计划生成失败，降级到普通聊天模式: {}", error),
+                "warn",
+                "degradation",
+                format!("深度编排降级为快速回答：{}", error),
             );
             match deep_failure_action(false) {
                 DeepFailureAction::FallbackToFast => {
@@ -3003,10 +3003,17 @@ async fn run_deep_turn(
     app_handle: &Ui,
     forward_progress: bool,
 ) -> DeepAttempt {
+    // 规划阶段对前端可见：deep 路径先报 planning，拿到计划后回到 deep_think。
+    if forward_progress {
+        emit_phase(app_handle, "planning");
+    }
     let plan = match plan_deep_turn(state, turn).await {
         Ok(plan) => plan,
         Err(error) => return DeepAttempt::PlannerFailed { error },
     };
+    if forward_progress {
+        emit_phase(app_handle, "deep_think");
+    }
 
     let total_steps = plan.steps.len();
     log_turn(

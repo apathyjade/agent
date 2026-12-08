@@ -56,4 +56,22 @@ describe('PlanTimeline', () => {
     await user.click(screen.getByRole('button', { name: '跳过' }));
     expect(skipPlanStep).toHaveBeenCalledWith('step-1');
   });
+
+  it('有计划理由时默认折叠，点击后展示原文', async () => {
+    const user = userEvent.setup();
+    useStore.setState({ activePlan: { ...makePlan(), rationale: '只改解析器，因为其他模块无依赖' } });
+    render(<PlanTimeline />);
+
+    expect(screen.queryByText('只改解析器，因为其他模块无依赖')).toBeNull();
+
+    await user.click(screen.getByRole('button', { name: '拆解理由' }));
+
+    expect(screen.getByText('只改解析器，因为其他模块无依赖')).toBeTruthy();
+  });
+
+  it('没有计划理由时不渲染折叠区块', () => {
+    render(<PlanTimeline />);
+
+    expect(screen.queryByRole('button', { name: '拆解理由' })).toBeNull();
+  });
 });

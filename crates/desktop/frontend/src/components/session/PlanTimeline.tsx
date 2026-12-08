@@ -12,6 +12,8 @@ export function PlanTimeline() {
   const skipPlanStep = useStore((s) => s.skipPlanStep);
 
   const [collapsed, setCollapsed] = useState(false);
+  // 拆解理由默认折叠，避免每次执行都占用会话高度。
+  const [reasoningOpen, setReasoningOpen] = useState(false);
 
   // Auto-collapse when plan completes
   useEffect(() => {
@@ -66,6 +68,28 @@ export function PlanTimeline() {
           )}
         </div>
       </button>
+
+      {/* 拆解理由：可折叠，仅当计划带 rationale 时渲染 */}
+      {activePlan.rationale && (
+        <div className="border-t border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-850">
+          <button
+            onClick={() => setReasoningOpen(!reasoningOpen)}
+            className="w-full flex items-center gap-1 px-3 py-1.5 text-left text-xs text-gray-500 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors"
+          >
+            {reasoningOpen ? (
+              <ChevronDown size={12} className="flex-shrink-0" />
+            ) : (
+              <ChevronRight size={12} className="flex-shrink-0" />
+            )}
+            <span>拆解理由</span>
+          </button>
+          {reasoningOpen && (
+            <p className="px-4 pb-2 text-xs leading-relaxed text-gray-600 dark:text-gray-400 whitespace-pre-wrap">
+              {activePlan.rationale}
+            </p>
+          )}
+        </div>
+      )}
 
       {/* Steps list — collapsible */}
       {!collapsed && (
