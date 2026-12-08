@@ -58,6 +58,8 @@ pub struct IntentInfo {
     pub description: String,
     pub examples: Vec<String>,
     pub workflow: String,
+    /// 工具上限的新名字，与 `allowed_tools` 同值（只读兼容，切写路径前不落新列）。
+    pub tool_ceiling: Vec<String>,
     pub allowed_tools: Vec<String>,
     pub default_agent: String,
     pub scope: String,
@@ -90,6 +92,7 @@ impl From<IntentRecord> for IntentInfo {
             description: record.description,
             examples: record.examples,
             workflow: record.workflow,
+            tool_ceiling: record.allowed_tools.clone(),
             allowed_tools: record.allowed_tools,
             default_agent: record.default_agent,
             scope: record.scope,

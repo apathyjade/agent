@@ -55,6 +55,9 @@ pub struct IntentJson {
     pub workflow: String,
     #[serde(default)]
     pub allowed_tools: Vec<String>,
+    /// 工具上限的新名字；非空时优先于 `allowed_tools`（只读兼容）。
+    #[serde(default)]
+    pub tool_ceiling: Vec<String>,
     #[serde(default)]
     pub default_agent: String,
     #[serde(default = "default_scope")]
@@ -88,8 +91,18 @@ pub struct IntentJson {
     pub escalation_policy: String,
 }
 
-/// 把导入文本解析成传输条目。
-///
+impl IntentJson {
+    /// 解析实际生效的工具上限：`tool_ceiling` 非空时优先，否则回落旧字段。
+    pub fn resolved_tool_ceiling(&self) -> &[String] {
+        if self.tool_ceiling.is_empty() {
+            &self.allowed_tools
+        } else {
+            &self.tool_ceiling
+        }
+    }
+}
+
+/// 把导入文本解析成传输条目。///
 /// 这里只拒绝结构性问题（JSON 格式错误、不是数组、空数组）；字段级校验在
 /// [`to_records`] 中进行。
 pub fn parse_intent_array(json: &str) -> Result<Vec<IntentJson>> {
@@ -201,7 +214,7 @@ pub fn to_records(domain_id: &str, inputs: &[IntentJson], now: &str) -> Result<V
             description: input.description.clone(),
             examples: input.examples.clone(),
             workflow: input.workflow.clone(),
-            allowed_tools: input.allowed_tools.clone(),
+            allowed_tools: input.resolved_tool_ceiling().to_vec(),
             default_agent: input.default_agent.clone(),
             scope: input.scope.clone(),
             enabled: input.enabled,
@@ -243,6 +256,7 @@ pub fn to_json_array(intents: &[IntentRecord]) -> Result<String> {
             examples: record.examples.clone(),
             workflow: record.workflow.clone(),
             allowed_tools: record.allowed_tools.clone(),
+            tool_ceiling: Vec::new(),
             default_agent: record.default_agent.clone(),
             scope: record.scope.clone(),
             enabled: record.enabled,
@@ -274,6 +288,31 @@ mod tests {
 
     const NOW: &str = "2026-11-04T00:00:00Z";
 
+    #[test]
+    fn tool_ceiling_wins_over_allowed_tools() {
+        let mut input = entry("a", "");
+        input.allowed_tools = vec!["read_file".to_string()];
+        input.tool_ceiling = vec!["shell".to_string()];
+
+        assert_eq!(
+            input.resolved_tool_ceiling().to_vec(),
+            vec!["shell".to_string()]
+        );
+    }
+
+    #[test]
+    fn tool_ceiling_falls_back_to_allowed_tools() {
+        let input = entry("a", "");
+        assert!(input.resolved_tool_ceiling().is_empty());
+
+        let mut legacy = entry("b", "");
+        legacy.allowed_tools = vec!["read_file".to_string()];
+        assert_eq!(
+            legacy.resolved_tool_ceiling().to_vec(),
+            vec!["read_file".to_string()]
+        );
+    }
+
     /// 取出 `InvalidInput` 错误的信息，使错误的变体不匹配时立刻失败，而不是
     /// 静默按文本匹配。
     fn invalid_message(err: AppError) -> String {
@@ -291,6 +330,7 @@ mod tests {
             examples: Vec::new(),
             workflow: String::new(),
             allowed_tools: Vec::new(),
+            tool_ceiling: Vec::new(),
             default_agent: String::new(),
             scope: "global".to_string(),
             enabled: true,

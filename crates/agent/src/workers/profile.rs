@@ -171,6 +171,13 @@ pub fn effective_tools(
         effective.retain(|name| next.iter().any(|other| other == name));
     }
 
+    // FR-7.2：上限存在但交集为空时必须告警，调用方按「无工具」执行。
+    if effective.is_empty() && (intent_ceiling.is_some() || session_ceiling.is_some()) {
+        log::warn!(
+            "role '{}' has no tools after intersecting the ceilings; running without tools",
+            profile.name
+        );
+    }
     Some(effective)
 }
 
@@ -227,11 +234,8 @@ pub fn effective_tools_for_role(
         return converge(intent_ceiling, session_ceiling);
     };
 
-    let tools = effective_tools(profile, intent_ceiling, session_ceiling);
-    if tools.as_ref().is_some_and(|list| list.is_empty()) {
-        log::warn!("role '{role}' has no tools after intersecting the ceiling");
-    }
-    tools
+    // 空交集的告警在 `effective_tools` 内统一记录，这里不再重复。
+    effective_tools(profile, intent_ceiling, session_ceiling)
 }
 
 #[cfg(test)]

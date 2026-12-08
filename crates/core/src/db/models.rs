@@ -330,6 +330,25 @@ pub struct RoleConfig {
     pub escalation_policy: String,
 }
 
+impl RoleConfig {
+    /// 解析偏好角色：新字段非空直接用；否则把旧 `default_agent` 中无歧义的
+    /// worker 名映射为角色名。
+    ///
+    /// `thinker` 同时对应 planner 与 reviewer，存在歧义，返回空由调用方决定。
+    pub fn resolved_preferred_roles(&self, default_agent: &str) -> Vec<String> {
+        if !self.preferred_roles.is_empty() {
+            return self.preferred_roles.clone();
+        }
+        let role = match default_agent.trim() {
+            "code_explorer" | "explorer" => "explorer",
+            "code_editor" | "editor" => "editor",
+            "shell" | "runner" => "runner",
+            _ => return Vec::new(),
+        };
+        vec![role.to_string()]
+    }
+}
+
 /// `intents` 表的记录：领域内的一条具体处理路径。
 ///
 /// `examples` 与 `allowed_tools` 在 SQLite 中以 JSON 文本存储。
@@ -572,6 +591,29 @@ pub struct LlmTraceSummary {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resolved_preferred_roles_prefers_new_field() {
+        let config = RoleConfig {
+            preferred_roles: vec!["reviewer".to_string()],
+            ..RoleConfig::default()
+        };
+        assert_eq!(
+            config.resolved_preferred_roles("code_editor"),
+            vec!["reviewer".to_string()]
+        );
+    }
+
+    #[test]
+    fn resolved_preferred_roles_falls_back_to_unambiguous_worker() {
+        let config = RoleConfig::default();
+        assert_eq!(
+            config.resolved_preferred_roles("code_explorer"),
+            vec!["explorer".to_string()]
+        );
+        // thinker 同时对应 planner / reviewer，歧义时返回空。
+        assert!(config.resolved_preferred_roles("thinker").is_empty());
+    }
 
     fn sample_session() -> Session {
         Session {
