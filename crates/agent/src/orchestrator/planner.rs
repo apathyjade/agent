@@ -505,6 +505,9 @@ fn build_planner_prompt(tool_lines: &[String], tools_enabled: bool) -> String {
          3. Use agent_task steps only for purely textual reasoning; they have no tools either\n"
     };
 
+    // FR-5.4：规划器复用 Thinker 的 5 步推理骨架，先想清楚再输出 JSON。
+    let cot_steps = crate::workers::thinker::COT_STEPS;
+
     format!(
         r#"You are a planning expert. Your job is to decompose a user's goal into a structured execution plan.
 
@@ -550,6 +553,13 @@ editor: change files (read/write/edit/move/delete); make the smallest diff
 runner: execute commands (shell) and report exit codes faithfully
 reviewer: review what was done (read/search/list); never modifies files
 researcher: fetch external references and quote sources (fetch)
+
+## Reasoning Checklist
+
+Think through these phases internally before writing the JSON. Do not output them:
+
+{cot_steps}
+
 ## Guidelines
 1. Each step should be atomic and focused
 {tool_guidelines}4. Use llm_call for pure text generation (no tools needed)
@@ -797,6 +807,16 @@ mod tests {
     #[test]
     fn missing_plan_edges_is_empty() {
         assert!(parse_plan_edges(&serde_json::json!({"steps": []})).is_empty());
+    }
+
+    /// FR-5.4：规划提示复用 Thinker 的 5 步推理骨架。
+    #[test]
+    fn planner_prompt_includes_thinker_cot() {
+        let prompt = build_planner_prompt(&["- `read_file`: read".to_string()], true);
+
+        assert!(prompt.contains("[STEP 1: Problem Analysis]"), "{prompt}");
+        assert!(prompt.contains("[STEP 5: Execution Plan]"), "{prompt}");
+        assert!(prompt.contains("Do not output them"), "{prompt}");
     }
 
     /// 规划提示必须显式要求 rationale，否则模型不会主动给。

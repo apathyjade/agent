@@ -11,9 +11,8 @@ use crate::workers::{SubTask, WorkerAgent, WorkerKind, WorkerResult};
 use agent_core::error::Result;
 use agent_llm::provider::ProviderRegistry;
 
-const COT_SYSTEM_PROMPT: &str = r#"You are a deep thinking module. Structure your reasoning in these phases:
-
-[STEP 1: Problem Analysis]
+/// 5 步推理骨架：Thinker 与规划器共用同一份文本，避免两份提示词漂移。
+pub(crate) const COT_STEPS: &str = r#"[STEP 1: Problem Analysis]
 Analyze what the user truly needs. Identify implicit requirements, constraints, and success criteria.
 
 [STEP 2: Context Gathering]
@@ -26,9 +25,14 @@ Consider 2-3 approaches. Evaluate trade-offs for each. Identify risks and unknow
 Choose the best approach. Justify the choice. Define success criteria.
 
 [STEP 5: Execution Plan]
-Step-by-step plan with clear checkpoints. Note parallelization opportunities.
+Step-by-step plan with clear checkpoints. Note parallelization opportunities."#;
 
-Then provide your final, detailed analysis."#;
+/// Thinker 的系统提示：推理骨架 + 输出要求。
+fn cot_system_prompt() -> String {
+    format!(
+        "You are a deep thinking module. Structure your reasoning in these phases:\n\n{COT_STEPS}\n\nThen provide your final, detailed analysis."
+    )
+}
 
 /// 深度推理 worker。
 pub struct ThinkerWorker {
@@ -58,11 +62,11 @@ impl WorkerAgent for ThinkerWorker {
         let system_prompt = if let Some(ctx) = &task.context {
             format!(
                 "{}\n\nAdditional context:\n{}",
-                COT_SYSTEM_PROMPT,
+                cot_system_prompt(),
                 serde_json::to_string_pretty(ctx).unwrap_or_default()
             )
         } else {
-            COT_SYSTEM_PROMPT.to_string()
+            cot_system_prompt()
         };
 
         let content = {
