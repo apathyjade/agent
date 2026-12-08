@@ -74,11 +74,13 @@ describe('IntentManagerPage', () => {
     vi.mocked(api.listIntents).mockResolvedValue([]);
     vi.mocked(api.getRoutingConfig).mockResolvedValue({
       per_turn_routing: true,
+      orchestrate: false,
       clarify_max_rounds: 3,
       route_timeout_ms: 8000,
     });
     vi.mocked(api.setRoutingConfig).mockImplementation(async (config) => ({
       per_turn_routing: config.per_turn_routing ?? true,
+      orchestrate: config.orchestrate ?? false,
       clarify_max_rounds: config.clarify_max_rounds ?? 3,
       route_timeout_ms: config.route_timeout_ms ?? 8000,
     }));

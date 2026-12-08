@@ -37,8 +37,8 @@ use agent_core::ipc::{StreamChunk, ToolCallEvent};
 use agent_core::llm_trace::TraceCtx;
 use agent_features::persona::{PersonaInfo, PersonaResolution};
 use agent_llm::intent::{
-    DecisionEvidence, DecisionSource, Decomposition, ExecutionPolicy, IntentCandidate,
-    PathSelection, RouteContext,
+    count_file_like_tokens, select_path, DecisionEvidence, DecisionSource, Decomposition,
+    ExecutionPolicy, IntentCandidate, PathSelection, RouteContext, TaskShape,
 };
 use agent_llm::prompt::{compose, Fragment, PromptBudget};
 use rig::completion::Message;
@@ -542,7 +542,7 @@ pub async fn send_message(
                 }
                 Ok(final_row)
             }
-            PathSelection::Deep => {
+            PathSelection::Deep | PathSelection::Orchestrate => {
                 let content = execute_deep_non_streaming(state, &turn).await?;
                 let row = assistant_row(&session_id, content);
                 let db = state.db.lock().await;
@@ -782,17 +782,22 @@ async fn run_stream_turn(
         execute_planned_turn(state, app_handle, &turn, plan_id).await?
     } else {
         match turn.path {
-            PathSelection::Deep => {
+            PathSelection::Deep | PathSelection::Orchestrate => {
                 let intent_label = turn
                     .policy
                     .first()
                     .map(|item| format!("{} ({})", item.intent.id, item.intent.name))
                     .unwrap_or_else(|| "无意图".to_string());
+                let route = if turn.path == PathSelection::Orchestrate {
+                    "编排执行"
+                } else {
+                    "深度执行"
+                };
                 emit_execution_log(
                     app_handle,
                     "info",
                     "planner",
-                    format!("路由到深度执行: intent={intent_label}"),
+                    format!("路由到{route}: intent={intent_label}"),
                 );
                 emit_phase(app_handle, "deep_think");
                 execute_deep_streaming(state, app_handle, &turn).await?
@@ -1088,6 +1093,7 @@ fn path_label(path: PathSelection) -> &'static str {
     match path {
         PathSelection::Fast => "fast",
         PathSelection::Deep => "deep",
+        PathSelection::Orchestrate => "orchestrate",
     }
 }
 
@@ -1343,10 +1349,11 @@ async fn prepare_turn_with_inputs(
         .begin(session_id, turn_id, content, emit_log);
 
     // 灰度开关：关闭时不产出澄清与计划预览，回到「直接回答」的旧行为。
-    let (per_turn_routing, clarify_max_rounds) = {
+    let (per_turn_routing, orchestrate_enabled, clarify_max_rounds) = {
         let config = state.config.lock().await;
         (
             config.intent.per_turn_routing,
+            config.intent.orchestrate,
             config.intent.clarify_max_rounds.max(1),
         )
     };
@@ -1501,11 +1508,21 @@ async fn prepare_turn_with_inputs(
     let session_system_prompt = resolve_system_prompt(&inputs.session);
     let (persona_block, persona_model, persona_name) =
         resolve_persona_context(state, &inputs.session, content, active_persona_id).await;
-    // 已确认的计划由编排链路执行；其余消息按本轮拆解出的意图决定路径。
-    let path = turn_path(&policy, origin, plan_id.is_some());
+    // 已确认的计划由编排链路执行；其余消息按任务形状与本轮拆解出的意图决定路径。
+    let shape = TaskShape {
+        subgoals: policy.intents.len(),
+        files: count_file_like_tokens(content),
+        roles: distinct_role_count(&policy),
+    };
+    let path = turn_path(&policy, origin, plan_id.is_some(), shape, orchestrate_enabled);
     state.turn_logs.set_path(&turn_id, path_label(path));
     let route_summary = if plan_id.is_some() {
         "执行已确认计划".to_string()
+    } else if path == PathSelection::Orchestrate {
+        format!(
+            "编排执行（{} 个意图 / {} 个文件 / {} 类角色）",
+            shape.subgoals, shape.files, shape.roles
+        )
     } else if policy.intents.len() > 1 {
         format!("深度执行（{} 个意图）", policy.intents.len())
     } else {
@@ -1946,12 +1963,21 @@ pub(crate) fn turn_path(
     policy: &ExecutionPolicy,
     _origin: IntentOrigin,
     has_plan: bool,
+    shape: TaskShape,
+    orchestrate_enabled: bool,
 ) -> PathSelection {
-    if has_plan {
-        PathSelection::Fast
-    } else {
-        policy.path
+    select_path(policy.path, shape, orchestrate_enabled, has_plan)
+}
+
+/// 统计本轮各意图声明偏好角色的去重数量，作为编排判据的「角色数」输入。
+fn distinct_role_count(policy: &ExecutionPolicy) -> usize {
+    let mut roles = std::collections::HashSet::new();
+    for item in &policy.intents {
+        for role in &item.intent.config.preferred_roles {
+            roles.insert(role.as_str());
+        }
     }
+    roles.len()
 }
 
 /// 解析本轮要沿用的拆解结果（不依赖 `AppState`，便于单测）。
@@ -4518,14 +4544,29 @@ mod tests {
             ExecutionPolicy::from_decomposition(&decomposition_of(vec![DecomposedIntent::new(
                 deep, "do it", 0.9, false,
             )]));
+        let shape = TaskShape {
+            subgoals: 1,
+            files: 0,
+            roles: 0,
+        };
 
         assert_eq!(
-            turn_path(&policy, IntentOrigin::Fresh, false),
+            turn_path(&policy, IntentOrigin::Fresh, false, shape, false),
             PathSelection::Deep
         );
         assert_eq!(
-            turn_path(&policy, IntentOrigin::Plan, true),
+            turn_path(&policy, IntentOrigin::Plan, true, shape, false),
             PathSelection::Fast
+        );
+        // 开关开启且任务形状达标时升级为编排。
+        let big = TaskShape {
+            subgoals: 2,
+            files: 0,
+            roles: 0,
+        };
+        assert_eq!(
+            turn_path(&policy, IntentOrigin::Fresh, false, big, true),
+            PathSelection::Orchestrate
         );
     }
 

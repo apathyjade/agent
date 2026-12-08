@@ -46,6 +46,7 @@ const ROLE_OPTIONS = [
 const PATH_LABELS: Record<string, string> = {
   fast: '快速',
   deep: '深度',
+  orchestrate: '编排',
 };
 
 // ── Helpers ──
@@ -992,6 +993,18 @@ export function IntentManagerPage() {
                   className="rounded border-gray-300 text-purple-500 focus:ring-purple-500"
                 />
                 每轮自动路由
+              </label>
+              <label className="flex items-center gap-2 text-xs text-gray-600 dark:text-gray-300">
+                <input
+                  type="checkbox"
+                  aria-label="编排模式"
+                  checked={routing.orchestrate}
+                  onChange={(e) =>
+                    setRouting({ ...routing, orchestrate: e.target.checked })
+                  }
+                  className="rounded border-gray-300 text-purple-500 focus:ring-purple-500"
+                />
+                编排模式
               </label>
               <div className="w-36">
                 <label className={labelClass} htmlFor="routing-clarify-rounds">

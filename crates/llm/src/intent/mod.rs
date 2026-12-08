@@ -22,6 +22,9 @@ pub enum PathSelection {
     Fast,
     /// 走 `OrchestratorAgent`（深度推理，可做任务分解）。
     Deep,
+    /// 走编排：多意图/多文件/多角色按回合生成单张 DAG。默认关闭，由
+    /// `orchestrate` 开关灰度。
+    Orchestrate,
 }
 
 /// 单个意图行为的可序列化配置。
@@ -366,6 +369,79 @@ impl ExecutionPolicy {
     }
 }
 
+/// 任务形状：升级到编排的机械判据输入。
+///
+/// 三个维度对应 AC-4：子目标数（拆解出的意图数）、涉及文件数、需要协作的
+/// 角色种类数。任一达标即认为任务足够复杂，值得走编排。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TaskShape {
+    pub subgoals: usize,
+    pub files: usize,
+    pub roles: usize,
+}
+
+impl TaskShape {
+    /// AC-4：子目标 ≥2、或涉及文件 ≥3、或需要 ≥2 类角色时进入编排。
+    pub fn needs_orchestration(&self) -> bool {
+        self.subgoals >= 2 || self.files >= 3 || self.roles >= 2
+    }
+}
+
+/// 常见代码/文本文件扩展名，用于从用户文本里机械识别文件引用。
+const FILE_EXTENSIONS: &[&str] = &[
+    "rs", "ts", "tsx", "js", "jsx", "mjs", "cjs", "py", "go", "java", "kt", "c", "cpp", "h",
+    "hpp", "cs", "rb", "php", "swift", "scala", "sh", "sql", "json", "toml", "yaml", "yml",
+    "md", "html", "css", "scss", "vue", "svelte",
+];
+
+/// 统计用户文本中「像文件」的 token 数：含路径分隔符或以已知扩展名结尾。
+///
+/// 只做启发式计数，不解析真实路径；用于 AC-4 的「涉及文件 ≥3」判据。
+pub fn count_file_like_tokens(content: &str) -> usize {
+    content
+        .split_whitespace()
+        .filter(|token| {
+            let trimmed = token.trim_matches(|ch: char| {
+                !ch.is_alphanumeric() && ch != '/' && ch != '\\' && ch != '.' && ch != '_' && ch != '-'
+            });
+            if trimmed.is_empty() {
+                return false;
+            }
+            if trimmed.contains('/') || trimmed.contains('\\') {
+                return true;
+            }
+            match trimmed.rsplit_once('.') {
+                Some((stem, ext)) if !stem.is_empty() => FILE_EXTENSIONS
+                    .iter()
+                    .any(|known| known.eq_ignore_ascii_case(ext)),
+                _ => false,
+            }
+        })
+        .count()
+}
+
+/// 选择本回合的执行路径。
+///
+/// 优先级：
+/// - `has_plan`：已确认计划一律走 `Fast`（计划由编排链路执行）；
+/// - `orchestrate_enabled == false`：返回 `policy_path`，与旧 `turn_path` 等价；
+/// - 开关开启且任务形状达标：返回 `Orchestrate`；
+/// - 否则回落 `policy_path`（`Deep` 单意图或 `Fast`）。
+pub fn select_path(
+    policy_path: PathSelection,
+    shape: TaskShape,
+    orchestrate_enabled: bool,
+    has_plan: bool,
+) -> PathSelection {
+    if has_plan {
+        return PathSelection::Fast;
+    }
+    if orchestrate_enabled && shape.needs_orchestration() {
+        return PathSelection::Orchestrate;
+    }
+    policy_path
+}
+
 /// 启动时从 `IntentAppConfig` 快照下来的路由配置。
 ///
 /// 括号内为 [`Default`] 的取值，也是旧配置缺字段时的兜底值。
@@ -447,6 +523,72 @@ pub struct RouteTrace {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn task_shape_needs_orchestration_follows_ac4_fixed_samples() {
+        // (subgoals, files, roles, expected)
+        let samples = [
+            (1, 0, 0, false),
+            (2, 0, 0, true),
+            (1, 2, 0, false),
+            (1, 3, 0, true),
+            (1, 0, 1, false),
+            (1, 0, 2, true),
+        ];
+        for (subgoals, files, roles, expected) in samples {
+            let shape = TaskShape { subgoals, files, roles };
+            assert_eq!(
+                shape.needs_orchestration(),
+                expected,
+                "shape={shape:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn count_file_like_tokens_matches_paths_and_extensions() {
+        assert_eq!(count_file_like_tokens("改一下这个函数"), 0);
+        assert_eq!(count_file_like_tokens("看 a.rs b.ts c.py"), 3);
+        assert_eq!(count_file_like_tokens("改 src/api/session.rs 和 crates/llm"), 2);
+        // 纯数字或普通词里的点不算文件。
+        assert_eq!(count_file_like_tokens("1.5 版本和 hello.world"), 0);
+    }
+
+    #[test]
+    fn select_path_off_keeps_legacy_policy_path() {
+        let shape = TaskShape { subgoals: 3, files: 5, roles: 2 };
+        assert_eq!(
+            select_path(PathSelection::Deep, shape, false, false),
+            PathSelection::Deep
+        );
+        assert_eq!(
+            select_path(PathSelection::Fast, shape, false, false),
+            PathSelection::Fast
+        );
+    }
+
+    #[test]
+    fn select_path_on_escalates_only_when_shape_triggers() {
+        let big = TaskShape { subgoals: 2, files: 0, roles: 0 };
+        assert_eq!(
+            select_path(PathSelection::Fast, big, true, false),
+            PathSelection::Orchestrate
+        );
+        let small = TaskShape { subgoals: 1, files: 1, roles: 1 };
+        assert_eq!(
+            select_path(PathSelection::Deep, small, true, false),
+            PathSelection::Deep
+        );
+    }
+
+    #[test]
+    fn select_path_confirmed_plan_always_fast() {
+        let big = TaskShape { subgoals: 5, files: 5, roles: 5 };
+        assert_eq!(
+            select_path(PathSelection::Deep, big, true, true),
+            PathSelection::Fast
+        );
+    }
 
     fn intent_result(id: &str) -> IntentResult {
         IntentResult {

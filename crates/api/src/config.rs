@@ -174,6 +174,9 @@ pub struct IntentAppConfig {
     /// 是否按回合路由（灰度开关）。关闭时不产出回合意图事件，也不生成计划预览。
     #[serde(default)]
     pub per_turn_routing: bool,
+    /// 是否启用三级路由中的 `orchestrate`（默认关闭，关闭时行为不变）。
+    #[serde(default)]
+    pub orchestrate: bool,
     /// 单回合最多允许的澄清轮数。
     #[serde(default = "default_clarify_max_rounds")]
     pub clarify_max_rounds: u32,
@@ -274,6 +277,7 @@ impl Default for IntentAppConfig {
             routing_budget_ms: default_routing_budget_ms(),
             route_timeout_ms: default_route_timeout_ms(),
             per_turn_routing: false,
+            orchestrate: false,
             clarify_max_rounds: default_clarify_max_rounds(),
         }
     }

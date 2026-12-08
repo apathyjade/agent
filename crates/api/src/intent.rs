@@ -132,6 +132,8 @@ pub struct SessionIntentState {
 #[derive(Debug, serde::Serialize)]
 pub struct RoutingConfigInfo {
     pub per_turn_routing: bool,
+    /// 三级路由的编排开关，默认关闭。
+    pub orchestrate: bool,
     pub clarify_max_rounds: u8,
     pub route_timeout_ms: u64,
 }
@@ -148,6 +150,7 @@ pub struct PendingClarificationInfo {
 fn routing_config_info(intent: &IntentAppConfig) -> RoutingConfigInfo {
     RoutingConfigInfo {
         per_turn_routing: intent.per_turn_routing,
+        orchestrate: intent.orchestrate,
         clarify_max_rounds: u8::try_from(intent.clarify_max_rounds).unwrap_or(u8::MAX),
         route_timeout_ms: intent.route_timeout_ms,
     }
@@ -157,6 +160,7 @@ fn routing_config_info(intent: &IntentAppConfig) -> RoutingConfigInfo {
 fn apply_routing_patch(
     intent: &mut IntentAppConfig,
     per_turn_routing: Option<bool>,
+    orchestrate: Option<bool>,
     clarify_max_rounds: Option<u32>,
     route_timeout_ms: Option<u64>,
 ) -> Result<()> {
@@ -179,6 +183,9 @@ fn apply_routing_patch(
     if let Some(value) = per_turn_routing {
         intent.per_turn_routing = value;
     }
+    if let Some(value) = orchestrate {
+        intent.orchestrate = value;
+    }
     Ok(())
 }
 
@@ -192,6 +199,7 @@ pub async fn get_routing_config(state: &AppState) -> Result<RoutingConfigInfo> {
 pub async fn set_routing_config(
     state: &AppState,
     per_turn_routing: Option<bool>,
+    orchestrate: Option<bool>,
     clarify_max_rounds: Option<u32>,
     route_timeout_ms: Option<u64>,
 ) -> Result<RoutingConfigInfo> {
@@ -199,6 +207,7 @@ pub async fn set_routing_config(
     apply_routing_patch(
         &mut config.intent,
         per_turn_routing,
+        orchestrate,
         clarify_max_rounds,
         route_timeout_ms,
     )?;
@@ -1624,9 +1633,10 @@ mod tests {
             ..serde_json::from_str("{}").expect("默认配置必须能反序列化")
         };
 
-        apply_routing_patch(&mut intent, Some(true), Some(7), None).expect("合法更新必须通过");
+        apply_routing_patch(&mut intent, Some(true), Some(true), Some(7), None).expect("合法更新必须通过");
 
         assert!(intent.per_turn_routing);
+        assert!(intent.orchestrate);
         assert_eq!(intent.clarify_max_rounds, 7);
         assert_eq!(intent.route_timeout_ms, 5000, "未提供的字段必须保持不变");
     }
@@ -1638,11 +1648,11 @@ mod tests {
         let original_timeout = intent.route_timeout_ms;
 
         let rounds_err =
-            apply_routing_patch(&mut intent, None, Some(0), None).expect_err("轮数下限必须校验");
+            apply_routing_patch(&mut intent, None, None, Some(0), None).expect_err("轮数下限必须校验");
         assert!(matches!(rounds_err, AppError::InvalidInput(_)));
         assert_eq!(intent.clarify_max_rounds, original_rounds, "校验失败不得写入");
 
-        let timeout_err = apply_routing_patch(&mut intent, None, None, Some(99))
+        let timeout_err = apply_routing_patch(&mut intent, None, None, None, Some(99))
             .expect_err("超时下限必须校验");
         assert!(matches!(timeout_err, AppError::InvalidInput(_)));
         assert_eq!(intent.route_timeout_ms, original_timeout, "校验失败不得写入");

@@ -290,6 +290,8 @@ export async function getScopeUsage(): Promise<ToolUsage[]> {
 export interface RoutingConfig {
   /** 是否按每轮消息自动路由意图。 */
   per_turn_routing: boolean;
+  /** 是否启用三级路由中的编排（默认关闭，关闭时行为不变）。 */
+  orchestrate: boolean;
   /** 单次澄清最多追问轮数（1–10）。 */
   clarify_max_rounds: number;
   /** 路由超时毫秒数（100–60000）。 */

@@ -219,6 +219,7 @@ pub async fn set_routing_config(state: &AppState, params: &Value) -> Result<Valu
     let config = agent_api::intent::set_routing_config(
         state,
         optional_bool(params, "per_turn_routing")?,
+        optional_bool(params, "orchestrate")?,
         optional_u32(params, "clarify_max_rounds")?,
         route_timeout_ms,
     )

@@ -754,6 +754,7 @@ fn intent_payload(
         path: match item.intent.path {
             PathSelection::Deep => "deep".to_string(),
             PathSelection::Fast => "fast".to_string(),
+            PathSelection::Orchestrate => "orchestrate".to_string(),
         },
         probe_evidence: item.probe_evidence.clone(),
     }
