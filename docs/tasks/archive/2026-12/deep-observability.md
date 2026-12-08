@@ -1,6 +1,6 @@
 ---
 type: task
-status: 已完成
+status: 已归档
 req: "[[prd/thinking-chain-and-multi-agent]]"
 change: deep-observability
 verified: 5a34194
