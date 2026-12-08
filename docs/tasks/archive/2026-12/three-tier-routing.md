@@ -1,9 +1,10 @@
 ---
 type: task
-status: 待验收
+status: 已归档
 req: "[[prd/thinking-chain-and-multi-agent]]"
 change: three-tier-routing
 verified: 5f5e313
+completed: 2026-12-08
 ---
 # 三级路由：fast / deep-single / orchestrate
 
