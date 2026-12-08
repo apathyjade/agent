@@ -1,9 +1,10 @@
 ---
 type: task
-status: 待验收
+status: 已完成
 req: "[[prd/thinking-chain-and-multi-agent]]"
 change: deep-observability
 verified: 5a34194
+completed: 2026-12-08
 ---
 # 可观测性：阶段标记、推理理由展示与降级提示
 
@@ -21,6 +22,7 @@ verified: 5a34194
   - `PlanTimeline` 在有理据时渲染可折叠「拆解理由」（默认折叠）；
   - 阶段文案抽到 `phaseLabel.ts`，补 `planning` / `deep_think` / `verifying`，未知阶段回落「处理中...」；
   - ChatArea 两处阶段渲染改为共用 `phaseLabel`。
+- 清理：删除未挂载的 `ThinkingPanel.tsx`、`ExecutionLogPanel.tsx`（旧编排路径遗留，零引用）。
 
 ## 验证
 
