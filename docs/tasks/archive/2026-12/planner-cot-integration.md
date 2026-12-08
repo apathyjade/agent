@@ -1,9 +1,10 @@
 ---
 type: task
-status: 待验收
+status: 已归档
 req: "[[prd/thinking-chain-and-multi-agent]]"
 change: planner-cot-integration
 verified: a153e2b
+completed: 2026-12-08
 ---
 # Thinker 5 步 COT 接入 planner
 

@@ -1,9 +1,10 @@
 ---
 type: task
-status: 待验收
+status: 已归档
 req: "[[prd/thinking-chain-and-multi-agent]]"
 change: intent-config-convergence
 verified: 4785f65
+completed: 2026-12-08
 ---
 # 意图配置收敛：tool_ceiling 显式化与空交集告警
 
