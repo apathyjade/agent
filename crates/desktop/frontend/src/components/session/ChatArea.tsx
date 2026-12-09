@@ -17,7 +17,7 @@ import { phaseLabel } from './phaseLabel';
 import { PlanConfirmDialog } from './PlanConfirmDialog';
 import { SessionIntentSelector } from './SessionIntentSelector';
 import { IntentResolvedBadge, IntentUncertaintyNotice } from './IntentResolvedBadge';
-import { ToolApprovalDialog } from './ToolApprovalDialog';
+import { ToolApprovalBar } from './ToolApprovalBar';
 import { SessionLogPanel } from './SessionLogPanel';
 import { ClarifyPrompt } from './ClarifyPrompt';
 import type { Message } from '../../types';
@@ -389,9 +389,6 @@ export function ChatArea() {
       {/* Plan timeline */}
       <PlanTimeline />
 
-      {/* Tool approval gate */}
-      <ToolApprovalDialog />
-
       {/* 拆解结果确认卡 */}
       <PlanConfirmDialog
         open={planConfirmOpen}
@@ -423,6 +420,8 @@ export function ChatArea() {
       {/* Input area */}
       <div className="border-t border-gray-100 dark:border-gray-700 bg-white dark:bg-gray-900 flex-shrink-0 transition-colors">
         <div className="max-w-4xl mx-auto px-6 py-3">
+          {/* 工具审批：输入框上方的内联确认条，不弹窗 */}
+          <ToolApprovalBar />
           <ChatInput onSend={handleChatSend} disabled={isStreaming} />
         </div>
       </div>

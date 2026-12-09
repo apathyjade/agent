@@ -1289,7 +1289,11 @@ impl ExecutionRuntime {
     /// 白名单两侧都按注册表归一别名，因此计划里写 `read_file` 也能匹配到
     /// `read`；未注册的名字一律视为越界。
     pub(super) async fn validate_tool_call(&self, tool: &str) -> Result<(), ExecutionError> {
-        if !self.tools_enabled {
+        // shell 不做硬拒绝：越界或工具被全局禁用时都交给审批闸门问用户，
+        // 只有用户拒绝才失败（见 `ToolApprovalService`）。
+        let is_shell = self.tools.lock().await.canonical_name(tool).as_deref() == Some("shell");
+
+        if !self.tools_enabled && !is_shell {
             return Err(ExecutionError::StepFailed {
                 step: 0,
                 message: format!(
@@ -1301,7 +1305,7 @@ impl ExecutionRuntime {
 
         if let Some(allowed) = &self.allowed_tools {
             let permitted = self.tools.lock().await.allowed_in_scope(tool, allowed);
-            if !permitted {
+            if !permitted && !is_shell {
                 return Err(ExecutionError::StepFailed {
                     step: 0,
                     message: format!(

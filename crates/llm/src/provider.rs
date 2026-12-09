@@ -87,8 +87,6 @@ pub type ToolMetaMap = HashMap<String, ToolPolicyMeta>;
 /// 审批名单。
 #[derive(Debug, Clone, Default)]
 pub struct ToolPolicy {
-    /// 无条件拒绝。
-    pub deny_list: Vec<String>,
     /// 无条件放行。
     pub allow_list: Vec<String>,
     /// 必须人工确认。
@@ -102,23 +100,20 @@ pub enum ApprovalDecision {
     Allow,
     /// 需要人工确认。
     Confirm,
-    /// 拒绝执行，附带模型可见的原因。
-    Deny(String),
 }
 
 /// 判定一次工具调用是否需要确认。
 ///
-/// 优先级：拒绝名单 → 放行名单 → 确认名单 → 调用级 footprint →
+/// 优先级：放行名单 → 确认名单 → 调用级 footprint →
 /// 工具级 `destructive` 注解 → 放行。
+///
+/// 这里没有「按名字直接拒绝」的分支：拒绝只能由用户在审批时给出。
 pub fn decide(
     policy: &ToolPolicy,
     tool_name: &str,
     annotations: &ToolAnnotations,
     footprint: Option<&Touches>,
 ) -> ApprovalDecision {
-    if policy.deny_list.iter().any(|name| name == tool_name) {
-        return ApprovalDecision::Deny(format!("Tool '{}' is denied by policy", tool_name));
-    }
     if policy.allow_list.iter().any(|name| name == tool_name) {
         return ApprovalDecision::Allow;
     }
@@ -599,24 +594,9 @@ mod tests {
 
     fn policy() -> ToolPolicy {
         ToolPolicy {
-            deny_list: vec!["danger".to_string()],
             allow_list: vec!["trusted".to_string()],
             confirm_list: vec!["ask".to_string()],
         }
-    }
-
-    #[test]
-    fn deny_list_wins_over_allow_list() {
-        let policy = ToolPolicy {
-            deny_list: vec!["tool".to_string()],
-            allow_list: vec!["tool".to_string()],
-            confirm_list: Vec::new(),
-        };
-
-        assert!(matches!(
-            decide(&policy, "tool", &annotations(false, true), None),
-            ApprovalDecision::Deny(_)
-        ));
     }
 
     #[test]

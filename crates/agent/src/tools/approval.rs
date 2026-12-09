@@ -100,7 +100,10 @@ impl ApprovalGate for ToolApprovalService {
         );
         emit_phase(self.events.as_ref(), "waiting_confirmation");
 
-        let approved =
+        let approved = if tool_name == "shell" {
+            // shell 没有超时：用户没看到提示不等于拒绝。
+            rx.await.unwrap_or_default()
+        } else {
             match tokio::time::timeout(Duration::from_secs(APPROVAL_TIMEOUT_SECS), rx).await {
                 Ok(Ok(approved)) => approved,
                 Ok(Err(_)) => false,
@@ -112,7 +115,8 @@ impl ApprovalGate for ToolApprovalService {
                     );
                     false
                 }
-            };
+            }
+        };
         emit_phase(self.events.as_ref(), "thinking");
 
         // 超时 / 取消后清掉残留；`respond` 已经移除时这里是空操作。

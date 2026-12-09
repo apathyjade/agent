@@ -382,6 +382,28 @@ impl ToolRegistry {
         let base_owned = base.map(Path::to_path_buf);
         async move {
             if denied {
+                // shell 不做硬拒绝：越界时先问用户，只有用户拒绝才失败。
+                // 其它工具的白名单仍是安全边界，越界直接报错。
+                let is_shell = self.canonical_name(&name_owned).as_deref() == Some("shell");
+                if let (true, Some(gate)) = (is_shell, self.gate.as_ref()) {
+                    let call_id = format!("scope-{}", uuid::Uuid::new_v4());
+                    let approved = gate
+                        .request(
+                            &call_id,
+                            "shell",
+                            &input,
+                            "This shell call is outside the current tool scope and needs confirmation",
+                        )
+                        .await;
+                    if approved {
+                        return self
+                            .run_entry(&name_owned, input, base_owned.as_deref())
+                            .await;
+                    }
+                    return Err(AppError::ApprovalDenied(
+                        "User rejected this tool call".to_string(),
+                    ));
+                }
                 return Err(AppError::Tool(format!(
                     "Tool '{}' is not allowed in this scope",
                     name_owned
@@ -419,9 +441,6 @@ impl ToolRegistry {
                 base.or(self.root.as_deref()),
             ) {
                 ApprovalDecision::Allow => {}
-                ApprovalDecision::Deny(reason) => {
-                    return Err(AppError::ApprovalDenied(reason));
-                }
                 ApprovalDecision::Confirm => {
                     let call_id = format!("deep-{}", uuid::Uuid::new_v4());
                     let approved = gate
@@ -516,6 +535,7 @@ impl Default for ToolRegistry {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use agent_llm::provider::ToolPolicy;
     use rig::message::ToolName;
     use rig::tool::{DynamicTool, ToolExecutionError, ToolOutput};
     use serde_json::json;
@@ -633,6 +653,80 @@ mod tests {
         let message = error.to_string();
         assert!(message.contains("not allowed in this scope"), "{message}");
         assert!(message.contains("write"), "{message}");
+    }
+
+    /// 固定答复的审批闸门。
+    struct FixedGate {
+        approved: bool,
+        policy: ToolPolicy,
+    }
+
+    #[async_trait::async_trait]
+    impl ApprovalGate for FixedGate {
+        fn policy(&self) -> &ToolPolicy {
+            &self.policy
+        }
+
+        async fn request(
+            &self,
+            _call_id: &str,
+            _tool_name: &str,
+            _arguments: &Value,
+            _reason: &str,
+        ) -> bool {
+            self.approved
+        }
+    }
+
+    fn shell_registry_with_gate(approved: bool) -> ToolRegistry {
+        let mut registry = fake_registry(&["shell"]);
+        registry.set_gate(std::sync::Arc::new(FixedGate {
+            approved,
+            policy: ToolPolicy::default(),
+        }));
+        registry
+    }
+
+    #[tokio::test]
+    async fn out_of_scope_shell_asks_the_user_instead_of_refusing() {
+        let registry = shell_registry_with_gate(true);
+
+        let value = registry
+            .execute_with_policy(
+                "shell",
+                json!({ "command": "echo hi" }),
+                Some(&["read".to_string()]),
+            )
+            .await
+            .expect("用户允许后必须执行");
+
+        assert_eq!(value, Value::String("ok".to_string()));
+    }
+
+    #[tokio::test]
+    async fn out_of_scope_shell_alias_also_asks() {
+        let registry = shell_registry_with_gate(true);
+
+        assert!(registry
+            .execute_with_policy(
+                "bash",
+                json!({ "command": "echo hi" }),
+                Some(&["read".to_string()]),
+            )
+            .await
+            .is_ok());
+    }
+
+    #[tokio::test]
+    async fn out_of_scope_shell_fails_only_after_user_rejects() {
+        let registry = shell_registry_with_gate(false);
+
+        let error = registry
+            .execute_with_policy("shell", json!({}), Some(&["read".to_string()]))
+            .await
+            .expect_err("用户拒绝后必须失败");
+
+        assert!(error.to_string().contains("User rejected"), "{error}");
     }
 
     #[tokio::test]

@@ -194,10 +194,6 @@ impl AgentHook for ToolPolicyHook {
             );
 
             match decision {
-                ApprovalDecision::Deny(reason) => {
-                    record(&state, &call_id, ToolCallStatus::PolicyDenied);
-                    DispatchAction::skip(reason)
-                }
                 ApprovalDecision::Allow => {
                     if tool_name == "shell" {
                         state
