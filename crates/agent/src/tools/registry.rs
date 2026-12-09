@@ -18,7 +18,7 @@ use crate::tools::convert::{into_dynamic, ToolEntry};
 use crate::tools::rig_tools;
 use agent_core::error::{AppError, Result};
 use agent_llm::provider::{
-    apply_workspace_trust, decide, ApprovalDecision, ApprovalGate, ToolPolicyMeta, ToolRuntime,
+    apply_workspace_trust, decide, ApprovalDecision, ApprovalGate, ToolPolicy, ToolPolicyMeta, ToolRuntime,
 };
 
 /// 工具别名表：把常见替代写法映射到已注册的工具名。
@@ -45,6 +45,21 @@ fn tool_aliases() -> HashMap<&'static str, &'static str> {
     m.insert("python", "shell");
     m.insert("code_executor", "shell");
     m
+}
+
+/// 两组工具上限的交集；任一为 `None` 时取另一侧。
+fn intersect_opt(base: Option<&[String]>, cap: Option<&[String]>) -> Option<Vec<String>> {
+    match (base, cap) {
+        (None, None) => None,
+        (Some(list), None) => Some(list.to_vec()),
+        (None, Some(cap)) => Some(cap.to_vec()),
+        (Some(list), Some(cap)) => Some(
+            list.iter()
+                .filter(|name| cap.iter().any(|allowed| allowed == *name))
+                .cloned()
+                .collect(),
+        ),
+    }
 }
 
 /// 工具按需解析钩子（例如 MCP 按需连接）。
@@ -207,6 +222,47 @@ impl ToolRegistry {
             })
             .collect();
         self.runtime_from(entries, base)
+    }
+
+    /// 同 [`Self::tool_runtime_in`]，但按运行级 [`RunPolicy`] 收窄工具并覆盖审批名单。
+    ///
+    /// `Deny` 移除工具，`Ask` 进入确认名单，`Allow` 进入放行名单；未命中规则按放行处理。
+    pub fn tool_runtime_with_policy(
+        &self,
+        allowed: Option<&[String]>,
+        base: Option<&Path>,
+        policy: &crate::tools::policy::RunPolicy,
+    ) -> ToolRuntime {
+        let capped = intersect_opt(allowed, policy.tools.as_deref());
+        let mut entries = Vec::new();
+        let mut allow_list = Vec::new();
+        let mut confirm_list = Vec::new();
+
+        for entry in self.active(capped.as_deref()) {
+            let name = entry.name();
+            let effect = crate::tools::policy::effect_for(&policy.rules, &name, "*")
+                .unwrap_or(crate::workers::agent_def::Effect::Allow);
+            match effect {
+                crate::workers::agent_def::Effect::Deny => continue,
+                crate::workers::agent_def::Effect::Ask => confirm_list.push(name),
+                crate::workers::agent_def::Effect::Allow => allow_list.push(name),
+            }
+            entries.push(match base {
+                Some(base) => self.bind_entry(entry, base),
+                None => entry,
+            });
+        }
+
+        let mut runtime = self.runtime_from(entries, base);
+        let gate = crate::tools::policy::ScopedGate::new(
+            self.gate.clone(),
+            ToolPolicy {
+                allow_list,
+                confirm_list,
+            },
+        );
+        runtime.approval = Some(Arc::new(gate));
+        runtime
     }
 
     /// 内置工具换成绑定工作区的版本；MCP 工具与无法绑定的条目原样返回。
