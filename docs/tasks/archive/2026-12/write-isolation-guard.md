@@ -1,9 +1,10 @@
 ---
 type: task
-status: 待验收
+status: 已归档
 req: "[[prd/thinking-chain-and-multi-agent]]"
 change: write-isolation-guard
 verified: 3c13b2a
+completed: 2026-12-09
 ---
 # 写隔离保障与回归锁定（FR-4.5）
 
