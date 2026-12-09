@@ -89,6 +89,20 @@ pub struct Session {
     /// 以维持与前端和数据库的契约。
     #[serde(default = "default_intent_domain_mode")]
     pub intent_domain_mode: String,
+    /// 父会话 id；`None` 表示主会话（不是子代理会话）。
+    #[serde(default)]
+    pub parent_session_id: Option<String>,
+    /// 运行该会话的 agent id；`None` 表示未记录（历史会话或普通聊天）。
+    #[serde(default)]
+    pub agent_id: Option<String>,
+    /// 会话类型：`primary`（用户主会话）或 `subagent`（子代理会话）。
+    #[serde(default = "default_session_kind")]
+    pub kind: String,
+}
+
+/// [`Session::kind`] 的默认值；旧数据与未显式设置时都是主会话。
+fn default_session_kind() -> String {
+    "primary".to_string()
 }
 
 /// [`Session::intent_domain_mode`] 的默认值；读取旧版本持久化数据时同样适用。
@@ -634,6 +648,9 @@ mod tests {
             project_id: None,
             intent_domain_id: Some("domain-a".to_string()),
             intent_domain_mode: "pinned".to_string(),
+            parent_session_id: None,
+            agent_id: None,
+            kind: "primary".to_string(),
         }
     }
 

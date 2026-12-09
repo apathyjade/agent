@@ -18,17 +18,100 @@ impl Database {
     /// （即新会话的默认领域）；其余字段按传入值原样写入。只影响这一列，不做其他联动。
     pub fn create_session(&self, sess: &Session) -> Result<()> {
         self.conn.execute(
-            "INSERT INTO sessions (id, title, model_id, system_prompt, persona_id, config, title_source, archived, created_at, updated_at, mode, execution_status, active_plan_id, project_id, intent_domain_id, intent_domain_mode, provider)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, COALESCE(?15, (SELECT id FROM intent_domains WHERE is_active = 1 LIMIT 1)), ?16, ?17)",
-            params![sess.id, sess.title, sess.model_id, sess.system_prompt, sess.persona_id, sess.config, sess.title_source, sess.archived as i32, sess.created_at, sess.updated_at, sess.mode, sess.execution_status, sess.active_plan_id, sess.project_id, sess.intent_domain_id, sess.intent_domain_mode, sess.provider],
+            "INSERT INTO sessions (id, title, model_id, system_prompt, persona_id, config, title_source, archived, created_at, updated_at, mode, execution_status, active_plan_id, project_id, intent_domain_id, intent_domain_mode, provider, parent_session_id, agent_id, kind)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, COALESCE(?15, (SELECT id FROM intent_domains WHERE is_active = 1 LIMIT 1)), ?16, ?17, ?18, ?19, ?20)",
+            params![sess.id, sess.title, sess.model_id, sess.system_prompt, sess.persona_id, sess.config, sess.title_source, sess.archived as i32, sess.created_at, sess.updated_at, sess.mode, sess.execution_status, sess.active_plan_id, sess.project_id, sess.intent_domain_id, sess.intent_domain_mode, sess.provider, sess.parent_session_id, sess.agent_id, sess.kind],
         )?;
         Ok(())
+    }
+
+    /// 为子代理创建一个子会话并落库；返回从数据库读回的行。
+    ///
+    /// 子会话 `kind = "subagent"`，继承父会话的 `project_id`，
+    /// `provider` 与 `model_id` 由调用方按解析后的 agent 配置传入。
+    pub fn create_subagent_session(
+        &self,
+        parent_session_id: &str,
+        agent_id: &str,
+        title: &str,
+        model_id: &str,
+        provider: &str,
+    ) -> Result<Session> {
+        let project_id = self
+            .get_session(parent_session_id)?
+            .and_then(|parent| parent.project_id);
+        let now = chrono::Utc::now().to_rfc3339();
+        let session = Session {
+            id: uuid::Uuid::new_v4().to_string(),
+            title: title.to_string(),
+            model_id: model_id.to_string(),
+            provider: provider.to_string(),
+            system_prompt: None,
+            persona_id: None,
+            config: None,
+            title_source: "auto_generated".to_string(),
+            archived: false,
+            created_at: now.clone(),
+            updated_at: now,
+            mode: "chat".to_string(),
+            execution_status: r#"{"type":"idle"}"#.to_string(),
+            active_plan_id: None,
+            project_id,
+            intent_domain_id: None,
+            intent_domain_mode: "none".to_string(),
+            parent_session_id: Some(parent_session_id.to_string()),
+            agent_id: Some(agent_id.to_string()),
+            kind: "subagent".to_string(),
+        };
+        self.create_session(&session)?;
+        self.get_session(&session.id)?.ok_or_else(|| {
+            crate::error::AppError::Database(rusqlite::Error::QueryReturnedNoRows)
+        })
+    }
+
+    /// 按父会话 id 列出子会话，按创建时间升序。
+    pub fn child_sessions(&self, parent_session_id: &str) -> Result<Vec<Session>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, title, model_id, system_prompt, persona_id, config, title_source, archived, created_at, updated_at, mode, execution_status, active_plan_id, project_id, intent_domain_id, intent_domain_mode, provider, parent_session_id, agent_id, kind FROM sessions WHERE parent_session_id = ?1 ORDER BY created_at ASC",
+        )?;
+        let sessions = stmt
+            .query_map(params![parent_session_id], |row| {
+                let intent_domain_id: Option<String> = row.get(14)?;
+                let stored_mode: String = row.get(15)?;
+                Ok(Session {
+                    id: row.get(0)?,
+                    title: row.get(1)?,
+                    model_id: row.get(2)?,
+                    provider: row.get(16)?,
+                    system_prompt: row.get(3)?,
+                    persona_id: row.get(4)?,
+                    config: row.get(5)?,
+                    title_source: row.get(6)?,
+                    archived: row.get::<_, i32>(7)? != 0,
+                    created_at: row.get(8)?,
+                    updated_at: row.get(9)?,
+                    mode: row.get(10)?,
+                    execution_status: row.get(11)?,
+                    active_plan_id: row.get(12)?,
+                    project_id: row.get(13)?,
+                    intent_domain_mode: normalize_intent_domain_mode(
+                        intent_domain_id.as_deref(),
+                        &stored_mode,
+                    ),
+                    intent_domain_id,
+                    parent_session_id: row.get(17)?,
+                    agent_id: row.get(18)?,
+                    kind: row.get(19)?,
+                })
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        Ok(sessions)
     }
 
     /// 列出全部会话（含已归档），按 `updated_at` 倒序。
     pub fn list_sessions(&self) -> Result<Vec<Session>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, title, model_id, system_prompt, persona_id, config, title_source, archived, created_at, updated_at, mode, execution_status, active_plan_id, project_id, intent_domain_id, intent_domain_mode, provider FROM sessions ORDER BY updated_at DESC",
+            "SELECT id, title, model_id, system_prompt, persona_id, config, title_source, archived, created_at, updated_at, mode, execution_status, active_plan_id, project_id, intent_domain_id, intent_domain_mode, provider, parent_session_id, agent_id, kind FROM sessions ORDER BY updated_at DESC",
         )?;
         let sessions = stmt
             .query_map([], |row| {
@@ -55,6 +138,9 @@ impl Database {
                         &stored_mode,
                     ),
                     intent_domain_id,
+                    parent_session_id: row.get(17)?,
+                    agent_id: row.get(18)?,
+                    kind: row.get(19)?,
                 })
             })?
             .collect::<std::result::Result<Vec<_>, _>>()?;
@@ -64,7 +150,7 @@ impl Database {
     /// 按 id 取会话；不存在返回 `None`。
     pub fn get_session(&self, id: &str) -> Result<Option<Session>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, title, model_id, system_prompt, persona_id, config, title_source, archived, created_at, updated_at, mode, execution_status, active_plan_id, project_id, intent_domain_id, intent_domain_mode, provider FROM sessions WHERE id = ?1",
+            "SELECT id, title, model_id, system_prompt, persona_id, config, title_source, archived, created_at, updated_at, mode, execution_status, active_plan_id, project_id, intent_domain_id, intent_domain_mode, provider, parent_session_id, agent_id, kind FROM sessions WHERE id = ?1",
         )?;
         let sess = stmt
             .query_row(params![id], |row| {
@@ -91,6 +177,9 @@ impl Database {
                         &stored_mode,
                     ),
                     intent_domain_id,
+                    parent_session_id: row.get(17)?,
+                    agent_id: row.get(18)?,
+                    kind: row.get(19)?,
                 })
             })
             .optional()?;

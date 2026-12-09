@@ -1096,6 +1096,9 @@ mod tests {
             project_id: None,
             intent_domain_id: domain_id.map(str::to_string),
             intent_domain_mode: mode.to_string(),
+            parent_session_id: None,
+            agent_id: None,
+            kind: "primary".to_string(),
         }
     }
 

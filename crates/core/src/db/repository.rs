@@ -685,6 +685,26 @@ impl Database {
             )?;
         }
 
+        // 迁移 v15：为 sessions 增加父子关系与 agent 归属。
+        // 旧行保持主会话语义（kind='primary'、parent_session_id 为 NULL），
+        // 因此升级不改变既有会话的可读性与归属。
+        let has_parent_col = conn
+            .query_row(
+                "SELECT COUNT(*) FROM pragma_table_info('sessions') WHERE name='parent_session_id'",
+                [],
+                |row| row.get::<_, i32>(0),
+            )
+            .unwrap_or(0);
+
+        if has_parent_col == 0 {
+            conn.execute_batch(
+                "ALTER TABLE sessions ADD COLUMN parent_session_id TEXT;
+                 ALTER TABLE sessions ADD COLUMN agent_id TEXT;
+                 ALTER TABLE sessions ADD COLUMN kind TEXT NOT NULL DEFAULT 'primary';
+                 CREATE INDEX IF NOT EXISTS idx_sessions_parent ON sessions(parent_session_id);",
+            )?;
+        }
+
         // 迁移 v12：为 messages 增加工具名，避免历史里的工具结果只能叫 "tool"。
         let has_tool_name = conn
             .query_row(
@@ -1070,7 +1090,7 @@ impl Database {
     /// 取归属某项目的会话，按 `updated_at` 倒序。
     pub fn get_sessions_by_project(&self, project_id: &str) -> Result<Vec<Session>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, title, model_id, system_prompt, persona_id, config, title_source, archived, created_at, updated_at, mode, execution_status, active_plan_id, project_id, intent_domain_id, intent_domain_mode, provider
+            "SELECT id, title, model_id, system_prompt, persona_id, config, title_source, archived, created_at, updated_at, mode, execution_status, active_plan_id, project_id, intent_domain_id, intent_domain_mode, provider, parent_session_id, agent_id, kind
              FROM sessions WHERE project_id = ?1 ORDER BY updated_at DESC",
         )?;
         let sessions = stmt
@@ -1098,6 +1118,9 @@ impl Database {
                         &stored_mode,
                     ),
                     intent_domain_id,
+                    parent_session_id: row.get(17)?,
+                    agent_id: row.get(18)?,
+                    kind: row.get(19)?,
                 })
             })?
             .collect::<std::result::Result<Vec<_>, _>>()?;
@@ -1132,6 +1155,9 @@ mod tests {
             project_id: None,
             intent_domain_id: None,
             intent_domain_mode: "none".to_string(),
+            parent_session_id: None,
+            agent_id: None,
+            kind: "primary".to_string(),
         }
     }
 
@@ -1215,6 +1241,71 @@ mod tests {
             mode, "none",
             "既有会话的 intent_domain_mode 必须默认为 none"
         );
+    }
+
+    #[test]
+    fn migrates_sessions_parent_child_columns_idempotently() {
+        let conn = Connection::open_in_memory().unwrap();
+        Database::init_tables(&conn).unwrap();
+        conn.execute(
+            "INSERT INTO sessions (id, title, model_id, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?4)",
+            params!["legacy-session", "旧会话", "model-a", TEST_TS],
+        )
+        .unwrap();
+
+        Database::migrate_tables(&conn).unwrap();
+        // 与既有迁移一致：第二次执行必须是空操作。
+        Database::migrate_tables(&conn).unwrap();
+
+        let columns: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM pragma_table_info('sessions')
+                 WHERE name IN ('parent_session_id', 'agent_id', 'kind')",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(columns, 3, "升级后 sessions 必须存在父子关系三列");
+
+        let (parent, agent, kind): (Option<String>, Option<String>, String) = conn
+            .query_row(
+                "SELECT parent_session_id, agent_id, kind FROM sessions WHERE id = 'legacy-session'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap();
+        assert!(parent.is_none(), "旧会话必须没有父会话");
+        assert!(agent.is_none(), "旧会话必须没有 agent 归属");
+        assert_eq!(kind, "primary", "旧会话必须回落为主会话");
+
+        let index: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master
+                 WHERE type='index' AND name='idx_sessions_parent'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(index, 1, "必须建立父会话索引");
+    }
+
+    #[test]
+    fn subagent_session_round_trips_parent_and_lists_children() {
+        let db = Database::new_test().expect("in-memory db");
+        db.create_session(&mk_session("parent")).expect("create parent");
+
+        let child = db
+            .create_subagent_session("parent", "reviewer", "审查改动", "model-a", "test")
+            .expect("create child");
+        assert_eq!(child.parent_session_id.as_deref(), Some("parent"));
+        assert_eq!(child.agent_id.as_deref(), Some("reviewer"));
+        assert_eq!(child.kind, "subagent");
+
+        let children = db.child_sessions("parent").expect("list children");
+        assert_eq!(children.len(), 1);
+        assert_eq!(children[0].id, child.id);
+        assert!(db.child_sessions(&child.id).expect("no grandchildren").is_empty());
     }
 
     #[test]

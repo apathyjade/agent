@@ -311,6 +311,9 @@ pub async fn create_session(
         project_id,
         intent_domain_id,
         intent_domain_mode: intent_domain_mode.to_string(),
+        parent_session_id: None,
+        agent_id: None,
+        kind: "primary".to_string(),
     };
 
     db.create_session(&sess)?;
@@ -4271,6 +4274,9 @@ mod tests {
             project_id: None,
             intent_domain_id: Some("test.domain".to_string()),
             intent_domain_mode: MODE_PINNED.to_string(),
+            parent_session_id: None,
+            agent_id: None,
+            kind: "primary".to_string(),
         }
     }
 

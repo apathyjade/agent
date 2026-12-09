@@ -1797,6 +1797,9 @@ mod tests {
             project_id: None,
             intent_domain_id: None,
             intent_domain_mode: "none".to_string(),
+            parent_session_id: None,
+            agent_id: None,
+            kind: "primary".to_string(),
         })
         .expect("create session");
     }
