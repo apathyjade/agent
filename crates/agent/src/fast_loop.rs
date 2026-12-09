@@ -175,6 +175,12 @@ pub struct ToolLoop {
     workspace: Option<std::path::PathBuf>,
     /// 原文留痕出口；`None` 时不记录（测试与后台内部调用）。
     trace: Option<TraceCtx>,
+    /// 本回合所属会话 id；绑定后才会暴露 `subagent` 工具。
+    session_id: Option<String>,
+    /// 本回合的运行级权限策略；`None` 时沿用全局审批名单。
+    policy: Option<crate::tools::policy::RunPolicy>,
+    /// 本回合允许启动的子代理 `(id, description)`；`None` 表示不暴露该工具。
+    subagent_agents: Option<Vec<(String, String)>>,
 }
 
 impl ToolLoop {
@@ -186,6 +192,9 @@ impl ToolLoop {
             max_iterations: 10,
             workspace: None,
             trace: None,
+            session_id: None,
+            policy: None,
+            subagent_agents: None,
         }
     }
 
@@ -207,6 +216,53 @@ impl ToolLoop {
         self
     }
 
+    /// 绑定本回合的会话 id：只有绑定时才会向模型暴露 `subagent` 工具。
+    pub fn with_session_id(mut self, session_id: Option<String>) -> Self {
+        self.session_id = session_id;
+        self
+    }
+
+    /// 绑定本回合的运行级权限策略。
+    pub fn with_policy(mut self, policy: Option<crate::tools::policy::RunPolicy>) -> Self {
+        self.policy = policy;
+        self
+    }
+
+    /// 绑定本回合可启动的子代理列表（已按权限收窄）。
+    pub fn with_subagent_agents(mut self, agents: Option<Vec<(String, String)>>) -> Self {
+        self.subagent_agents = agents;
+        self
+    }
+
+    /// 按会话、策略与临时工具组装本轮的工具集合。
+    async fn build_runtime(
+        &self,
+        tools_enabled: bool,
+        allowed_tools: Option<&[String]>,
+    ) -> ToolRuntime {
+        if !tools_enabled {
+            return ToolRuntime::empty();
+        }
+        let registry = self.tools.lock().await;
+        let extra = match (&self.session_id, &self.subagent_agents) {
+            (Some(parent), Some(agents)) => registry.subagent_entry(parent, agents.clone()),
+            _ => None,
+        };
+        match &self.policy {
+            Some(policy) => registry.tool_runtime_with_policy(
+                allowed_tools,
+                self.workspace.as_deref(),
+                policy,
+                extra,
+            ),
+            None => registry.tool_runtime_with_extra(
+                allowed_tools,
+                self.workspace.as_deref(),
+                extra,
+            ),
+        }
+    }
+
     /// 非流式运行。
     ///
     /// 接收调用方已构造好的 `Vec<Message>`，拆出系统提示词与最后一条用户消息，
@@ -225,14 +281,7 @@ impl ToolLoop {
         };
 
         let (preamble, prompt, history) = extract_chat_params(messages);
-        let tools = {
-            let registry = self.tools.lock().await;
-            if tools_enabled {
-                registry.tool_runtime_in(allowed_tools.as_deref(), self.workspace.as_deref())
-            } else {
-                ToolRuntime::empty()
-            }
-        };
+        let tools = self.build_runtime(tools_enabled, allowed_tools.as_deref()).await;
         let max_turns = self.max_iterations.max(1);
 
         // 非流式入口拿不到逐轮事件，只能记一条整体调用（标注非重建）。
@@ -299,14 +348,7 @@ impl ToolLoop {
             registry.get(model_id)?
         };
         let (preamble, prompt, history) = extract_chat_params(messages);
-        let tools = {
-            let registry = self.tools.lock().await;
-            if tools_enabled {
-                registry.tool_runtime_in(allowed_tools.as_deref(), self.workspace.as_deref())
-            } else {
-                ToolRuntime::empty()
-            }
-        };
+        let tools = self.build_runtime(tools_enabled, allowed_tools.as_deref()).await;
         let max_turns = self.max_iterations.max(1);
         let trace = self.trace.clone();
         // 后台任务要求 `'static`：模型 id 先转成自有字符串。
@@ -476,10 +518,7 @@ impl ToolLoop {
             let registry = self.providers.lock().await;
             registry.get(model_id)?
         };
-        let tools = {
-            let registry = self.tools.lock().await;
-            registry.tool_runtime_in(allowed_tools.as_deref(), self.workspace.as_deref())
-        };
+        let tools = self.build_runtime(true, allowed_tools.as_deref()).await;
         let max_turns = self.max_iterations.max(1);
 
         provider

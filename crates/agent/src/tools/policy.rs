@@ -179,7 +179,7 @@ mod tests {
             ],
             subagent_rules: Vec::new(),
         };
-        let runtime = registry.tool_runtime_with_policy(None, None, &policy);
+        let runtime = registry.tool_runtime_with_policy(None, None, &policy, None);
         assert!(!runtime.meta.contains_key("shell"));
         let gate = runtime.approval.expect("scoped gate");
         assert!(gate.policy().confirm_list.iter().any(|name| name == "fetch"));

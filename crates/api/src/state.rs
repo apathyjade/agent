@@ -99,6 +99,10 @@ pub struct AppState {
     pub turn_logs: Arc<TurnLogBook>,
     /// LLM 原文留痕收集器：与 `turn_logs` 同生命周期，供各调用点投递。
     pub llm_traces: Arc<TurnTraceBook>,
+    /// 运行时 agent 目录：内置种子 + 全局/项目文件定义。
+    pub agents: Arc<std::sync::RwLock<Arc<agent_engine::workers::agent_def::AgentCatalog>>>,
+    /// 子代理后台任务表；也是 `subagent` 工具的运行器。
+    pub background: Arc<crate::subagent_runner::BackgroundRuns>,
 }
 
 impl AppState {
@@ -139,20 +143,29 @@ impl AppState {
         // 兜底模型只认系统设置；未配置时保持为空，不再猜「第一个可用模型」。
         providers.set_default_model_id(config.default_model_id(&models).as_deref());
         let providers_arc = Arc::new(Mutex::new(providers));
+        // 默认根目录：全局设置有效则用它，否则用应用数据目录下的兜底工作区。
+        let workspace_root = db
+            .get_setting("default_workspace")
+            .ok()
+            .flatten()
+            .map(std::path::PathBuf::from)
+            .filter(|p| p.is_dir())
+            .unwrap_or_else(|| crate::config::fallback_workspace_dir(&paths));
+        // 全局 agent 目录与应用状态同源：`<config_dir>/agent/agents`。
+        let global_agents = paths.config_dir.join("agents");
+        let agent_catalog = Arc::new(agent_features::agents::discovery::load_catalog(
+            &workspace_root,
+            &global_agents,
+        ));
+        let agents = Arc::new(std::sync::RwLock::new(agent_catalog));
+        let background = Arc::new(crate::subagent_runner::BackgroundRuns::new());
         // 内置工具的启用状态来自配置；MCP 工具在注册时自行决定，不受影响。
         let (tools_arc, builtin_catalog) = {
             let mut registry = ToolRegistry::new();
             registry.apply_builtin_enabled(&config.enabled_tools);
-            // 默认根目录：全局设置有效则用它，否则用应用数据目录下的兜底工作区。
-            let root = db
-                .get_setting("default_workspace")
-                .ok()
-                .flatten()
-                .map(std::path::PathBuf::from)
-                .filter(|p| p.is_dir())
-                .unwrap_or_else(|| crate::config::fallback_workspace_dir(&paths));
-            registry.set_root(Some(root));
+            registry.set_root(Some(workspace_root));
             registry.set_gate(approval.clone());
+            registry.set_subagent_runner(background.clone());
             let catalog = registry.catalog();
             (Arc::new(Mutex::new(registry)), catalog)
         };
@@ -222,7 +235,19 @@ impl AppState {
             approval,
             turn_logs,
             llm_traces,
+            agents,
+            background,
         })
+    }
+
+    /// 构造并回填子代理运行器的反向引用；需要后台子代理时用这个入口。
+    pub fn new_shared(
+        events: Arc<dyn agent_core::events::EventSink>,
+        paths: Paths,
+    ) -> agent_core::error::Result<Arc<Self>> {
+        let state = Arc::new(Self::new(events, paths)?);
+        state.background.attach(&state);
+        Ok(state)
     }
 }
 

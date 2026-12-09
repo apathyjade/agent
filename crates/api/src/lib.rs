@@ -25,6 +25,7 @@ pub mod session;
 pub mod settings;
 pub mod skills;
 pub mod state;
+pub mod subagent_runner;
 pub mod tool;
 pub mod toolchain;
 pub mod turn_intent;

@@ -97,7 +97,7 @@ fn bootstrap_enabled(explicit: bool, default_on: bool) -> bool {
 async fn run_stdio(paths: Paths, bootstrap: bool) -> Result<ExitCode, Box<dyn std::error::Error>> {
     let out = StdoutLineWriter::shared();
     let sink = Arc::new(ProtocolEventSink::new(out.clone(), HISTORY_CAPACITY));
-    let state = Arc::new(AppState::new(sink.clone(), paths)?);
+    let state = AppState::new_shared(sink.clone(), paths)?;
     spawn_bootstrap(&state, bootstrap);
     let server = Arc::new(Server::new(state, sink));
 
@@ -130,7 +130,7 @@ async fn run_pipe(
     let hub = BroadcastWriter::new();
     let out: Arc<dyn agent_server::sink::LineWriter> = hub.clone();
     let sink = Arc::new(ProtocolEventSink::new(out, HISTORY_CAPACITY));
-    let state = Arc::new(AppState::new(sink.clone(), paths)?);
+    let state = AppState::new_shared(sink.clone(), paths)?;
     spawn_bootstrap(&state, bootstrap);
     let server = Arc::new(Server::new(state, sink));
 

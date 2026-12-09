@@ -2661,11 +2661,45 @@ enum DeepAttempt {
     PlannerFailed { error: String },
 }
 
+/// 本回合可启动的子代理与运行级权限。
+///
+/// 子会话不再向下派生子代理，避免无界递归；主会话只暴露按 mode 过滤后的
+/// 可见项（意图白名单在 `intent_plan` 层进一步收窄）。
+fn subagent_run_config(
+    state: &AppState,
+    session: &agent_core::db::models::Session,
+) -> (
+    Option<Vec<(String, String)>>,
+    Option<agent_engine::tools::policy::RunPolicy>,
+) {
+    let Ok(catalog) = state.agents.read() else {
+        return (None, None);
+    };
+    let policy = session
+        .agent_id
+        .as_deref()
+        .and_then(|id| catalog.get(id))
+        .map(agent_engine::tools::policy::compile_policy);
+    let agents = if session.kind == "subagent" {
+        None
+    } else {
+        let mut visible: Vec<(String, String)> = catalog
+            .visible_subagents()
+            .into_iter()
+            .map(|(id, description)| (id.to_string(), description.to_string()))
+            .collect();
+        visible.sort();
+        (!visible.is_empty()).then_some(visible)
+    };
+    (agents, policy)
+}
+
 /// fast 路径的非流式执行：一次性拿到完整回答。
 async fn execute_fast_non_streaming(
     state: &AppState,
     turn: &PreparedTurn,
 ) -> Result<agent_llm::provider::TurnOutcome> {
+    let (subagent_agents, agent_policy) = subagent_run_config(state, &turn.session);
     let mut agent = ToolLoop::new(state.providers.clone(), state.tools.clone())
         .with_workspace(turn.workspace.clone())
         .with_trace(Some(TraceCtx {
@@ -2673,7 +2707,10 @@ async fn execute_fast_non_streaming(
             turn_id: turn.turn_id.clone(),
             session_id: turn.session.id.clone(),
             stage: "execute".to_string(),
-        }));
+        }))
+        .with_session_id(Some(turn.session.id.clone()))
+        .with_policy(agent_policy)
+        .with_subagent_agents(subagent_agents);
     if let Some(max_iter) = turn.max_iterations {
         agent = agent.with_max_iterations(max_iter);
     }
@@ -2742,6 +2779,7 @@ async fn execute_fast_streaming(
     app_handle: &Ui,
     turn: &PreparedTurn,
 ) -> Result<(String, bool)> {
+    let (subagent_agents, agent_policy) = subagent_run_config(state, &turn.session);
     let mut agent = ToolLoop::new(state.providers.clone(), state.tools.clone())
         .with_workspace(turn.workspace.clone())
         .with_trace(Some(TraceCtx {
@@ -2749,7 +2787,10 @@ async fn execute_fast_streaming(
             turn_id: turn.turn_id.clone(),
             session_id: turn.session.id.clone(),
             stage: "execute".to_string(),
-        }));
+        }))
+        .with_session_id(Some(turn.session.id.clone()))
+        .with_policy(agent_policy)
+        .with_subagent_agents(subagent_agents);
     if let Some(max_iter) = turn.max_iterations {
         agent = agent.with_max_iterations(max_iter);
     }

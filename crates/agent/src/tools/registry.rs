@@ -86,6 +86,8 @@ pub struct ToolRegistry {
     /// 默认工作区根目录：内置工具（文件类与 shell）始终绑定到它，
     /// 从不回退到进程 CWD（开发模式下那是 crates/desktop）。
     root: Option<std::path::PathBuf>,
+    /// 子代理运行器；`None` 时不暴露 `subagent` 工具。
+    subagent_runner: Option<Arc<dyn crate::tools::subagent::SubagentRunner>>,
 }
 
 impl ToolRegistry {
@@ -104,6 +106,7 @@ impl ToolRegistry {
             aliases,
             gate: None,
             root: None,
+            subagent_runner: None,
         };
 
         for entry in rig_tools::tool_entries() {
@@ -204,6 +207,37 @@ impl ToolRegistry {
         self.gate = Some(gate);
     }
 
+    /// 注入子代理运行器；注入后运行期可按会话构造 `subagent` 工具。
+    pub fn set_subagent_runner(
+        &mut self,
+        runner: Arc<dyn crate::tools::subagent::SubagentRunner>,
+    ) {
+        self.subagent_runner = Some(runner);
+    }
+
+    /// 是否存在子代理运行器。
+    pub fn has_subagent_runner(&self) -> bool {
+        self.subagent_runner.is_some()
+    }
+
+    /// 为某个父会话构造 `subagent` 工具条目；未装配运行器时返回 `None`。
+    ///
+    /// `agents` 必须是**已按权限收窄**的 `(id, description)` 列表：
+    /// 工具只会在这些 id 中选择，越权请求在工具层失败关闭。
+    pub fn subagent_entry(
+        &self,
+        parent_session_id: &str,
+        agents: Vec<(String, String)>,
+    ) -> Option<crate::tools::convert::ToolEntry> {
+        self.subagent_runner.as_ref().map(|runner| {
+            into_dynamic(crate::tools::subagent::Subagent::new(
+                runner.clone(),
+                parent_session_id,
+                agents,
+            ))
+        })
+    }
+
     /// 组装交给 Rig 的工具集合与策略元数据。
     pub fn tool_runtime(&self, allowed: Option<&[String]>) -> ToolRuntime {
         self.tool_runtime_in(allowed, self.root.as_deref())
@@ -224,6 +258,29 @@ impl ToolRegistry {
         self.runtime_from(entries, base)
     }
 
+    /// 同 [`Self::tool_runtime_in`]，但附带一个运行期临时工具（如 `subagent`）。
+    ///
+    /// 临时工具不经过启用开关与角色工具上限，可见性由构造它的一方收窄。
+    pub fn tool_runtime_with_extra(
+        &self,
+        allowed: Option<&[String]>,
+        base: Option<&Path>,
+        extra: Option<ToolEntry>,
+    ) -> ToolRuntime {
+        let mut entries: Vec<ToolEntry> = self
+            .active(allowed)
+            .into_iter()
+            .map(|entry| match base {
+                Some(base) => self.bind_entry(entry, base),
+                None => entry,
+            })
+            .collect();
+        if let Some(entry) = extra {
+            entries.push(entry);
+        }
+        self.runtime_from(entries, base)
+    }
+
     /// 同 [`Self::tool_runtime_in`]，但按运行级 [`RunPolicy`] 收窄工具并覆盖审批名单。
     ///
     /// `Deny` 移除工具，`Ask` 进入确认名单，`Allow` 进入放行名单；未命中规则按放行处理。
@@ -232,6 +289,7 @@ impl ToolRegistry {
         allowed: Option<&[String]>,
         base: Option<&Path>,
         policy: &crate::tools::policy::RunPolicy,
+        extra: Option<ToolEntry>,
     ) -> ToolRuntime {
         let capped = intersect_opt(allowed, policy.tools.as_deref());
         let mut entries = Vec::new();
@@ -251,6 +309,25 @@ impl ToolRegistry {
                 Some(base) => self.bind_entry(entry, base),
                 None => entry,
             });
+        }
+
+        // 运行期临时工具（如绑定父会话的 `subagent`）：可见性已由调用方收窄，
+        // 这里只按工具级规则决定放行/确认，不参与角色工具上限。
+        if let Some(entry) = extra {
+            let name = entry.name();
+            match crate::tools::policy::effect_for(&policy.rules, &name, "*")
+                .unwrap_or(crate::workers::agent_def::Effect::Allow)
+            {
+                crate::workers::agent_def::Effect::Deny => {}
+                crate::workers::agent_def::Effect::Ask => {
+                    confirm_list.push(name);
+                    entries.push(entry);
+                }
+                crate::workers::agent_def::Effect::Allow => {
+                    allow_list.push(name);
+                    entries.push(entry);
+                }
+            }
         }
 
         let mut runtime = self.runtime_from(entries, base);
@@ -624,6 +701,7 @@ mod tests {
                 .collect(),
             gate: None,
             root: None,
+            subagent_runner: None,
         };
         for name in tools {
             registry.register(name, echo_entry(name), true);
