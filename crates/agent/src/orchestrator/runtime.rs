@@ -1442,6 +1442,10 @@ fn ready_steps(deps: &[Vec<usize>], done: &[bool], pending: &[usize]) -> Vec<usi
 }
 
 /// 读角色可以并行；写角色、未知角色与非 agent 步骤必须串行。
+///
+/// FR-4.5：写隔离靠「同类写角色串行」实现——`WriteSerial` 角色永远落入串行
+/// 批次，因此不需要再按工作区分区。未识别的角色同样按串行处理，避免未知
+/// 写行为被并行放大。
 fn is_parallel_safe(execution: &ExecStep) -> bool {
     match execution {
         ExecStep::AgentTask {
@@ -1876,6 +1880,25 @@ mod tests {
             task_appendix: None,
             role: role.map(str::to_string),
         }
+    }
+
+    /// FR-4.5：写隔离靠串行实现，锁定读可并行、写与其他一律串行。
+    #[test]
+    fn write_roles_and_non_agent_steps_are_never_parallel_safe() {
+        for role in ["explorer", "reviewer", "researcher"] {
+            assert!(
+                super::is_parallel_safe(&roled_agent_step(Some(role))),
+                "{role} 应可并行"
+            );
+        }
+        for role in ["editor", "runner", "planner", "unknown_role"] {
+            assert!(
+                !super::is_parallel_safe(&roled_agent_step(Some(role))),
+                "{role} 必须串行"
+            );
+        }
+        assert!(!super::is_parallel_safe(&roled_agent_step(None)));
+        assert!(!super::is_parallel_safe(&condition_step()));
     }
 
     #[test]
