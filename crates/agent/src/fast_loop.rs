@@ -63,6 +63,43 @@ pub struct ToolResultInfo {
     pub is_error: bool,
 }
 
+/// 连续工具失败计数器：任一次成功即清零，驱动 fast→deep 升级阀。
+///
+/// 只负责计数与「刚好达到阈值」判定，升级动作由调用方决定。
+#[derive(Debug, Clone, Copy)]
+pub struct ToolFailureStreak {
+    threshold: usize,
+    current: usize,
+}
+
+impl ToolFailureStreak {
+    /// `threshold == 0` 表示禁用升级，`record` 永远返回 `false`。
+    pub fn new(threshold: usize) -> Self {
+        Self {
+            threshold,
+            current: 0,
+        }
+    }
+
+    /// 记录一次工具结果，返回是否「刚好」达到升级阈值。
+    ///
+    /// 只有连续失败才累加；一旦出现成功立即清零。
+    pub fn record(&mut self, is_error: bool) -> bool {
+        if is_error {
+            self.current += 1;
+        } else {
+            self.current = 0;
+        }
+        self.threshold > 0 && self.current == self.threshold
+    }
+
+    /// 当前连续失败次数。
+    pub fn count(&self) -> usize {
+        self.current
+    }
+}
+
+
 /// 把对话历史序列化成留痕里的 JSON；序列化失败时退化为空数组。
 fn history_json(history: &[Message]) -> serde_json::Value {
     serde_json::to_value(history).unwrap_or(serde_json::Value::Null)
@@ -549,6 +586,31 @@ mod tests {
         assert_eq!(estimate_tokens(""), 0);
         assert_eq!(estimate_tokens("abcd"), 1);
         assert_eq!(estimate_tokens("abcde"), 2);
+    }
+
+    #[test]
+    fn tool_failure_streak_escalates_only_on_consecutive_failures() {
+        let mut streak = ToolFailureStreak::new(3);
+        assert!(!streak.record(true));
+        assert!(!streak.record(true));
+        // 成功清零，重新计数。
+        assert!(!streak.record(false));
+        assert_eq!(streak.count(), 0);
+        assert!(!streak.record(true));
+        assert!(!streak.record(true));
+        // 第三次连续失败刚好触发。
+        assert!(streak.record(true));
+        assert_eq!(streak.count(), 3);
+        // 已达阈值后继续失败不再重复触发。
+        assert!(!streak.record(true));
+    }
+
+    #[test]
+    fn tool_failure_streak_threshold_zero_disables_escalation() {
+        let mut streak = ToolFailureStreak::new(0);
+        for _ in 0..10 {
+            assert!(!streak.record(true));
+        }
     }
 
     #[test]

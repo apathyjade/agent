@@ -16,7 +16,7 @@ use serde::Serialize;
 use tokio::sync::Mutex;
 use uuid::Uuid;
 
-use agent_engine::fast_loop::ToolLoop;
+use agent_engine::fast_loop::{ToolFailureStreak, ToolLoop};
 use agent_engine::workers::profile::{effective_tools_for_role, AgentProfile};
 use agent_engine::orchestrator::plan_types::{
     append_verify_step, CompletedStep, ExecutionHandle, ExecutionLogEntry, PlanBudget, PlanFailure,
@@ -802,7 +802,22 @@ async fn run_stream_turn(
                 emit_phase(app_handle, "deep_think");
                 execute_deep_streaming(state, app_handle, &turn).await?
             }
-            PathSelection::Fast => execute_fast_streaming(state, app_handle, &turn).await?,
+            PathSelection::Fast => {
+                let (content, escalated) = execute_fast_streaming(state, app_handle, &turn).await?;
+                if escalated {
+                    // 连续工具失败：改用深度规划重新执行本回合，最终回答取 deep 结果。
+                    emit_execution_log(
+                        app_handle,
+                        "info",
+                        "planner",
+                        "fast 连续工具失败，转深度执行重试".to_string(),
+                    );
+                    emit_phase(app_handle, "planning");
+                    execute_deep_streaming(state, app_handle, &turn).await?
+                } else {
+                    content
+                }
+            }
         }
     };
 
@@ -1580,10 +1595,12 @@ async fn prepare_turn_with_inputs(
         })),
     );
     let memory_prompt = load_memory_prompt(state, content).await;
+    let scaffold = fast_reasoning_scaffold(&policy, content);
     let fast_messages = assemble_fast_messages(
         &session_system_prompt,
         persona_block.as_deref(),
         &policy,
+        scaffold.as_deref(),
         memory_prompt.as_deref(),
         &inputs.messages,
     );
@@ -2432,11 +2449,38 @@ async fn load_memory_prompt(state: &AppState, content: &str) -> Option<String> {
         .flatten()
 }
 
-/// 组装 fast 路径消息：系统提示词、人设、意图上下文、记忆、历史。
+/// 长消息阈值：超过该字符数的用户输入被视为「复杂」，注入推理脚手架。
+const FAST_SCAFFOLD_MIN_CHARS: usize = 800;
+
+/// fast 连续工具失败升级到 deep 的阈值（`0` 关闭升级）。
+const FAST_ESCALATE_AFTER_FAILURES: usize = 3;
+
+/// 轻量推理脚手架：低置信或长消息时给 fast 路径补一句内部梳理提示。
+///
+/// 只在 `policy` 有低置信意图或用户输入偏长时注入；零意图的普通聊天不注入，
+/// 避免给闲聊加负担。脚手架要求内部推理、不输出，尽量减少额外 token。
+fn fast_reasoning_scaffold(policy: &ExecutionPolicy, content: &str) -> Option<String> {
+    // 零意图是普通闲聊，不注入脚手架。
+    if policy.is_empty() {
+        return None;
+    }
+    let low_confidence = policy.intents.iter().any(|item| item.uncertain);
+    let long_message = content.chars().count() >= FAST_SCAFFOLD_MIN_CHARS;
+    if !low_confidence && !long_message {
+        return None;
+    }
+    Some(
+        "[推理提示] 回答前先在内部用一两句话梳理：目标是什么、需要哪些步骤与工具、如何确认完成；不要输出这段梳理，直接给出最终结果。"
+            .to_string(),
+    )
+}
+
+/// 组装 fast 路径消息：系统提示词、人设、意图上下文、推理脚手架、记忆、历史。
 fn assemble_fast_messages(
     system_prompt: &str,
     persona: Option<&str>,
     policy: &ExecutionPolicy,
+    scaffold: Option<&str>,
     memory: Option<&str>,
     messages: &[DbMessage],
 ) -> Vec<Message> {
@@ -2447,6 +2491,9 @@ fn assemble_fast_messages(
     }
     if let Some(intent) = intent_context_block(policy) {
         fast_messages.push(Message::system(intent));
+    }
+    if let Some(scaffold) = scaffold {
+        fast_messages.push(Message::system(scaffold.to_string()));
     }
     if let Some(memory) = memory {
         fast_messages.push(Message::system(memory.to_string()));
@@ -2686,12 +2733,12 @@ fn tool_status(is_error: bool) -> &'static str {
 
 /// fast 路径的流式执行：把增量文本、工具调用与阶段变化逐条推给前端。
 ///
-/// 返回拼接好的完整回答；流式 chunk 只用于展示，不参与落库。
+/// 返回拼接好的完整回答与「是否触发升级」标志；流式 chunk 只用于展示，不参与落库。
 async fn execute_fast_streaming(
     state: &AppState,
     app_handle: &Ui,
     turn: &PreparedTurn,
-) -> Result<String> {
+) -> Result<(String, bool)> {
     let mut agent = ToolLoop::new(state.providers.clone(), state.tools.clone())
         .with_workspace(turn.workspace.clone())
         .with_trace(Some(TraceCtx {
@@ -2714,6 +2761,9 @@ async fn execute_fast_streaming(
 
     let mut full_content = String::new();
     let sess_id_for_messages = turn.session.id.clone();
+    // 连续工具失败达到阈值时升级到 deep，标志由调用方处理。
+    let mut failure_streak = ToolFailureStreak::new(FAST_ESCALATE_AFTER_FAILURES);
+    let mut escalated = false;
     // 记录每次工具调用的开始时刻与入参，ToolResult 到达时计算耗时并落日志。
     let mut tool_starts: std::collections::HashMap<String, (String, std::time::Instant)> =
         std::collections::HashMap::new();
@@ -2816,6 +2866,20 @@ async fn execute_fast_streaming(
                     },
                     None,
                 );
+                // fast 连续工具失败达阈值：停止 fast，交给调用方升级到深度执行。
+                if failure_streak.record(tool_result.is_error) {
+                    escalated = true;
+                    emit_execution_log(
+                        app_handle,
+                        "warn",
+                        "planner",
+                        format!(
+                            "连续 {} 次工具失败，升级到深度执行",
+                            failure_streak.count()
+                        ),
+                    );
+                    break;
+                }
                 // 工具结果返回后模型会继续思考 —— 重新上报 thinking 阶段。
                 emit_phase(app_handle, "thinking");
             }
@@ -2853,7 +2917,7 @@ async fn execute_fast_streaming(
         })),
     );
 
-    Ok(full_content)
+    Ok((full_content, escalated))
 }
 ///
 /// 先于工具结果落库，历史顺序才能保持
@@ -2996,9 +3060,9 @@ async fn execute_deep_streaming(
                 format!("深度编排降级为快速回答：{}", error),
             );
             match deep_failure_action(false) {
-                DeepFailureAction::FallbackToFast => {
-                    execute_fast_streaming(state, app_handle, turn).await
-                }
+                DeepFailureAction::FallbackToFast => execute_fast_streaming(state, app_handle, turn)
+                    .await
+                    .map(|(content, _escalated)| content),
                 DeepFailureAction::ReturnPartial => unreachable!(),
             }
         }
@@ -4534,6 +4598,41 @@ mod tests {
 
         let contents = plan_result_contents(&[], Some("执行失败"));
         assert_eq!(contents, vec!["执行失败".to_string()]);
+    }
+
+    #[test]
+    fn fast_scaffold_injected_for_low_confidence_or_long_message() {
+        let low = ExecutionPolicy {
+            intents: vec![agent_llm::intent::IntentPolicy {
+                intent: intent_result("test.low", PathSelection::Fast),
+                instruction: "do it".to_string(),
+                confidence: 0.3,
+                uncertain: true,
+            }],
+            path: PathSelection::Fast,
+        };
+        assert!(fast_reasoning_scaffold(&low, "短消息").is_some());
+
+        let high = ExecutionPolicy {
+            intents: vec![agent_llm::intent::IntentPolicy {
+                intent: intent_result("test.high", PathSelection::Fast),
+                instruction: "do it".to_string(),
+                confidence: 0.95,
+                uncertain: false,
+            }],
+            path: PathSelection::Fast,
+        };
+        assert!(fast_reasoning_scaffold(&high, "短消息").is_none());
+        assert!(
+            fast_reasoning_scaffold(&high, &"a".repeat(FAST_SCAFFOLD_MIN_CHARS)).is_some()
+        );
+
+        // 零意图普通聊天即使很长也不注入。
+        let empty = ExecutionPolicy {
+            intents: Vec::new(),
+            path: PathSelection::Fast,
+        };
+        assert!(fast_reasoning_scaffold(&empty, "短消息").is_none());
     }
 
     #[test]
