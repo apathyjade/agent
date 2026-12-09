@@ -334,6 +334,8 @@ pub struct IntentDomainRecord {
 pub struct RoleConfig {
     /// 偏好角色名（如 "explorer"、"editor"）；空表示沿用 `default_agent`。
     pub preferred_roles: Vec<String>,
+    /// 允许启动的子代理 id 集合；空表示不额外限制。
+    pub allowed_subagents: Vec<String>,
     /// 模型覆盖；空表示沿用 `model_id`。
     pub model_override: String,
     /// 预算上限（节点数或轮数，由消费方解释）；`None` 表示沿用 `max_iterations`。
@@ -760,6 +762,7 @@ mod tests {
             budget_cap: Some(3),
             task_appendix: "新附录".to_string(),
             escalation_policy: "none".to_string(),
+            ..RoleConfig::default()
         };
 
         assert_eq!(

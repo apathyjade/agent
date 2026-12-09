@@ -2667,7 +2667,7 @@ enum DeepAttempt {
 /// 可见项（意图白名单在 `intent_plan` 层进一步收窄）。
 fn subagent_run_config(
     state: &AppState,
-    session: &agent_core::db::models::Session,
+    turn: &PreparedTurn,
 ) -> (
     Option<Vec<(String, String)>>,
     Option<agent_engine::tools::policy::RunPolicy>,
@@ -2675,6 +2675,7 @@ fn subagent_run_config(
     let Ok(catalog) = state.agents.read() else {
         return (None, None);
     };
+    let session = &turn.session;
     let policy = session
         .agent_id
         .as_deref()
@@ -2683,9 +2684,24 @@ fn subagent_run_config(
     let agents = if session.kind == "subagent" {
         None
     } else {
+        // 意图白名单：非空时只保留被点名的 agent；空表示不额外限制。
+        let whitelist: Vec<&str> = turn
+            .policy
+            .intents
+            .iter()
+            .flat_map(|policy| {
+                policy
+                    .intent
+                    .config
+                    .allowed_subagents
+                    .iter()
+                    .map(String::as_str)
+            })
+            .collect();
         let mut visible: Vec<(String, String)> = catalog
             .visible_subagents()
             .into_iter()
+            .filter(|(id, _)| whitelist.is_empty() || whitelist.contains(id))
             .map(|(id, description)| (id.to_string(), description.to_string()))
             .collect();
         visible.sort();
@@ -2699,7 +2715,7 @@ async fn execute_fast_non_streaming(
     state: &AppState,
     turn: &PreparedTurn,
 ) -> Result<agent_llm::provider::TurnOutcome> {
-    let (subagent_agents, agent_policy) = subagent_run_config(state, &turn.session);
+    let (subagent_agents, agent_policy) = subagent_run_config(state, turn);
     let mut agent = ToolLoop::new(state.providers.clone(), state.tools.clone())
         .with_workspace(turn.workspace.clone())
         .with_trace(Some(TraceCtx {
@@ -2779,7 +2795,7 @@ async fn execute_fast_streaming(
     app_handle: &Ui,
     turn: &PreparedTurn,
 ) -> Result<(String, bool)> {
-    let (subagent_agents, agent_policy) = subagent_run_config(state, &turn.session);
+    let (subagent_agents, agent_policy) = subagent_run_config(state, turn);
     let mut agent = ToolLoop::new(state.providers.clone(), state.tools.clone())
         .with_workspace(turn.workspace.clone())
         .with_trace(Some(TraceCtx {
@@ -3977,6 +3993,7 @@ mod tests {
                 auto_escalate: false,
                 workflow: None,
                 preferred_roles: Vec::new(),
+                allowed_subagents: Vec::new(),
                 budget_cap: None,
             },
             path,

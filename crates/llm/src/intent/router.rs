@@ -755,7 +755,10 @@ impl IntentRouter {
                 max_iterations: record.budget_cap(),
                 auto_escalate: record.auto_escalate,
                 workflow: optional(&record.workflow),
-                preferred_roles: record.role_config.preferred_roles.clone(),
+                preferred_roles: record
+                    .role_config
+                    .resolved_preferred_roles(&record.default_agent),
+                allowed_subagents: record.role_config.allowed_subagents.clone(),
                 budget_cap: record.budget_cap(),
             },
             path: if record.path.eq_ignore_ascii_case("deep") {
@@ -1844,6 +1847,32 @@ mod tests {
                 .filter(|intent| intent.id == "builtin.software_dev.chat")
                 .count(),
             1
+        );
+    }
+
+    #[test]
+    fn project_maps_legacy_default_agent_to_role_hint() {
+        let mut record = mk_intent("intent-legacy-role", "domain-a", "fast");
+        record.role_config.preferred_roles.clear();
+        record.default_agent = "code_editor".to_string();
+
+        let projected = IntentRouter::project(&record, "domain", 0.8);
+        assert_eq!(
+            projected.config.preferred_roles,
+            vec!["editor".to_string()],
+            "旧 default_agent 必须投影为规范角色名"
+        );
+    }
+
+    #[test]
+    fn project_carries_allowed_subagents() {
+        let mut record = mk_intent("intent-subagents", "domain-a", "fast");
+        record.role_config.allowed_subagents = vec!["explorer".to_string()];
+
+        let projected = IntentRouter::project(&record, "domain", 0.8);
+        assert_eq!(
+            projected.config.allowed_subagents,
+            vec!["explorer".to_string()]
         );
     }
 

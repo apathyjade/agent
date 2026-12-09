@@ -47,6 +47,9 @@ pub struct IntentConfig {
     /// 偏好角色名（如 "explorer"）；空表示不按角色收窄工具集。
     #[serde(default)]
     pub preferred_roles: Vec<String>,
+    /// 允许启动的子代理 id 集合；空表示不额外限制（仍受父级权限约束）。
+    #[serde(default)]
+    pub allowed_subagents: Vec<String>,
     /// 预算上限（轮数）；`None` 表示沿用角色或全局默认。
     #[serde(default)]
     pub budget_cap: Option<usize>,
@@ -605,6 +608,7 @@ mod tests {
                 auto_escalate: false,
                 workflow: None,
                 preferred_roles: Vec::new(),
+                allowed_subagents: Vec::new(),
                 budget_cap: None,
             },
             path: PathSelection::Fast,

@@ -1159,6 +1159,7 @@ mod tests {
             budget_cap: Some(4),
             task_appendix: "补充".to_string(),
             escalation_policy: "auto".to_string(),
+            ..RoleConfig::default()
         };
         db.insert_intent(&configured).unwrap();
 

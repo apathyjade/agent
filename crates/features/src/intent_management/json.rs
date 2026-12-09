@@ -81,6 +81,9 @@ pub struct IntentJson {
     /// 角色偏好与资源上限；旧数据缺失这些字段时按旧列语义回落。
     #[serde(default)]
     pub preferred_roles: Vec<String>,
+    /// 允许启动的子代理 id 集合；空表示不额外限制。
+    #[serde(default)]
+    pub allowed_subagents: Vec<String>,
     #[serde(default)]
     pub model_override: String,
     #[serde(default)]
@@ -228,6 +231,7 @@ pub fn to_records(domain_id: &str, inputs: &[IntentJson], now: &str) -> Result<V
             max_iterations: input.max_iterations,
             role_config: RoleConfig {
                 preferred_roles: input.preferred_roles.clone(),
+                allowed_subagents: input.allowed_subagents.clone(),
                 model_override: input.model_override.clone(),
                 budget_cap: input.budget_cap,
                 task_appendix: input.task_appendix.clone(),
@@ -268,6 +272,7 @@ pub fn to_json_array(intents: &[IntentRecord]) -> Result<String> {
             model_id: record.model_id.clone(),
             max_iterations: record.max_iterations,
             preferred_roles: record.role_config.preferred_roles.clone(),
+            allowed_subagents: record.role_config.allowed_subagents.clone(),
             model_override: record.role_config.model_override.clone(),
             budget_cap: record.role_config.budget_cap,
             task_appendix: record.role_config.task_appendix.clone(),
@@ -342,6 +347,7 @@ mod tests {
             model_id: String::new(),
             max_iterations: None,
             preferred_roles: Vec::new(),
+            allowed_subagents: Vec::new(),
             model_override: String::new(),
             budget_cap: None,
             task_appendix: String::new(),
