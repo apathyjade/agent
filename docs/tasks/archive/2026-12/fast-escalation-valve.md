@@ -1,9 +1,10 @@
 ---
 type: task
-status: 待验收
+status: 已归档
 req: "[[prd/thinking-chain-and-multi-agent]]"
 change: fast-escalation-valve
 verified: b0ad370
+completed: 2026-12-09
 ---
 # fast 路径推理脚手架与工具失败升级阀
 
