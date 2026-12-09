@@ -3,6 +3,7 @@
 //! 公共契约在 [`WorkerAgent`]；具体 worker 只实现 `execute`，
 //! 需要「带反馈重试」时使用 trait 的默认实现。
 
+pub mod agent_def;
 pub mod code_editor;
 pub mod code_explorer;
 pub mod kernel;
