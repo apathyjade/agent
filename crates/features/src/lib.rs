@@ -3,6 +3,7 @@
 //!
 //! 本层不依赖 `app`，也不直接依赖 Tauri——上层通过 IPC 命令调用它。
 
+pub mod agents;
 pub mod intent_management;
 pub mod mcp;
 pub mod memory;
