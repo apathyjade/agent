@@ -1,9 +1,10 @@
 ---
 type: task
-status: 进行中
+status: 待验收
 req: "[[prd/thinking-chain-and-multi-agent]]"
 id: subagent-mode#1
 change: subagent-mode
+verified: 8c96568
 ---
 # 落地 OpenCode 式子代理模式
 
@@ -17,6 +18,8 @@ change: subagent-mode
 
 验证：`cargo make ci`、`docs-check`、`board-check`、`flow-check` 全绿。
 
-剩余（卡不能进待验收，`tasks.md` 仍有 3 项未勾）：deep executor 仍走静态 `AgentProfile::by_name`（1.5 与 4.4 的 deep 半边，需把 catalog 穿进编排内核）；多子代理并行未验证（3.5）。另有技术债：子代理回合未读取自身 `agent_id` 的工具/权限。
+剩余（卡不能进待验收，`tasks.md` 仍有 3 项未勾）：无——`tasks.md` 已全部勾选，待人工验收。
 
-已接入：`AppState::spawn_agents_watcher` 在 server 启动时挂 `notify` 监听，Markdown 变更原子替换运行时目录；fast 路径的偏好角色已按 catalog 解析 tools/steps。
+已知偏差（不阻塞验收）：`is_parallel_safe` 对目录定义的角色保守判为串行（目录无并发级别字段）；子会话的工具集尚未按自身 `agent_id` 的 `def.tools` 收窄（`RunPolicy` 已生效）。
+
+已接入：`AppState::spawn_agents_watcher` 在 server 启动时挂 `notify` 监听，Markdown 变更原子替换运行时目录；fast 路径与 deep 执行器的偏好角色都先按 catalog 解析。
