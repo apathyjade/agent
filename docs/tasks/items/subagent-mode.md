@@ -7,5 +7,14 @@ change: subagent-mode
 ---
 # 落地 OpenCode 式子代理模式
 
-后端已完成：agent 定义模型与 catalog、Markdown 发现/热加载、三态权限、会话父子迁移、`subagent` 工具与后台回报、意图 `allowed_subagents` 与角色投影修正。
-剩余：设置页 agent 列表与会话页子会话嵌套（需新增 RPC 方法 `agents.list`）。
+全部阶段落地：
+
+- **数据与目录**：`AgentDef` / `AgentCatalog` 取代静态 profile（内置种子）；`agents/` 目录 Markdown + frontmatter 递归发现，全局→项目合并；`notify` 去抖热加载。
+- **权限内核**：`PermissionRule` glob + 最后匹配 + 三态；`RunPolicy` 编译为 Deny 移除 / Ask 确认 / Allow 放行；`action=subagent` 单独门控。
+- **子会话与后台**：`sessions` 新增 `parent_session_id` / `agent_id` / `kind` 与索引；`subagent` 工具 + `SubagentRunner`；`BackgroundRuns` 后台执行、父忙排队、结果回报父会话。
+- **意图集成**：`allowed_subagents` 投影与白名单收窄；`preferred_roles` 旧 `default_agent` 正确投影。
+- **前端**：`agents.list_agents` RPC + Agent 管理页（来源 / 模式 / 可用状态）；会话侧栏对 `kind = subagent` 标注 `[子代理]`。
+
+验证：`cargo make ci`、`docs-check`、`board-check`、`flow-check` 全绿。
+
+剩余（卡不能进待验收，`tasks.md` 仍有 3 项未勾）：executor/kernel 仍走静态 `AgentProfile::by_name`（1.5）；多子代理并行未验证（3.5）；deep 路径 `role` 未经 catalog 解析（4.4）。另有技术债：热加载 watcher 未接入 `AppState`、子代理回合未读取自身 `agent_id` 的工具/权限。
