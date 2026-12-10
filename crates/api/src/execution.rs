@@ -62,6 +62,7 @@ pub async fn execute_plan(
         state.tools.clone(),
         state.db.clone(),
     )
+    .with_agent_catalog(state.agents.read().ok().map(|guard| std::sync::Arc::clone(&guard)))
     .with_resolver(state.tool_resolver.clone())
     .with_usage_sink(state.usage_sink())
     .with_trace(Some(agent_core::llm_trace::TraceCtx {

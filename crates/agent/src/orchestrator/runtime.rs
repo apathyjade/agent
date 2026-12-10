@@ -18,6 +18,7 @@ use serde_json::Value;
 use tokio::sync::{mpsc, Mutex};
 
 use crate::fast_loop::ToolLoop;
+use crate::workers::agent_def::AgentCatalog;
 use crate::orchestrator::plan_error::ExecutionError;
 use crate::orchestrator::plan_types::*;
 use crate::orchestrator::planner::LlmPlanner;
@@ -74,6 +75,8 @@ pub struct ExecutionRuntime {
     used_tools: std::sync::Mutex<Vec<String>>,
     /// 原文留痕出口；`None` 表示不记录（内部调用与测试）。
     trace: Option<agent_core::llm_trace::TraceCtx>,
+    /// 运行时 agent 目录；`None` 时角色只认内置静态 profile。
+    agent_catalog: Option<Arc<AgentCatalog>>,
     /// 运行预算：节点数、重规划次数与 LLM 型步骤估算。
     budget: PlanBudget,
     /// 本运行时实例是否已用过重规划机会，防止递归重规划。
@@ -104,6 +107,7 @@ impl ExecutionRuntime {
             usage_sink: None,
             used_tools: std::sync::Mutex::new(Vec::new()),
             trace: None,
+            agent_catalog: None,
             budget: PlanBudget::default(),
             replan_used: AtomicBool::new(false),
         }
@@ -118,6 +122,12 @@ impl ExecutionRuntime {
     /// 绑定原文留痕出口：执行计划里每次子调用都会投递一条记录。
     pub fn with_trace(mut self, trace: Option<agent_core::llm_trace::TraceCtx>) -> Self {
         self.trace = trace;
+        self
+    }
+
+    /// 绑定运行时 agent 目录：步骤里的 `role` 先按目录解析工具集与步骤上限。
+    pub fn with_agent_catalog(mut self, catalog: Option<Arc<AgentCatalog>>) -> Self {
+        self.agent_catalog = catalog;
         self
     }
 

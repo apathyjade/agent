@@ -3260,6 +3260,7 @@ async fn run_deep_turn(
         state.tools.clone(),
         state.db.clone(),
     )
+    .with_agent_catalog(state.agents.read().ok().map(|guard| Arc::clone(&guard)))
     .with_resolver(state.tool_resolver.clone())
     .with_usage_sink(state.usage_sink())
     .with_events(state.events.clone())
@@ -3405,6 +3406,7 @@ pub(crate) async fn execute_planned_turn(
         state.tools.clone(),
         state.db.clone(),
     )
+    .with_agent_catalog(state.agents.read().ok().map(|guard| Arc::clone(&guard)))
     .with_resolver(state.tool_resolver.clone())
     .with_events(state.events.clone())
     // 步骤级白名单是权威来源；运行级只保留工具总开关。

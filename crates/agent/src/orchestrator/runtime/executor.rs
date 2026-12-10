@@ -43,6 +43,24 @@ pub(super) fn role_max_iterations(
     }
 }
 
+/// 把角色的工具集合与调用方白名单取交集；调用方无白名单时角色集合即白名单。
+fn narrow_tools(ceiling: Option<Vec<String>>, allowed: &[String]) -> Option<Vec<String>> {
+    match ceiling {
+        Some(list) => {
+            let allowed: std::collections::HashSet<String> = allowed
+                .iter()
+                .map(|tool| tool.to_ascii_lowercase())
+                .collect();
+            Some(
+                list.into_iter()
+                    .filter(|tool| allowed.contains(&tool.to_ascii_lowercase()))
+                    .collect(),
+            )
+        }
+        None => Some(allowed.to_vec()),
+    }
+}
+
 impl ExecutionRuntime {
     /// 执行单个 ExecStep。
     ///
@@ -378,31 +396,52 @@ impl ExecutionRuntime {
         upstream: Option<&str>,
         cancel_flag: Arc<AtomicBool>,
     ) -> Result<Value, ExecutionError> {
-        // 未知角色降级为无角色执行，但必须留下告警，不能静默扩权。
-        let profile = role.and_then(|name| {
-            let found = AgentProfile::by_name(name);
-            if found.is_none() {
-                log::warn!(
-                    "Unknown agent role '{}'; falling back to unroled execution",
-                    name
-                );
-            }
-            found
+        // 角色解析：运行时 agent 目录（Markdown 定义）优先，未命中再回落内置 profile。
+        let catalog_role = role.and_then(|name| {
+            self.agent_catalog
+                .as_deref()
+                .and_then(|catalog| catalog.get(name))
         });
+        let catalog_tools = catalog_role.map(|agent| agent.def.tools.clone());
+        let catalog_steps = catalog_role.and_then(|agent| agent.def.steps);
+        let catalog_system = catalog_role
+            .map(|agent| agent.def.system.clone())
+            .filter(|system| !system.trim().is_empty());
+
+        // 未知角色降级为无角色执行，但必须留下告警，不能静默扩权。
+        let profile = match (catalog_role, role) {
+            (Some(_), _) => None,
+            (None, Some(name)) => {
+                let found = AgentProfile::by_name(name);
+                if found.is_none() {
+                    log::warn!(
+                        "Unknown agent role '{}'; falling back to unroled execution",
+                        name
+                    );
+                }
+                found
+            }
+            (None, None) => None,
+        };
 
         // 角色工具边界先与步骤白名单取交集，再受运行级上限约束。
-        let step_allowed = match profile {
-            Some(profile) => effective_tools(profile, allowed_tools.as_deref(), None),
-            None => allowed_tools.clone(),
+        let step_allowed = match (&catalog_tools, profile) {
+            (Some(tools), _) => match tools {
+                Some(tools) => narrow_tools(allowed_tools.clone(), tools),
+                None => allowed_tools.clone(),
+            },
+            (None, Some(profile)) => effective_tools(profile, allowed_tools.as_deref(), None),
+            (None, None) => allowed_tools.clone(),
         };
         let effective_allowed_tools = self.effective_allowed_tools(&step_allowed);
         self.validate_agent_task(&effective_allowed_tools)?;
 
         // 轮数取 `min(角色上限, 运行/步骤上限)`；任一侧缺失时用另一侧。
-        let effective_max_iterations = role_max_iterations(
-            profile,
-            self.effective_max_iterations(max_iterations),
-        );
+        let requested_iterations = self.effective_max_iterations(max_iterations);
+        let effective_max_iterations = match (catalog_steps, profile) {
+            (Some(cap), _) => Some(requested_iterations.map(|limit| limit.min(cap)).unwrap_or(cap)),
+            (None, _) => role_max_iterations(profile, requested_iterations),
+        };
 
         self.run_agent(
             instruction,
@@ -412,7 +451,9 @@ impl ExecutionRuntime {
             &effective_allowed_tools,
             _temperature,
             task_appendix,
-            profile.map(|profile| profile.system_prompt),
+            catalog_system
+                .as_deref()
+                .or_else(|| profile.map(|profile| profile.system_prompt)),
             upstream,
             cancel_flag,
         )
@@ -577,7 +618,19 @@ impl ExecutionRuntime {
 
 #[cfg(test)]
 mod tests {
-    use super::resolve_model_id;
+    use super::{narrow_tools, resolve_model_id};
+
+    #[test]
+    fn narrow_tools_intersects_case_insensitively() {
+        let ceiling = Some(vec!["read".to_string(), "shell".to_string()]);
+        let allowed = vec!["Read".to_string(), "write".to_string()];
+        assert_eq!(
+            narrow_tools(ceiling, &allowed),
+            Some(vec!["read".to_string()])
+        );
+        // 调用方没有白名单时，角色集合就是新的白名单。
+        assert_eq!(narrow_tools(None, &allowed), Some(allowed.clone()));
+    }
 
     #[test]
     fn session_model_wins_over_global_default() {
