@@ -17,6 +17,7 @@ use tokio::sync::Mutex;
 use uuid::Uuid;
 
 use agent_engine::fast_loop::{ToolFailureStreak, ToolLoop};
+use agent_engine::workers::agent_def::AgentCatalog;
 use agent_engine::workers::profile::{effective_tools_for_role, AgentProfile};
 use agent_engine::orchestrator::plan_types::{
     append_verify_step, CompletedStep, ExecutionHandle, ExecutionLogEntry, PlanBudget, PlanFailure,
@@ -1568,7 +1569,15 @@ async fn prepare_turn_with_inputs(
         resolve_turn_model(state, &inputs.session, &policy, persona_model.as_deref()).await;
     report_skipped_models(state, &skipped_models);
 
-    let allowed_tools = resolve_allowed_tools(state, &inputs.session, &policy);
+    // 偏好角色优先在运行时 agent 目录里解析（Markdown 定义），静态 profile 仅作回退。
+    let agent_catalog = state.agents.read().ok().map(|guard| Arc::clone(&guard));
+
+    let allowed_tools = resolve_allowed_tools(
+        state,
+        &inputs.session,
+        &policy,
+        agent_catalog.as_deref(),
+    );
     state
         .turn_logs
         .set_meta(&turn_id, Some(&model_id), persona_name.as_deref());
@@ -1610,7 +1619,7 @@ async fn prepare_turn_with_inputs(
     let fast_messages =
         compress_context_if_needed(state, session_id, &model_id, fast_messages).await?;
 
-    let max_iterations = resolve_max_iterations(&policy);
+    let max_iterations = resolve_max_iterations(&policy, agent_catalog.as_deref());
 
     let workspace = resolve_workspace(state, &inputs.session).await;
 
@@ -2388,15 +2397,51 @@ pub(crate) fn session_enabled_tools(session: &DbSession) -> Option<Vec<String>> 
     })
 }
 
+/// 偏好角色 → 运行时 agent 目录里的定义；未知时告警并回退到内置 profile。
+fn role_from_catalog<'a>(
+    catalog: Option<&'a AgentCatalog>,
+    role: &str,
+) -> Option<&'a agent_engine::workers::agent_def::ResolvedAgent> {
+    let found = catalog.and_then(|catalog| catalog.get(role));
+    if found.is_none() {
+        log::warn!(
+            "agent role '{role}' is missing from the agent catalog; falling back to builtin profiles"
+        );
+    }
+    found
+}
+
+/// 把角色工具集与已有上限取交集；上限为 `None` 时角色集合就是新上限。
+fn intersect_ceiling(ceiling: Option<Vec<String>>, allowed: &[String]) -> Option<Vec<String>> {
+    match ceiling {
+        Some(list) => {
+            let allowed: std::collections::HashSet<String> = allowed
+                .iter()
+                .map(|tool| tool.to_ascii_lowercase())
+                .collect();
+            Some(
+                list.into_iter()
+                    .filter(|tool| allowed.contains(&tool.to_ascii_lowercase()))
+                    .collect(),
+            )
+        }
+        None => Some(allowed.to_vec()),
+    }
+}
+
 /// 工具白名单：`会话上限 ∩ 意图上限 ∩ 偏好角色工具集`。
 ///
 /// 前两层沿用并集取交集，不允许借「多意图」放宽任何一项；角色层只在新配置
 /// 显式给出 `preferred_roles` 时生效——旧意图的 `default_agent` 是 worker
 /// 类型而非角色，映射过去会让单 agent 路径丢掉它需要的能力（如 shell）。
+///
+/// 角色先查运行时 agent 目录（Markdown 定义可覆盖内置角色），未命中再回退
+/// 内置静态 profile 并告警。
 fn resolve_allowed_tools(
     state: &AppState,
     session: &DbSession,
     policy: &ExecutionPolicy,
+    catalog: Option<&AgentCatalog>,
 ) -> Option<Vec<String>> {
     let session_allowed_tools = session_enabled_tools(session);
     let intent_tools: Vec<Option<Vec<String>>> = policy
@@ -2414,7 +2459,16 @@ fn resolve_allowed_tools(
         .find_map(|item| item.intent.config.preferred_roles.first().cloned());
 
     match role {
-        Some(role) => effective_tools_for_role(&role, ceiling.as_deref(), None),
+        Some(role) => {
+            if let Some(agent) = role_from_catalog(catalog, &role) {
+                return match agent.def.tools.clone() {
+                    Some(tools) => intersect_ceiling(ceiling, &tools),
+                    // 目录定义未声明工具集：沿用意图上限，不额外收窄。
+                    None => ceiling,
+                };
+            }
+            effective_tools_for_role(&role, ceiling.as_deref(), None)
+        }
         None => ceiling,
     }
 }
@@ -2422,8 +2476,8 @@ fn resolve_allowed_tools(
 /// 本轮迭代上限：意图预算与偏好角色的轮数上限取较小值。
 ///
 /// 角色只有在新配置显式给出 `preferred_roles` 时参与，旧意图保持原预算；
-/// 两侧都没有则沿用全局默认。
-fn resolve_max_iterations(policy: &ExecutionPolicy) -> Option<usize> {
+/// 两侧都没有则沿用全局默认。角色的轮数同样先查 agent 目录的 `steps`。
+fn resolve_max_iterations(policy: &ExecutionPolicy, catalog: Option<&AgentCatalog>) -> Option<usize> {
     let budget = policy
         .first()
         .and_then(|item| item.intent.config.budget_cap);
@@ -2431,8 +2485,10 @@ fn resolve_max_iterations(policy: &ExecutionPolicy) -> Option<usize> {
         .intents
         .iter()
         .find_map(|item| item.intent.config.preferred_roles.first().cloned())
-        .and_then(|role| AgentProfile::by_name(&role))
-        .map(|profile| profile.max_rounds as usize);
+        .and_then(|role| match role_from_catalog(catalog, &role) {
+            Some(agent) => agent.def.steps,
+            None => AgentProfile::by_name(&role).map(|profile| profile.max_rounds as usize),
+        });
 
     match (budget, role_rounds) {
         (Some(budget), Some(rounds)) => Some(budget.min(rounds)),
@@ -4019,18 +4075,59 @@ mod tests {
     #[test]
     fn max_iterations_takes_min_of_budget_and_role_rounds() {
         // editor.max_rounds = 2，预算更大时按角色收窄。
-        assert_eq!(resolve_max_iterations(&policy_with(Some(8), &["editor"])), Some(2));
+        assert_eq!(resolve_max_iterations(&policy_with(Some(8), &["editor"]), None), Some(2));
         // 预算更小时按预算收窄。
-        assert_eq!(resolve_max_iterations(&policy_with(Some(1), &["editor"])), Some(1));
+        assert_eq!(resolve_max_iterations(&policy_with(Some(1), &["editor"]), None), Some(1));
         // 没有偏好角色时只受预算约束。
-        assert_eq!(resolve_max_iterations(&policy_with(Some(5), &[])), Some(5));
+        assert_eq!(resolve_max_iterations(&policy_with(Some(5), &[]), None), Some(5));
         // 没有预算时按角色轮数上限。
-        assert_eq!(resolve_max_iterations(&policy_with(None, &["planner"])), Some(2));
+        assert_eq!(resolve_max_iterations(&policy_with(None, &["planner"]), None), Some(2));
         // 两者都没有则沿用全局默认。
-        assert_eq!(resolve_max_iterations(&policy_with(None, &[])), None);
+        assert_eq!(resolve_max_iterations(&policy_with(None, &[]), None), None);
         // 歧义或未知角色不参与收窄，预算仍然生效。
-        assert_eq!(resolve_max_iterations(&policy_with(Some(5), &["thinker"])), Some(5));
-        assert_eq!(resolve_max_iterations(&policy_with(Some(5), &["nope"])), Some(5));
+        assert_eq!(resolve_max_iterations(&policy_with(Some(5), &["thinker"]), None), Some(5));
+        assert_eq!(resolve_max_iterations(&policy_with(Some(5), &["nope"]), None), Some(5));
+    }
+
+    #[test]
+    fn role_limits_come_from_the_agent_catalog_first() {
+        use agent_engine::workers::agent_def::{AgentDef, AgentMode, AgentSource};
+        // 目录里的同 id 定义覆盖内置 profile 的轮数（editor 静态为 2）。
+        let catalog = AgentCatalog::from_defs(vec![AgentDef {
+            id: "editor".to_string(),
+            description: "自定义编辑角色".to_string(),
+            mode: AgentMode::All,
+            model: None,
+            system: String::new(),
+            tools: Some(vec!["read".to_string(), "write".to_string()]),
+            permissions: Vec::new(),
+            steps: Some(7),
+            hidden: false,
+            color: None,
+            source: AgentSource::Project(std::path::PathBuf::from("agents/editor.md")),
+            disabled: false,
+        }]);
+
+        let policy = policy_with(None, &["editor"]);
+        assert_eq!(resolve_max_iterations(&policy, Some(&catalog)), Some(7));
+        // 目录未命中时回退内置 profile。
+        let empty = AgentCatalog::default();
+        assert_eq!(resolve_max_iterations(&policy, Some(&empty)), Some(2));
+    }
+
+    #[test]
+    fn intersect_ceiling_keeps_only_role_tools() {
+        let ceiling = Some(vec!["read".to_string(), "shell".to_string()]);
+        let allowed = vec!["Read".to_string(), "write".to_string()];
+        assert_eq!(
+            intersect_ceiling(ceiling, &allowed),
+            Some(vec!["read".to_string()])
+        );
+        // 没有既有上限时，角色集合本身成为上限。
+        assert_eq!(
+            intersect_ceiling(None, &allowed),
+            Some(vec!["Read".to_string(), "write".to_string()])
+        );
     }
 
     fn decomposition_of(intents: Vec<DecomposedIntent>) -> Decomposition {

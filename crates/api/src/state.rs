@@ -101,6 +101,10 @@ pub struct AppState {
     pub llm_traces: Arc<TurnTraceBook>,
     /// 运行时 agent 目录：内置种子 + 全局/项目文件定义。
     pub agents: Arc<std::sync::RwLock<Arc<agent_engine::workers::agent_def::AgentCatalog>>>,
+    /// agent 目录的项目侧根（`<workspace>/agents`），热加载监听用。
+    pub agents_project_root: PathBuf,
+    /// agent 目录的全局侧根（`<config_dir>/agents`），热加载监听用。
+    pub agents_global_root: PathBuf,
     /// 子代理后台任务表；也是 `subagent` 工具的运行器。
     pub background: Arc<crate::subagent_runner::BackgroundRuns>,
 }
@@ -153,8 +157,10 @@ impl AppState {
             .unwrap_or_else(|| crate::config::fallback_workspace_dir(&paths));
         // 全局 agent 目录与应用状态同源：`<config_dir>/agent/agents`。
         let global_agents = paths.config_dir.join("agents");
+        // 项目侧目录固定在仓库根的 `agents/`，不能拿工作区根去递归扫全部 Markdown。
+        let project_agents = workspace_root.join("agents");
         let agent_catalog = Arc::new(agent_features::agents::discovery::load_catalog(
-            &workspace_root,
+            &project_agents,
             &global_agents,
         ));
         let agents = Arc::new(std::sync::RwLock::new(agent_catalog));
@@ -236,6 +242,8 @@ impl AppState {
             turn_logs,
             llm_traces,
             agents,
+            agents_project_root: project_agents,
+            agents_global_root: global_agents,
             background,
         })
     }
@@ -248,6 +256,33 @@ impl AppState {
         let state = Arc::new(Self::new(events, paths)?);
         state.background.attach(&state);
         Ok(state)
+    }
+
+    /// 启动 agent 目录监听；只保留弱引用，`AppState` 释放后回调自然失效。
+    ///
+    /// 单独暴露而不是塞进构造器：测试构造的状态不需要后台线程。
+    pub fn spawn_agents_watcher(self: &Arc<Self>) {
+        let weak = Arc::downgrade(self);
+        let handle = agent_features::agents::watch::spawn_watcher(
+            self.agents_project_root.clone(),
+            self.agents_global_root.clone(),
+            Arc::new(move |catalog| {
+                let Some(state) = weak.upgrade() else {
+                    return;
+                };
+                let written = state.agents.write();
+                match written {
+                    Ok(mut guard) => {
+                        let count = catalog.entries().len();
+                        *guard = catalog;
+                        log::info!("agent catalog reloaded: {count} definitions");
+                    }
+                    Err(_) => log::warn!("agent catalog lock is poisoned; reload skipped"),
+                };
+            }),
+        );
+        // 线程随进程退出；这里只丢弃句柄，避免 unused 警告。
+        drop(handle);
     }
 }
 

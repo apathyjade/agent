@@ -98,6 +98,7 @@ async fn run_stdio(paths: Paths, bootstrap: bool) -> Result<ExitCode, Box<dyn st
     let out = StdoutLineWriter::shared();
     let sink = Arc::new(ProtocolEventSink::new(out.clone(), HISTORY_CAPACITY));
     let state = AppState::new_shared(sink.clone(), paths)?;
+    state.spawn_agents_watcher();
     spawn_bootstrap(&state, bootstrap);
     let server = Arc::new(Server::new(state, sink));
 
@@ -131,6 +132,7 @@ async fn run_pipe(
     let out: Arc<dyn agent_server::sink::LineWriter> = hub.clone();
     let sink = Arc::new(ProtocolEventSink::new(out, HISTORY_CAPACITY));
     let state = AppState::new_shared(sink.clone(), paths)?;
+    state.spawn_agents_watcher();
     spawn_bootstrap(&state, bootstrap);
     let server = Arc::new(Server::new(state, sink));
 
