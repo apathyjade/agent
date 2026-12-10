@@ -1,10 +1,11 @@
 ---
 type: task
-status: 待验收
+status: 已归档
 req: "[[prd/thinking-chain-and-multi-agent]]"
 id: subagent-approval-attribution#1
 change: subagent-approval-attribution
 verified: 833e40d
+completed: 2026-12-10
 ---
 # 审批请求带上会话归属
 

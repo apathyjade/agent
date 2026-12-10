@@ -1,9 +1,10 @@
 ---
 type: task
-status: 待验收
+status: 已归档
 req: "[[prd/shell-approval-inline-confirm]]"
 change: shell-approval-inline-confirm
 verified: 1911a5c
+completed: 2026-12-10
 ---
 # 让 shell 永不被硬拒并把审批改成内联确认条
 
