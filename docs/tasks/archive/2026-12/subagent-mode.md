@@ -1,10 +1,11 @@
 ---
 type: task
-status: 待验收
+status: 已归档
 req: "[[prd/thinking-chain-and-multi-agent]]"
 id: subagent-mode#1
 change: subagent-mode
 verified: 8c96568
+completed: 2026-12-10
 ---
 # 落地 OpenCode 式子代理模式
 
