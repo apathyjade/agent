@@ -717,7 +717,9 @@ impl ExecutionRuntime {
 
             let (parallel, serial): (Vec<usize>, Vec<usize>) = ready
                 .into_iter()
-                .partition(|&i| is_parallel_safe(&plan.steps[i].execution));
+                .partition(|&i| {
+                    is_parallel_safe(&plan.steps[i].execution, self.agent_catalog.as_deref())
+                });
 
             if !parallel.is_empty() {
                 let upstreams: Vec<Option<String>> = parallel
@@ -1460,15 +1462,33 @@ fn ready_steps(deps: &[Vec<usize>], done: &[bool], pending: &[usize]) -> Vec<usi
 /// FR-4.5：写隔离靠「同类写角色串行」实现——`WriteSerial` 角色永远落入串行
 /// 批次，因此不需要再按工作区分区。未识别的角色同样按串行处理，避免未知
 /// 写行为被并行放大。
-fn is_parallel_safe(execution: &ExecStep) -> bool {
+///
+/// 目录定义的 agent 没有并发类别字段，改用声明的工具集判定：只有全部工具
+/// 都在只读白名单里才并行；未声明工具集按串行处理。
+fn is_parallel_safe(execution: &ExecStep, catalog: Option<&AgentCatalog>) -> bool {
     match execution {
         ExecStep::AgentTask {
             role: Some(role), ..
-        } => AgentProfile::by_name(role)
-            .is_some_and(|profile| profile.concurrency == ConcurrencyClass::ReadParallel),
+        } => {
+            if let Some(agent) = catalog.and_then(|catalog| catalog.get(role)) {
+                return agent.def.tools.as_ref().is_some_and(|tools| {
+                    !tools.is_empty()
+                        && tools.iter().all(|tool| {
+                            READ_ONLY_TOOLS.contains(&tool.to_ascii_lowercase().as_str())
+                        })
+                });
+            }
+            AgentProfile::by_name(role)
+                .is_some_and(|profile| profile.concurrency == ConcurrencyClass::ReadParallel)
+        }
         _ => false,
     }
 }
+
+/// 只读工具名白名单（小写比较）：出现在这里才允许并行执行。
+const READ_ONLY_TOOLS: &[&str] = &[
+    "read", "glob", "grep", "ls", "list", "list_dir", "search", "websearch", "webfetch", "view",
+];
 
 /// 某个步骤的上游上下文：只取它直接依赖的已完成步骤。
 fn upstream_for(
@@ -1904,18 +1924,64 @@ mod tests {
     fn write_roles_and_non_agent_steps_are_never_parallel_safe() {
         for role in ["explorer", "reviewer", "researcher"] {
             assert!(
-                super::is_parallel_safe(&roled_agent_step(Some(role))),
+                super::is_parallel_safe(&roled_agent_step(Some(role)), None),
                 "{role} 应可并行"
             );
         }
         for role in ["editor", "runner", "planner", "unknown_role"] {
             assert!(
-                !super::is_parallel_safe(&roled_agent_step(Some(role))),
+                !super::is_parallel_safe(&roled_agent_step(Some(role)), None),
                 "{role} 必须串行"
             );
         }
-        assert!(!super::is_parallel_safe(&roled_agent_step(None)));
-        assert!(!super::is_parallel_safe(&condition_step()));
+        assert!(!super::is_parallel_safe(&roled_agent_step(None), None));
+        assert!(!super::is_parallel_safe(&condition_step(), None));
+    }
+
+    /// 目录定义按声明的工具集判定：全只读才并行，含写工具或未声明一律串行。
+    #[test]
+    fn catalog_roles_are_parallel_only_with_read_only_tools() {
+        use crate::workers::agent_def::{AgentDef, AgentMode, AgentSource};
+
+        let def = |id: &str, tools: Option<Vec<String>>| AgentDef {
+            id: id.to_string(),
+            description: id.to_string(),
+            mode: AgentMode::Subagent,
+            model: None,
+            system: String::new(),
+            tools,
+            permissions: Vec::new(),
+            steps: None,
+            hidden: false,
+            color: None,
+            source: AgentSource::Project(std::path::PathBuf::from(format!("agents/{id}.md"))),
+            disabled: false,
+        };
+        let read_only = Some(vec!["read".to_string(), "grep".to_string()]);
+        let has_write = Some(vec!["read".to_string(), "write".to_string()]);
+        let catalog = AgentCatalog::from_defs(vec![
+            def("catalog-reader", read_only),
+            def("catalog-writer", has_write),
+            def("catalog-undeclared", None),
+        ]);
+
+        assert!(is_parallel_safe(
+            &roled_agent_step(Some("catalog-reader")),
+            Some(&catalog)
+        ));
+        assert!(!is_parallel_safe(
+            &roled_agent_step(Some("catalog-writer")),
+            Some(&catalog)
+        ));
+        assert!(!is_parallel_safe(
+            &roled_agent_step(Some("catalog-undeclared")),
+            Some(&catalog)
+        ));
+        // 目录未定义该角色时回落到静态 profile。
+        assert!(!is_parallel_safe(
+            &roled_agent_step(Some("catalog-unknown")),
+            Some(&catalog)
+        ));
     }
 
     #[test]
@@ -1953,15 +2019,18 @@ mod tests {
 
     #[test]
     fn only_read_roles_are_parallel_safe() {
-        assert!(is_parallel_safe(&roled_agent_step(Some("explorer"))));
-        assert!(is_parallel_safe(&roled_agent_step(Some("reviewer"))));
-        assert!(is_parallel_safe(&roled_agent_step(Some("researcher"))));
+        assert!(is_parallel_safe(&roled_agent_step(Some("explorer")), None));
+        assert!(is_parallel_safe(&roled_agent_step(Some("reviewer")), None));
+        assert!(is_parallel_safe(&roled_agent_step(Some("researcher")), None));
 
-        assert!(!is_parallel_safe(&roled_agent_step(Some("editor"))));
-        assert!(!is_parallel_safe(&roled_agent_step(Some("runner"))));
-        assert!(!is_parallel_safe(&roled_agent_step(None)));
-        assert!(!is_parallel_safe(&roled_agent_step(Some("unknown-role"))));
-        assert!(!is_parallel_safe(&condition_step()));
+        assert!(!is_parallel_safe(&roled_agent_step(Some("editor")), None));
+        assert!(!is_parallel_safe(&roled_agent_step(Some("runner")), None));
+        assert!(!is_parallel_safe(&roled_agent_step(None), None));
+        assert!(!is_parallel_safe(
+            &roled_agent_step(Some("unknown-role")),
+            None
+        ));
+        assert!(!is_parallel_safe(&condition_step(), None));
     }
 
     #[test]
