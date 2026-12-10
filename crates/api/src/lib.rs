@@ -4,6 +4,7 @@
 //! `#[tauri::command]` 包装它们，`agent-server` 用 JSON-RPC method 包装它们。
 //! 本 crate 及其依赖都不认识 Tauri。
 
+pub mod agents;
 pub mod bootstrap;
 pub mod clarification;
 pub mod config;

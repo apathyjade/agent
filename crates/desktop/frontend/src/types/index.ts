@@ -15,6 +15,12 @@
   execution_status?: string;
   active_plan_id?: string | null;
   project_id?: string | null;
+  /** 父会话 id；子代理会话才有值 */
+  parent_session_id?: string | null;
+  /** 本会话绑定的 agent 定义 id */
+  agent_id?: string | null;
+  /** 会话类型：primary / subagent */
+  kind?: string;
 }
 
 export interface Project {
@@ -715,4 +721,22 @@ export interface ExecutionLogEntry {
   step: string;
   message: string;
   detail?: string | null;
+}
+
+// ── Agent 定义（agents.list_agents） ──
+
+/** 单个 agent 定义的展示信息。 */
+export interface AgentSummary {
+  id: string;
+  description: string;
+  /** 运行模式：primary / subagent / all */
+  mode: string;
+  /** 定义来源：builtin / global / project */
+  source: string;
+  /** 项目定义的绝对路径；仅 source = project 时有值 */
+  path?: string;
+  /** 模型覆盖（provider/model） */
+  model?: string;
+  hidden: boolean;
+  disabled: boolean;
 }

@@ -11,6 +11,7 @@ import { ProjectDetailPanel } from './components/management/ProjectDetailPanel';
 import { SkillManagerPage } from './components/management/SkillManagerPage';
 import { McpManagerPage } from './components/management/McpManagerPage';
 import { ToolManagerPage } from './components/management/ToolManagerPage';
+import { AgentsPanel } from './components/management/AgentsPanel';
 import { MemoryManagerPage } from './components/management/MemoryManagerPage';
 import { PersonaManagerPage } from './components/management/PersonaManagerPage';
 import { IntentManagerPage } from './components/management/IntentManagerPage';
@@ -201,6 +202,9 @@ function App() {
     if (currentView === 'tool-manager') {
       return <ToolManagerPage />;
     }
+    if (currentView === 'agents-manager') {
+      return <AgentsPanel />;
+    }
     if (currentView === 'memory-manager') {
       return <MemoryManagerPage />;
     }
@@ -247,6 +251,8 @@ function App() {
               ? '技能管理'
               : currentView === 'mcp-manager'
                 ? 'MCP 连接'
+                : currentView === 'agents-manager'
+                ? 'Agent 管理'
                 : currentView === 'tool-manager'
                   ? '工具管理'
                   : currentView === 'memory-manager'

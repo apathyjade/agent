@@ -11,6 +11,7 @@ export type AppView =
   | 'skill-manager'
   | 'mcp-manager'
   | 'tool-manager'
+  | 'agents-manager'
   | 'workflows'
   | 'runtime-manager'
   | 'memory-manager'

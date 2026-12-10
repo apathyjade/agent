@@ -191,7 +191,12 @@ export function Sidebar() {
           autoFocus
         />
       ) : (
-        <span className="title">{sess.title}</span>
+        <span className="title">
+          {sess.kind === 'subagent' && (
+            <span className="text-[10px] text-purple-500 dark:text-purple-400 mr-1">[子代理]</span>
+          )}
+          {sess.title}
+        </span>
       )}
       <div className="actions" onClick={(e) => e.stopPropagation()}>
         <Popconfirm

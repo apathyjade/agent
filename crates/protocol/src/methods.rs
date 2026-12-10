@@ -151,6 +151,9 @@ pub const PROJECT_ENV_REMOVE: &str = "project_env.remove_bound_project";
 /// 同步项目运行时版本。
 pub const PROJECT_ENV_SYNC: &str = "project_env.sync_project";
 
+/// 列出当前生效的 agent 定义（设置页展示）。
+pub const AGENTS_LIST: &str = "agents.list_agents";
+
 /// 检测 skills 运行环境。
 pub const SKILLS_ENV: &str = "skills.get_skills_env";
 /// 列出可安装 skills 的目标 agent。

@@ -32,6 +32,17 @@ pub enum Effect {
     Deny,
 }
 
+impl AgentMode {
+    /// 稳定的对外字符串（与 frontmatter 的取值一致）。
+    pub fn as_str(self) -> &'static str {
+        match self {
+            AgentMode::Primary => "primary",
+            AgentMode::Subagent => "subagent",
+            AgentMode::All => "all",
+        }
+    }
+}
+
 /// agent 定义的来源。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum AgentSource {
@@ -128,6 +139,11 @@ impl AgentCatalog {
             })
             .map(|agent| (agent.def.id.as_str(), agent.def.description.as_str()))
             .collect()
+    }
+
+    /// 全部已解析定义，按 id 升序（`BTreeMap` 天然有序）。
+    pub fn entries(&self) -> Vec<&ResolvedAgent> {
+        self.agents.values().collect()
     }
 
     /// 内置角色转成的种子定义；文件定义可按同 id 覆盖。

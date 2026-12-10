@@ -11,6 +11,7 @@ import {
   Users,
   Target,
   Wrench,
+  Bot,
 } from 'lucide-react';
 import { Tooltip } from 'antd';
 import { Col } from '@jelper/component';
@@ -61,6 +62,11 @@ export function ModuleBar() {
 
   const handleIntentClick = () => {
     setCurrentView('intent-manager');
+    setSidebarOpen(false);
+  };
+
+  const handleAgentsClick = () => {
+    setCurrentView('agents-manager');
     setSidebarOpen(false);
   };
 
@@ -120,6 +126,15 @@ export function ModuleBar() {
               >
                 {activeIndicator(currentView === 'tool-manager')}
                 <Wrench size={18} />
+              </button>
+            </Tooltip>
+            <Tooltip title="Agent 管理" placement="right">
+              <button
+                onClick={handleAgentsClick}
+                className={btnClass(currentView === 'agents-manager')}
+              >
+                {activeIndicator(currentView === 'agents-manager')}
+                <Bot size={18} />
               </button>
             </Tooltip>
             <Tooltip title="记忆系统" placement="right">
