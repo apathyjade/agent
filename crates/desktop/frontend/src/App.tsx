@@ -134,6 +134,21 @@ function App() {
     };
   }, []);
 
+  // 子代理报告：只在报告所属会话就是当前会话时刷新消息，避免串进别的聊天流。
+  useEffect(() => {
+    const unlisten = listen<{ session_id: string; content: string }>('subagent_report', (event) => {
+      const store = useStore.getState();
+      if (event.payload.session_id !== store.currentSession?.id) {
+        void store.fetchSessions();
+        return;
+      }
+      void store.refreshMessages();
+    });
+    return () => {
+      unlisten.then((fn) => fn());
+    };
+  }, []);
+
   // Listen for execution_log events
   useEffect(() => {
     const unlisten = listen<ExecutionLogEntry>('execution_log', (event) => {

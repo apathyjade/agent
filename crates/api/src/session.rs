@@ -2453,6 +2453,19 @@ fn resolve_allowed_tools(
         .intent_router
         .resolve_union_tools(session_allowed_tools, &intent_tools);
 
+    // 子会话按自身 agent 定义收窄：Markdown agent 声明的 `tools` 是硬边界，
+    // 不能沿用父会话的意图上限（否则子代理能用到自己没声明的工具）。
+    if session.kind == "subagent" {
+        if let Some(tools) = session
+            .agent_id
+            .as_deref()
+            .and_then(|id| catalog.and_then(|catalog| catalog.get(id)))
+            .and_then(|agent| agent.def.tools.clone())
+        {
+            return intersect_ceiling(ceiling, &tools);
+        }
+    }
+
     let role = policy
         .intents
         .iter()
@@ -4129,6 +4142,47 @@ mod tests {
         assert_eq!(
             intersect_ceiling(None, &allowed),
             Some(vec!["Read".to_string(), "write".to_string()])
+        );
+    }
+
+    #[tokio::test]
+    async fn subagent_session_tools_narrow_to_its_agent_definition() {
+        use agent_engine::workers::agent_def::{AgentDef, AgentMode, AgentSource};
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let state = crate::state::AppState::new_shared(
+            std::sync::Arc::new(agent_core::events::RecordingSink::default()),
+            crate::state::Paths {
+                data_dir: dir.path().join("data"),
+                config_dir: dir.path().join("config"),
+                resource_dir: dir.path().join("resource"),
+            },
+        )
+        .expect("AppState");
+
+        let mut session = test_session();
+        session.kind = "subagent".to_string();
+        session.agent_id = Some("reviewer".to_string());
+        let catalog = AgentCatalog::from_defs(vec![AgentDef {
+            id: "reviewer".to_string(),
+            description: "审阅代码".to_string(),
+            mode: AgentMode::Subagent,
+            model: None,
+            system: String::new(),
+            tools: Some(vec!["read".to_string()]),
+            permissions: Vec::new(),
+            steps: None,
+            hidden: false,
+            color: None,
+            source: AgentSource::Project(std::path::PathBuf::from("agents/reviewer.md")),
+            disabled: false,
+        }]);
+
+        let policy = policy_with(None, &[]);
+        assert_eq!(
+            resolve_allowed_tools(&state, &session, &policy, Some(&catalog)),
+            Some(vec!["read".to_string()]),
+            "子会话只能使用 agent 定义里声明的工具"
         );
     }
 

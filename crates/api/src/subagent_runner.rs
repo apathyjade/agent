@@ -11,7 +11,6 @@ use std::time::Duration;
 
 use agent_core::db::models::Message;
 use agent_core::error::{AppError, Result};
-use agent_core::ipc::StreamChunk;
 use agent_engine::tools::subagent::{SubagentRequest, SubagentRunner, SubagentSpawn};
 use async_trait::async_trait;
 
@@ -19,6 +18,9 @@ use crate::state::AppState;
 
 /// 父会话忙碌时，回报最多等待的轮次（每轮 200ms）。
 const DELIVERY_ATTEMPTS: usize = 600;
+
+/// 已结束任务的会话登记上限：登记只用于续跑，超限后按 task id 丢弃最老的。
+const MAX_TRACKED_TASKS: usize = 512;
 
 /// 一个子任务的内存登记项。
 #[derive(Debug, Clone)]
@@ -94,71 +96,79 @@ impl SubagentRunner for BackgroundRuns {
             )));
         }
 
-        // 续跑：同一 task_id 复用原会话；否则新建。
-        if let Some(task_id) = request.task_id.as_deref() {
-            if let Ok(tasks) = self.tasks.lock() {
-                if let Some(slot) = tasks.get(task_id) {
-                    return Ok(SubagentSpawn {
-                        task_id: task_id.to_string(),
-                        session_id: slot.session_id.clone(),
-                    });
+        // 续跑：同一 task_id 复用原子会话，但提示词仍要在该会话里执行。
+        let existing = request.task_id.as_deref().and_then(|task_id| {
+            self.tasks.lock().ok().and_then(|tasks| {
+                tasks
+                    .get(task_id)
+                    .map(|slot| (task_id.to_string(), slot.session_id.clone()))
+            })
+        });
+
+        let (task_id, child_id) = match existing {
+            Some(pair) => pair,
+            None => {
+                let parent = state
+                    .db
+                    .lock()
+                    .await
+                    .get_session(&request.parent_session_id)?
+                    .ok_or_else(|| {
+                        AppError::Execution(format!(
+                            "parent session '{}' not found",
+                            request.parent_session_id
+                        ))
+                    })?;
+
+                let (model_id, provider) = resolved
+                    .1
+                    .as_ref()
+                    .map(|spec| (spec.model.clone(), spec.provider.clone()))
+                    .unwrap_or((parent.model_id.clone(), parent.provider.clone()));
+
+                let child = {
+                    let db = state.db.lock().await;
+                    db.create_subagent_session(
+                        &request.parent_session_id,
+                        &request.agent_id,
+                        &format!(
+                            "{} · {}",
+                            request.agent_id,
+                            request.prompt.chars().take(24).collect::<String>()
+                        ),
+                        &model_id,
+                        &provider,
+                    )?
+                };
+
+                let task_id = format!(
+                    "task-{}-{}",
+                    chrono::Utc::now().timestamp_millis(),
+                    self.counter.fetch_add(1, Ordering::SeqCst)
+                );
+                if let Ok(mut tasks) = self.tasks.lock() {
+                    tasks.insert(
+                        task_id.clone(),
+                        TaskSlot {
+                            session_id: child.id.clone(),
+                        },
+                    );
+                    prune_tasks(&mut tasks);
                 }
+                (task_id, child.id)
             }
-        }
-
-        let parent = state
-            .db
-            .lock()
-            .await
-            .get_session(&request.parent_session_id)?
-            .ok_or_else(|| {
-                AppError::Execution(format!(
-                    "parent session '{}' not found",
-                    request.parent_session_id
-                ))
-            })?;
-
-        let (model_id, provider) = resolved
-            .1
-            .as_ref()
-            .map(|spec| (spec.model.clone(), spec.provider.clone()))
-            .unwrap_or((parent.model_id.clone(), parent.provider.clone()));
-
-        let child = {
-            let db = state.db.lock().await;
-            db.create_subagent_session(
-                &request.parent_session_id,
-                &request.agent_id,
-                &format!("{} · {}", request.agent_id, request.prompt.chars().take(24).collect::<String>()),
-                &model_id,
-                &provider,
-            )?
         };
-
-        let task_id = format!(
-            "task-{}-{}",
-            chrono::Utc::now().timestamp_millis(),
-            self.counter.fetch_add(1, Ordering::SeqCst)
-        );
-        if let Ok(mut tasks) = self.tasks.lock() {
-            tasks.insert(
-                task_id.clone(),
-                TaskSlot {
-                    session_id: child.id.clone(),
-                },
-            );
-        }
 
         let spawn = SubagentSpawn {
             task_id: task_id.clone(),
-            session_id: child.id.clone(),
+            session_id: child_id.clone(),
         };
 
         let state_for_task = state.clone();
         let parent_id = request.parent_session_id.clone();
-        let child_id = child.id.clone();
         let agent_id = request.agent_id.clone();
         let prompt = request.prompt.clone();
+        let task_id_for_cleanup = task_id.clone();
         let handle = tokio::spawn(async move {
             let outcome = crate::session::send_message_stream(
                 &state_for_task,
@@ -176,6 +186,11 @@ impl SubagentRunner for BackgroundRuns {
                 Err(error) => format!("[{agent_id}] failed: {error}"),
             };
             deliver_report(&state_for_task, &parent_id, &report).await;
+
+            // 任务已结束：句柄本身没有保留价值，及时回收。
+            if let Ok(mut handles) = state_for_task.background.handles.lock() {
+                handles.remove(&task_id_for_cleanup);
+            }
         });
 
         if let Ok(mut handles) = self.handles.lock() {
@@ -183,6 +198,18 @@ impl SubagentRunner for BackgroundRuns {
         }
 
         Ok(spawn)
+    }
+}
+
+/// 会话登记超限时按 task id 字典序丢弃最老的；保留近期任务以支撑续跑。
+fn prune_tasks(tasks: &mut HashMap<String, TaskSlot>) {
+    if tasks.len() <= MAX_TRACKED_TASKS {
+        return;
+    }
+    let mut keys: Vec<String> = tasks.keys().cloned().collect();
+    keys.sort();
+    for key in keys.into_iter().take(tasks.len() - MAX_TRACKED_TASKS) {
+        tasks.remove(&key);
     }
 }
 
@@ -213,17 +240,15 @@ async fn deliver_report(state: &AppState, parent_session_id: &str, report: &str)
         }
     }
 
-    let chunk = StreamChunk {
-        content: report.to_string(),
-        done: false,
-        tool_calls: None,
-        phase: None,
-    };
-    if let Ok(payload) = serde_json::to_value(chunk) {
-        state
-            .events
-            .emit("stream_chunk", Some(parent_session_id), None, payload);
-    }
+    // 独立 topic：`stream_chunk` 没有会话维度（桌面端转发时会丢掉帧上的 session_id），
+    // 后台任务如果复用它会串进用户正在看的任意会话。这里把 session_id 放进 payload。
+    let payload = serde_json::json!({
+        "session_id": parent_session_id,
+        "content": report,
+    });
+    state
+        .events
+        .emit("subagent_report", Some(parent_session_id), None, payload);
 }
 
 #[cfg(test)]
@@ -306,6 +331,64 @@ mod tests {
             .expect("reuse existing task");
         assert_eq!(spawn.task_id, "task-existing");
         assert_eq!(spawn.session_id, "child-7");
+    }
+
+    #[tokio::test]
+    async fn resuming_a_task_runs_the_prompt_in_the_existing_child_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = test_state(dir.path());
+        let parent = crate::session::create_session(
+            &state,
+            "父会话".to_string(),
+            "model-a".to_string(),
+            "provider-a".to_string(),
+            None,
+            None,
+            None,
+        )
+        .await
+        .expect("create parent session");
+        let child = {
+            let db = state.db.lock().await;
+            db.create_subagent_session(&parent.id, "explorer", "子会话", "model-a", "provider-a")
+                .expect("create child session")
+        };
+        state.background.tasks.lock().unwrap().insert(
+            "task-resume".to_string(),
+            TaskSlot {
+                session_id: child.id.clone(),
+            },
+        );
+
+        let spawn = state
+            .background
+            .run(SubagentRequest {
+                parent_session_id: parent.id.clone(),
+                task_id: Some("task-resume".to_string()),
+                ..request("explorer")
+            })
+            .await
+            .expect("resume task");
+        assert_eq!(spawn.session_id, child.id, "续跑必须复用原子会话");
+
+        // 续跑不能只是返回 id：提示词要在子会话里执行（用户消息立即落库）。
+        let mut executed = false;
+        for _ in 0..100 {
+            let messages = {
+                let db = state.db.lock().await;
+                db.get_messages(&child.id).unwrap_or_default()
+            };
+            if messages
+                .iter()
+                .any(|message| message.role == "user" && message.content.contains("do the task"))
+            {
+                executed = true;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        state.background.cancel_all();
+        assert!(executed, "续跑必须把提示词送进原子会话");
     }
 }
 

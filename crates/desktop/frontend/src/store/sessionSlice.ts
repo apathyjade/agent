@@ -94,6 +94,8 @@ export interface SessionSlice {
   removePlanIntent: (stepId: string) => Promise<void>;
 
   fetchSessions: () => Promise<void>;
+  /** 重新拉取当前会话的消息（子代理报告到达后调用）。 */
+  refreshMessages: () => Promise<void>;
   createSession: (
     title: string,
     modelId: string,
@@ -192,6 +194,17 @@ export const createSessionSlice: StateCreator<any, [], [], SessionSlice> = (set,
       set({ sessions, loading: false });
     } catch (err) {
       set({ error: String(err), loading: false });
+    }
+  },
+
+  refreshMessages: async () => {
+    const id = get().currentSession?.id;
+    if (!id) return;
+    try {
+      const messages = await api.getMessages(id);
+      set({ messages });
+    } catch (err) {
+      console.error('Failed to refresh messages:', err);
     }
   },
 
