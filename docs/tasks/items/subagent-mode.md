@@ -17,4 +17,6 @@ change: subagent-mode
 
 验证：`cargo make ci`、`docs-check`、`board-check`、`flow-check` 全绿。
 
-剩余（卡不能进待验收，`tasks.md` 仍有 3 项未勾）：executor/kernel 仍走静态 `AgentProfile::by_name`（1.5）；多子代理并行未验证（3.5）；deep 路径 `role` 未经 catalog 解析（4.4）。另有技术债：热加载 watcher 未接入 `AppState`、子代理回合未读取自身 `agent_id` 的工具/权限。
+剩余（卡不能进待验收，`tasks.md` 仍有 3 项未勾）：deep executor 仍走静态 `AgentProfile::by_name`（1.5 与 4.4 的 deep 半边，需把 catalog 穿进编排内核）；多子代理并行未验证（3.5）。另有技术债：子代理回合未读取自身 `agent_id` 的工具/权限。
+
+已接入：`AppState::spawn_agents_watcher` 在 server 启动时挂 `notify` 监听，Markdown 变更原子替换运行时目录；fast 路径的偏好角色已按 catalog 解析 tools/steps。
