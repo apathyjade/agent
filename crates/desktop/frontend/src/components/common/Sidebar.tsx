@@ -1,9 +1,10 @@
 import { useState, useEffect, useCallback } from 'react';
-import { Plus, Trash2, MessageSquare, Kanban, X } from 'lucide-react';
+import { Plus, Trash2, MessageSquare, Kanban, X, Square } from 'lucide-react';
 import { Popconfirm, Dropdown } from 'antd';
 import { Col } from '@jelper/component';
 import { useStore } from '../../store';
 import * as mgmt from '../../api/management';
+import * as agentApi from '../../api/agents';
 import type { Project, Session } from '../../types';
 
 export function Sidebar() {
@@ -14,6 +15,7 @@ export function Sidebar() {
     deleteSession,
     updateSessionTitle,
     archiveSession,
+    fetchSessions,
     activeProjectId,
     setActiveProjectId,
   } = useStore();
@@ -163,8 +165,16 @@ export function Sidebar() {
     [sessions],
   );
 
-  const handleDeleteProject = async (projectId: string) => {
+  const handleCancelSubagent = async (sessionId: string) => {
     try {
+      await agentApi.cancelSubagent(sessionId);
+      await fetchSessions();
+    } catch (err) {
+      console.error('Failed to cancel subagent:', err);
+    }
+  };
+
+  const handleDeleteProject = async (projectId: string) => {    try {
       await mgmt.deleteProject(projectId);
       setProjects((prev) => prev.filter((p) => p.id !== projectId));
     } catch (err) {
@@ -199,6 +209,21 @@ export function Sidebar() {
         </span>
       )}
       <div className="actions" onClick={(e) => e.stopPropagation()}>
+        {sess.kind === 'subagent' && (
+          <Popconfirm
+            title="停止这个子代理任务？"
+            onConfirm={() => handleCancelSubagent(sess.id)}
+            okText="停止"
+            cancelText="取消"
+            placement="right"
+            okButtonProps={{ danger: true, size: 'small' }}
+            cancelButtonProps={{ size: 'small' }}
+          >
+            <button title="停止任务">
+              <Square size={12} />
+            </button>
+          </Popconfirm>
+        )}
         <Popconfirm
           title={showArchived ? '确认删除此会话？' : '确认归档此会话？'}
           onConfirm={() => (showArchived ? deleteSession(sess.id) : archiveSession(sess.id))}

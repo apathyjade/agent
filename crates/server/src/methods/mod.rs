@@ -21,6 +21,7 @@ pub mod provider;
 pub mod session;
 pub mod settings;
 pub mod skills;
+pub mod subagent;
 pub mod tool;
 pub mod toolchain;
 pub mod workflow;

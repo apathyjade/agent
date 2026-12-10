@@ -60,6 +60,34 @@ impl BackgroundRuns {
         }
     }
 
+    /// 取消某个子会话上仍在跑的任务；没有在跑的任务（或已结束）返回 `false`。
+    ///
+    /// 会话登记保留：用户之后仍可用同一个 `task_id` 在该子会话里续跑。
+    pub fn cancel_session(&self, session_id: &str) -> bool {
+        let task_id = self.tasks.lock().ok().and_then(|tasks| {
+            tasks
+                .iter()
+                .find(|(_, slot)| slot.session_id == session_id)
+                .map(|(task_id, _)| task_id.clone())
+        });
+        let Some(task_id) = task_id else {
+            return false;
+        };
+        let handle = self
+            .handles
+            .lock()
+            .ok()
+            .and_then(|mut handles| handles.remove(&task_id));
+        match handle {
+            Some(handle) => {
+                handle.abort();
+                log::info!("subagent task '{}' cancelled", task_id);
+                true
+            }
+            None => false,
+        }
+    }
+
     fn app(&self) -> Result<Arc<AppState>> {
         self.state
             .get()
@@ -213,6 +241,11 @@ fn prune_tasks(tasks: &mut HashMap<String, TaskSlot>) {
     }
 }
 
+/// 协议入口：按子会话取消后台任务；`false` 表示该会话当前没有在跑的任务。
+pub fn cancel_task(state: &AppState, session_id: &str) -> bool {
+    state.background.cancel_session(session_id)
+}
+
 /// 把子代理结果写进父会话并通知前端；父回合进行中时排队等待。
 async fn deliver_report(state: &AppState, parent_session_id: &str, report: &str) {
     for _ in 0..DELIVERY_ATTEMPTS {
@@ -331,6 +364,49 @@ mod tests {
             .expect("reuse existing task");
         assert_eq!(spawn.task_id, "task-existing");
         assert_eq!(spawn.session_id, "child-7");
+    }
+
+    #[test]
+    fn cancel_unknown_session_returns_false() {
+        let runs = BackgroundRuns::new();
+        assert!(!runs.cancel_session("ghost"));
+    }
+
+    #[tokio::test]
+    async fn cancel_session_aborts_a_running_task() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = test_state(dir.path());
+        let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+        // 永不结束的后台任务，模拟正在跑的子代理。
+        let handle = tokio::spawn(async move {
+            let _ = rx.await;
+        });
+        state.background.tasks.lock().unwrap().insert(
+            "task-live".to_string(),
+            TaskSlot {
+                session_id: "child-live".to_string(),
+            },
+        );
+        state
+            .background
+            .handles
+            .lock()
+            .unwrap()
+            .insert("task-live".to_string(), handle);
+
+        assert!(state.background.cancel_session("child-live"));
+        assert!(
+            !state
+                .background
+                .handles
+                .lock()
+                .unwrap()
+                .contains_key("task-live"),
+            "取消后句柄必须移出任务表"
+        );
+        // 重复取消不应再次成功。
+        assert!(!state.background.cancel_session("child-live"));
+        drop(tx);
     }
 
     #[tokio::test]

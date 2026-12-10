@@ -23,7 +23,8 @@ use crate::methods::{
     workflow as workflow_methods,
 };
 use crate::methods::{
-    skills as skills_methods, tool as tool_methods, toolchain as toolchain_methods,
+    skills as skills_methods, subagent as subagent_methods, tool as tool_methods,
+    toolchain as toolchain_methods,
 };
 use crate::sink::ProtocolEventSink;
 
@@ -277,6 +278,9 @@ impl Server {
             }
             methods::AGENTS_LIST => {
                 agents_methods::list_agents(&self.state, &request.params).await
+            }
+            methods::SUBAGENT_CANCEL => {
+                subagent_methods::cancel(&self.state, &request.params).await
             }
             methods::SKILLS_ENV => {
                 skills_methods::get_skills_env(&self.state, &request.params).await
