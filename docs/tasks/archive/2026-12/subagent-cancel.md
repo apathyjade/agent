@@ -1,10 +1,11 @@
 ---
 type: task
-status: 待验收
+status: 已归档
 req: "[[prd/thinking-chain-and-multi-agent]]"
 id: subagent-cancel#1
 change: subagent-cancel
 verified: f438c7d
+completed: 2026-12-10
 ---
 # 支持取消单个子代理任务
 
