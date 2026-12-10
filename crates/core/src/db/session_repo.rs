@@ -6,7 +6,8 @@
 use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::db::models::{
-    normalize_intent_domain_mode, Message, Session, SessionSummary, Setting, SystemPrompt,
+    normalize_intent_domain_mode, Message, Session, SessionSummary, SessionTaskState, Setting,
+    SystemPrompt,
 };
 use crate::db::repository::Database;
 use crate::error::Result;
@@ -18,9 +19,9 @@ impl Database {
     /// （即新会话的默认领域）；其余字段按传入值原样写入。只影响这一列，不做其他联动。
     pub fn create_session(&self, sess: &Session) -> Result<()> {
         self.conn.execute(
-            "INSERT INTO sessions (id, title, model_id, system_prompt, persona_id, config, title_source, archived, created_at, updated_at, mode, execution_status, active_plan_id, project_id, intent_domain_id, intent_domain_mode, provider, parent_session_id, agent_id, kind)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, COALESCE(?15, (SELECT id FROM intent_domains WHERE is_active = 1 LIMIT 1)), ?16, ?17, ?18, ?19, ?20)",
-            params![sess.id, sess.title, sess.model_id, sess.system_prompt, sess.persona_id, sess.config, sess.title_source, sess.archived as i32, sess.created_at, sess.updated_at, sess.mode, sess.execution_status, sess.active_plan_id, sess.project_id, sess.intent_domain_id, sess.intent_domain_mode, sess.provider, sess.parent_session_id, sess.agent_id, sess.kind],
+            "INSERT INTO sessions (id, title, model_id, system_prompt, persona_id, config, title_source, archived, created_at, updated_at, mode, execution_status, active_plan_id, project_id, intent_domain_id, intent_domain_mode, provider, parent_session_id, agent_id, kind, task_mode)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, COALESCE(?15, (SELECT id FROM intent_domains WHERE is_active = 1 LIMIT 1)), ?16, ?17, ?18, ?19, ?20, ?21)",
+            params![sess.id, sess.title, sess.model_id, sess.system_prompt, sess.persona_id, sess.config, sess.title_source, sess.archived as i32, sess.created_at, sess.updated_at, sess.mode, sess.execution_status, sess.active_plan_id, sess.project_id, sess.intent_domain_id, sess.intent_domain_mode, sess.provider, sess.parent_session_id, sess.agent_id, sess.kind, sess.task_mode],
         )?;
         Ok(())
     }
@@ -62,6 +63,7 @@ impl Database {
             parent_session_id: Some(parent_session_id.to_string()),
             agent_id: Some(agent_id.to_string()),
             kind: "subagent".to_string(),
+            task_mode: "auto".to_string(),
         };
         self.create_session(&session)?;
         self.get_session(&session.id)?.ok_or_else(|| {
@@ -72,7 +74,7 @@ impl Database {
     /// 按父会话 id 列出子会话，按创建时间升序。
     pub fn child_sessions(&self, parent_session_id: &str) -> Result<Vec<Session>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, title, model_id, system_prompt, persona_id, config, title_source, archived, created_at, updated_at, mode, execution_status, active_plan_id, project_id, intent_domain_id, intent_domain_mode, provider, parent_session_id, agent_id, kind FROM sessions WHERE parent_session_id = ?1 ORDER BY created_at ASC",
+            "SELECT id, title, model_id, system_prompt, persona_id, config, title_source, archived, created_at, updated_at, mode, execution_status, active_plan_id, project_id, intent_domain_id, intent_domain_mode, provider, parent_session_id, agent_id, kind, task_mode FROM sessions WHERE parent_session_id = ?1 ORDER BY created_at ASC",
         )?;
         let sessions = stmt
             .query_map(params![parent_session_id], |row| {
@@ -102,6 +104,7 @@ impl Database {
                     parent_session_id: row.get(17)?,
                     agent_id: row.get(18)?,
                     kind: row.get(19)?,
+                    task_mode: row.get(20)?,
                 })
             })?
             .collect::<std::result::Result<Vec<_>, _>>()?;
@@ -111,7 +114,7 @@ impl Database {
     /// 列出全部会话（含已归档），按 `updated_at` 倒序。
     pub fn list_sessions(&self) -> Result<Vec<Session>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, title, model_id, system_prompt, persona_id, config, title_source, archived, created_at, updated_at, mode, execution_status, active_plan_id, project_id, intent_domain_id, intent_domain_mode, provider, parent_session_id, agent_id, kind FROM sessions ORDER BY updated_at DESC",
+            "SELECT id, title, model_id, system_prompt, persona_id, config, title_source, archived, created_at, updated_at, mode, execution_status, active_plan_id, project_id, intent_domain_id, intent_domain_mode, provider, parent_session_id, agent_id, kind, task_mode FROM sessions ORDER BY updated_at DESC",
         )?;
         let sessions = stmt
             .query_map([], |row| {
@@ -141,6 +144,7 @@ impl Database {
                     parent_session_id: row.get(17)?,
                     agent_id: row.get(18)?,
                     kind: row.get(19)?,
+                    task_mode: row.get(20)?,
                 })
             })?
             .collect::<std::result::Result<Vec<_>, _>>()?;
@@ -150,7 +154,7 @@ impl Database {
     /// 按 id 取会话；不存在返回 `None`。
     pub fn get_session(&self, id: &str) -> Result<Option<Session>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, title, model_id, system_prompt, persona_id, config, title_source, archived, created_at, updated_at, mode, execution_status, active_plan_id, project_id, intent_domain_id, intent_domain_mode, provider, parent_session_id, agent_id, kind FROM sessions WHERE id = ?1",
+            "SELECT id, title, model_id, system_prompt, persona_id, config, title_source, archived, created_at, updated_at, mode, execution_status, active_plan_id, project_id, intent_domain_id, intent_domain_mode, provider, parent_session_id, agent_id, kind, task_mode FROM sessions WHERE id = ?1",
         )?;
         let sess = stmt
             .query_row(params![id], |row| {
@@ -180,6 +184,7 @@ impl Database {
                     parent_session_id: row.get(17)?,
                     agent_id: row.get(18)?,
                     kind: row.get(19)?,
+                    task_mode: row.get(20)?,
                 })
             })
             .optional()?;
@@ -247,6 +252,49 @@ impl Database {
             params![config, id],
         )?;
         Ok(())
+    }
+
+    /// 更新会话任务模式（`auto` / `todo` / `dag`），不刷新 `updated_at`。
+    pub fn update_session_task_mode(&self, id: &str, mode: &str) -> Result<()> {
+        self.conn.execute(
+            "UPDATE sessions SET task_mode = ?1 WHERE id = ?2",
+            params![mode, id],
+        )?;
+        Ok(())
+    }
+
+    /// 写入（或覆盖）会话当前任务表示；同一会话只保留一行。
+    pub fn upsert_session_task_state(&self, state: &SessionTaskState) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO session_task_state (session_id, mode, payload, updated_at)
+             VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(session_id) DO UPDATE SET
+                 mode = excluded.mode,
+                 payload = excluded.payload,
+                 updated_at = excluded.updated_at",
+            params![state.session_id, state.mode, state.payload, state.updated_at],
+        )?;
+        Ok(())
+    }
+
+    /// 读取会话当前任务表示；没有写过时返回 `None`。
+    pub fn load_session_task_state(&self, session_id: &str) -> Result<Option<SessionTaskState>> {
+        let state = self
+            .conn
+            .query_row(
+                "SELECT session_id, mode, payload, updated_at FROM session_task_state WHERE session_id = ?1",
+                params![session_id],
+                |row| {
+                    Ok(SessionTaskState {
+                        session_id: row.get(0)?,
+                        mode: row.get(1)?,
+                        payload: row.get(2)?,
+                        updated_at: row.get(3)?,
+                    })
+                },
+            )
+            .optional()?;
+        Ok(state)
     }
 
     /// 更新会话的意图领域状态（`intent_domain_id` 与 `intent_domain_mode`）。

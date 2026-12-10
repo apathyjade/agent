@@ -1802,6 +1802,7 @@ mod tests {
             parent_session_id: None,
             agent_id: None,
             kind: "primary".to_string(),
+            task_mode: "auto".to_string(),
         })
         .expect("create session");
     }

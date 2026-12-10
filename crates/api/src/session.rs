@@ -315,6 +315,7 @@ pub async fn create_session(
         parent_session_id: None,
         agent_id: None,
         kind: "primary".to_string(),
+        task_mode: "auto".to_string(),
     };
 
     db.create_session(&sess)?;
@@ -4490,6 +4491,7 @@ mod tests {
             parent_session_id: None,
             agent_id: None,
             kind: "primary".to_string(),
+            task_mode: "auto".to_string(),
         }
     }
 

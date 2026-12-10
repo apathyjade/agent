@@ -91,7 +91,8 @@ impl Database {
                 system_prompt TEXT,
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL,
-                project_id TEXT REFERENCES projects(id)
+                project_id TEXT REFERENCES projects(id),
+                task_mode TEXT NOT NULL DEFAULT 'auto'
             );
 
             CREATE TABLE IF NOT EXISTS messages (
@@ -369,6 +370,14 @@ impl Database {
 
             CREATE INDEX IF NOT EXISTS idx_turn_logs_session
                 ON session_turn_logs(session_id, started_at DESC);
+
+            -- 会话当前任务表示（清单或 DAG）及最后生效模式，供刷新恢复。
+            CREATE TABLE IF NOT EXISTS session_task_state (
+                session_id TEXT PRIMARY KEY,
+                mode       TEXT NOT NULL,
+                payload    TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
 
             -- 每次 LLM 子调用的完整原文留痕；与 8KB/512KB 上限解耦。
             CREATE TABLE IF NOT EXISTS session_llm_traces (
@@ -746,6 +755,21 @@ impl Database {
             conn.execute_batch("ALTER TABLE intents ADD COLUMN role_config TEXT NOT NULL DEFAULT '';")?;
         }
 
+        // 迁移 v15：为 sessions 增加任务模式；旧会话一律按 auto 处理。
+        let has_task_mode = conn
+            .query_row(
+                "SELECT COUNT(*) FROM pragma_table_info('sessions') WHERE name='task_mode'",
+                [],
+                |row| row.get::<_, i32>(0),
+            )
+            .unwrap_or(0);
+
+        if has_task_mode == 0 {
+            conn.execute_batch(
+                "ALTER TABLE sessions ADD COLUMN task_mode TEXT NOT NULL DEFAULT 'auto';",
+            )?;
+        }
+
         // 迁移 v5：为尚未建立索引的历史记忆重建 FTS5 索引。
         // FTS 表刚在 init_tables 中创建（或上次运行就已存在），
         // 因此这里只需判断“memories 有数据而 FTS 索引为空”的情况。
@@ -1090,7 +1114,7 @@ impl Database {
     /// 取归属某项目的会话，按 `updated_at` 倒序。
     pub fn get_sessions_by_project(&self, project_id: &str) -> Result<Vec<Session>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, title, model_id, system_prompt, persona_id, config, title_source, archived, created_at, updated_at, mode, execution_status, active_plan_id, project_id, intent_domain_id, intent_domain_mode, provider, parent_session_id, agent_id, kind
+            "SELECT id, title, model_id, system_prompt, persona_id, config, title_source, archived, created_at, updated_at, mode, execution_status, active_plan_id, project_id, intent_domain_id, intent_domain_mode, provider, parent_session_id, agent_id, kind, task_mode
              FROM sessions WHERE project_id = ?1 ORDER BY updated_at DESC",
         )?;
         let sessions = stmt
@@ -1121,6 +1145,7 @@ impl Database {
                     parent_session_id: row.get(17)?,
                     agent_id: row.get(18)?,
                     kind: row.get(19)?,
+                    task_mode: row.get(20)?,
                 })
             })?
             .collect::<std::result::Result<Vec<_>, _>>()?;
@@ -1131,7 +1156,7 @@ impl Database {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::db::models::Session;
+    use crate::db::models::{Session, SessionTaskState};
     use rusqlite::Connection;
 
     const TEST_TS: &str = "2026-11-05T00:00:00Z";
@@ -1158,7 +1183,56 @@ mod tests {
             parent_session_id: None,
             agent_id: None,
             kind: "primary".to_string(),
+            task_mode: "auto".to_string(),
         }
+    }
+
+    #[test]
+    fn session_task_mode_and_state_round_trip() {
+        let db = Database::new_test().expect("in-memory db");
+        let mut session = mk_session("s-task");
+        session.task_mode = "dag".to_string();
+        db.create_session(&session).expect("create session");
+
+        let loaded = db
+            .get_session("s-task")
+            .expect("get session")
+            .expect("session exists");
+        assert_eq!(loaded.task_mode, "dag");
+
+        db.update_session_task_mode("s-task", "todo")
+            .expect("update task mode");
+        let updated = db
+            .get_session("s-task")
+            .expect("get session")
+            .expect("session exists");
+        assert_eq!(updated.task_mode, "todo");
+
+        let state = SessionTaskState {
+            session_id: "s-task".to_string(),
+            mode: "todo".to_string(),
+            payload: r#"{"kind":"todo","todos":[]}"#.to_string(),
+            updated_at: TEST_TS.to_string(),
+        };
+        db.upsert_session_task_state(&state).expect("upsert state");
+        let loaded_state = db
+            .load_session_task_state("s-task")
+            .expect("load state")
+            .expect("state exists");
+        assert_eq!(loaded_state.mode, "todo");
+        assert_eq!(loaded_state.payload, state.payload);
+
+        db.upsert_session_task_state(&SessionTaskState {
+            mode: "dag".to_string(),
+            payload: r#"{"kind":"dag","nodes":[]}"#.to_string(),
+            ..state
+        })
+        .expect("overwrite state");
+        let overwritten = db
+            .load_session_task_state("s-task")
+            .expect("load state")
+            .expect("state exists");
+        assert_eq!(overwritten.mode, "dag");
     }
 
     #[test]

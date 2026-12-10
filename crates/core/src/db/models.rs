@@ -98,11 +98,29 @@ pub struct Session {
     /// 会话类型：`primary`（用户主会话）或 `subagent`（子代理会话）。
     #[serde(default = "default_session_kind")]
     pub kind: String,
+    /// 任务模式：`auto`（LLM 决定）、`todo`（线性清单）或 `dag`（图调度）。
+    #[serde(default = "default_task_mode")]
+    pub task_mode: String,
 }
 
 /// [`Session::kind`] 的默认值；旧数据与未显式设置时都是主会话。
 fn default_session_kind() -> String {
     "primary".to_string()
+}
+
+/// [`Session::task_mode`] 的默认值；旧会话一律按 `auto` 处理。
+pub fn default_task_mode() -> String {
+    "auto".to_string()
+}
+
+/// 会话当前的任务表示与载荷；`payload` 是 `todo` 或 `dag` 的 JSON。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SessionTaskState {
+    pub session_id: String,
+    /// 生效模式：`todo` 或 `dag`。
+    pub mode: String,
+    pub payload: String,
+    pub updated_at: String,
 }
 
 /// [`Session::intent_domain_mode`] 的默认值；读取旧版本持久化数据时同样适用。
@@ -653,6 +671,7 @@ mod tests {
             parent_session_id: None,
             agent_id: None,
             kind: "primary".to_string(),
+            task_mode: "auto".to_string(),
         }
     }
 
