@@ -26,6 +26,15 @@ const MAX_TRACKED_TASKS: usize = 512;
 #[derive(Debug, Clone)]
 struct TaskSlot {
     session_id: String,
+    parent_session_id: String,
+    agent_id: String,
+}
+
+/// 被取消的任务信息：用于向父会话回报「已取消」。
+#[derive(Debug, Clone)]
+pub struct CancelledTask {
+    pub parent_session_id: String,
+    pub agent_id: String,
 }
 
 /// 子代理后台任务表。
@@ -60,32 +69,29 @@ impl BackgroundRuns {
         }
     }
 
-    /// 取消某个子会话上仍在跑的任务；没有在跑的任务（或已结束）返回 `false`。
+    /// 取消某个子会话上仍在跑的任务；没有在跑的任务（或已结束）返回 `None`。
     ///
     /// 会话登记保留：用户之后仍可用同一个 `task_id` 在该子会话里续跑。
-    pub fn cancel_session(&self, session_id: &str) -> bool {
-        let task_id = self.tasks.lock().ok().and_then(|tasks| {
+    /// 返回被取消任务的信息，调用方负责向父会话回报。
+    pub fn cancel_session(&self, session_id: &str) -> Option<CancelledTask> {
+        let (task_id, slot) = self.tasks.lock().ok().and_then(|tasks| {
             tasks
                 .iter()
                 .find(|(_, slot)| slot.session_id == session_id)
-                .map(|(task_id, _)| task_id.clone())
-        });
-        let Some(task_id) = task_id else {
-            return false;
-        };
+                .map(|(task_id, slot)| (task_id.clone(), slot.clone()))
+        })?;
         let handle = self
             .handles
             .lock()
             .ok()
             .and_then(|mut handles| handles.remove(&task_id));
-        match handle {
-            Some(handle) => {
-                handle.abort();
-                log::info!("subagent task '{}' cancelled", task_id);
-                true
-            }
-            None => false,
-        }
+        let handle = handle?;
+        handle.abort();
+        log::info!("subagent task '{}' cancelled", task_id);
+        Some(CancelledTask {
+            parent_session_id: slot.parent_session_id,
+            agent_id: slot.agent_id,
+        })
     }
 
     fn app(&self) -> Result<Arc<AppState>> {
@@ -179,6 +185,8 @@ impl SubagentRunner for BackgroundRuns {
                         task_id.clone(),
                         TaskSlot {
                             session_id: child.id.clone(),
+                            parent_session_id: request.parent_session_id.clone(),
+                            agent_id: request.agent_id.clone(),
                         },
                     );
                     prune_tasks(&mut tasks);
@@ -241,9 +249,17 @@ fn prune_tasks(tasks: &mut HashMap<String, TaskSlot>) {
     }
 }
 
-/// 协议入口：按子会话取消后台任务；`false` 表示该会话当前没有在跑的任务。
-pub fn cancel_task(state: &AppState, session_id: &str) -> bool {
-    state.background.cancel_session(session_id)
+/// 协议入口：按子会话取消后台任务，并立刻向父会话回报「已取消」。
+///
+/// 返回 `false` 表示该会话当前没有在跑的任务。
+pub async fn cancel_task(state: &AppState, session_id: &str) -> bool {
+    let Some(cancelled) = state.background.cancel_session(session_id) else {
+        return false;
+    };
+    let report = format!("[{}] cancelled", cancelled.agent_id);
+    // 取消是用户主动操作：立刻回报，不排队等父回合空闲。
+    deliver_now(state, &cancelled.parent_session_id, &report).await;
+    true
 }
 
 /// 把子代理结果写进父会话并通知前端；父回合进行中时排队等待。
@@ -254,7 +270,11 @@ async fn deliver_report(state: &AppState, parent_session_id: &str, report: &str)
         }
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
+    deliver_now(state, parent_session_id, report).await;
+}
 
+/// 不等待父回合空闲，直接落库并通知。
+async fn deliver_now(state: &AppState, parent_session_id: &str, report: &str) {
     let message = Message {
         id: uuid::Uuid::new_v4().to_string(),
         session_id: parent_session_id.to_string(),
@@ -351,6 +371,8 @@ mod tests {
             "task-existing".to_string(),
             TaskSlot {
                 session_id: "child-7".to_string(),
+                parent_session_id: "parent-1".to_string(),
+                agent_id: "explorer".to_string(),
             },
         );
 
@@ -369,7 +391,7 @@ mod tests {
     #[test]
     fn cancel_unknown_session_returns_false() {
         let runs = BackgroundRuns::new();
-        assert!(!runs.cancel_session("ghost"));
+        assert!(runs.cancel_session("ghost").is_none());
     }
 
     #[tokio::test]
@@ -385,6 +407,8 @@ mod tests {
             "task-live".to_string(),
             TaskSlot {
                 session_id: "child-live".to_string(),
+                parent_session_id: "parent-1".to_string(),
+                agent_id: "explorer".to_string(),
             },
         );
         state
@@ -394,7 +418,7 @@ mod tests {
             .unwrap()
             .insert("task-live".to_string(), handle);
 
-        assert!(state.background.cancel_session("child-live"));
+        assert!(state.background.cancel_session("child-live").is_some());
         assert!(
             !state
                 .background
@@ -405,7 +429,61 @@ mod tests {
             "取消后句柄必须移出任务表"
         );
         // 重复取消不应再次成功。
-        assert!(!state.background.cancel_session("child-live"));
+        assert!(state.background.cancel_session("child-live").is_none());
+        drop(tx);
+    }
+
+    #[tokio::test]
+    async fn cancelling_a_task_reports_to_the_parent_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = test_state(dir.path());
+        let parent = crate::session::create_session(
+            &state,
+            "父会话".to_string(),
+            "model-a".to_string(),
+            "provider-a".to_string(),
+            None,
+            None,
+            None,
+        )
+        .await
+        .expect("create parent session");
+        let child = {
+            let db = state.db.lock().await;
+            db.create_subagent_session(&parent.id, "explorer", "子会话", "model-a", "provider-a")
+                .expect("create child session")
+        };
+        let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+        let handle = tokio::spawn(async move {
+            let _ = rx.await;
+        });
+        state.background.tasks.lock().unwrap().insert(
+            "task-cancel".to_string(),
+            TaskSlot {
+                session_id: child.id.clone(),
+                parent_session_id: parent.id.clone(),
+                agent_id: "explorer".to_string(),
+            },
+        );
+        state
+            .background
+            .handles
+            .lock()
+            .unwrap()
+            .insert("task-cancel".to_string(), handle);
+
+        assert!(cancel_task(&state, &child.id).await);
+
+        let messages = {
+            let db = state.db.lock().await;
+            db.get_messages(&parent.id).unwrap_or_default()
+        };
+        assert!(
+            messages
+                .iter()
+                .any(|message| message.content.contains("[explorer] cancelled")),
+            "取消后父会话必须收到回报"
+        );
         drop(tx);
     }
 
@@ -433,6 +511,8 @@ mod tests {
             "task-resume".to_string(),
             TaskSlot {
                 session_id: child.id.clone(),
+                parent_session_id: parent.id.clone(),
+                agent_id: "explorer".to_string(),
             },
         );
 

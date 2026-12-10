@@ -12,6 +12,6 @@ use super::params::required_str;
 /// 不是错误。
 pub async fn cancel(state: &AppState, params: &Value) -> Result<Value, RpcError> {
     let session_id = required_str(params, "session_id")?;
-    let cancelled = agent_api::subagent_runner::cancel_task(state, &session_id);
+    let cancelled = agent_api::subagent_runner::cancel_task(state, &session_id).await;
     Ok(json!({ "cancelled": cancelled }))
 }
