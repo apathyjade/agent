@@ -101,6 +101,8 @@ export interface ToolApprovalRequest {
   tool_name: string;
   arguments: unknown;
   reason: string;
+  /** 发起请求的会话；与当前会话不同说明来自子代理。 */
+  session_id?: string;
 }
 
 export interface StreamChunk {

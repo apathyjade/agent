@@ -77,6 +77,8 @@ pub struct ExecutionRuntime {
     trace: Option<agent_core::llm_trace::TraceCtx>,
     /// 运行时 agent 目录；`None` 时角色只认内置静态 profile。
     agent_catalog: Option<Arc<AgentCatalog>>,
+    /// 本次执行所属会话；用于给审批事件补会话归属。
+    session_id: Option<String>,
     /// 运行预算：节点数、重规划次数与 LLM 型步骤估算。
     budget: PlanBudget,
     /// 本运行时实例是否已用过重规划机会，防止递归重规划。
@@ -108,6 +110,7 @@ impl ExecutionRuntime {
             used_tools: std::sync::Mutex::new(Vec::new()),
             trace: None,
             agent_catalog: None,
+            session_id: None,
             budget: PlanBudget::default(),
             replan_used: AtomicBool::new(false),
         }
@@ -128,6 +131,12 @@ impl ExecutionRuntime {
     /// 绑定运行时 agent 目录：步骤里的 `role` 先按目录解析工具集与步骤上限。
     pub fn with_agent_catalog(mut self, catalog: Option<Arc<AgentCatalog>>) -> Self {
         self.agent_catalog = catalog;
+        self
+    }
+
+    /// 绑定本次执行所属会话：审批事件据此标注发起方。
+    pub fn with_session_id(mut self, session_id: Option<String>) -> Self {
+        self.session_id = session_id;
         self
     }
 

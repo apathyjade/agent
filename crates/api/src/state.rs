@@ -171,6 +171,7 @@ impl AppState {
             registry.apply_builtin_enabled(&config.enabled_tools);
             registry.set_root(Some(workspace_root));
             registry.set_gate(approval.clone());
+            registry.set_approval_service(approval.clone());
             registry.set_subagent_runner(background.clone());
             let catalog = registry.catalog();
             (Arc::new(Mutex::new(registry)), catalog)

@@ -254,11 +254,13 @@ impl ToolLoop {
                 self.workspace.as_deref(),
                 policy,
                 extra,
+                self.session_id.as_deref(),
             ),
             None => registry.tool_runtime_with_extra(
                 allowed_tools,
                 self.workspace.as_deref(),
                 extra,
+                self.session_id.as_deref(),
             ),
         }
     }

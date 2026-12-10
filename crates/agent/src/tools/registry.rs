@@ -83,6 +83,8 @@ pub struct ToolRegistry {
     aliases: HashMap<String, String>,
     /// 人工确认通道；`None` 表示不启用。
     gate: Option<Arc<dyn ApprovalGate>>,
+    /// 具体审批服务（可包一层补会话归属）；`None` 表示没有可包装的实现。
+    approval_service: Option<Arc<crate::tools::approval::ToolApprovalService>>,
     /// 默认工作区根目录：内置工具（文件类与 shell）始终绑定到它，
     /// 从不回退到进程 CWD（开发模式下那是 crates/desktop）。
     root: Option<std::path::PathBuf>,
@@ -105,6 +107,7 @@ impl ToolRegistry {
             defaults: HashMap::new(),
             aliases,
             gate: None,
+            approval_service: None,
             root: None,
             subagent_runner: None,
         };
@@ -207,6 +210,24 @@ impl ToolRegistry {
         self.gate = Some(gate);
     }
 
+    /// 注入具体审批服务；设置后每次工具运行会包一层补上会话归属。
+    pub fn set_approval_service(
+        &mut self,
+        service: Arc<crate::tools::approval::ToolApprovalService>,
+    ) {
+        self.approval_service = Some(service);
+    }
+
+    /// 本次运行使用的审批网关：能拿到会话时包一层，让事件带 `session_id`。
+    fn session_gate(&self, session_id: Option<&str>) -> Option<Arc<dyn ApprovalGate>> {
+        match (session_id, &self.approval_service) {
+            (Some(session_id), Some(service)) => Some(Arc::new(
+                crate::tools::approval::SessionApprovalGate::new(service.clone(), session_id),
+            )),
+            _ => self.gate.clone(),
+        }
+    }
+
     /// 注入子代理运行器；注入后运行期可按会话构造 `subagent` 工具。
     pub fn set_subagent_runner(
         &mut self,
@@ -266,6 +287,7 @@ impl ToolRegistry {
         allowed: Option<&[String]>,
         base: Option<&Path>,
         extra: Option<ToolEntry>,
+        session_id: Option<&str>,
     ) -> ToolRuntime {
         let mut entries: Vec<ToolEntry> = self
             .active(allowed)
@@ -278,7 +300,9 @@ impl ToolRegistry {
         if let Some(entry) = extra {
             entries.push(entry);
         }
-        self.runtime_from(entries, base)
+        let mut runtime = self.runtime_from(entries, base);
+        runtime.approval = self.session_gate(session_id);
+        runtime
     }
 
     /// 同 [`Self::tool_runtime_in`]，但按运行级 [`RunPolicy`] 收窄工具并覆盖审批名单。
@@ -290,6 +314,7 @@ impl ToolRegistry {
         base: Option<&Path>,
         policy: &crate::tools::policy::RunPolicy,
         extra: Option<ToolEntry>,
+        session_id: Option<&str>,
     ) -> ToolRuntime {
         let capped = intersect_opt(allowed, policy.tools.as_deref());
         let mut entries = Vec::new();
@@ -332,7 +357,7 @@ impl ToolRegistry {
 
         let mut runtime = self.runtime_from(entries, base);
         let gate = crate::tools::policy::ScopedGate::new(
-            self.gate.clone(),
+            self.session_gate(session_id),
             ToolPolicy {
                 allow_list,
                 confirm_list,
@@ -700,6 +725,7 @@ mod tests {
                 .map(|(alias, target)| (alias.to_string(), target.to_string()))
                 .collect(),
             gate: None,
+            approval_service: None,
             root: None,
             subagent_runner: None,
         };

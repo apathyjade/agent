@@ -3,6 +3,7 @@ import { listen } from '@tauri-apps/api/event';
 import { Button } from 'antd';
 import { ChevronDown, ChevronRight, ShieldAlert } from 'lucide-react';
 import { rpc } from '../../api/rpc';
+import { useStore } from '../../store';
 import type { ToolApprovalRequest } from '../../types';
 
 const SUMMARY_LIMIT = 120;
@@ -34,6 +35,7 @@ export function ToolApprovalBar() {
   const [queue, setQueue] = useState<ToolApprovalRequest[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [showDetails, setShowDetails] = useState(false);
+  const currentSessionId = useStore((state) => state.currentSession?.id);
 
   useEffect(() => {
     let unlisten: (() => void) | undefined;
@@ -103,6 +105,11 @@ export function ToolApprovalBar() {
             <code className="px-1 py-0.5 rounded bg-white/70 dark:bg-gray-800 text-[11px]">
               {current.tool_name}
             </code>
+            {current.session_id && current.session_id !== currentSessionId && (
+              <span className="rounded bg-purple-100 px-1 py-0.5 text-[10px] text-purple-700 dark:bg-purple-900/40 dark:text-purple-300">
+                来自子代理会话
+              </span>
+            )}
             <span
               data-testid="approval-summary"
               className="min-w-0 flex-1 truncate font-mono text-xs text-gray-600 dark:text-gray-300"

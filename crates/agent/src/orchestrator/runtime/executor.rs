@@ -517,6 +517,7 @@ impl ExecutionRuntime {
 
             let agent = ToolLoop::new(self.providers.clone(), self.tools.clone())
                 .with_workspace(self.workspace.clone())
+                .with_session_id(self.session_id.clone())
                 .with_trace(self.trace.as_ref().map(|ctx| ctx.child("worker:agent")));
             let agent = if let Some(max_iter) = max_iterations {
                 agent.with_max_iterations(max_iter)
