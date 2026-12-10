@@ -21,7 +21,7 @@ completed: 2026-12-10
 
 剩余（卡不能进待验收，`tasks.md` 仍有 3 项未勾）：无——`tasks.md` 已全部勾选，待人工验收。
 
-已知偏差（不阻塞验收）：`is_parallel_safe` 对目录定义的角色保守判为串行（目录无并发级别字段）。
+已知偏差（不阻塞验收）：无。
 
 已接入：`AppState::spawn_agents_watcher` 在 server 启动时挂 `notify` 监听，Markdown 变更原子替换运行时目录；fast 路径与 deep 执行器的偏好角色都先按 catalog 解析。
 
@@ -33,3 +33,4 @@ completed: 2026-12-10
 - **续跑丢弃提示词**：`task_id` 续跑改为在原子会话里真正执行提示词（原本只回 id）；测试覆盖。
 - **子会话工具收窄**：`resolve_allowed_tools` 对 `kind = subagent` 用自身 `def.tools` 与会话上限取交集。
 - **任务表只增不减**：任务结束即回收句柄；会话登记超 512 条按 task id 丢弃最老的。
+- **目录角色永远串行**：`is_parallel_safe` 改为「目录定义优先」——声明的工具全在只读白名单（read/glob/grep/list/search/webfetch…）才并行，含写工具或未声明工具集一律串行；静态 profile 回退不变。
