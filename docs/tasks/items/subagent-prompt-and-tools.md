@@ -1,9 +1,10 @@
 ---
 type: task
-status: 进行中
+status: 待验收
 req: "[[prd/thinking-chain-and-multi-agent]]"
 id: subagent-prompt-and-tools#1
 change: subagent-prompt-and-tools
+verified: 75c3d49
 ---
 # 子任务提示词与工具白名单对齐
 
