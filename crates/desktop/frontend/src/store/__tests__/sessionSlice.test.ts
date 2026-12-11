@@ -14,6 +14,7 @@ vi.mock('../../api/tauri', () => ({
   getRequestContext: vi.fn(),
   getSessionIntentState: vi.fn(),
   getPendingClarification: vi.fn(),
+  getSessionTaskState: vi.fn(),
 }));
 
 import * as api from '../../api/tauri';

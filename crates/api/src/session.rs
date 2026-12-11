@@ -424,6 +424,33 @@ pub async fn update_session_config(state: &AppState, id: String, config: String)
     db.update_session_config(&id, &config)
 }
 
+/// 修改会话任务模式；只接受 `auto` / `todo` / `dag`。
+///
+/// 手动选择优先于模型自选：写入后下一回合直接按该模式锁定工具与提示片段，
+/// 进行中的回合不受影响。
+pub async fn update_session_task_mode(state: &AppState, id: String, mode: String) -> Result<()> {
+    let normalized = mode.trim();
+    if TaskMode::parse(normalized).is_none() {
+        return Err(AppError::InvalidInput(format!(
+            "invalid task mode '{mode}'; expected auto|todo|dag"
+        )));
+    }
+    let db = state.db.lock().await;
+    db.update_session_task_mode(&id, normalized)
+}
+
+/// 读取会话当前任务状态；没有记录返回 `None`。
+///
+/// 载荷是工具写入的 JSON 字符串，前端自行解析；这里不做结构校验，
+/// 以免旧版本写入的载荷因 schema 演进读不出来。
+pub async fn get_session_task_state(
+    state: &AppState,
+    session_id: String,
+) -> Result<Option<agent_core::db::models::SessionTaskState>> {
+    let db = state.db.lock().await;
+    db.load_session_task_state(&session_id)
+}
+
 /// 清空会话内的全部消息，保留会话本身。
 pub async fn clear_session(state: &AppState, session_id: String) -> Result<()> {
     let db = state.db.lock().await;
@@ -2809,6 +2836,50 @@ fn subagent_run_config(
     (agents, policy)
 }
 
+/// 本回合的任务工具条目：按会话任务模式暴露 `todo_write` / `plan_dag`。
+///
+/// `auto` 下两者都暴露，由首次调用在回合内锁定；手动模式预置锁定，
+/// 另一支工具不出现，模型无从误用。会话未显式设置时按 `auto` 处理。
+fn task_tool_entries(
+    state: &AppState,
+    turn: &PreparedTurn,
+) -> Option<Vec<agent_engine::tools::convert::ToolEntry>> {
+    let mode = TaskMode::parse(&turn.session.task_mode).unwrap_or_default();
+    // 子会话不再向下编排；工具关闭时不注入任何任务工具。
+    if turn.session.kind == "subagent" || !turn.tools_enabled {
+        return None;
+    }
+    let store = Arc::new(crate::task_runtime::DbTaskStateStore::new(
+        state.db.clone(),
+        state.events.clone(),
+    ));
+    let session_id = turn.session.id.clone();
+    let turn_state = Arc::new(match mode {
+        TaskMode::Auto => agent_engine::tools::task::TaskTurn::new(session_id, store),
+        pinned => agent_engine::tools::task::TaskTurn::pinned(session_id, pinned, store),
+    });
+    let runner = Arc::new(crate::task_runtime::TurnDagRunner::new(
+        state,
+        turn.model_id.clone(),
+        turn.workspace.clone(),
+        turn.turn_id.clone(),
+    ));
+
+    let extras: Vec<_> = crate::task_protocol::allowed_task_tools(mode)
+        .iter()
+        .filter_map(|name| match *name {
+            "todo_write" => Some(agent_engine::tools::convert::into_dynamic(
+                agent_engine::tools::todo_write::TodoWrite::new(turn_state.clone()),
+            )),
+            "plan_dag" => Some(agent_engine::tools::convert::into_dynamic(
+                agent_engine::tools::plan_dag::PlanDag::new(turn_state.clone(), runner.clone()),
+            )),
+            _ => None,
+        })
+        .collect();
+    (!extras.is_empty()).then_some(extras)
+}
+
 /// fast 路径的非流式执行：一次性拿到完整回答。
 async fn execute_fast_non_streaming(
     state: &AppState,
@@ -2825,7 +2896,8 @@ async fn execute_fast_non_streaming(
         }))
         .with_session_id(Some(turn.session.id.clone()))
         .with_policy(agent_policy)
-        .with_subagent_agents(subagent_agents);
+        .with_subagent_agents(subagent_agents)
+        .with_task_extras(task_tool_entries(state, turn));
     if let Some(max_iter) = turn.max_iterations {
         agent = agent.with_max_iterations(max_iter);
     }
@@ -2905,7 +2977,8 @@ async fn execute_fast_streaming(
         }))
         .with_session_id(Some(turn.session.id.clone()))
         .with_policy(agent_policy)
-        .with_subagent_agents(subagent_agents);
+        .with_subagent_agents(subagent_agents)
+        .with_task_extras(task_tool_entries(state, turn));
     if let Some(max_iter) = turn.max_iterations {
         agent = agent.with_max_iterations(max_iter);
     }

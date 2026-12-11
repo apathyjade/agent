@@ -16,6 +16,8 @@ import { PlanTimeline } from './PlanTimeline';
 import { phaseLabel } from './phaseLabel';
 import { PlanConfirmDialog } from './PlanConfirmDialog';
 import { SessionIntentSelector } from './SessionIntentSelector';
+import { TaskModeSwitch } from './TaskModeSwitch';
+import { TaskPanel } from './TaskPanel';
 import { IntentResolvedBadge, IntentUncertaintyNotice } from './IntentResolvedBadge';
 import { ToolApprovalBar } from './ToolApprovalBar';
 import { SessionLogPanel } from './SessionLogPanel';
@@ -178,6 +180,7 @@ export function ChatArea() {
       <div className="flex items-center justify-between px-6 py-2.5 border-b border-gray-100 dark:border-gray-700 bg-white/80 dark:bg-gray-900/80 backdrop-blur-sm flex-shrink-0">
         <div className="flex items-center gap-2 flex-wrap min-w-0">
           <SessionIntentSelector />
+          <TaskModeSwitch />
           {currentTurnIntent && <IntentResolvedBadge intent={currentTurnIntent} />}
           {currentSession.system_prompt && (
             <span className="px-2 py-0.5 bg-purple-50 dark:bg-purple-900/30 text-purple-600 dark:text-purple-400 text-[11px] rounded-md leading-relaxed whitespace-nowrap">
@@ -217,6 +220,8 @@ export function ChatArea() {
       </div>
 
       <IntentUncertaintyNotice intent={currentTurnIntent} />
+
+      <TaskPanel />
 
       {/* Message stream */}
       <div

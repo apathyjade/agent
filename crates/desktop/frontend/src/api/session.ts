@@ -1,6 +1,6 @@
 import { rpc } from './rpc';
 import { listen } from '@tauri-apps/api/event';
-import type { Session, SessionSummary, Message, StreamChunk, PlanDetail } from '../types';
+import type { Session, SessionSummary, Message, StreamChunk, PlanDetail, TaskMode, SessionTaskRecord } from '../types';
 
 export async function createSession(
   title: string,
@@ -53,6 +53,18 @@ export async function clearSession(sessionId: string): Promise<void> {
 
 export async function updateSessionConfig(id: string, config: string): Promise<void> {
   return rpc('session.update_session_config', { id, config });
+}
+
+export async function updateSessionTaskMode(
+  id: string,
+  mode: TaskMode,
+): Promise<void> {
+  return rpc('session.update_session_task_mode', { id, mode });
+}
+
+/** 读取会话当前任务状态；没有记录返回 null。 */
+export async function getSessionTaskState(sessionId: string): Promise<SessionTaskRecord | null> {
+  return rpc('session.get_session_task_state', { session_id: sessionId });
 }
 
 export async function sendMessage(

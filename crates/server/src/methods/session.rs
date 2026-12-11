@@ -127,6 +127,32 @@ pub async fn update_session_config(state: &AppState, params: &Value) -> Result<V
     Ok(Value::Null)
 }
 
+/// 修改会话任务模式（auto / todo / dag）。
+pub async fn update_session_task_mode(
+    state: &AppState,
+    params: &Value,
+) -> Result<Value, RpcError> {
+    agent_api::session::update_session_task_mode(
+        state,
+        required_str(params, "id")?,
+        required_str(params, "mode")?,
+    )
+    .await
+    .map_err(internal)?;
+    Ok(Value::Null)
+}
+
+/// 读取会话当前任务状态；没有记录返回 `null`。
+pub async fn get_session_task_state(state: &AppState, params: &Value) -> Result<Value, RpcError> {
+    let task = agent_api::session::get_session_task_state(
+        state,
+        required_str(params, "session_id")?,
+    )
+    .await
+    .map_err(internal)?;
+    serde_json::to_value(task).map_err(|error| serialization_failure(&error))
+}
+
 /// 清空会话消息。
 pub async fn clear_session(state: &AppState, params: &Value) -> Result<Value, RpcError> {
     agent_api::session::clear_session(state, required_str(params, "session_id")?)

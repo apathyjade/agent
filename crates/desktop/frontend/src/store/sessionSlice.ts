@@ -9,6 +9,8 @@ import type {
   ExecutionLogEntry,
   ToolInfo,
   SystemPrompt,
+  TaskMode,
+  TaskState,
 } from '../types';
 import type { IntentResolvedEvent, SessionIntentState, TurnIntentOutcome } from '../api/intent';
 import type { DecomposedIntentPayload, PlanConfirmIntent, ScopePayload } from '../api/plan';
@@ -75,6 +77,8 @@ export interface SessionSlice {
   sessionLogOpen: boolean;
   llmTracesByTurn: Record<string, LlmTraceSummary[]>;
   panelWidth: number;
+  /** 当前会话的清单 / DAG；由任务工具推送填充。 */
+  taskState: TaskState | null;
 
   beginTurn: () => string;
   appendLiveLog: (payload: SessionLogEvent) => void;
@@ -113,6 +117,10 @@ export interface SessionSlice {
   sendMessage: (content: string) => Promise<void>;
   updateSessionConfig: (id: string, config: Record<string, unknown>) => Promise<void>;
   updateSessionWorkspace: (id: string, workspacePath: string | null) => Promise<void>;
+  /** 修改会话任务模式；下一回合生效。 */
+  setTaskMode: (id: string, mode: TaskMode) => Promise<void>;
+  /** 接收 `task_state_updated` 推送的清单或 DAG。 */
+  setTaskState: (taskState: TaskState | null) => void;
 
   // Intent domain actions
   fetchSessionIntentState: (sessionId: string) => Promise<void>;
@@ -157,6 +165,7 @@ export const createSessionSlice: StateCreator<any, [], [], SessionSlice> = (set,
   activePlan: null,
   planProgress: null,
   executionLogs: [],
+  taskState: null,
   intentDomainId: null,
   intentDomainName: null,
   intentDomainMode: 'none',
@@ -250,6 +259,22 @@ export const createSessionSlice: StateCreator<any, [], [], SessionSlice> = (set,
         }
         set({ currentSession: conv, messages, currentTurnIntent: null, clarifyPrompt: null, loading: false });
         await get().fetchSessionIntentState(id);
+        // 恢复上次落库的清单 / DAG；解析失败按无状态处理，不影响聊天。
+        try {
+          const record = await api.getSessionTaskState(id);
+          let task: TaskState | null = null;
+          if (record) {
+            try {
+              task = JSON.parse(record.payload) as TaskState;
+            } catch (err) {
+              console.error('Failed to parse session task state:', err);
+            }
+          }
+          set({ taskState: task });
+        } catch (err) {
+          console.error('Failed to fetch session task state:', err);
+          set({ taskState: null });
+        }
         // 刷新 / 切换会话后，从后端回填仍然待回答的澄清问题。
         try {
           const pending = await api.getPendingClarification(id);
@@ -407,6 +432,25 @@ export const createSessionSlice: StateCreator<any, [], [], SessionSlice> = (set,
       console.error('Failed to update session config:', err);
     }
   },
+
+  setTaskMode: async (id, mode) => {
+    try {
+      await api.updateSessionTaskMode(id, mode);
+      // 切模式只影响下一回合；旧模式的清单/DAG 不再适用，清空面板。
+      set((state: any) => ({
+        sessions: state.sessions.map((s: any) => (s.id === id ? { ...s, task_mode: mode } : s)),
+        currentSession:
+          state.currentSession?.id === id
+            ? { ...state.currentSession, task_mode: mode }
+            : state.currentSession,
+        taskState: null,
+      }));
+    } catch (err) {
+      console.error('Failed to update session task mode:', err);
+    }
+  },
+
+  setTaskState: (taskState) => set({ taskState }),
 
   // ── Intent Domain Actions ──
 

@@ -11,7 +11,7 @@ change: session-task-modes
 
 ## 完成内容
 
-- [ ] 会话 `task_mode`（auto/todo/dag）与 `session_task_state` 持久化
-- [ ] `todo_write` / `plan_dag` 工具与 auto 回合锁定
-- [ ] 模式门控提示片段与工具白名单
-- [ ] 前端三档切换与任务面板
+- [x] 会话 `task_mode`（auto/todo/dag）与 `session_task_state` 持久化
+- [x] `todo_write` / `plan_dag` 工具与 auto 回合锁定
+- [x] 模式门控提示片段与工具白名单
+- [x] 前端三档切换与任务面板

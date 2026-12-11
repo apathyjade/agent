@@ -106,6 +106,12 @@ impl Server {
             methods::SESSION_UPDATE_CONFIG => {
                 session_methods::update_session_config(&self.state, &request.params).await
             }
+            methods::SESSION_UPDATE_TASK_MODE => {
+                session_methods::update_session_task_mode(&self.state, &request.params).await
+            }
+            methods::SESSION_GET_TASK_STATE => {
+                session_methods::get_session_task_state(&self.state, &request.params).await
+            }
             methods::SESSION_CLEAR => {
                 session_methods::clear_session(&self.state, &request.params).await
             }

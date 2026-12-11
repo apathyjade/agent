@@ -181,6 +181,8 @@ pub struct ToolLoop {
     policy: Option<crate::tools::policy::RunPolicy>,
     /// 本回合允许启动的子代理 `(id, description)`；`None` 表示不暴露该工具。
     subagent_agents: Option<Vec<(String, String)>>,
+    /// 本回合的任务工具（`todo_write` / `plan_dag`）；`None` 表示不暴露。
+    task_extras: Option<Vec<crate::tools::convert::ToolEntry>>,
 }
 
 impl ToolLoop {
@@ -195,6 +197,7 @@ impl ToolLoop {
             session_id: None,
             policy: None,
             subagent_agents: None,
+            task_extras: None,
         }
     }
 
@@ -234,6 +237,15 @@ impl ToolLoop {
         self
     }
 
+    /// 绑定本回合的任务工具条目（已按任务模式收窄）。
+    pub fn with_task_extras(
+        mut self,
+        extras: Option<Vec<crate::tools::convert::ToolEntry>>,
+    ) -> Self {
+        self.task_extras = extras;
+        self
+    }
+
     /// 按会话、策略与临时工具组装本轮的工具集合。
     async fn build_runtime(
         &self,
@@ -244,22 +256,27 @@ impl ToolLoop {
             return ToolRuntime::empty();
         }
         let registry = self.tools.lock().await;
-        let extra = match (&self.session_id, &self.subagent_agents) {
-            (Some(parent), Some(agents)) => registry.subagent_entry(parent, agents.clone()),
-            _ => None,
-        };
+        let mut extras = Vec::new();
+        if let (Some(parent), Some(agents)) = (&self.session_id, &self.subagent_agents) {
+            if let Some(entry) = registry.subagent_entry(parent, agents.clone()) {
+                extras.push(entry);
+            }
+        }
+        if let Some(entries) = &self.task_extras {
+            extras.extend(entries.iter().cloned());
+        }
         match &self.policy {
-            Some(policy) => registry.tool_runtime_with_policy(
+            Some(policy) => registry.tool_runtime_with_policy_extras(
                 allowed_tools,
                 self.workspace.as_deref(),
                 policy,
-                extra,
+                extras,
                 self.session_id.as_deref(),
             ),
-            None => registry.tool_runtime_with_extra(
+            None => registry.tool_runtime_with_extras(
                 allowed_tools,
                 self.workspace.as_deref(),
-                extra,
+                extras,
                 self.session_id.as_deref(),
             ),
         }

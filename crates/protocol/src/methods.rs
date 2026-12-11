@@ -26,6 +26,10 @@ pub const SESSION_UPDATE_TITLE: &str = "session.update_session_title";
 pub const SESSION_UPDATE_MODEL: &str = "session.update_session_model";
 /// 修改会话附加配置。
 pub const SESSION_UPDATE_CONFIG: &str = "session.update_session_config";
+/// 修改会话任务模式（auto / todo / dag）。
+pub const SESSION_UPDATE_TASK_MODE: &str = "session.update_session_task_mode";
+/// 读取会话当前任务状态。
+pub const SESSION_GET_TASK_STATE: &str = "session.get_session_task_state";
 /// 清空会话消息。
 pub const SESSION_CLEAR: &str = "session.clear_session";
 /// 同步发送消息并等待完整回合。

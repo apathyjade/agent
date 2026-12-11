@@ -289,17 +289,31 @@ impl ToolRegistry {
         extra: Option<ToolEntry>,
         session_id: Option<&str>,
     ) -> ToolRuntime {
-        let mut entries: Vec<ToolEntry> = self
+        self.tool_runtime_with_extras(
+            allowed,
+            base,
+            extra.into_iter().collect(),
+            session_id,
+        )
+    }
+
+    /// 同 [`Self::tool_runtime_with_extra`]，但允许附带多个运行期临时工具。
+    pub fn tool_runtime_with_extras(
+        &self,
+        allowed: Option<&[String]>,
+        base: Option<&Path>,
+        extras: Vec<ToolEntry>,
+        session_id: Option<&str>,
+    ) -> ToolRuntime {
+        let entries: Vec<ToolEntry> = self
             .active(allowed)
             .into_iter()
             .map(|entry| match base {
                 Some(base) => self.bind_entry(entry, base),
                 None => entry,
             })
+            .chain(extras)
             .collect();
-        if let Some(entry) = extra {
-            entries.push(entry);
-        }
         let mut runtime = self.runtime_from(entries, base);
         runtime.approval = self.session_gate(session_id);
         runtime
@@ -314,6 +328,24 @@ impl ToolRegistry {
         base: Option<&Path>,
         policy: &crate::tools::policy::RunPolicy,
         extra: Option<ToolEntry>,
+        session_id: Option<&str>,
+    ) -> ToolRuntime {
+        self.tool_runtime_with_policy_extras(
+            allowed,
+            base,
+            policy,
+            extra.into_iter().collect(),
+            session_id,
+        )
+    }
+
+    /// 同 [`Self::tool_runtime_with_policy`]，但允许附带多个运行期临时工具。
+    pub fn tool_runtime_with_policy_extras(
+        &self,
+        allowed: Option<&[String]>,
+        base: Option<&Path>,
+        policy: &crate::tools::policy::RunPolicy,
+        extras: Vec<ToolEntry>,
         session_id: Option<&str>,
     ) -> ToolRuntime {
         let capped = intersect_opt(allowed, policy.tools.as_deref());
@@ -338,7 +370,7 @@ impl ToolRegistry {
 
         // 运行期临时工具（如绑定父会话的 `subagent`）：可见性已由调用方收窄，
         // 这里只按工具级规则决定放行/确认，不参与角色工具上限。
-        if let Some(entry) = extra {
+        for entry in extras {
             let name = entry.name();
             match crate::tools::policy::effect_for(&policy.rules, &name, "*")
                 .unwrap_or(crate::workers::agent_def::Effect::Allow)

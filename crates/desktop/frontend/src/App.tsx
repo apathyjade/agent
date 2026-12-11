@@ -21,7 +21,7 @@ import { WorkflowManagerPage } from './components/management/WorkflowManagerPage
 import { ToastContainer } from './components/common/Toast';
 import { useStore } from './store';
 import { setWindowPosition } from './api/tauri';
-import type { PlanProgressEvent, ExecutionLogEntry } from './types';
+import type { PlanProgressEvent, ExecutionLogEntry, TaskMode, TaskState } from './types';
 import type { LlmTraceEvent, SessionLogEvent, SessionLogDoneEvent } from './api/session';
 import type { IntentResolvedEvent } from './api/intent';
 import './styles/global.css';
@@ -202,6 +202,22 @@ function App() {
         store.setCurrentTurnIntent(event.payload);
       }
     });
+    return () => {
+      unlisten.then((fn) => fn());
+    };
+  }, []);
+
+  // 任务清单 / DAG 推送：只接受当前会话的状态，避免串台。
+  useEffect(() => {
+    const unlisten = listen<{ session_id: string; mode: TaskMode; task: TaskState }>(
+      'task_state_updated',
+      (event) => {
+        const store = useStore.getState();
+        if (event.payload.session_id === store.currentSession?.id) {
+          store.setTaskState(event.payload.task);
+        }
+      },
+    );
     return () => {
       unlisten.then((fn) => fn());
     };
