@@ -10,6 +10,8 @@ export function WelcomePage() {
   const defaultModel = useStore((state) => state.defaultModel);
   const pendingProjectId = useStore((state) => state.pendingProjectId);
   const setPendingProjectId = useStore((state) => state.setPendingProjectId);
+  const pendingTaskMode = useStore((state) => state.pendingTaskMode);
+  const setPendingTaskMode = useStore((state) => state.setPendingTaskMode);
 
   const handleQuickStart = async (prompt: string) => {
     if (!defaultModel) return;
@@ -20,6 +22,12 @@ export function WelcomePage() {
     const title = prompt.trim().slice(0, 30) || 'New Chat';
     await createSession(title, modelId, undefined, undefined, projectId, provider || undefined);
     setPendingProjectId(null);
+    // 欢迎页选中的任务模式在建会话后立即落库，首回合即生效。
+    const created = useStore.getState().currentSession;
+    if (created) {
+      if (pendingTaskMode !== 'auto') await useStore.getState().setTaskMode(created.id, pendingTaskMode);
+      setPendingTaskMode('auto');
+    }
     setTimeout(() => sendMessageStream(prompt), 100);
   };
 

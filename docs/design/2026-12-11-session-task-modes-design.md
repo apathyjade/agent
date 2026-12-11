@@ -128,7 +128,7 @@
 
 ### 4.7 前端
 
-- 会话头三档切换（auto / TodoWrite / DAG），当前生效模式来自会话字段或 `task_mode_chosen`。
+- 输入框下方三档切换（auto / TodoWrite / DAG），当前生效模式来自会话字段或 `task_mode_chosen`；无会话时选择的是待生效模式，建会话后应用。
 - 任务面板二选一渲染：清单（状态勾选）或 DAG 图（节点状态 + 边）。
 - 新事件走现有 event sink；刷新时通过 RPC 读 `session_task_state`。
 

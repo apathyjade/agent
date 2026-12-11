@@ -3,6 +3,7 @@ import { Send, Loader2, X, Sparkles } from 'lucide-react';
 import { Dropdown, Select } from 'antd';
 import { useStore } from '../../store';
 import { buildModelOptions, parseModelValue, toModelValue } from '../../modelOptions';
+import { TaskModeSwitch } from './TaskModeSwitch';
 import type { PersonaInfo } from '../../types';
 
 interface ChatInputProps {
@@ -218,8 +219,9 @@ export function ChatInput({ onSend, disabled, placeholder }: ChatInputProps) {
         </div>
       )}
 
-      {/* Bottom toolbar — model selector */}
+      {/* Bottom toolbar — task mode + model selector */}
       <div className="flex items-center justify-start gap-2.5 pt-2 mt-2 border-t border-gray-100 dark:border-gray-700/50">
+        <TaskModeSwitch />
         {/* Model selector pill */}
         <div className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-gray-50 dark:bg-gray-800/60 border border-gray-150 dark:border-gray-700/50 rounded-full">
           <Sparkles size={11} className="text-purple-500 flex-shrink-0" />

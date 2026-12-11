@@ -33,12 +33,24 @@ function makeSession(overrides: Partial<Session> = {}): Session {
 describe('TaskModeSwitch', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    useStore.setState({ currentSession: null, taskState: null });
+    useStore.setState({ currentSession: null, taskState: null, pendingTaskMode: 'auto' });
   });
 
-  it('renders nothing without a current session', () => {
-    const { container } = render(<TaskModeSwitch />);
-    expect(container.firstChild).toBeNull();
+  it('renders pending mode without a current session', () => {
+    render(<TaskModeSwitch />);
+
+    const root = screen.getByTestId('task-mode-switch');
+    expect(root.querySelector('button.bg-purple-50')?.textContent).toBe('自动');
+  });
+
+  it('stores the pending mode when there is no session', async () => {
+    render(<TaskModeSwitch />);
+
+    await userEvent.click(screen.getByTitle('强制依赖图调度'));
+
+    expect(updateSessionTaskModeMock).not.toHaveBeenCalled();
+    expect(useStore.getState().pendingTaskMode).toBe('dag');
+    expect(useStore.getState().currentSession).toBeNull();
   });
 
   it('marks the session mode as active', () => {

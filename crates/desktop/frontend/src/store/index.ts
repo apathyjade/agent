@@ -1,5 +1,5 @@
 ﻿import { create } from 'zustand';
-import type { StreamChunk, Message, PersonaInfo, SessionSummary } from '../types';
+import type { StreamChunk, Message, PersonaInfo, SessionSummary, TaskMode } from '../types';
 import { listen } from '@tauri-apps/api/event';
 import type { TurnIntentEvent } from '../api/intent';
 import { buildPlanConfirmIntents } from '../api/plan';
@@ -48,6 +48,9 @@ export type AppState = UISlice &
     setActivePersona: (info: PersonaInfo | null) => void;
     pendingProjectId: string | null;
     setPendingProjectId: (id: string | null) => void;
+    /** 欢迎页（无会话）选中的任务模式，建会话时生效。 */
+    pendingTaskMode: TaskMode;
+    setPendingTaskMode: (mode: TaskMode) => void;
   };
 
 export const useStore = create<AppState>()((set, get, store) => ({
@@ -85,6 +88,11 @@ export const useStore = create<AppState>()((set, get, store) => ({
   pendingProjectId: null,
   setPendingProjectId: (id: string | null) => {
     set({ pendingProjectId: id });
+  },
+
+  pendingTaskMode: 'auto',
+  setPendingTaskMode: (mode: TaskMode) => {
+    set({ pendingTaskMode: mode });
   },
 
   // sendMessageStream spans both conversation and UI state

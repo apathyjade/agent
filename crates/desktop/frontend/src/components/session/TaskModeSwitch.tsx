@@ -16,9 +16,11 @@ const MODES: Array<{ value: TaskMode; label: string; hint: string }> = [
 export function TaskModeSwitch() {
   const currentSession = useStore((s) => s.currentSession);
   const setTaskMode = useStore((s) => s.setTaskMode);
-  if (!currentSession) return null;
+  const pendingTaskMode = useStore((s) => s.pendingTaskMode);
+  const setPendingTaskMode = useStore((s) => s.setPendingTaskMode);
 
-  const mode: TaskMode = currentSession.task_mode ?? 'auto';
+  // 无会话（欢迎页）时切换的是待生效模式，建会话后应用。
+  const mode: TaskMode = currentSession?.task_mode ?? pendingTaskMode;
 
   return (
     <div
@@ -33,7 +35,9 @@ export function TaskModeSwitch() {
             type="button"
             title={item.hint}
             onClick={() => {
-              if (!active) void setTaskMode(currentSession.id, item.value);
+              if (active) return;
+              if (currentSession) void setTaskMode(currentSession.id, item.value);
+              else setPendingTaskMode(item.value);
             }}
             className={`px-2 py-0.5 transition-colors ${
               active
