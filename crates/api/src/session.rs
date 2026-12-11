@@ -36,6 +36,7 @@ use agent_core::db::repository::Database;
 use agent_core::error::{AppError, Result};
 use agent_core::ipc::{StreamChunk, ToolCallEvent};
 use agent_core::llm_trace::TraceCtx;
+use agent_core::task_mode::TaskMode;
 use agent_features::persona::{PersonaInfo, PersonaResolution};
 use agent_llm::intent::{
     count_file_like_tokens, select_path, DecisionEvidence, DecisionSource, Decomposition,
@@ -984,6 +985,8 @@ pub(crate) struct PreparedTurn {
     pub fast_messages: Vec<Message>,
     /// 原始用户输入，planner 需要它作为目标。
     pub user_content: String,
+    /// 本回合的任务模式快照；手动切换不影响已开始的回合。
+    pub task_mode: TaskMode,
     /// 本回合的日志 id（由 `prepare_turn` 创建或复用）。
     pub turn_id: String,
 }
@@ -1006,6 +1009,18 @@ impl PreparedTurn {
             }
         }
         fragments.extend(intent_fragments(&self.policy));
+        fragments.push(
+            Fragment::new(
+                "task_protocol",
+                PRIORITY_INTENT,
+                format!(
+                    "{}\n\n{}",
+                    crate::task_protocol::TASK_PROTOCOL_COMMON,
+                    crate::task_protocol::task_protocol_fragment(self.task_mode)
+                ),
+            )
+            .required(),
+        );
         fragments
     }
 
@@ -1607,12 +1622,21 @@ async fn prepare_turn_with_inputs(
             "zero_intent": policy.is_empty(),
         })),
     );
+    let task_mode = TaskMode::parse(&inputs.session.task_mode).unwrap_or_default();
+    let task_protocol = tools_enabled.unwrap_or(true).then(|| {
+        format!(
+            "{}\n\n{}",
+            crate::task_protocol::TASK_PROTOCOL_COMMON,
+            crate::task_protocol::task_protocol_fragment(task_mode)
+        )
+    });
     let memory_prompt = load_memory_prompt(state, content).await;
     let scaffold = fast_reasoning_scaffold(&policy, content);
     let fast_messages = assemble_fast_messages(
         &session_system_prompt,
         persona_block.as_deref(),
         &policy,
+        task_protocol.as_deref(),
         scaffold.as_deref(),
         memory_prompt.as_deref(),
         &inputs.messages,
@@ -1639,6 +1663,7 @@ async fn prepare_turn_with_inputs(
         memory_prompt,
         fast_messages,
         user_content: content.to_string(),
+        task_mode,
         turn_id,
     })))
 }
@@ -2553,6 +2578,7 @@ fn assemble_fast_messages(
     system_prompt: &str,
     persona: Option<&str>,
     policy: &ExecutionPolicy,
+    task_protocol: Option<&str>,
     scaffold: Option<&str>,
     memory: Option<&str>,
     messages: &[DbMessage],
@@ -2564,6 +2590,9 @@ fn assemble_fast_messages(
     }
     if let Some(intent) = intent_context_block(policy) {
         fast_messages.push(Message::system(intent));
+    }
+    if let Some(protocol) = task_protocol {
+        fast_messages.push(Message::system(protocol.to_string()));
     }
     if let Some(scaffold) = scaffold {
         fast_messages.push(Message::system(scaffold.to_string()));

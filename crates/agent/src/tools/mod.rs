@@ -12,5 +12,8 @@ pub mod policy;
 pub mod registry;
 pub mod rig_tools;
 pub mod shell;
+pub mod plan_dag;
 pub mod subagent;
+pub mod task;
+pub mod todo_write;
 pub mod toolchain_status;

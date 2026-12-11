@@ -24,6 +24,7 @@ pub mod provider;
 pub mod provider_fetch;
 pub mod session;
 pub mod settings;
+pub mod task_protocol;
 pub mod skills;
 pub mod state;
 pub mod subagent_runner;
