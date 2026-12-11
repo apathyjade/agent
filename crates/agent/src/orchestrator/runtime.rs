@@ -1851,6 +1851,27 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn role_prompt_is_the_whole_system_when_no_runtime_prompt_is_set() {
+        let (runtime, _db) = test_runtime();
+        let messages = runtime.agent_task_messages_with(
+            "do it",
+            None,
+            Some(crate::workers::profile::RUNNER.system_prompt),
+            None,
+        );
+
+        let system = messages.iter().find_map(|m| match m {
+            Message::System { content } => Some(content.clone()),
+            _ => None,
+        });
+        // 编排不给运行级提示：system 不得混入会话人格或任务协议。
+        assert_eq!(
+            system.as_deref(),
+            Some(crate::workers::profile::RUNNER.system_prompt)
+        );
+    }
+
+    #[tokio::test]
     async fn role_prompt_is_appended_after_the_runtime_prompt() {
         let (runtime, _db) = test_runtime();
         let runtime = runtime.with_system_prompt(Some("BASE PROMPT".to_string()));

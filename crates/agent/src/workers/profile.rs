@@ -98,9 +98,11 @@ pub const EDITOR: AgentProfile = AgentProfile {
 pub const RUNNER: AgentProfile = AgentProfile {
     name: "runner",
     kinds: &[WorkerKind::Shell],
-    system_prompt: "You are a command runner. Execute only the requested commands and \
+    system_prompt: "You are a command runner. Read project config files (Makefile.toml, \
+                    Cargo.toml, package.json, README) when you must confirm the project's \
+                    expected command; otherwise execute only the requested commands and \
                     report exit codes and output faithfully.",
-    tools: &["shell"],
+    tools: &["read", "shell"],
     output_schema: "commands[{cmd,exit,summary}]",
     concurrency: ConcurrencyClass::WriteSerial,
     review_rubric: &["是否真的执行", "退出码与失败是否如实上报"],
@@ -259,6 +261,9 @@ mod tests {
         assert!(EDITOR.tools.contains(&"write"));
 
         assert_eq!(RUNNER.kinds, &[WorkerKind::Shell][..]);
+        // 确认启动/构建约定需要读配置文件，shell 角色不只给 shell。
+        assert!(RUNNER.tools.contains(&"read"));
+        assert!(RUNNER.tools.contains(&"shell"));
 
         assert!(REVIEWER.tools.contains(&"read"));
         assert!(!REVIEWER.tools.contains(&"write"));
@@ -338,9 +343,9 @@ mod tests {
         assert_eq!(kept, names(&["read", "write", "shell"]));
 
         // 空交集显式返回空列表，不静默放宽。
-        let read_only = names(&["read"]);
+        let write_only = names(&["write"]);
         let empty =
-            effective_tools_for_role("runner", Some(&read_only), None).expect("已知角色");
+            effective_tools_for_role("runner", Some(&write_only), None).expect("已知角色");
         assert!(empty.is_empty());
     }
 }

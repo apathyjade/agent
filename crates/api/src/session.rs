@@ -1022,18 +1022,16 @@ impl PreparedTurn {
     /// 系统提示词、人设（可选）与意图上下文片段。
     ///
     /// 系统提示词与人设是安全/身份底线，不可裁；意图上下文排在后面，先被裁掉。
-    fn system_fragments(&self, include_persona: bool) -> Vec<Fragment> {
+    /// 只用于 planner；`agent_task` 子任务不继承会话提示（只带角色提示）。
+    fn system_fragments(&self) -> Vec<Fragment> {
         let mut fragments = vec![Fragment::new(
             "session",
             PRIORITY_SESSION,
             self.session_system_prompt.clone(),
         )
         .required()];
-        if include_persona {
-            if let Some(persona) = &self.persona_block {
-                fragments
-                    .push(Fragment::new("persona", PRIORITY_PERSONA, persona.clone()).required());
-            }
+        if let Some(persona) = &self.persona_block {
+            fragments.push(Fragment::new("persona", PRIORITY_PERSONA, persona.clone()).required());
         }
         fragments.extend(intent_fragments(&self.policy));
         fragments.push(
@@ -1051,15 +1049,10 @@ impl PreparedTurn {
         fragments
     }
 
-    /// 会话系统提示词 + 意图上下文；人设只给 planner 用。
-    fn agent_task_system_prompt(&self) -> String {
-        compose(self.system_fragments(false), &PromptBudget::default()).text
-    }
-
     /// 有界的 planner 上下文：配置、记忆与最近若干条消息。
     fn deep_context(&self) -> String {
         let budget = PromptBudget::from_chars(DEEP_CONTEXT_CHAR_LIMIT);
-        let system_block = compose(self.system_fragments(true), &budget).text;
+        let system_block = compose(self.system_fragments(), &budget).text;
         build_deep_context(
             Some(&system_block),
             self.memory_prompt.as_deref(),
@@ -3382,7 +3375,8 @@ async fn run_deep_turn(
     .with_usage_sink(state.usage_sink())
     .with_events(state.events.clone())
     .with_tool_policy(turn.allowed_tools.clone(), turn.tools_enabled)
-    .with_system_prompt(Some(turn.agent_task_system_prompt()))
+    // 子任务只带角色提示：会话人格、意图与任务协议都不进 agent_task。
+    .with_system_prompt(None)
     .with_max_iterations(turn.max_iterations)
     // 步骤没写模型的旧计划也要跑会话模型，别退回全局默认。
     .with_session_model(Some(turn.model_id.clone()))
@@ -3529,7 +3523,8 @@ pub(crate) async fn execute_planned_turn(
     .with_events(state.events.clone())
     // 步骤级白名单是权威来源；运行级只保留工具总开关。
     .with_tool_policy(None, turn.tools_enabled)
-    .with_system_prompt(Some(turn.agent_task_system_prompt()))
+    // 子任务只带角色提示：会话人格、意图与任务协议都不进 agent_task。
+    .with_system_prompt(None)
     .with_max_iterations(turn.max_iterations)
     // 计划步骤不是模型自己生成就是旧版本落库的；缺 `model_id` 时用会话模型。
     .with_session_model(Some(turn.model_id.clone()))

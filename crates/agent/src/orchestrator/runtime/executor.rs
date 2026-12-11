@@ -566,8 +566,8 @@ impl ExecutionRuntime {
     ///
     /// - `task_appendix` 来自意图的 `task_appendix`（旧名 `system_prompt_appendix`），
     ///   是**任务上下文**而不是角色身份，并入用户消息；
-    /// - `role_prompt` 是角色身份，和运行级提示一起构成 system 提示：
-    ///   运行级提示在前、角色提示在后；
+    /// - `role_prompt` 是角色身份；编排调用不带运行级提示，因此 system 通常只有角色提示。
+    ///   若调用方显式设置运行级提示，运行级提示在前、角色提示在后；
     /// - `upstream` 是已完成步骤的结果摘要，作为 `[Upstream results]` 并入用户消息。
     pub(super) fn agent_task_messages_with(
         &self,
