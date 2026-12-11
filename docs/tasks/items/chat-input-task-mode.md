@@ -1,9 +1,10 @@
 ---
 type: task
-status: 进行中
+status: 待验收
 req: "[[prd/thinking-chain-and-multi-agent]]"
 id: chat-input-task-mode#1
 change: chat-input-task-mode
+verified: ac780b2
 ---
 # 任务模式切换下沉到输入框下方
 
