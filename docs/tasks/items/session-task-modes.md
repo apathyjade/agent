@@ -1,9 +1,10 @@
 ---
 type: task
-status: 进行中
+status: 待验收
 req: "[[prd/thinking-chain-and-multi-agent]]"
 id: session-task-modes#1
 change: session-task-modes
+verified: e3dfc0b
 ---
 # 会话任务模式（auto / TodoWrite / DAG）
 
