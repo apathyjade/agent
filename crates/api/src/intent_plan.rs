@@ -1821,6 +1821,7 @@ mod tests {
             agent_id: None,
             kind: "primary".to_string(),
             task_mode: "auto".to_string(),
+            subagent_brief: None,
         })
         .expect("create session");
     }

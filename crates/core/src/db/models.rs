@@ -101,6 +101,9 @@ pub struct Session {
     /// 任务模式：`auto`（LLM 决定）、`todo`（线性清单）或 `dag`（图调度）。
     #[serde(default = "default_task_mode")]
     pub task_mode: String,
+    /// 子代理会话保存的意图简报 JSON；`None` 表示未提供或非子代理会话。
+    #[serde(default)]
+    pub subagent_brief: Option<String>,
 }
 
 /// [`Session::kind`] 的默认值；旧数据与未显式设置时都是主会话。
@@ -672,6 +675,7 @@ mod tests {
             agent_id: None,
             kind: "primary".to_string(),
             task_mode: "auto".to_string(),
+            subagent_brief: None,
         }
     }
 

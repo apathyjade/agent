@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use agent_engine::agents_catalog::agent_def::{
-    AgentCatalog, AgentDef, AgentMode, AgentSource, ModelSpec, PermissionRule,
+    AgentCatalog, AgentDef, AgentExecutionSpec, AgentMode, AgentSource, ModelSpec, PermissionRule,
 };
 use serde::Deserialize;
 
@@ -23,6 +23,7 @@ struct AgentFrontmatter {
     hidden: bool,
     color: Option<String>,
     disabled: bool,
+    execution: Option<AgentExecutionSpec>,
 }
 
 /// 路径相对根目录的 id：去掉 `.md`，分隔符统一为 `/`。
@@ -52,6 +53,7 @@ pub fn parse_agent(text: &str, id_hint: &str, source: AgentSource) -> Result<Age
         color: fm.color,
         source,
         disabled: fm.disabled,
+        execution: fm.execution,
     })
 }
 
@@ -155,6 +157,28 @@ mod tests {
         let def = parse_agent(raw, "plain", AgentSource::Global).expect("parse");
         assert_eq!(def.mode, AgentMode::Primary);
         assert_eq!(def.id, "plain");
+    }
+
+    #[test]
+    fn parses_execution_spec_from_frontmatter() {
+        let raw = "---\ndescription: reviews code\nmode: subagent\nexecution:\n  intent_id: custom.review\n  name: 审查\n  instruction: 只读审查\n  tools: [read, grep]\n  max_iterations: 5\n---\nBody";
+        let def = parse_agent(raw, "reviewer", AgentSource::Global).expect("parse");
+        let spec = def.execution.expect("execution spec");
+        assert_eq!(spec.intent_id.as_deref(), Some("custom.review"));
+        assert_eq!(spec.name.as_deref(), Some("审查"));
+        assert_eq!(spec.instruction.as_deref(), Some("只读审查"));
+        assert_eq!(
+            spec.tools,
+            Some(vec!["read".to_string(), "grep".to_string()])
+        );
+        assert_eq!(spec.max_iterations, Some(5));
+    }
+
+    #[test]
+    fn defaults_execution_to_none() {
+        let raw = "---\ndescription: plain\n---\nBody";
+        let def = parse_agent(raw, "plain", AgentSource::Global).expect("parse");
+        assert!(def.execution.is_none());
     }
 
     #[test]

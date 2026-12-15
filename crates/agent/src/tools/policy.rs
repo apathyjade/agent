@@ -136,6 +136,7 @@ mod tests {
                 color: None,
                 source: AgentSource::Builtin,
                 disabled: false,
+                execution: None,
             },
         }
     }

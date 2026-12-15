@@ -12,6 +12,23 @@ use rig::tool::{Tool, ToolContext, ToolExecutionError};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+/// 主 agent 交给子代理的结构化意图简报。
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct SubagentBrief {
+    /// 一句话目标（必填；缺省时回退为 prompt 原文并记录 missing_brief）。
+    pub goal: String,
+    /// 执行约束（可选）。
+    #[serde(default)]
+    pub constraints: Vec<String>,
+    /// 期望产出 / 验收标准（可选）。
+    #[serde(default)]
+    pub deliverable: Option<String>,
+    /// 主会话中此次委派对应的意图 id（可选，仅用于追踪关联）。
+    #[serde(default)]
+    pub source_intent_id: Option<String>,
+}
+
 /// 启动子代理的请求；`parent_session_id` 由运行期工具实例绑定，模型不可指定。
 #[derive(Debug, Clone)]
 pub struct SubagentRequest {
@@ -20,6 +37,8 @@ pub struct SubagentRequest {
     pub prompt: String,
     /// 续跑已有子任务时由模型回传；`None` 表示新建子会话。
     pub task_id: Option<String>,
+    /// 主 agent 显式给出的意图简报；`None` 为兼容旧调用。
+    pub brief: Option<SubagentBrief>,
 }
 
 /// 启动成功后返回给模型的句柄。
@@ -50,6 +69,9 @@ pub struct SubagentArgs {
     /// 之前启动返回的 task id；提供时续跑同一子会话。
     #[serde(default)]
     pub task_id: Option<String>,
+    /// 结构化意图简报：目标/约束/期望产出；提供时子代理不再自行推断意图。
+    #[serde(default)]
+    pub brief: Option<SubagentBrief>,
 }
 
 /// 运行期绑定父会话与可用 agent 列表的 `subagent` 工具。
@@ -106,7 +128,9 @@ impl Tool for Subagent {
     fn description(&self) -> String {
         let mut text = String::from(
             "为一个独立任务启动子代理。子代理在自己的会话中运行，空闲时回报结果；\
-             本次调用会立即返回一个任务 id。\n\n可用子代理：\n",
+             本次调用会立即返回一个任务 id。\n\
+             启动时请尽量提供 brief（目标 goal、执行约束 constraints、期望产出 deliverable），\
+             让子代理明确执行意图；prompt 仍是执行所需的详细任务说明。\n\n可用子代理：\n",
         );
         for (id, description) in self.agents.iter() {
             text.push_str(&format!("- {id}: {description}\n"));
@@ -137,6 +161,13 @@ impl Tool for Subagent {
                 "prompt 不能为空".to_string(),
             ));
         }
+        if let Some(brief) = &args.brief {
+            if brief.goal.trim().is_empty() {
+                return Err(ToolExecutionError::other(
+                    "brief.goal 不能为空".to_string(),
+                ));
+            }
+        }
 
         let spawn = self
             .runner
@@ -145,6 +176,7 @@ impl Tool for Subagent {
                 agent_id,
                 prompt: args.prompt,
                 task_id: args.task_id,
+                brief: args.brief,
             })
             .await
             .map_err(|error| ToolExecutionError::other(error.to_string()))?;
@@ -222,6 +254,7 @@ mod tests {
                     agent: "ghost".to_string(),
                     prompt: "do".to_string(),
                     task_id: None,
+                    brief: None,
                 },
             )
             .await
@@ -241,12 +274,82 @@ mod tests {
                     agent: "reviewer".to_string(),
                     prompt: "do".to_string(),
                     task_id: None,
+                    brief: None,
                 },
             )
             .await
             .expect_err("empty allow list must fail");
         assert!(error.to_string().contains("不允许"));
         assert!(runner.calls.lock().expect("lock").is_empty());
+    }
+
+    #[test]
+    fn schema_allows_optional_brief() {
+        let schema = rig::__core::tool::args_schema::<SubagentArgs>();
+        let required = schema
+            .get("required")
+            .and_then(|value| value.as_array())
+            .expect("required list");
+        assert!(!required.iter().any(|item| item == "brief"));
+    }
+
+    #[test]
+    fn brief_rejects_unknown_field() {
+        let error = serde_json::from_str::<SubagentBrief>(
+            r#"{"goal":"do it","unknown":1}"#,
+        )
+        .expect_err("unknown field must fail");
+        assert!(error.to_string().contains("unknown"));
+    }
+
+    #[tokio::test]
+    async fn rejects_blank_brief_goal_without_calling_runner() {
+        let runner = Arc::new(StubRunner::default());
+        let tool = tool(runner.clone());
+        let error = tool
+            .call(
+                &mut ToolContext::new(),
+                SubagentArgs {
+                    agent: "reviewer".to_string(),
+                    prompt: "do".to_string(),
+                    task_id: None,
+                    brief: Some(SubagentBrief {
+                        goal: "   ".to_string(),
+                        constraints: Vec::new(),
+                        deliverable: None,
+                        source_intent_id: None,
+                    }),
+                },
+            )
+            .await
+            .expect_err("blank brief goal must fail");
+        assert!(error.to_string().contains("goal"));
+        assert!(runner.calls.lock().expect("lock").is_empty());
+    }
+
+    #[tokio::test]
+    async fn forwards_brief_in_request() {
+        let runner = Arc::new(StubRunner::default());
+        let tool = tool(runner.clone());
+        let brief = SubagentBrief {
+            goal: "审查改动".to_string(),
+            constraints: vec!["只看 diff".to_string()],
+            deliverable: Some("问题列表".to_string()),
+            source_intent_id: Some("builtin.software_dev.review".to_string()),
+        };
+        tool.call(
+            &mut ToolContext::new(),
+            SubagentArgs {
+                agent: "reviewer".to_string(),
+                prompt: "检查改动".to_string(),
+                task_id: None,
+                brief: Some(brief.clone()),
+            },
+        )
+        .await
+        .expect("spawn");
+        let calls = runner.calls.lock().expect("lock");
+        assert_eq!(calls[0].brief.as_ref(), Some(&brief));
     }
 
     #[tokio::test]
@@ -260,6 +363,7 @@ mod tests {
                     agent: "Reviewer".to_string(),
                     prompt: "检查改动".to_string(),
                     task_id: Some("task-9".to_string()),
+                    brief: None,
                 },
             )
             .await

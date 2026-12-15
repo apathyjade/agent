@@ -17,7 +17,8 @@ use tokio::sync::Mutex;
 use uuid::Uuid;
 
 use agent_engine::fast_loop::{SegmentEnd, StreamEvent, ToolLoop};
-use agent_engine::agents_catalog::agent_def::AgentCatalog;
+use agent_engine::agents_catalog::agent_def::{AgentCatalog, AgentDef, AgentExecutionSpec};
+use agent_engine::tools::subagent::SubagentBrief;
 use agent_engine::agents_catalog::profile::{effective_tools_for_role, AgentProfile};
 use agent_engine::orchestrator::plan_types::{ExecStep, ExecutionLogEntry, ExecutionPlan, StepStatus};
 use agent_engine::orchestrator::planner::LlmPlanner;
@@ -40,8 +41,9 @@ use agent_core::task_mode::TaskMode;
 use agent_features::persona::{PersonaInfo, PersonaResolution};
 use agent_llm::prompt::Fragment;
 use agent_llm::intent::{
-    count_file_like_tokens, select_path, DecisionEvidence, DecisionSource, Decomposition,
-    ExecutionPolicy, IntentCandidate, PathSelection, RouteContext, TaskShape,
+    count_file_like_tokens, select_path, DecisionEvidence, DecisionSource, DecomposedIntent,
+    Decomposition, ExecutionPolicy, IntentCandidate, IntentConfig, IntentResult, PathSelection,
+    RouteContext, ScopeStatus, TaskShape,
 };
 use rig::completion::Message;
 
@@ -304,6 +306,7 @@ pub async fn create_session(
         agent_id: None,
         kind: "primary".to_string(),
         task_mode: "auto".to_string(),
+        subagent_brief: None,
     };
 
     db.create_session(&sess)?;
@@ -593,6 +596,23 @@ pub async fn send_message(
     Ok(assistant_msg)
 }
 
+/// 计划执行只属于主会话：子代理会话拒绝计划，失败关闭而不是静默降级。
+pub(crate) async fn ensure_plan_target_allows_execution(
+    state: &AppState,
+    session_id: &str,
+) -> Result<()> {
+    let kind = {
+        let db = state.db.lock().await;
+        db.get_session(session_id)?.map(|session| session.kind)
+    };
+    if kind.as_deref() == Some("subagent") {
+        return Err(AppError::InvalidInput(
+            "subagent sessions cannot execute plans".to_string(),
+        ));
+    }
+    Ok(())
+}
+
 /// 发送一条消息，把回复与执行过程通过 `stream_chunk` / `execution_log` /
 /// `plan_progress` / `intent_resolved` 事件增量推给前端。
 ///
@@ -610,6 +630,8 @@ pub async fn send_message_stream(
 ) -> Result<String> {
     // 已确认的计划走独立入口：它不是一次新的用户输入，不能落第二条用户消息。
     if let Some(plan_id) = plan_id {
+        // 子代理会话不产生、也不接受计划：失败关闭，不静默降级。
+        ensure_plan_target_allows_execution(state, &session_id).await?;
         return crate::intent_plan::execute_plan(state, &session_id, &plan_id).await;
     }
     // 拆解（decompose_message）与随后的普通聊天是同一逻辑回合，前端复用
@@ -1288,8 +1310,21 @@ async fn prepare_turn_with_inputs(
         )
     };
 
-    let (decomposition, origin) =
-        resolve_turn_intents(state, session_id, &inputs, content, plan_id, &turn_id).await?;
+    // 子代理回合由 agent 定义与意图简报直接合成单意图，不进入意图路由；
+    // 主会话仍按每条消息重新拆解。
+    let is_subagent = inputs.session.kind == "subagent";
+    let (decomposition, origin, brief_source) = if is_subagent {
+        let synthesized = synthesize_subagent_decomposition(state, &inputs.session, content).await?;
+        (
+            synthesized.decomposition,
+            IntentOrigin::Subagent,
+            Some(synthesized.brief_source),
+        )
+    } else {
+        let (decomposition, origin) =
+            resolve_turn_intents(state, session_id, &inputs, content, plan_id, &turn_id).await?;
+        (decomposition, origin, None)
+    };
 
     // 意图只解释当次问题：按 turn_id 落到 turn log，不写会话字段。
     state.turn_logs.set_intent(
@@ -1302,15 +1337,22 @@ async fn prepare_turn_with_inputs(
                 "confidence": item.confidence,
                 "uncertain": item.uncertain,
             })).collect::<Vec<_>>(),
-            "source": decomposition.source,
+            "source": if is_subagent {
+                serde_json::json!("subagent")
+            } else {
+                serde_json::json!(decomposition.source)
+            },
+            "decision_source": decomposition.source,
+            "agent_id": inputs.session.agent_id.clone(),
+            "brief_source": brief_source,
             "confidence": decomposition.confidence,
             "at": Utc::now().to_rfc3339(),
         })
         .to_string(),
     );
 
-    // 已确认的计划不参与澄清判定：用户已经点过「确认」。
-    if plan_id.is_none() && per_turn_routing {
+    // 已确认的计划不参与澄清判定：用户已经点过「确认」；子代理也永不澄清。
+    if !is_subagent && plan_id.is_none() && per_turn_routing {
         if let Some(clarify) = resolve_clarification_turn(
             state,
             session_id,
@@ -1340,7 +1382,8 @@ async fn prepare_turn_with_inputs(
 
     let policy = ExecutionPolicy::from_decomposition(&decomposition);
 
-    // understand：拆解结果的人话摘要与完整证据。
+    // 子代理没有路由过程，不写 understand 拆解条目。
+    if !is_subagent {
     let intent_names: Vec<String> = decomposition
         .intents
         .iter()
@@ -1410,9 +1453,10 @@ async fn prepare_turn_with_inputs(
             })),
         );
     }
+    }
 
-    // 任务意图：只产出待确认计划，本轮不执行（PRD §5.1）。
-    if plan_id.is_none() && per_turn_routing {
+    // 任务意图：只产出待确认计划，本轮不执行（PRD §5.1）；子代理不产出计划。
+    if !is_subagent && plan_id.is_none() && per_turn_routing {
         match build_plan_preview(
             state,
             session_id,
@@ -1436,18 +1480,35 @@ async fn prepare_turn_with_inputs(
     }
 
     let prompt_catalog = state.prompt_catalog();
-    let session_system_prompt = resolve_system_prompt(&prompt_catalog, &inputs.session);
-    let (persona_block, persona_model, persona_name) =
-        resolve_persona_context(state, &inputs.session, content, active_persona_id).await;
+    // 偏好角色与工具上限都优先在运行时 agent 目录里解析（Markdown 定义）。
+    let agent_catalog = state.agents.read().ok().map(|guard| Arc::clone(&guard));
+    let session_system_prompt =
+        resolve_system_prompt(agent_catalog.as_deref(), &prompt_catalog, &inputs.session);
+    // 子代理不解析人设：提示词只来自 agent 定义与任务协议。
+    let (persona_block, persona_model, persona_name) = if is_subagent {
+        (None, None, None)
+    } else {
+        resolve_persona_context(state, &inputs.session, content, active_persona_id).await
+    };
     // 已确认的计划统一走 harness；其余消息按任务形状与本轮拆解出的意图记录路由标签。
     let shape = TaskShape {
         subgoals: policy.intents.len(),
         files: count_file_like_tokens(content),
         roles: distinct_role_count(&policy),
     };
-    let path = turn_path(&policy, origin, plan_id.is_some(), shape, orchestrate_enabled);
+    // 子代理不参与路径选择，固定走 fast。
+    let path = if is_subagent {
+        PathSelection::Fast
+    } else {
+        turn_path(&policy, origin, plan_id.is_some(), shape, orchestrate_enabled)
+    };
     state.turn_logs.set_path(&turn_id, path_label(path));
-    let route_summary = if plan_id.is_some() {
+    let route_summary = if is_subagent {
+        format!(
+            "子代理执行（{}）",
+            inputs.session.agent_id.as_deref().unwrap_or("unknown")
+        )
+    } else if plan_id.is_some() {
         "执行已确认计划".to_string()
     } else if path == PathSelection::Orchestrate {
         format!(
@@ -1475,14 +1536,14 @@ async fn prepare_turn_with_inputs(
                 .map(|item| item.intent.id.clone())
                 .collect::<Vec<_>>(),
             "zero_intent": policy.is_empty(),
+            "source": if is_subagent { "subagent" } else { "routing" },
+            "agent_id": inputs.session.agent_id.clone(),
+            "brief_source": brief_source,
         })),
     );
     let (model_id, skipped_models) =
         resolve_turn_model(state, &inputs.session, &policy, persona_model.as_deref()).await;
     report_skipped_models(state, &skipped_models);
-
-    // 偏好角色优先在运行时 agent 目录里解析（Markdown 定义），静态 profile 仅作回退。
-    let agent_catalog = state.agents.read().ok().map(|guard| Arc::clone(&guard));
 
     let allowed_tools = resolve_allowed_tools(
         state,
@@ -1753,8 +1814,11 @@ async fn load_turn_inputs(
         .ok_or_else(|| AppError::NotFound("Session not found".to_string()))?;
 
     // 领域必须在首条消息前选定：首条消息时领域为空直接拒绝。
-    // 已有消息的历史会话允许领域为空，保持普通聊天兜底。
-    if session.intent_domain_id.is_none() && db.get_messages(session_id)?.is_empty() {
+    // 已有消息的历史会话允许领域为空，保持普通聊天兜底；子代理不参与路由，豁免。
+    if session.kind != "subagent"
+        && session.intent_domain_id.is_none()
+        && db.get_messages(session_id)?.is_empty()
+    {
         return Err(AppError::InvalidInput(
             "intent domain must be selected before the first message".to_string(),
         ));
@@ -1887,6 +1951,8 @@ pub(crate) enum IntentOrigin {
     Plan,
     /// 本轮按消息重新拆解。
     Fresh,
+    /// 子代理回合：由 agent 定义与简报合成，不经过路由。
+    Subagent,
 }
 
 /// 解析结果及其来源。
@@ -2068,6 +2134,183 @@ pub(crate) fn zero_decomposition() -> Decomposition {
     )
 }
 
+/// 子代理回合的合成结果：单意图拆解与简报来源标记。
+struct SynthesizedSubagent {
+    decomposition: Decomposition,
+    /// `brief`（会话保存了简报）或 `prompt_fallback`（回退为当轮内容）。
+    brief_source: &'static str,
+}
+
+/// 子代理回合的合成拆解：按 agent 定义与意图简报构造单意图，不调用意图路由器。
+///
+/// 失败关闭：会话没有 `agent_id`、或目录里查不到该 agent 时直接报错，
+/// 不静默退回路由——子代理本就不该参与意图路由。
+async fn synthesize_subagent_decomposition(
+    state: &AppState,
+    session: &DbSession,
+    content: &str,
+) -> Result<SynthesizedSubagent> {
+    let catalog = state
+        .agents
+        .read()
+        .map_err(|_| AppError::Execution("agent catalog is unavailable".to_string()))?;
+    build_subagent_decomposition(&catalog, session, content)
+}
+
+/// 合成子代理回合的单意图拆解；目录由调用方传入，便于测试注入。
+fn build_subagent_decomposition(
+    catalog: &AgentCatalog,
+    session: &DbSession,
+    content: &str,
+) -> Result<SynthesizedSubagent> {
+    let agent_id = session
+        .agent_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .ok_or_else(|| AppError::Execution("subagent session has no agent_id".to_string()))?;
+    let def: AgentDef = catalog
+        .get(agent_id)
+        .map(|agent| agent.def.clone())
+        .ok_or_else(|| AppError::Execution(format!("unknown subagent '{agent_id}'")))?;
+
+    // 简报缺失或损坏时回退为当轮内容，不阻断执行。
+    let brief = session
+        .subagent_brief
+        .as_deref()
+        .and_then(|raw| match serde_json::from_str::<SubagentBrief>(raw) {
+            Ok(brief) => Some(brief),
+            Err(error) => {
+                log::warn!(
+                    "subagent brief of session '{}' is unreadable: {error}",
+                    session.id
+                );
+                None
+            }
+        });
+
+    let spec = def.execution.clone().unwrap_or_default();
+    let intent_id = spec
+        .intent_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| format!("subagent.{agent_id}"));
+    let name = spec
+        .name
+        .as_deref()
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| agent_id.to_string());
+    // 工具只收不放：agent 硬边界与执行策略声明取交集。
+    let enabled_tools = match (def.tools.clone(), spec.tools.clone()) {
+        (Some(def_tools), Some(spec_tools)) => intersect_ceiling(Some(def_tools), &spec_tools),
+        (Some(def_tools), None) => Some(def_tools),
+        (None, spec_tools) => spec_tools,
+    };
+    let rounds = spec.max_iterations.or(def.steps);
+    let config = IntentConfig {
+        system_prompt_appendix: None,
+        enabled_tools,
+        model_id: def.model.as_ref().map(|model| model.model.clone()),
+        max_iterations: None,
+        auto_escalate: false,
+        workflow: None,
+        // 子代理不再二次选角色，也不能再派生子代理。
+        preferred_roles: Vec::new(),
+        allowed_subagents: Vec::new(),
+        budget_cap: rounds,
+    };
+    let brief_source = match brief.as_ref().map(|brief| brief.goal.trim()) {
+        Some(goal) if !goal.is_empty() => "brief",
+        _ => "prompt_fallback",
+    };
+    let decomposition = Decomposition {
+        intents: vec![DecomposedIntent {
+            intent: IntentResult {
+                id: intent_id,
+                name,
+                description: def.description.clone(),
+                domain_id: session.intent_domain_id.clone().unwrap_or_default(),
+                domain_name: String::new(),
+                config,
+                path: PathSelection::Fast,
+                confidence: 1.0,
+            },
+            instruction: compose_subagent_instruction(&spec, &def, brief.as_ref(), content),
+            confidence: 1.0,
+            uncertain: false,
+            probe_evidence: None,
+        }],
+        confidence: 1.0,
+        uncertain: false,
+        // 复用 Fallback：新增枚举值会影响事件与序列化兼容。
+        source: DecisionSource::Fallback,
+        candidates: Vec::new(),
+        evidence: DecisionEvidence::default(),
+        scope: None,
+        scope_status: ScopeStatus::NotRequested,
+        resolved: None,
+    };
+    Ok(SynthesizedSubagent {
+        decomposition,
+        brief_source,
+    })
+}
+
+/// 把简报与 agent 执行声明拼成注入意图上下文的可读指令。
+fn compose_subagent_instruction(
+    spec: &AgentExecutionSpec,
+    def: &AgentDef,
+    brief: Option<&SubagentBrief>,
+    content: &str,
+) -> String {
+    let mut text = String::new();
+    let goal = brief
+        .map(|brief| brief.goal.trim())
+        .filter(|goal| !goal.is_empty())
+        .unwrap_or_else(|| content.trim());
+    text.push_str("目标：");
+    text.push_str(goal);
+    if let Some(brief) = brief {
+        let constraints: Vec<&str> = brief
+            .constraints
+            .iter()
+            .map(|constraint| constraint.trim())
+            .filter(|constraint| !constraint.is_empty())
+            .collect();
+        if !constraints.is_empty() {
+            text.push_str("\n约束：");
+            for constraint in constraints {
+                text.push_str("\n- ");
+                text.push_str(constraint);
+            }
+        }
+        if let Some(deliverable) = brief
+            .deliverable
+            .as_deref()
+            .map(str::trim)
+            .filter(|item| !item.is_empty())
+        {
+            text.push_str("\n期望产出：");
+            text.push_str(deliverable);
+        }
+    }
+    let directive = spec
+        .instruction
+        .as_deref()
+        .map(str::trim)
+        .filter(|item| !item.is_empty())
+        .unwrap_or_else(|| def.description.trim());
+    if !directive.is_empty() {
+        text.push_str("\n执行要求：");
+        text.push_str(directive);
+    }
+    text
+}
+
 /// 路由只需要最近几条历史，且要排除本轮用户输入（它单独作为 `content`）。
 fn recent_history(messages: &[DbMessage], user_message_id: &str) -> Vec<DbMessage> {
     let recent: Vec<DbMessage> = messages
@@ -2087,11 +2330,20 @@ fn tail_history(messages: &[DbMessage]) -> Vec<DbMessage> {
     recent
 }
 
-/// 会话系统提示词；未配置或为空时回退到内置默认值。
+/// 会话系统提示词；子代理优先用 agent 定义，其余回退会话配置与内置默认值。
 fn resolve_system_prompt(
+    agents: Option<&AgentCatalog>,
     catalog: &agent_core::prompts::PromptCatalog,
     session: &DbSession,
 ) -> String {
+    if session.kind == "subagent" {
+        let agent_system = session.agent_id.as_deref().and_then(|agent_id| {
+            agents.and_then(|agents| agents.get(agent_id).map(|agent| agent.def.system.clone()))
+        });
+        if let Some(system) = agent_system.filter(|system| !system.trim().is_empty()) {
+            return system;
+        }
+    }
     session
         .system_prompt
         .as_ref()
@@ -2367,16 +2619,29 @@ fn resolve_allowed_tools(
         .intent_router
         .resolve_union_tools(session_allowed_tools, &intent_tools);
 
-    // 子会话按自身 agent 定义收窄：Markdown agent 声明的 `tools` 是硬边界，
-    // 不能沿用父会话的意图上限（否则子代理能用到自己没声明的工具）。
+    // 子会话按自身 agent 定义收窄：agent 声明的 `tools` 是硬边界，
+    // 执行策略的 `execution.tools` 只能在此基础上进一步收紧，不能放宽。
     if session.kind == "subagent" {
-        if let Some(tools) = session
+        if let Some(agent) = session
             .agent_id
             .as_deref()
             .and_then(|id| catalog.and_then(|catalog| catalog.get(id)))
-            .and_then(|agent| agent.def.tools.clone())
         {
-            return intersect_ceiling(ceiling, &tools);
+            let declared = match (
+                agent.def.tools.clone(),
+                agent
+                    .def
+                    .execution
+                    .as_ref()
+                    .and_then(|spec| spec.tools.clone()),
+            ) {
+                (Some(tools), Some(exec_tools)) => intersect_ceiling(Some(tools), &exec_tools),
+                (Some(tools), None) => Some(tools),
+                (None, exec_tools) => exec_tools,
+            };
+            if let Some(tools) = declared {
+                return intersect_ceiling(ceiling, &tools);
+            }
         }
     }
 
@@ -2400,11 +2665,25 @@ fn resolve_allowed_tools(
     }
 }
 
+/// 子代理工具循环上限：harness 单段预算与 agent 声明取较小值。
+///
+/// agent 声明缺失时沿用 harness 预算；声明为 0 时按 1 处理，
+/// 避免工具循环立刻空转结束。
+fn subagent_turn_budget(
+    per_segment_turns: usize,
+    policy: &ExecutionPolicy,
+    catalog: Option<&AgentCatalog>,
+) -> usize {
+    match resolve_max_iterations(policy, catalog) {
+        Some(cap) => per_segment_turns.min(cap.max(1)),
+        None => per_segment_turns,
+    }
+}
+
 /// 本轮迭代上限：意图预算与偏好角色的轮数上限取较小值。
 ///
 /// 角色只有在新配置显式给出 `preferred_roles` 时参与，旧意图保持原预算；
 /// 两侧都没有则沿用全局默认。角色的轮数同样先查 agent 目录的 `steps`。
-#[allow(dead_code)]
 fn resolve_max_iterations(policy: &ExecutionPolicy, catalog: Option<&AgentCatalog>) -> Option<usize> {
     let budget = policy
         .first()
@@ -2659,6 +2938,13 @@ async fn pending_todos(state: &AppState, session_id: &str) -> Vec<String> {
 /// 按回合配置构造工具循环；流式/非流式与各段共用同一组 builder 参数。
 fn build_tool_loop(state: &AppState, turn: &PreparedTurn, per_segment_turns: usize) -> ToolLoop {
     let (subagent_agents, agent_policy) = subagent_run_config(state, turn);
+    // 子代理还要受 agent 声明（execution.max_iterations / steps）约束；主会话不变。
+    let per_segment_turns = if turn.session.kind == "subagent" {
+        let catalog = state.agents.read().ok().map(|guard| Arc::clone(&guard));
+        subagent_turn_budget(per_segment_turns, &turn.policy, catalog.as_deref())
+    } else {
+        per_segment_turns
+    };
     // 单段回合上限至少 1，避免预算为 0 时工具循环立刻无效结束。
     let max_turns = per_segment_turns.clamp(1, 100);
     ToolLoop::new(state.providers.clone(), state.tools.clone())
@@ -3606,6 +3892,7 @@ mod tests {
             color: None,
             source: AgentSource::Project(std::path::PathBuf::from("agents/editor.md")),
             disabled: false,
+            execution: None,
         }]);
 
         let policy = policy_with(None, &["editor"]);
@@ -3661,6 +3948,7 @@ mod tests {
             color: None,
             source: AgentSource::Project(std::path::PathBuf::from("agents/reviewer.md")),
             disabled: false,
+            execution: None,
         }]);
 
         let policy = policy_with(None, &[]);
@@ -3669,6 +3957,255 @@ mod tests {
             Some(vec!["read".to_string()]),
             "子会话只能使用 agent 定义里声明的工具"
         );
+    }
+
+    /// 子代理测试用 agent 定义；id 固定 `reviewer`。
+    fn reviewer_def(
+        model: Option<agent_engine::agents_catalog::agent_def::ModelSpec>,
+        execution: Option<AgentExecutionSpec>,
+        system: &str,
+        tools: Option<Vec<String>>,
+    ) -> AgentDef {
+        use agent_engine::agents_catalog::agent_def::{AgentMode, AgentSource};
+
+        AgentDef {
+            id: "reviewer".to_string(),
+            description: "审阅代码".to_string(),
+            mode: AgentMode::Subagent,
+            model,
+            system: system.to_string(),
+            tools,
+            permissions: Vec::new(),
+            steps: None,
+            hidden: false,
+            color: None,
+            source: AgentSource::Project(std::path::PathBuf::from("agents/reviewer.md")),
+            disabled: false,
+            execution,
+        }
+    }
+
+    fn subagent_session_with_brief(agent_id: &str, brief: Option<&str>) -> DbSession {
+        let mut session = test_session();
+        session.kind = "subagent".to_string();
+        session.agent_id = Some(agent_id.to_string());
+        session.subagent_brief = brief.map(str::to_string);
+        session
+    }
+
+    #[test]
+    fn subagent_turn_synthesizes_single_intent_from_brief_and_definition() {
+        let catalog = AgentCatalog::from_defs(vec![reviewer_def(
+            Some(agent_engine::agents_catalog::agent_def::ModelSpec {
+                provider: "test".to_string(),
+                model: "reviewer-model".to_string(),
+                variant: None,
+            }),
+            Some(AgentExecutionSpec {
+                intent_id: Some("subagent.review".to_string()),
+                name: Some("代码审阅".to_string()),
+                instruction: Some("只看 diff".to_string()),
+                tools: Some(vec!["read".to_string(), "grep".to_string()]),
+                max_iterations: Some(6),
+            }),
+            "你是审阅者",
+            Some(vec![
+                "read".to_string(),
+                "grep".to_string(),
+                "shell".to_string(),
+            ]),
+        )]);
+        let brief = serde_json::to_string(&SubagentBrief {
+            goal: "审阅 session.rs".to_string(),
+            constraints: vec!["只看错误处理".to_string()],
+            deliverable: Some("按文件列出问题".to_string()),
+            source_intent_id: Some("test.intent".to_string()),
+        })
+        .expect("brief json");
+        let session = subagent_session_with_brief("reviewer", Some(&brief));
+
+        let synthesized = build_subagent_decomposition(&catalog, &session, "顺手看看")
+            .expect("synthesis");
+
+        assert_eq!(synthesized.brief_source, "brief");
+        let decomposition = synthesized.decomposition;
+        assert_eq!(decomposition.intents.len(), 1, "子代理只有一个合成意图");
+        assert_eq!(decomposition.source, DecisionSource::Fallback);
+        let item = &decomposition.intents[0];
+        assert_eq!(item.intent.id, "subagent.review");
+        assert_eq!(item.intent.name, "代码审阅");
+        assert_eq!(item.intent.domain_id, "test.domain");
+        assert_eq!(item.intent.path, PathSelection::Fast);
+        assert_eq!(
+            item.intent.config.model_id.as_deref(),
+            Some("reviewer-model")
+        );
+        assert_eq!(item.intent.config.budget_cap, Some(6));
+        assert_eq!(
+            item.intent.config.enabled_tools,
+            Some(vec!["read".to_string(), "grep".to_string()]),
+            "执行声明的工具只能收窄 agent 定义的工具边界"
+        );
+        assert!(item.intent.config.preferred_roles.is_empty(), "子代理不再选角色");
+        assert!(
+            item.intent.config.allowed_subagents.is_empty(),
+            "子代理不能再派生子代理"
+        );
+        for needle in ["审阅 session.rs", "只看错误处理", "按文件列出问题", "只看 diff"] {
+            assert!(
+                item.instruction.contains(needle),
+                "instruction 缺少「{needle}」: {}",
+                item.instruction
+            );
+        }
+    }
+
+    #[test]
+    fn subagent_turn_without_brief_falls_back_to_turn_content() {
+        let catalog = AgentCatalog::from_defs(vec![reviewer_def(None, None, "", None)]);
+        let session = subagent_session_with_brief("reviewer", None);
+
+        let synthesized =
+            build_subagent_decomposition(&catalog, &session, "解释这段栈").expect("synthesis");
+
+        assert_eq!(synthesized.brief_source, "prompt_fallback");
+        let item = &synthesized.decomposition.intents[0];
+        assert_eq!(item.intent.id, "subagent.reviewer", "缺省意图 id 用 agent id");
+        assert!(item.instruction.contains("解释这段栈"));
+    }
+
+    #[test]
+    fn subagent_turn_fails_closed_without_known_agent() {
+        let catalog = AgentCatalog::from_defs(Vec::new());
+        let session = subagent_session_with_brief("ghost", None);
+
+        assert!(build_subagent_decomposition(&catalog, &session, "x").is_err());
+        let missing_agent = subagent_session_with_brief("", None);
+        assert!(
+            build_subagent_decomposition(&catalog, &missing_agent, "x").is_err(),
+            "没有 agent_id 的子会话不能退回意图路由"
+        );
+    }
+
+    #[test]
+    fn subagent_tools_intersect_execution_spec() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let state = crate::state::AppState::new_shared(
+            std::sync::Arc::new(agent_core::events::RecordingSink::default()),
+            crate::state::Paths {
+                data_dir: dir.path().join("data"),
+                config_dir: dir.path().join("config"),
+                resource_dir: dir.path().join("resource"),
+            },
+        )
+        .expect("AppState");
+        let catalog = AgentCatalog::from_defs(vec![reviewer_def(
+            None,
+            Some(AgentExecutionSpec {
+                tools: Some(vec!["Read".to_string()]),
+                ..Default::default()
+            }),
+            "",
+            Some(vec![
+                "read".to_string(),
+                "grep".to_string(),
+                "shell".to_string(),
+            ]),
+        )]);
+        let session = subagent_session_with_brief("reviewer", None);
+
+        assert_eq!(
+            resolve_allowed_tools(
+                &state,
+                &session,
+                &policy_with(None, &[]),
+                Some(&catalog)
+            ),
+            Some(vec!["read".to_string()]),
+            "execution.tools 只在 agent 声明边界内收窄"
+        );
+    }
+
+    #[test]
+    fn subagent_turn_budget_takes_min_of_harness_and_agent_cap() {
+        assert_eq!(subagent_turn_budget(10, &policy_with(Some(3), &[]), None), 3);
+        assert_eq!(subagent_turn_budget(2, &policy_with(Some(9), &[]), None), 2);
+        assert_eq!(subagent_turn_budget(10, &policy_with(None, &[]), None), 10);
+        assert_eq!(
+            subagent_turn_budget(10, &policy_with(Some(0), &[]), None),
+            1,
+            "预算 0 按 1 处理，避免工具循环空转"
+        );
+    }
+
+    #[test]
+    fn subagent_system_prompt_prefers_agent_definition() {
+        let prompts = agent_core::prompts::builtin_catalog();
+        let catalog = AgentCatalog::from_defs(vec![reviewer_def(None, None, "你是审阅者", None)]);
+        let mut session = subagent_session_with_brief("reviewer", None);
+        session.system_prompt = Some("会话提示".to_string());
+
+        assert_eq!(
+            resolve_system_prompt(Some(&catalog), &prompts, &session),
+            "你是审阅者"
+        );
+
+        let mut unknown = session.clone();
+        unknown.agent_id = Some("ghost".to_string());
+        assert_eq!(
+            resolve_system_prompt(Some(&catalog), &prompts, &unknown),
+            "会话提示",
+            "目录里查不到时回退会话配置"
+        );
+
+        let mut primary = session.clone();
+        primary.kind = "primary".to_string();
+        assert_eq!(
+            resolve_system_prompt(Some(&catalog), &prompts, &primary),
+            "会话提示",
+            "主会话不读 agent 定义"
+        );
+    }
+
+    /// 子代理不产生也不接受计划：计划执行必须失败关闭。
+    #[tokio::test]
+    async fn subagent_session_cannot_execute_plans() {
+        use crate::state::{AppState, Paths};
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let state = AppState::new(
+            std::sync::Arc::new(agent_core::events::RecordingSink::default()),
+            Paths {
+                data_dir: dir.path().join("data"),
+                config_dir: dir.path().join("config"),
+                resource_dir: dir.path().join("resource"),
+            },
+        )
+        .expect("state");
+        let parent = create_session(
+            &state,
+            "t".into(),
+            "test-model".into(),
+            String::new(),
+            None,
+            None,
+            None,
+        )
+        .await
+        .expect("parent session");
+        let child = {
+            let db = state.db.lock().await;
+            db.create_subagent_session(&parent.id, "reviewer", "sub", "test-model", "test", None)
+                .expect("child session")
+        };
+
+        assert!(ensure_plan_target_allows_execution(&state, &parent.id)
+            .await
+            .is_ok());
+        let error = ensure_plan_target_allows_execution(&state, &child.id)
+            .await
+            .expect_err("子会话必须拒绝计划");
+        assert!(matches!(error, AppError::InvalidInput(_)));
     }
 
     fn decomposition_of(intents: Vec<DecomposedIntent>) -> Decomposition {
@@ -3974,6 +4511,7 @@ mod tests {
             agent_id: None,
             kind: "primary".to_string(),
             task_mode: "auto".to_string(),
+            subagent_brief: None,
         }
     }
 

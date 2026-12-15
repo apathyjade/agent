@@ -32,6 +32,7 @@ async fn concurrent_subagent_requests_get_distinct_child_sessions() {
         agent_id: agent.to_string(),
         prompt: "并行执行的任务".to_string(),
         task_id: None,
+        brief: None,
     };
 
     // 同时提交：两次 `run` 都立刻返回，后台任务各自跑在自己的子会话里。

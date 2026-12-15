@@ -130,6 +130,14 @@ impl SubagentRunner for BackgroundRuns {
             )));
         }
 
+        // 意图简报落库：新建子会话时随行写入，续跑时用新简报覆盖。
+        let brief_json = request
+            .brief
+            .as_ref()
+            .map(serde_json::to_string)
+            .transpose()
+            .map_err(|error| AppError::Execution(format!("invalid subagent brief: {error}")))?;
+
         // 续跑：同一 task_id 复用原子会话，但提示词仍要在该会话里执行。
         let existing = request.task_id.as_deref().and_then(|task_id| {
             self.tasks.lock().ok().and_then(|tasks| {
@@ -140,7 +148,14 @@ impl SubagentRunner for BackgroundRuns {
         });
 
         let (task_id, child_id) = match existing {
-            Some(pair) => pair,
+            Some(pair) => {
+                if let Some(brief) = brief_json.as_deref() {
+                    let db = state.db.lock().await;
+                    db.update_subagent_brief(&pair.1, Some(brief))?;
+                    log::info!("subagent brief replaced for session '{}'", pair.1);
+                }
+                pair
+            }
             None => {
                 let parent = state
                     .db
@@ -172,6 +187,7 @@ impl SubagentRunner for BackgroundRuns {
                         ),
                         &model_id,
                         &provider,
+                        brief_json.as_deref(),
                     )?
                 };
 
@@ -324,6 +340,7 @@ mod tests {
             agent_id: agent.to_string(),
             prompt: "do the task".to_string(),
             task_id: None,
+            brief: None,
         }
     }
 
@@ -450,7 +467,7 @@ mod tests {
         .expect("create parent session");
         let child = {
             let db = state.db.lock().await;
-            db.create_subagent_session(&parent.id, "explorer", "子会话", "model-a", "provider-a")
+            db.create_subagent_session(&parent.id, "explorer", "子会话", "model-a", "provider-a", None)
                 .expect("create child session")
         };
         let (tx, rx) = tokio::sync::oneshot::channel::<()>();
@@ -504,7 +521,7 @@ mod tests {
         .expect("create parent session");
         let child = {
             let db = state.db.lock().await;
-            db.create_subagent_session(&parent.id, "explorer", "子会话", "model-a", "provider-a")
+            db.create_subagent_session(&parent.id, "explorer", "子会话", "model-a", "provider-a", None)
                 .expect("create child session")
         };
         state.background.tasks.lock().unwrap().insert(

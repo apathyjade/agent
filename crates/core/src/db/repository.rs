@@ -770,6 +770,19 @@ impl Database {
             )?;
         }
 
+        // 迁移 v16：为 sessions 增加子代理意图简报列；旧会话一律为 NULL。
+        let has_subagent_brief = conn
+            .query_row(
+                "SELECT COUNT(*) FROM pragma_table_info('sessions') WHERE name='subagent_brief'",
+                [],
+                |row| row.get::<_, i32>(0),
+            )
+            .unwrap_or(0);
+
+        if has_subagent_brief == 0 {
+            conn.execute_batch("ALTER TABLE sessions ADD COLUMN subagent_brief TEXT;")?;
+        }
+
         // 迁移 v5：为尚未建立索引的历史记忆重建 FTS5 索引。
         // FTS 表刚在 init_tables 中创建（或上次运行就已存在），
         // 因此这里只需判断“memories 有数据而 FTS 索引为空”的情况。
@@ -1114,7 +1127,7 @@ impl Database {
     /// 取归属某项目的会话，按 `updated_at` 倒序。
     pub fn get_sessions_by_project(&self, project_id: &str) -> Result<Vec<Session>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, title, model_id, system_prompt, persona_id, config, title_source, archived, created_at, updated_at, mode, execution_status, active_plan_id, project_id, intent_domain_id, intent_domain_mode, provider, parent_session_id, agent_id, kind, task_mode
+            "SELECT id, title, model_id, system_prompt, persona_id, config, title_source, archived, created_at, updated_at, mode, execution_status, active_plan_id, project_id, intent_domain_id, intent_domain_mode, provider, parent_session_id, agent_id, kind, task_mode, subagent_brief
              FROM sessions WHERE project_id = ?1 ORDER BY updated_at DESC",
         )?;
         let sessions = stmt
@@ -1146,6 +1159,7 @@ impl Database {
                     agent_id: row.get(18)?,
                     kind: row.get(19)?,
                     task_mode: row.get(20)?,
+                    subagent_brief: row.get(21)?,
                 })
             })?
             .collect::<std::result::Result<Vec<_>, _>>()?;
@@ -1184,6 +1198,7 @@ mod tests {
             agent_id: None,
             kind: "primary".to_string(),
             task_mode: "auto".to_string(),
+            subagent_brief: None,
         }
     }
 
@@ -1370,7 +1385,7 @@ mod tests {
         db.create_session(&mk_session("parent")).expect("create parent");
 
         let child = db
-            .create_subagent_session("parent", "reviewer", "审查改动", "model-a", "test")
+            .create_subagent_session("parent", "reviewer", "审查改动", "model-a", "test", None)
             .expect("create child");
         assert_eq!(child.parent_session_id.as_deref(), Some("parent"));
         assert_eq!(child.agent_id.as_deref(), Some("reviewer"));
@@ -1380,6 +1395,54 @@ mod tests {
         assert_eq!(children.len(), 1);
         assert_eq!(children[0].id, child.id);
         assert!(db.child_sessions(&child.id).expect("no grandchildren").is_empty());
+    }
+
+    #[test]
+    fn subagent_brief_round_trips_and_child_inherits_parent_domain() {
+        let db = Database::new_test().expect("in-memory db");
+        let mut parent = mk_session("parent");
+        parent.intent_domain_id = Some("domain-a".to_string());
+        parent.intent_domain_mode = "pinned".to_string();
+        db.create_session(&parent).expect("create parent");
+
+        let brief = r#"{"goal":"审查","constraints":["只读"],"deliverable":null,"source_intent_id":null}"#;
+        let child = db
+            .create_subagent_session(
+                "parent",
+                "reviewer",
+                "审查改动",
+                "model-a",
+                "test",
+                Some(brief),
+            )
+            .expect("create child");
+        assert_eq!(child.subagent_brief.as_deref(), Some(brief));
+        assert_eq!(child.intent_domain_id.as_deref(), Some("domain-a"));
+        assert_eq!(child.intent_domain_mode, "pinned");
+
+        let updated = r#"{"goal":"新目标","constraints":[],"deliverable":null,"source_intent_id":null}"#;
+        db.update_subagent_brief(&child.id, Some(updated))
+            .expect("update brief");
+        let loaded = db.get_session(&child.id).expect("get").expect("exists");
+        assert_eq!(loaded.subagent_brief.as_deref(), Some(updated));
+        let children = db.child_sessions("parent").expect("list children");
+        assert_eq!(children[0].subagent_brief.as_deref(), Some(updated));
+    }
+
+    #[test]
+    fn migrates_sessions_subagent_brief_column_idempotently() {
+        let conn = Connection::open_in_memory().unwrap();
+        Database::init_tables(&conn).unwrap();
+        Database::migrate_tables(&conn).unwrap();
+        Database::migrate_tables(&conn).unwrap();
+        let columns: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM pragma_table_info('sessions') WHERE name='subagent_brief'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(columns, 1, "升级后 sessions 必须存在 subagent_brief 列");
     }
 
     #[test]

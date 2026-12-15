@@ -61,6 +61,26 @@ pub struct ModelSpec {
     pub variant: Option<String>,
 }
 
+/// agent 声明的默认执行策略（frontmatter `execution:`）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct AgentExecutionSpec {
+    /// 合成意图 id；缺省为 `subagent.<agent_id>`。
+    #[serde(default)]
+    pub intent_id: Option<String>,
+    /// 合成意图名称；缺省为 `agent_id`。
+    #[serde(default)]
+    pub name: Option<String>,
+    /// 注入意图上下文的执行指令（缺省为 `def.description`）。
+    #[serde(default)]
+    pub instruction: Option<String>,
+    /// 意图侧额外工具收窄（只与 `def.tools` 取交集，不能放宽）。
+    #[serde(default)]
+    pub tools: Option<Vec<String>>,
+    /// 轮次上限覆盖；缺省用 `def.steps`，再缺省用 harness 预算。
+    #[serde(default)]
+    pub max_iterations: Option<usize>,
+}
+
 /// 一条权限规则；`action`/`resource` 支持 `*` 与简单 glob。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PermissionRule {
@@ -92,6 +112,9 @@ pub struct AgentDef {
     pub source: AgentSource,
     #[serde(default)]
     pub disabled: bool,
+    /// 子代理执行策略声明；`None` 表示走缺省策略。
+    #[serde(default)]
+    pub execution: Option<AgentExecutionSpec>,
 }
 
 /// 执行期使用的已解析 agent。
@@ -174,6 +197,7 @@ impl AgentCatalog {
                     color: None,
                     source: AgentSource::Builtin,
                     disabled: false,
+                    execution: None,
                 }
             })
             .collect()
@@ -198,6 +222,7 @@ mod tests {
             color: None,
             source: AgentSource::Builtin,
             disabled: false,
+            execution: None,
         }
     }
 
@@ -240,6 +265,43 @@ mod tests {
             .map(|(id, _)| id)
             .collect();
         assert_eq!(ids, vec!["both", "worker"]);
+    }
+
+    #[test]
+    fn execution_spec_defaults_to_empty() {
+        let spec = AgentExecutionSpec::default();
+        assert!(spec.intent_id.is_none());
+        assert!(spec.name.is_none());
+        assert!(spec.instruction.is_none());
+        assert!(spec.tools.is_none());
+        assert!(spec.max_iterations.is_none());
+    }
+
+    #[test]
+    fn execution_spec_parses_from_yaml() {
+        let spec: AgentExecutionSpec = serde_yaml::from_str(
+            "intent_id: custom.review\nname: 代码审查\ninstruction: 只读审查\ntools: [read, grep]\nmax_iterations: 4",
+        )
+        .expect("parse execution spec");
+        assert_eq!(spec.intent_id.as_deref(), Some("custom.review"));
+        assert_eq!(spec.name.as_deref(), Some("代码审查"));
+        assert_eq!(spec.instruction.as_deref(), Some("只读审查"));
+        assert_eq!(
+            spec.tools,
+            Some(vec!["read".to_string(), "grep".to_string()])
+        );
+        assert_eq!(spec.max_iterations, Some(4));
+    }
+
+    #[test]
+    fn builtin_seeds_have_no_execution_override() {
+        for def in AgentCatalog::builtin_seeds() {
+            assert!(
+                def.execution.is_none(),
+                "builtin {} should not declare execution",
+                def.id
+            );
+        }
     }
 
     #[test]
