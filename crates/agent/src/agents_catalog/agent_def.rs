@@ -192,7 +192,7 @@ impl AgentCatalog {
                     system: catalog.get(profile.prompt_id).to_string(),
                     tools,
                     permissions: Vec::new(),
-                    steps: Some(profile.max_rounds as usize),
+                    steps: None,
                     hidden: false,
                     color: None,
                     source: AgentSource::Builtin,
@@ -299,6 +299,17 @@ mod tests {
             assert!(
                 def.execution.is_none(),
                 "builtin {} should not declare execution",
+                def.id
+            );
+        }
+    }
+
+    #[test]
+    fn builtin_seeds_do_not_cap_tool_iterations() {
+        for def in AgentCatalog::builtin_seeds() {
+            assert!(
+                def.steps.is_none(),
+                "builtin {} should not cap iterations via steps",
                 def.id
             );
         }

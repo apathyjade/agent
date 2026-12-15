@@ -2935,8 +2935,15 @@ async fn pending_todos(state: &AppState, session_id: &str) -> Vec<String> {
     }
 }
 
-/// 按回合配置构造工具循环；流式/非流式与各段共用同一组 builder 参数。
-fn build_tool_loop(state: &AppState, turn: &PreparedTurn, per_segment_turns: usize) -> ToolLoop {
+/// 按回合配置构造工具循环，并返回实际生效的单段回合上限。
+///
+/// 流式/非流式与各段共用同一组 builder 参数；实际生效上限供段结束计费使用，
+/// 避免子代理被 agent 声明进一步收紧时 harness 仍按请求值记账。
+fn build_tool_loop(
+    state: &AppState,
+    turn: &PreparedTurn,
+    per_segment_turns: usize,
+) -> (ToolLoop, usize) {
     let (subagent_agents, agent_policy) = subagent_run_config(state, turn);
     // 子代理还要受 agent 声明（execution.max_iterations / steps）约束；主会话不变。
     let per_segment_turns = if turn.session.kind == "subagent" {
@@ -2947,7 +2954,7 @@ fn build_tool_loop(state: &AppState, turn: &PreparedTurn, per_segment_turns: usi
     };
     // 单段回合上限至少 1，避免预算为 0 时工具循环立刻无效结束。
     let max_turns = per_segment_turns.clamp(1, 100);
-    ToolLoop::new(state.providers.clone(), state.tools.clone())
+    let loop_ = ToolLoop::new(state.providers.clone(), state.tools.clone())
         .with_workspace(turn.workspace.clone())
         .with_trace(Some(TraceCtx {
             sink: state.llm_traces.clone(),
@@ -2959,7 +2966,8 @@ fn build_tool_loop(state: &AppState, turn: &PreparedTurn, per_segment_turns: usi
         .with_policy(agent_policy)
         .with_subagent_agents(subagent_agents)
         .with_task_extras(task_tool_entries(state, turn))
-        .with_max_iterations(max_turns)
+        .with_max_iterations(max_turns);
+    (loop_, max_turns)
 }
 
 /// 读取当前预算：锁内复制纯值后立即释放配置锁。
@@ -3292,7 +3300,7 @@ async fn execute_harness_streaming(
 
     loop {
         let segment_turns = tracker.next_segment_turns().clamp(1, 100);
-        let agent = build_tool_loop(state, turn, segment_turns);
+        let (agent, effective_turns) = build_tool_loop(state, turn, segment_turns);
         let outcome = match agent
             .run_stream(
                 &turn.model_id,
@@ -3303,7 +3311,7 @@ async fn execute_harness_streaming(
             .await
         {
             Ok(stream) => {
-                consume_segment_stream(state, Some(app_handle), turn, stream, segment_turns).await
+                consume_segment_stream(state, Some(app_handle), turn, stream, effective_turns).await
             }
             Err(error) => {
                 log::error!("turn harness stream start failed: {}", error);
@@ -3376,7 +3384,7 @@ async fn execute_harness_non_streaming(state: &AppState, turn: &PreparedTurn) ->
 
     loop {
         let segment_turns = tracker.next_segment_turns().clamp(1, 100);
-        let agent = build_tool_loop(state, turn, segment_turns);
+        let (agent, effective_turns) = build_tool_loop(state, turn, segment_turns);
         let outcome = match agent
             .run_stream(
                 &turn.model_id,
@@ -3386,7 +3394,9 @@ async fn execute_harness_non_streaming(state: &AppState, turn: &PreparedTurn) ->
             )
             .await
         {
-            Ok(stream) => consume_segment_stream(state, None, turn, stream, segment_turns).await,
+            Ok(stream) => {
+                consume_segment_stream(state, None, turn, stream, effective_turns).await
+            }
             Err(error) => {
                 log::error!("turn harness stream start failed: {}", error);
                 failed_outcome(&error)
