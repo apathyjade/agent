@@ -17,6 +17,16 @@ const DEFAULT_CONTINUATION_TEMPLATE: &str = "继续执行目标：{{goal}}
 最近失败：{{last_failure}}
 当前为第 {{segment_no}}/{{max_segments}} 段，剩余回合预算 {{remaining_turns}} 回合。请基于以上进展继续，不要重复已完成的工作。";
 
+/// 未提供重试模板时使用的内置瞬时错误重试简报模板。
+const DEFAULT_RETRY_TEMPLATE: &str = "重试简报：
+目标：{{goal}}
+已完成进展：
+{{completed}}
+待完成事项：
+{{pending}}
+最近失败：{{last_failure}}
+当前为第 {{segment_no}}/{{max_segments}} 段，剩余回合预算 {{remaining_turns}} 回合。上一段因可重试的瞬时错误中断，请先确认当前工作区与已完成进度，再从未完成事项继续，不要重复已完成的工作。";
+
 /// 回合执行预算（纯值类型，来自 `HarnessAppConfig`）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HarnessBudget {
@@ -54,6 +64,8 @@ pub struct SegmentSummary {
     pub failed_tools: usize,
     /// 仍处于未完成状态的待办内容。
     pub pending_todos: Vec<String>,
+    /// 最近一次失败摘要（失败工具名与结果，或段失败消息）。
+    pub last_failure: Option<String>,
 }
 
 impl From<SegmentResult> for SegmentSummary {
@@ -64,6 +76,7 @@ impl From<SegmentResult> for SegmentSummary {
             text: result.output,
             failed_tools: 0,
             pending_todos: Vec::new(),
+            last_failure: None,
         }
     }
 }
@@ -79,6 +92,11 @@ pub enum HarnessDecision {
     /// 模型声称完成但仍有待办或失败工具：追加一次核对段。
     Closure {
         /// 核对简报文本。
+        briefing: String,
+    },
+    /// 段因可重试的瞬时错误失败：注入重试简报并重跑本段（每回合至多一次）。
+    Retry {
+        /// 重试简报文本。
         briefing: String,
     },
     /// 收尾：返回最终文本及是否真正完成。
@@ -103,6 +121,7 @@ pub struct HarnessTracker {
     segment_no: usize,
     turns_used: usize,
     closure_used: bool,
+    transient_retry_used: bool,
     completed_notes: Vec<String>,
 }
 
@@ -115,6 +134,7 @@ impl HarnessTracker {
             segment_no: 0,
             turns_used: 0,
             closure_used: false,
+            transient_retry_used: false,
             completed_notes: Vec::new(),
         }
     }
@@ -139,23 +159,42 @@ impl HarnessTracker {
             self.completed_notes.push(note);
         }
 
-        // 硬错误优先于预算判断：provider 失败/取消必须失败而非收尾完成。
-        if let SegmentEnd::Failed(message) = &summary.end {
-            return HarnessDecision::Abort {
-                error: message.clone(),
-            };
-        }
-
         let budget_exhausted = self.turns_used >= self.budget.total_turns
             || self.segment_no >= self.budget.max_segments
             || (self.budget.wall_time_limit_secs > 0
                 && elapsed_secs >= self.budget.wall_time_limit_secs);
 
+        // 硬错误优先于预算判断：仅可识别的瞬时 provider 错误允许一次段级重试，
+        // 其余（鉴权、参数、取消等）以及重试用尽/预算耗尽都必须失败而非收尾完成。
+        if let SegmentEnd::Failed(message) = &summary.end {
+            if !budget_exhausted
+                && !self.transient_retry_used
+                && is_transient_provider_error(message)
+            {
+                self.transient_retry_used = true;
+                let remaining_turns = self.budget.total_turns.saturating_sub(self.turns_used);
+                let briefing = build_continuation_briefing(
+                    DEFAULT_RETRY_TEMPLATE,
+                    &self.goal,
+                    summary,
+                    remaining_turns,
+                    self.segment_no,
+                    self.budget.max_segments,
+                );
+                return HarnessDecision::Retry { briefing };
+            }
+            return HarnessDecision::Abort {
+                error: message.clone(),
+            };
+        }
+
+        let remaining = remaining_items(summary);
+
         if budget_exhausted {
-            let remaining = if summary.pending_todos.is_empty() {
+            let remaining = if remaining.is_empty() {
                 vec!["任务未完全验证".to_string()]
             } else {
-                summary.pending_todos.clone()
+                remaining
             };
             let text = build_finish_text(
                 &self.goal,
@@ -184,7 +223,7 @@ impl HarnessTracker {
         }
 
         // 待办未清或存在失败工具时，最多追加一次核对段。
-        if (!summary.pending_todos.is_empty() || summary.failed_tools > 0) && !self.closure_used {
+        if !remaining.is_empty() && !self.closure_used {
             self.closure_used = true;
             let briefing = build_continuation_briefing(
                 DEFAULT_CONTINUATION_TEMPLATE,
@@ -197,11 +236,105 @@ impl HarnessTracker {
             return HarnessDecision::Closure { briefing };
         }
 
+        // 核对段之后仍有剩余项：如实以未完成收尾，不再谎报 completed。
+        if !remaining.is_empty() {
+            let text = build_finish_text(
+                &self.goal,
+                &self.completed_notes,
+                &remaining,
+                "收尾核对后仍有未完成项",
+            );
+            return HarnessDecision::Finish {
+                text,
+                completed: false,
+            };
+        }
+
+        let text = if summary.text.trim().is_empty() {
+            build_finish_text(&self.goal, &self.completed_notes, &[], "目标已完成")
+        } else {
+            summary.text.clone()
+        };
         HarnessDecision::Finish {
-            text: summary.text.clone(),
+            text,
             completed: true,
         }
     }
+}
+
+/// 汇总当前段仍待处理的事项：未完成待办 + 失败工具摘要。
+fn remaining_items(summary: &SegmentSummary) -> Vec<String> {
+    let mut remaining = summary.pending_todos.clone();
+    if summary.failed_tools > 0 {
+        let detail = summary
+            .last_failure
+            .as_deref()
+            .map(str::trim)
+            .filter(|text| !text.is_empty());
+        remaining.push(match detail {
+            Some(detail) => format!("修复失败的工具调用：{detail}"),
+            None => format!("仍有 {} 次工具调用失败未处理", summary.failed_tools),
+        });
+    }
+    remaining
+}
+
+/// 判断错误消息是否属于可重试的瞬时 provider 故障。
+///
+/// 仅识别明确的瞬时信号：408/429/5xx 状态码、限流/过载/服务不可用、
+/// 超时与连接中断类文本。鉴权失败（401/403）、参数非法与取消一律不重试。
+pub fn is_transient_provider_error(message: &str) -> bool {
+    let lower = message.to_lowercase();
+    let status_denied = ["401", "403"]
+        .iter()
+        .any(|code| contains_status_token(&lower, code));
+    let phrase_denied = [
+        "unauthorized",
+        "forbidden",
+        "invalid api key",
+        "invalid_api_key",
+        "authentication",
+        "cancel",
+    ]
+    .iter()
+    .any(|needle| lower.contains(needle));
+    if status_denied || phrase_denied {
+        return false;
+    }
+    ["408", "429", "500", "502", "503", "504"]
+        .iter()
+        .any(|code| contains_status_token(&lower, code))
+        || [
+            "rate limit",
+            "too many requests",
+            "internal server error",
+            "bad gateway",
+            "service unavailable",
+            "gateway timeout",
+            "overloaded",
+            "timed out",
+            "timeout",
+            "connection reset",
+            "connection refused",
+            "connection closed",
+            "temporarily unavailable",
+            "error sending request",
+            "error decoding response body",
+            "unexpected eof",
+            "broken pipe",
+        ]
+        .iter()
+        .any(|needle| lower.contains(needle))
+}
+
+/// 按非字母数字边界匹配数字状态码，避免 500 命中 5000 之类的普通数字。
+fn contains_status_token(lower: &str, token: &str) -> bool {
+    lower.match_indices(token).any(|(index, _)| {
+        let before = lower[..index].chars().next_back();
+        let after = lower[index + token.len()..].chars().next();
+        let bounded = |c: Option<char>| !c.is_some_and(|ch| ch.is_ascii_alphanumeric());
+        bounded(before) && bounded(after)
+    })
 }
 
 /// 按模板拼装续跑简报，替换 `{{goal}}` 等占位符。
@@ -231,10 +364,25 @@ pub fn build_continuation_briefing(
             .collect::<Vec<_>>()
             .join("\n")
     };
-    let last_failure = if summary.failed_tools > 0 {
-        format!("本段有 {} 次工具调用失败", summary.failed_tools)
-    } else {
-        "无".to_string()
+    let last_failure = match summary
+        .last_failure
+        .as_deref()
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+    {
+        Some(detail) if summary.failed_tools > 0 => {
+            format!("{detail}（本段累计 {} 次工具调用失败）", summary.failed_tools)
+        }
+        Some(detail) => detail.to_string(),
+        None if summary.failed_tools > 0 => {
+            format!("本段有 {} 次工具调用失败", summary.failed_tools)
+        }
+        None => match &summary.end {
+            SegmentEnd::Failed(message) if !message.trim().is_empty() => {
+                format!("段执行失败：{}", truncate_chars(message, 200))
+            }
+            _ => "无".to_string(),
+        },
     };
 
     template
@@ -324,6 +472,7 @@ mod tests {
             text: "构建中".into(),
             failed_tools: 1,
             pending_todos: vec!["运行测试".into()],
+            last_failure: Some("cargo_test 失败: exit code 1".into()),
         };
         match t.on_segment(&summary, 10) {
             HarnessDecision::Continue { briefing } => {
@@ -349,6 +498,7 @@ mod tests {
             text: "做了一半".into(),
             failed_tools: 0,
             pending_todos: vec!["验证端点".into()],
+            last_failure: None,
         };
         match t.on_segment(&summary, 5) {
             HarnessDecision::Finish { text, completed } => {
@@ -369,6 +519,7 @@ mod tests {
             text: String::new(),
             failed_tools: 0,
             pending_todos: vec![],
+            last_failure: None,
         };
         assert!(matches!(t.on_segment(&summary, 1), HarnessDecision::Abort { .. }));
     }
@@ -382,6 +533,7 @@ mod tests {
             text: "做完了".into(),
             failed_tools: 0,
             pending_todos: vec!["检查测试".into()],
+            last_failure: None,
         };
         assert!(matches!(
             t.on_segment(&summary, 1),
@@ -391,10 +543,121 @@ mod tests {
             pending_todos: vec!["检查测试".into()],
             ..summary
         };
+        match t.on_segment(&second, 2) {
+            HarnessDecision::Finish { completed, text } => {
+                assert!(!completed);
+                assert!(text.contains("未完成"));
+                assert!(text.contains("检查测试"));
+            }
+            _ => panic!("expected finish"),
+        }
+    }
+
+    #[test]
+    fn closure_failed_tools_are_listed_and_not_completed() {
+        let mut t = HarnessTracker::new("目标", HarnessBudget::default());
+        let summary = SegmentSummary {
+            end: SegmentEnd::Completed,
+            turns_used: 2,
+            text: "尝试修复".into(),
+            failed_tools: 1,
+            pending_todos: vec![],
+            last_failure: Some("shell 失败: permission denied".into()),
+        };
         assert!(matches!(
-            t.on_segment(&second, 2),
-            HarnessDecision::Finish { .. }
+            t.on_segment(&summary, 1),
+            HarnessDecision::Closure { .. }
         ));
+        let second = SegmentSummary {
+            failed_tools: 1,
+            last_failure: Some("shell 失败: permission denied".into()),
+            ..summary
+        };
+        match t.on_segment(&second, 2) {
+            HarnessDecision::Finish { completed, text } => {
+                assert!(!completed);
+                assert!(text.contains("shell 失败: permission denied"));
+                assert!(text.contains("未完成"));
+            }
+            _ => panic!("expected finish"),
+        }
+    }
+
+    #[test]
+    fn transient_error_retries_at_most_once() {
+        let mut t = HarnessTracker::new("目标", HarnessBudget::default());
+        let summary = SegmentSummary {
+            end: SegmentEnd::Failed("Provider error: 429 Too Many Requests".into()),
+            turns_used: 1,
+            text: String::new(),
+            failed_tools: 0,
+            pending_todos: vec!["继续".into()],
+            last_failure: None,
+        };
+        match t.on_segment(&summary, 1) {
+            HarnessDecision::Retry { briefing } => {
+                assert!(briefing.contains("429 Too Many Requests"));
+            }
+            _ => panic!("expected retry"),
+        }
+        assert!(matches!(
+            t.on_segment(&summary, 2),
+            HarnessDecision::Abort { .. }
+        ));
+    }
+
+    #[test]
+    fn auth_error_does_not_retry() {
+        let mut t = HarnessTracker::new("目标", HarnessBudget::default());
+        let summary = SegmentSummary {
+            end: SegmentEnd::Failed("Provider error: 401 Unauthorized".into()),
+            turns_used: 1,
+            text: String::new(),
+            failed_tools: 0,
+            pending_todos: vec![],
+            last_failure: None,
+        };
+        assert!(matches!(
+            t.on_segment(&summary, 1),
+            HarnessDecision::Abort { .. }
+        ));
+    }
+
+    #[test]
+    fn transient_error_does_not_retry_when_budget_exhausted() {
+        let budget = HarnessBudget {
+            per_segment_turns: 1,
+            max_segments: 1,
+            total_turns: 1,
+            wall_time_limit_secs: 0,
+        };
+        let mut t = HarnessTracker::new("目标", budget);
+        let summary = SegmentSummary {
+            end: SegmentEnd::Failed("Provider error: 503 Service Unavailable".into()),
+            turns_used: 1,
+            text: String::new(),
+            failed_tools: 0,
+            pending_todos: vec![],
+            last_failure: None,
+        };
+        assert!(matches!(
+            t.on_segment(&summary, 1),
+            HarnessDecision::Abort { .. }
+        ));
+    }
+
+    #[test]
+    fn transient_provider_error_classification() {
+        assert!(is_transient_provider_error(
+            "Provider error: HTTP 429 Too Many Requests"
+        ));
+        assert!(is_transient_provider_error("error sending request"));
+        assert!(is_transient_provider_error("request timed out"));
+        assert!(!is_transient_provider_error("Provider error: 401 Unauthorized"));
+        assert!(!is_transient_provider_error("Provider error: 403 Forbidden"));
+        assert!(!is_transient_provider_error("Provider error: invalid model id"));
+        assert!(!is_transient_provider_error("cancelled by user"));
+        assert!(!is_transient_provider_error("exit code 5000"));
     }
 
     #[test]
@@ -435,6 +698,7 @@ mod tests {
             text: "进展".into(),
             failed_tools: 0,
             pending_todos: vec![],
+            last_failure: None,
         };
         match t.on_segment(&summary, 10) {
             HarnessDecision::Finish { completed, text } => {

@@ -18,6 +18,7 @@ const BUILTIN_SOURCES: &[&str] = &[
     include_str!("builtin/session/scaffold.md"),
     include_str!("builtin/session/continuation.md"),
     include_str!("builtin/session/closure.md"),
+    include_str!("builtin/session/retry.md"),
     include_str!("builtin/role/planner.md"),
     include_str!("builtin/role/explorer.md"),
     include_str!("builtin/role/editor.md"),

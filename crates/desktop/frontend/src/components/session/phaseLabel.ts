@@ -14,6 +14,7 @@ const PHASE_LABELS: Record<string, string> = {
   waiting_confirmation: '等待确认工具调用...',
   processing_result: '正在处理结果...',
   completed: '完成',
+  incomplete: '未完成',
 };
 
 /** 返回阶段的展示文案；未登记阶段回落为「处理中...」。 */

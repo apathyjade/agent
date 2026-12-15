@@ -28,6 +28,7 @@ fn list_catalog_returns_builtin_task_protocol_entries() {
         prompts::ids::TASK_PROTOCOL_TODO,
         prompts::ids::SESSION_CONTINUATION,
         prompts::ids::SESSION_CLOSURE,
+        prompts::ids::SESSION_RETRY,
     ] {
         let item = items
             .iter()

@@ -2688,6 +2688,64 @@ struct SegmentOutcome {
     end: SegmentEnd,
     turns_used: usize,
     failed_tools: usize,
+    last_failure: Option<String>,
+}
+
+/// 合并流事件对应的段结束原因：`Failed` 为粘性，不会被后续 `TurnLimitReached` 覆盖。
+fn merge_stream_end(current: SegmentEnd, incoming: SegmentEnd) -> SegmentEnd {
+    match incoming {
+        SegmentEnd::Failed(_) => incoming,
+        SegmentEnd::HitTurnLimit => match current {
+            SegmentEnd::Failed(_) => current,
+            _ => incoming,
+        },
+        SegmentEnd::Completed => current,
+    }
+}
+
+#[cfg(test)]
+mod stream_end_tests {
+    use super::*;
+
+    #[test]
+    fn failed_end_is_sticky_against_turn_limit() {
+        let failed = merge_stream_end(
+            SegmentEnd::Completed,
+            SegmentEnd::Failed("connection reset".to_string()),
+        );
+        let after = merge_stream_end(failed, SegmentEnd::HitTurnLimit);
+        assert!(matches!(after, SegmentEnd::Failed(msg) if msg == "connection reset"));
+    }
+
+    #[test]
+    fn turn_limit_then_completed_keeps_turn_limit() {
+        let end = merge_stream_end(SegmentEnd::Completed, SegmentEnd::HitTurnLimit);
+        let end = merge_stream_end(end, SegmentEnd::Completed);
+        assert!(matches!(end, SegmentEnd::HitTurnLimit));
+    }
+}
+
+/// 用段结果与当前待办构造决策摘要。
+fn segment_summary(outcome: &SegmentOutcome, pending: Vec<String>) -> SegmentSummary {
+    SegmentSummary {
+        end: outcome.end.clone(),
+        turns_used: outcome.turns_used,
+        text: outcome.text.clone(),
+        failed_tools: outcome.failed_tools,
+        pending_todos: pending,
+        last_failure: outcome.last_failure.clone(),
+    }
+}
+
+/// 构造流启动失败时的段结果，使错误进入统一的 tracker 决策与终态路径。
+fn failed_outcome(error: &AppError) -> SegmentOutcome {
+    SegmentOutcome {
+        text: String::new(),
+        end: SegmentEnd::Failed(error.to_string()),
+        turns_used: 1,
+        failed_tools: 0,
+        last_failure: None,
+    }
 }
 
 /// 消费一段流式事件：落库工具调用/结果并写日志；`app_handle` 为 `None` 时
@@ -2704,6 +2762,8 @@ async fn consume_segment_stream(
     let mut tool_calls = 0usize;
     let mut failed_tools = 0usize;
     let mut end = SegmentEnd::Completed;
+    let mut last_failure: Option<String> = None;
+    let mut saw_done = false;
     let mut tool_starts: HashMap<String, (String, std::time::Instant)> = HashMap::new();
     let model_started = std::time::Instant::now();
 
@@ -2751,6 +2811,11 @@ async fn consume_segment_stream(
                 persist_tool_result(state, &sess_id, &tool_result).await;
                 if tool_result.is_error {
                     failed_tools += 1;
+                    last_failure = Some(format!(
+                        "{} 失败：{}",
+                        tool_result.name,
+                        clip_text(&tool_result.result, 160)
+                    ));
                 }
 
                 let (arguments, elapsed_ms) = match tool_starts.remove(&tool_result.call_id) {
@@ -2806,15 +2871,31 @@ async fn consume_segment_stream(
             }
             StreamEvent::Error(message) => {
                 log::error!("streaming segment failed: {}", message);
-                end = SegmentEnd::Failed(message);
+                last_failure = Some(format!("模型流错误：{}", clip_text(&message, 200)));
+                end = merge_stream_end(end, SegmentEnd::Failed(message));
             }
             StreamEvent::TurnLimitReached => {
                 // 工具循环触达上限：按段结束处理，等待随后的 Done。
                 log::warn!("streaming segment reached max turns limit");
-                end = SegmentEnd::HitTurnLimit;
+                end = merge_stream_end(end, SegmentEnd::HitTurnLimit);
             }
-            StreamEvent::Done => break,
+            StreamEvent::Done => {
+                saw_done = true;
+                break;
+            }
         }
+    }
+
+    // 通道异常关闭且未收到 Done：不得当作成功收尾。
+    if !saw_done {
+        log::error!("streaming segment closed without Done event");
+        if last_failure.is_none() {
+            last_failure = Some("模型流在完成前意外关闭".to_string());
+        }
+        end = merge_stream_end(
+            end,
+            SegmentEnd::Failed("stream closed before completion".to_string()),
+        );
     }
 
     // 模型生成耗时（含多轮工具往返）与输出规模。
@@ -2849,23 +2930,36 @@ async fn consume_segment_stream(
         end,
         turns_used,
         failed_tools,
+        last_failure,
     }
 }
 
-/// 根据决策与当前进度生成下一段简报（续跑模板或收尾核对模板）。
+/// 下一段简报的模板类型。
+#[derive(Clone, Copy)]
+enum BriefingKind {
+    Continuation,
+    Closure,
+    Retry,
+}
+
+/// 根据决策与当前进度生成下一段简报（续跑 / 收尾核对 / 瞬时错误重试模板）。
 fn next_briefing(
     turn: &PreparedTurn,
     budget: &HarnessBudget,
     tracker: &HarnessTracker,
     summary: &SegmentSummary,
-    closure: bool,
+    kind: BriefingKind,
 ) -> String {
-    let template = if closure {
-        turn.prompt_catalog
-            .get(agent_core::prompts::ids::SESSION_CLOSURE)
-    } else {
-        turn.prompt_catalog
-            .get(agent_core::prompts::ids::SESSION_CONTINUATION)
+    let template = match kind {
+        BriefingKind::Continuation => turn
+            .prompt_catalog
+            .get(agent_core::prompts::ids::SESSION_CONTINUATION),
+        BriefingKind::Closure => turn
+            .prompt_catalog
+            .get(agent_core::prompts::ids::SESSION_CLOSURE),
+        BriefingKind::Retry => turn
+            .prompt_catalog
+            .get(agent_core::prompts::ids::SESSION_RETRY),
     };
     build_continuation_briefing(
         template,
@@ -2913,29 +3007,37 @@ async fn execute_harness_streaming(
 
     loop {
         let agent = build_tool_loop(state, turn, per_segment_turns);
-        let stream = agent
+        let outcome = match agent
             .run_stream(
                 &turn.model_id,
                 messages.clone(),
                 turn.tools_enabled,
                 turn.allowed_tools.clone(),
             )
-            .await?;
-        let outcome =
-            consume_segment_stream(state, Some(app_handle), turn, stream, per_segment_turns).await;
-        let pending = pending_todos(state, &turn.session.id).await;
-        let summary = SegmentSummary {
-            end: outcome.end.clone(),
-            turns_used: outcome.turns_used,
-            text: outcome.text.clone(),
-            failed_tools: outcome.failed_tools,
-            pending_todos: pending,
+            .await
+        {
+            Ok(stream) => {
+                consume_segment_stream(state, Some(app_handle), turn, stream, per_segment_turns)
+                    .await
+            }
+            Err(error) => {
+                log::error!("turn harness stream start failed: {}", error);
+                failed_outcome(&error)
+            }
         };
+        let pending = pending_todos(state, &turn.session.id).await;
+        let summary = segment_summary(&outcome, pending);
         let decision = tracker.on_segment(&summary, started.elapsed().as_secs());
         match decision {
-            HarnessDecision::Continue { .. } | HarnessDecision::Closure { .. } => {
-                let closure = matches!(decision, HarnessDecision::Closure { .. });
-                let briefing = next_briefing(turn, &budget, &tracker, &summary, closure);
+            HarnessDecision::Continue { .. }
+            | HarnessDecision::Closure { .. }
+            | HarnessDecision::Retry { .. } => {
+                let (kind, label) = match decision {
+                    HarnessDecision::Closure { .. } => (BriefingKind::Closure, "收尾核对"),
+                    HarnessDecision::Retry { .. } => (BriefingKind::Retry, "重试"),
+                    _ => (BriefingKind::Continuation, "续跑"),
+                };
+                let briefing = next_briefing(turn, &budget, &tracker, &summary, kind);
                 let first_line = briefing.lines().next().unwrap_or("").trim().to_string();
                 emit_execution_log(
                     app_handle,
@@ -2943,7 +3045,7 @@ async fn execute_harness_streaming(
                     "planner",
                     format!(
                         "{}{}/{}：{}",
-                        if closure { "收尾核对 " } else { "续跑 " },
+                        label,
                         tracker.segment_no(),
                         budget.max_segments,
                         clip_text(&first_line, 120)
@@ -2952,7 +3054,7 @@ async fn execute_harness_streaming(
                 append_briefing(&mut messages, &outcome.text, &briefing);
                 emit_phase(app_handle, "thinking");
             }
-            HarnessDecision::Finish { text, .. } => {
+            HarnessDecision::Finish { text, completed } => {
                 let final_text = if !text.trim().is_empty() {
                     text
                 } else if !outcome.text.trim().is_empty() {
@@ -2960,11 +3062,15 @@ async fn execute_harness_streaming(
                 } else {
                     String::new()
                 };
-                // 预算耗尽生成的收尾文本是新的内容，需要流式补发一次。
+                // 预算耗尽或未完成收尾生成的文本是新的内容，需要流式补发一次。
                 if final_text != outcome.text && !final_text.is_empty() {
                     emit_content(app_handle, final_text.clone());
                 }
-                emit_done(app_handle, final_text.clone(), "completed");
+                emit_done(
+                    app_handle,
+                    final_text.clone(),
+                    if completed { "completed" } else { "incomplete" },
+                );
                 return Ok(final_text);
             }
             HarnessDecision::Abort { error } => {
@@ -2986,29 +3092,36 @@ async fn execute_harness_non_streaming(state: &AppState, turn: &PreparedTurn) ->
 
     loop {
         let agent = build_tool_loop(state, turn, per_segment_turns);
-        let stream = agent
+        let outcome = match agent
             .run_stream(
                 &turn.model_id,
                 messages.clone(),
                 turn.tools_enabled,
                 turn.allowed_tools.clone(),
             )
-            .await?;
-        let outcome =
-            consume_segment_stream(state, None, turn, stream, per_segment_turns).await;
-        let pending = pending_todos(state, &turn.session.id).await;
-        let summary = SegmentSummary {
-            end: outcome.end.clone(),
-            turns_used: outcome.turns_used,
-            text: outcome.text.clone(),
-            failed_tools: outcome.failed_tools,
-            pending_todos: pending,
+            .await
+        {
+            Ok(stream) => {
+                consume_segment_stream(state, None, turn, stream, per_segment_turns).await
+            }
+            Err(error) => {
+                log::error!("turn harness stream start failed: {}", error);
+                failed_outcome(&error)
+            }
         };
+        let pending = pending_todos(state, &turn.session.id).await;
+        let summary = segment_summary(&outcome, pending);
         let decision = tracker.on_segment(&summary, started.elapsed().as_secs());
         match decision {
-            HarnessDecision::Continue { .. } | HarnessDecision::Closure { .. } => {
-                let closure = matches!(decision, HarnessDecision::Closure { .. });
-                let briefing = next_briefing(turn, &budget, &tracker, &summary, closure);
+            HarnessDecision::Continue { .. }
+            | HarnessDecision::Closure { .. }
+            | HarnessDecision::Retry { .. } => {
+                let kind = match decision {
+                    HarnessDecision::Closure { .. } => BriefingKind::Closure,
+                    HarnessDecision::Retry { .. } => BriefingKind::Retry,
+                    _ => BriefingKind::Continuation,
+                };
+                let briefing = next_briefing(turn, &budget, &tracker, &summary, kind);
                 append_briefing(&mut messages, &outcome.text, &briefing);
             }
             HarnessDecision::Finish { text, .. } => {

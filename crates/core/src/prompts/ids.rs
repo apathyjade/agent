@@ -7,6 +7,7 @@ pub const SESSION_DEFAULT: &str = "session.default";
 pub const SESSION_SCAFFOLD: &str = "session.scaffold";
 pub const SESSION_CONTINUATION: &str = "session.continuation";
 pub const SESSION_CLOSURE: &str = "session.closure";
+pub const SESSION_RETRY: &str = "session.retry";
 pub const ROLE_PLANNER: &str = "role.planner";
 pub const ROLE_EXPLORER: &str = "role.explorer";
 pub const ROLE_EDITOR: &str = "role.editor";
@@ -35,6 +36,7 @@ pub const ALL: &[&str] = &[
     SESSION_SCAFFOLD,
     SESSION_CONTINUATION,
     SESSION_CLOSURE,
+    SESSION_RETRY,
     ROLE_PLANNER,
     ROLE_EXPLORER,
     ROLE_EDITOR,
