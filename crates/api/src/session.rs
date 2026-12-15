@@ -16,7 +16,7 @@ use serde::Serialize;
 use tokio::sync::Mutex;
 use uuid::Uuid;
 
-use agent_engine::fast_loop::{ToolFailureStreak, ToolLoop};
+use agent_engine::fast_loop::{SegmentEnd, StreamEvent, ToolLoop};
 use agent_engine::workers::agent_def::AgentCatalog;
 use agent_engine::workers::profile::{effective_tools_for_role, AgentProfile};
 use agent_engine::orchestrator::plan_types::{
@@ -30,6 +30,10 @@ pub const MODE_NONE: &str = "none";
 /// 会话领域绑定模式：固定到某领域。
 pub const MODE_PINNED: &str = "pinned";
 use crate::state::AppState;
+use crate::turn_harness::{
+    build_continuation_briefing, next_segment_messages, HarnessBudget, HarnessDecision,
+    HarnessTracker, SegmentSummary,
+};
 use crate::ui::Ui;
 use agent_core::db::models::{Message as DbMessage, Session as DbSession};
 use agent_core::db::repository::Database;
@@ -113,6 +117,7 @@ fn history_messages(messages: &[DbMessage]) -> Vec<Message> {
 ///
 /// 只遍历 **content 变体**：`Assistant` 行写文本 + `tool_calls`；`User` 里的
 /// `ToolResult` 写 `role="tool"` 行；本轮 prompt / 重问反馈跳过。
+#[allow(dead_code)]
 fn transcript_rows(session_id: &str, messages: &[Message]) -> Vec<DbMessage> {
     use rig::message::{AssistantContent, UserContent};
 
@@ -186,6 +191,7 @@ fn transcript_rows(session_id: &str, messages: &[Message]) -> Vec<DbMessage> {
 }
 
 /// 把 transcript 行按顺序写入数据库；单行失败只记日志，不中断整轮。
+#[allow(dead_code)]
 async fn persist_transcript_rows(state: &AppState, rows: &[DbMessage]) {
     let db = state.db.lock().await;
     for row in rows {
@@ -548,33 +554,11 @@ pub async fn send_message(
     };
 
     let result: Result<DbMessage> = async {
-        match turn.path {
-            PathSelection::Fast => {
-                let outcome = execute_fast_non_streaming(state, &turn).await?;
-                let mut rows = transcript_rows(&session_id, &outcome.messages);
-
-                // transcript 的最后一条 assistant 就是最终回答；没有 transcript
-                // （纯文本回答）时才补一条兜底行。
-                let final_row = match rows.last() {
-                    Some(row) if row.role == "assistant" => rows.pop().expect("刚检查过非空"),
-                    _ => assistant_row(&session_id, outcome.output.clone()),
-                };
-
-                persist_transcript_rows(state, &rows).await;
-                {
-                    let db = state.db.lock().await;
-                    db.insert_message(&final_row)?;
-                }
-                Ok(final_row)
-            }
-            PathSelection::Deep | PathSelection::Orchestrate => {
-                let content = execute_deep_non_streaming(state, &turn).await?;
-                let row = assistant_row(&session_id, content);
-                let db = state.db.lock().await;
-                db.insert_message(&row)?;
-                Ok(row)
-            }
-        }
+        let content = execute_harness_non_streaming(state, &turn).await?;
+        let row = assistant_row(&session_id, content);
+        let db = state.db.lock().await;
+        db.insert_message(&row)?;
+        Ok(row)
     }
     .await;
 
@@ -806,44 +790,7 @@ async fn run_stream_turn(
         );
         execute_planned_turn(state, app_handle, &turn, plan_id).await?
     } else {
-        match turn.path {
-            PathSelection::Deep | PathSelection::Orchestrate => {
-                let intent_label = turn
-                    .policy
-                    .first()
-                    .map(|item| format!("{} ({})", item.intent.id, item.intent.name))
-                    .unwrap_or_else(|| "无意图".to_string());
-                let route = if turn.path == PathSelection::Orchestrate {
-                    "编排执行"
-                } else {
-                    "深度执行"
-                };
-                emit_execution_log(
-                    app_handle,
-                    "info",
-                    "planner",
-                    format!("路由到{route}: intent={intent_label}"),
-                );
-                emit_phase(app_handle, "deep_think");
-                execute_deep_streaming(state, app_handle, &turn).await?
-            }
-            PathSelection::Fast => {
-                let (content, escalated) = execute_fast_streaming(state, app_handle, &turn).await?;
-                if escalated {
-                    // 连续工具失败：改用深度规划重新执行本回合，最终回答取 deep 结果。
-                    emit_execution_log(
-                        app_handle,
-                        "info",
-                        "planner",
-                        "fast 连续工具失败，转深度执行重试".to_string(),
-                    );
-                    emit_phase(app_handle, "planning");
-                    execute_deep_streaming(state, app_handle, &turn).await?
-                } else {
-                    content
-                }
-            }
-        }
+        execute_harness_streaming(state, app_handle, &turn).await?
     };
 
     let db = state.db.lock().await;
@@ -2528,6 +2475,7 @@ fn resolve_allowed_tools(
 ///
 /// 角色只有在新配置显式给出 `preferred_roles` 时参与，旧意图保持原预算；
 /// 两侧都没有则沿用全局默认。角色的轮数同样先查 agent 目录的 `steps`。
+#[allow(dead_code)]
 fn resolve_max_iterations(policy: &ExecutionPolicy, catalog: Option<&AgentCatalog>) -> Option<usize> {
     let budget = policy
         .first()
@@ -2561,9 +2509,6 @@ async fn load_memory_prompt(state: &AppState, content: &str) -> Option<String> {
 
 /// 长消息阈值：超过该字符数的用户输入被视为「复杂」，注入推理脚手架。
 const FAST_SCAFFOLD_MIN_CHARS: usize = 800;
-
-/// fast 连续工具失败升级到 deep 的阈值（`0` 关闭升级）。
-const FAST_ESCALATE_AFTER_FAILURES: usize = 3;
 
 /// 轻量推理脚手架：低置信或长消息时给 fast 路径补一句内部梳理提示。
 ///
@@ -2853,13 +2798,21 @@ fn task_tool_entries(
     (!extras.is_empty()).then_some(extras)
 }
 
-/// fast 路径的非流式执行：一次性拿到完整回答。
-async fn execute_fast_non_streaming(
-    state: &AppState,
-    turn: &PreparedTurn,
-) -> Result<agent_llm::provider::TurnOutcome> {
+/// 读取会话当前待办载荷中未完成的事项；读取或解析失败时返回空列表。
+async fn pending_todos(state: &AppState, session_id: &str) -> Vec<String> {
+    let db = state.db.lock().await;
+    match db.load_session_task_state(session_id) {
+        Ok(Some(task_state)) => crate::turn_harness::pending_todo_items(&task_state.payload),
+        _ => Vec::new(),
+    }
+}
+
+/// 按回合配置构造工具循环；流式/非流式与各段共用同一组 builder 参数。
+fn build_tool_loop(state: &AppState, turn: &PreparedTurn, per_segment_turns: usize) -> ToolLoop {
     let (subagent_agents, agent_policy) = subagent_run_config(state, turn);
-    let mut agent = ToolLoop::new(state.providers.clone(), state.tools.clone())
+    // 单段回合上限至少 1，避免预算为 0 时工具循环立刻无效结束。
+    let max_turns = per_segment_turns.clamp(1, 100);
+    ToolLoop::new(state.providers.clone(), state.tools.clone())
         .with_workspace(turn.workspace.clone())
         .with_trace(Some(TraceCtx {
             sink: state.llm_traces.clone(),
@@ -2870,133 +2823,55 @@ async fn execute_fast_non_streaming(
         .with_session_id(Some(turn.session.id.clone()))
         .with_policy(agent_policy)
         .with_subagent_agents(subagent_agents)
-        .with_task_extras(task_tool_entries(state, turn));
-    if let Some(max_iter) = turn.max_iterations {
-        agent = agent.with_max_iterations(max_iter);
-    }
-
-    agent
-        .run(
-            &turn.model_id,
-            turn.fast_messages.clone(),
-            turn.tools_enabled,
-            turn.allowed_tools.clone(),
-        )
-        .await
+        .with_task_extras(task_tool_entries(state, turn))
+        .with_max_iterations(max_turns)
 }
 
-/// deep 路径的非流式执行：planner 失败则降级到 fast，执行失败则返回部分结果。
-async fn execute_deep_non_streaming(state: &AppState, turn: &PreparedTurn) -> Result<String> {
-    let ui = Ui::from_state(state);
-    let attempt = run_deep_turn(state, turn, &ui, false).await;
-
-    match attempt {
-        DeepAttempt::PlannerFailed { error } => {
-            log::error!("deep planning failed, falling back to fast path: {}", error);
-            emit_execution_log(
-                &ui,
-                "error",
-                "planner",
-                format!("计划生成失败，降级到普通聊天模式: {}", error),
-            );
-            // 降级分支的判定与流式路径共用，避免「规划失败 vs 步骤失败」
-            // 两条规则各写一份后走偏。
-            match deep_failure_action(false) {
-                DeepFailureAction::FallbackToFast => execute_fast_non_streaming(state, turn)
-                    .await
-                    .map(|outcome| outcome.output),
-                DeepFailureAction::ReturnPartial => unreachable!(),
-            }
-        }
-        DeepAttempt::Completed { text } => Ok(text),
-        DeepAttempt::Partial { text, failed_step } => {
-            log::warn!(
-                "deep execution failed at step '{}'; returning partial result",
-                failed_step
-            );
-            Ok(text)
-        }
-    }
+/// 读取当前预算：锁内复制纯值后立即释放配置锁。
+async fn harness_budget(state: &AppState) -> HarnessBudget {
+    let config = state.config.lock().await;
+    config.harness.to_budget()
 }
 
-/// 根据工具是否失败，计算上报给前端的工具调用状态。
-///
-/// 状态值与前端 `ChatArea.tsx` 的渲染分支一一对应：
-/// `completed` 显示绿色对勾，`failed` 显示红色叉号。
-fn tool_status(is_error: bool) -> &'static str {
-    if is_error {
-        "failed"
-    } else {
-        "completed"
-    }
+/// 一段执行的汇总结果，供段循环构造 [`SegmentSummary`]。
+struct SegmentOutcome {
+    text: String,
+    end: SegmentEnd,
+    turns_used: usize,
+    failed_tools: usize,
 }
 
-/// fast 路径的流式执行：把增量文本、工具调用与阶段变化逐条推给前端。
-///
-/// 返回拼接好的完整回答与「是否触发升级」标志；流式 chunk 只用于展示，不参与落库。
-async fn execute_fast_streaming(
+/// 消费一段流式事件：落库工具调用/结果并写日志；`app_handle` 为 `None` 时
+/// 不向前端推任何实时事件（非流式路径复用同一套持久化逻辑）。
+async fn consume_segment_stream(
     state: &AppState,
-    app_handle: &Ui,
+    app_handle: Option<&Ui>,
     turn: &PreparedTurn,
-) -> Result<(String, bool)> {
-    let (subagent_agents, agent_policy) = subagent_run_config(state, turn);
-    let mut agent = ToolLoop::new(state.providers.clone(), state.tools.clone())
-        .with_workspace(turn.workspace.clone())
-        .with_trace(Some(TraceCtx {
-            sink: state.llm_traces.clone(),
-            turn_id: turn.turn_id.clone(),
-            session_id: turn.session.id.clone(),
-            stage: "execute".to_string(),
-        }))
-        .with_session_id(Some(turn.session.id.clone()))
-        .with_policy(agent_policy)
-        .with_subagent_agents(subagent_agents)
-        .with_task_extras(task_tool_entries(state, turn));
-    if let Some(max_iter) = turn.max_iterations {
-        agent = agent.with_max_iterations(max_iter);
-    }
-    let mut stream = agent
-        .run_stream(
-            &turn.model_id,
-            turn.fast_messages.clone(),
-            turn.tools_enabled,
-            turn.allowed_tools.clone(),
-        )
-        .await?;
-
+    mut stream: tokio::sync::mpsc::Receiver<StreamEvent>,
+    per_segment_turns: usize,
+) -> SegmentOutcome {
+    let sess_id = turn.session.id.clone();
     let mut full_content = String::new();
-    let sess_id_for_messages = turn.session.id.clone();
-    // 连续工具失败达到阈值时升级到 deep，标志由调用方处理。
-    let mut failure_streak = ToolFailureStreak::new(FAST_ESCALATE_AFTER_FAILURES);
-    let mut escalated = false;
-    // 记录每次工具调用的开始时刻与入参，ToolResult 到达时计算耗时并落日志。
-    let mut tool_starts: std::collections::HashMap<String, (String, std::time::Instant)> =
-        std::collections::HashMap::new();
+    let mut tool_calls = 0usize;
+    let mut failed_tools = 0usize;
+    let mut end = SegmentEnd::Completed;
+    let mut tool_starts: HashMap<String, (String, std::time::Instant)> = HashMap::new();
     let model_started = std::time::Instant::now();
 
-    // 记录完整提示词：模型调用的完整输入（messages）。
-    log_turn(
-        state,
-        Some(&turn.turn_id),
-        "question",
-        "info",
-        "完整提示词",
-        format!("{} 条消息", turn.fast_messages.len()),
-        Some(serde_json::json!({
-            "messages": turn.fast_messages.clone(),
-        })),
-    );
-
-    // 阶段：thinking —— 模型正在生成首轮回复。
-    emit_phase(app_handle, "thinking");
+    if let Some(ui) = app_handle {
+        emit_phase(ui, "thinking");
+    }
 
     while let Some(chunk) = stream.recv().await {
         match chunk {
-            agent_engine::fast_loop::StreamEvent::Content(text) => {
+            StreamEvent::Content(text) => {
                 full_content.push_str(&text);
-                emit_content(app_handle, text);
+                if let Some(ui) = app_handle {
+                    emit_content(ui, text);
+                }
             }
-            agent_engine::fast_loop::StreamEvent::ToolCall(tool_call) => {
+            StreamEvent::ToolCall(tool_call) => {
+                tool_calls += 1;
                 // 先把 assistant 的工具调用落库，保证顺序是
                 // assistant(call) → tool(result) → assistant(final)。
                 tool_starts.insert(
@@ -3006,23 +2881,28 @@ async fn execute_fast_streaming(
                         std::time::Instant::now(),
                     ),
                 );
-                persist_tool_call(state, &sess_id_for_messages, &tool_call).await;
-                emit_tool_status(
-                    app_handle,
-                    ToolCallEvent {
-                        id: tool_call.id,
-                        name: tool_call.name,
-                        status: "calling".to_string(),
-                        result: None,
-                        is_error: false,
-                        arguments: Some(tool_call.arguments),
-                    },
-                    Some("executing_tool"),
-                );
+                persist_tool_call(state, &sess_id, &tool_call).await;
+                if let Some(ui) = app_handle {
+                    emit_tool_status(
+                        ui,
+                        ToolCallEvent {
+                            id: tool_call.id,
+                            name: tool_call.name,
+                            status: "calling".to_string(),
+                            result: None,
+                            is_error: false,
+                            arguments: Some(tool_call.arguments),
+                        },
+                        Some("executing_tool"),
+                    );
+                }
             }
-            agent_engine::fast_loop::StreamEvent::ToolResult(tool_result) => {
+            StreamEvent::ToolResult(tool_result) => {
                 // 工具结果落库后才能进入会话历史。
-                persist_tool_result(state, &sess_id_for_messages, &tool_result).await;
+                persist_tool_result(state, &sess_id, &tool_result).await;
+                if tool_result.is_error {
+                    failed_tools += 1;
+                }
 
                 let (arguments, elapsed_ms) = match tool_starts.remove(&tool_result.call_id) {
                     Some((args, started)) => (args, Some(started.elapsed().as_millis() as u64)),
@@ -3058,49 +2938,33 @@ async fn execute_fast_streaming(
                     })),
                 );
 
-                // 用结构化错误标志判定失败，而不是匹配没有生产者的字符串前缀。
-                emit_tool_status(
-                    app_handle,
-                    ToolCallEvent {
-                        id: tool_result.call_id,
-                        name: tool_result.name,
-                        status: tool_status(tool_result.is_error).to_string(),
-                        result: Some(tool_result.result),
-                        is_error: tool_result.is_error,
-                        arguments: None,
-                    },
-                    None,
-                );
-                // fast 连续工具失败达阈值：停止 fast，交给调用方升级到深度执行。
-                if failure_streak.record(tool_result.is_error) {
-                    escalated = true;
-                    emit_execution_log(
-                        app_handle,
-                        "warn",
-                        "planner",
-                        format!(
-                            "连续 {} 次工具失败，升级到深度执行",
-                            failure_streak.count()
-                        ),
+                if let Some(ui) = app_handle {
+                    emit_tool_status(
+                        ui,
+                        ToolCallEvent {
+                            id: tool_result.call_id,
+                            name: tool_result.name,
+                            status: tool_status(tool_result.is_error).to_string(),
+                            result: Some(tool_result.result),
+                            is_error: tool_result.is_error,
+                            arguments: None,
+                        },
+                        None,
                     );
-                    break;
+                    // 工具结果返回后模型会继续思考 —— 重新上报 thinking 阶段。
+                    emit_phase(ui, "thinking");
                 }
-                // 工具结果返回后模型会继续思考 —— 重新上报 thinking 阶段。
-                emit_phase(app_handle, "thinking");
             }
-            agent_engine::fast_loop::StreamEvent::Error(message) => {
-                log::error!("fast streaming failed: {}", message);
-                emit_done(app_handle, String::new(), "failed");
-                break;
+            StreamEvent::Error(message) => {
+                log::error!("streaming segment failed: {}", message);
+                end = SegmentEnd::Failed(message);
             }
-            agent_engine::fast_loop::StreamEvent::TurnLimitReached => {
+            StreamEvent::TurnLimitReached => {
                 // 工具循环触达上限：按段结束处理，等待随后的 Done。
-                log::warn!("fast streaming reached max turns limit");
+                log::warn!("streaming segment reached max turns limit");
+                end = SegmentEnd::HitTurnLimit;
             }
-            agent_engine::fast_loop::StreamEvent::Done => {
-                emit_done(app_handle, String::new(), "completed");
-                break;
-            }
+            StreamEvent::Done => break,
         }
     }
 
@@ -3126,8 +2990,242 @@ async fn execute_fast_streaming(
         })),
     );
 
-    Ok((full_content, escalated))
+    let turns_used = match end {
+        SegmentEnd::HitTurnLimit => per_segment_turns.clamp(1, 100),
+        _ => tool_calls.max(1),
+    };
+
+    SegmentOutcome {
+        text: full_content,
+        end,
+        turns_used,
+        failed_tools,
+    }
 }
+
+/// 根据决策与当前进度生成下一段简报（续跑模板或收尾核对模板）。
+fn next_briefing(
+    turn: &PreparedTurn,
+    budget: &HarnessBudget,
+    tracker: &HarnessTracker,
+    summary: &SegmentSummary,
+    closure: bool,
+) -> String {
+    let template = if closure {
+        turn.prompt_catalog
+            .get(agent_core::prompts::ids::SESSION_CLOSURE)
+    } else {
+        turn.prompt_catalog
+            .get(agent_core::prompts::ids::SESSION_CONTINUATION)
+    };
+    build_continuation_briefing(
+        template,
+        &turn.user_content,
+        summary,
+        budget.total_turns.saturating_sub(tracker.turns_used()),
+        tracker.segment_no(),
+        budget.max_segments,
+    )
+}
+
+/// 把续跑简报追加到消息列表：有上一段输出时先补 assistant 文本，再追加 user 简报。
+fn append_briefing(messages: &mut Vec<Message>, last_text: &str, briefing: &str) {
+    if !last_text.trim().is_empty() {
+        messages.push(Message::assistant(last_text.to_string()));
+    }
+    *messages = next_segment_messages(messages, briefing);
+}
+
+/// 统一回合执行器的流式路径：按段循环运行工具循环并自动续跑/收尾。
+async fn execute_harness_streaming(
+    state: &AppState,
+    app_handle: &Ui,
+    turn: &PreparedTurn,
+) -> Result<String> {
+    let budget = harness_budget(state).await;
+    let per_segment_turns = budget.per_segment_turns.clamp(1, 100);
+    let mut tracker = HarnessTracker::new(turn.user_content.clone(), budget);
+    let started = std::time::Instant::now();
+
+    // 记录完整提示词：模型调用的完整输入（messages）。
+    log_turn(
+        state,
+        Some(&turn.turn_id),
+        "question",
+        "info",
+        "完整提示词",
+        format!("{} 条消息", turn.fast_messages.len()),
+        Some(serde_json::json!({
+            "messages": turn.fast_messages.clone(),
+        })),
+    );
+
+    let mut messages = turn.fast_messages.clone();
+
+    loop {
+        let agent = build_tool_loop(state, turn, per_segment_turns);
+        let stream = agent
+            .run_stream(
+                &turn.model_id,
+                messages.clone(),
+                turn.tools_enabled,
+                turn.allowed_tools.clone(),
+            )
+            .await?;
+        let outcome =
+            consume_segment_stream(state, Some(app_handle), turn, stream, per_segment_turns).await;
+        let pending = pending_todos(state, &turn.session.id).await;
+        let summary = SegmentSummary {
+            end: outcome.end.clone(),
+            turns_used: outcome.turns_used,
+            text: outcome.text.clone(),
+            failed_tools: outcome.failed_tools,
+            pending_todos: pending,
+        };
+        let decision = tracker.on_segment(&summary, started.elapsed().as_secs());
+        match decision {
+            HarnessDecision::Continue { .. } | HarnessDecision::Closure { .. } => {
+                let closure = matches!(decision, HarnessDecision::Closure { .. });
+                let briefing = next_briefing(turn, &budget, &tracker, &summary, closure);
+                let first_line = briefing.lines().next().unwrap_or("").trim().to_string();
+                emit_execution_log(
+                    app_handle,
+                    "info",
+                    "planner",
+                    format!(
+                        "{}{}/{}：{}",
+                        if closure { "收尾核对 " } else { "续跑 " },
+                        tracker.segment_no(),
+                        budget.max_segments,
+                        clip_text(&first_line, 120)
+                    ),
+                );
+                append_briefing(&mut messages, &outcome.text, &briefing);
+                emit_phase(app_handle, "thinking");
+            }
+            HarnessDecision::Finish { text, .. } => {
+                let final_text = if !text.trim().is_empty() {
+                    text
+                } else if !outcome.text.trim().is_empty() {
+                    outcome.text.clone()
+                } else {
+                    String::new()
+                };
+                // 预算耗尽生成的收尾文本是新的内容，需要流式补发一次。
+                if final_text != outcome.text && !final_text.is_empty() {
+                    emit_content(app_handle, final_text.clone());
+                }
+                emit_done(app_handle, final_text.clone(), "completed");
+                return Ok(final_text);
+            }
+            HarnessDecision::Abort { error } => {
+                log::error!("turn harness aborted: {}", error);
+                emit_done(app_handle, String::new(), "failed");
+                return Err(AppError::Provider(error));
+            }
+        }
+    }
+}
+
+/// 统一回合执行器的非流式路径：复用事件收集与段决策，但不推实时事件。
+async fn execute_harness_non_streaming(state: &AppState, turn: &PreparedTurn) -> Result<String> {
+    let budget = harness_budget(state).await;
+    let per_segment_turns = budget.per_segment_turns.clamp(1, 100);
+    let mut tracker = HarnessTracker::new(turn.user_content.clone(), budget);
+    let started = std::time::Instant::now();
+    let mut messages = turn.fast_messages.clone();
+
+    loop {
+        let agent = build_tool_loop(state, turn, per_segment_turns);
+        let stream = agent
+            .run_stream(
+                &turn.model_id,
+                messages.clone(),
+                turn.tools_enabled,
+                turn.allowed_tools.clone(),
+            )
+            .await?;
+        let outcome =
+            consume_segment_stream(state, None, turn, stream, per_segment_turns).await;
+        let pending = pending_todos(state, &turn.session.id).await;
+        let summary = SegmentSummary {
+            end: outcome.end.clone(),
+            turns_used: outcome.turns_used,
+            text: outcome.text.clone(),
+            failed_tools: outcome.failed_tools,
+            pending_todos: pending,
+        };
+        let decision = tracker.on_segment(&summary, started.elapsed().as_secs());
+        match decision {
+            HarnessDecision::Continue { .. } | HarnessDecision::Closure { .. } => {
+                let closure = matches!(decision, HarnessDecision::Closure { .. });
+                let briefing = next_briefing(turn, &budget, &tracker, &summary, closure);
+                append_briefing(&mut messages, &outcome.text, &briefing);
+            }
+            HarnessDecision::Finish { text, .. } => {
+                if !text.trim().is_empty() {
+                    return Ok(text);
+                }
+                if !outcome.text.trim().is_empty() {
+                    return Ok(outcome.text);
+                }
+                return Ok(String::new());
+            }
+            HarnessDecision::Abort { error } => {
+                log::error!("turn harness aborted: {}", error);
+                return Err(AppError::Provider(error));
+            }
+        }
+    }
+}
+
+/// deep 路径的非流式执行：planner 失败则降级到 fast，执行失败则返回部分结果。
+#[allow(dead_code)]
+async fn execute_deep_non_streaming(state: &AppState, turn: &PreparedTurn) -> Result<String> {
+    let ui = Ui::from_state(state);
+    let attempt = run_deep_turn(state, turn, &ui, false).await;
+
+    match attempt {
+        DeepAttempt::PlannerFailed { error } => {
+            log::error!("deep planning failed, falling back to fast path: {}", error);
+            emit_execution_log(
+                &ui,
+                "error",
+                "planner",
+                format!("计划生成失败，降级到普通聊天模式: {}", error),
+            );
+            // 降级分支的判定与流式路径共用，避免「规划失败 vs 步骤失败」
+            // 两条规则各写一份后走偏。
+            match deep_failure_action(false) {
+                DeepFailureAction::FallbackToFast => {
+                    execute_harness_non_streaming(state, turn).await
+                }
+                DeepFailureAction::ReturnPartial => unreachable!(),
+            }
+        }
+        DeepAttempt::Completed { text } => Ok(text),
+        DeepAttempt::Partial { text, failed_step } => {
+            log::warn!(
+                "deep execution failed at step '{}'; returning partial result",
+                failed_step
+            );
+            Ok(text)
+        }
+    }
+}
+
+/// 根据工具是否失败，计算上报给前端的工具调用状态。
+///
+/// 状态值与前端 `ChatArea.tsx` 的渲染分支一一对应：
+/// `completed` 显示绿色对勾，`failed` 显示红色叉号。
+fn tool_status(is_error: bool) -> &'static str {
+    if is_error {
+        "failed"
+    } else {
+        "completed"
+    }
+}
+
 ///
 /// 先于工具结果落库，历史顺序才能保持
 /// `assistant(call)` → `tool(result)` → `assistant(final)`。
@@ -3252,6 +3350,7 @@ fn emit_done(app_handle: &Ui, content: String, phase: &str) {
 
 /// deep 路径的流式执行：计划执行结果以 `plan_progress` 事件推送，
 /// 最终文本作为一个结束 chunk 发出。
+#[allow(dead_code)]
 async fn execute_deep_streaming(
     state: &AppState,
     app_handle: &Ui,
@@ -3269,9 +3368,9 @@ async fn execute_deep_streaming(
                 format!("深度编排降级为快速回答：{}", error),
             );
             match deep_failure_action(false) {
-                DeepFailureAction::FallbackToFast => execute_fast_streaming(state, app_handle, turn)
-                    .await
-                    .map(|(content, _escalated)| content),
+                DeepFailureAction::FallbackToFast => {
+                    execute_harness_streaming(state, app_handle, turn).await
+                }
                 DeepFailureAction::ReturnPartial => unreachable!(),
             }
         }
@@ -5060,5 +5159,45 @@ mod tests {
             messages.iter().all(|message| message.role != "user"),
             "确认计划不得追加用户消息"
         );
+    }
+
+    /// 待办解析：从会话任务状态载荷中取出 pending/in_progress 项。
+    #[tokio::test]
+    async fn pending_todos_reads_unfinished_items_from_session_task_state() {
+        use crate::state::{AppState, Paths};
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let state = AppState::new(
+            Arc::new(agent_core::events::RecordingSink::default()),
+            Paths {
+                data_dir: dir.path().join("data"),
+                config_dir: dir.path().join("config"),
+                resource_dir: dir.path().join("resource"),
+            },
+        )
+        .expect("state");
+        let session = create_session(
+            &state,
+            "t".into(),
+            "test-model".into(),
+            String::new(),
+            None,
+            None,
+            None,
+        )
+        .await
+        .expect("session");
+        {
+            let db = state.db.lock().await;
+            db.upsert_session_task_state(&agent_core::db::models::SessionTaskState {
+                session_id: session.id.clone(),
+                mode: "todo".to_string(),
+                payload: r#"{"kind":"todo","todos":[{"id":"1","content":"跑测试","status":"pending"},{"id":"2","content":"改代码","status":"completed"}]}"#.to_string(),
+                updated_at: "2026-12-15T00:00:00Z".to_string(),
+            })
+            .expect("upsert task state");
+        }
+        assert_eq!(pending_todos(&state, &session.id).await, vec!["跑测试"]);
+        assert!(pending_todos(&state, "missing-session").await.is_empty());
     }
 }

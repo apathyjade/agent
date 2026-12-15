@@ -6,6 +6,7 @@
 
 use agent_core::util::truncate_chars;
 use agent_engine::fast_loop::{SegmentEnd, SegmentResult};
+use rig::completion::Message;
 
 /// 未提供续跑模板时使用的内置简报模板。
 const DEFAULT_CONTINUATION_TEMPLATE: &str = "继续执行目标：{{goal}}
@@ -266,6 +267,13 @@ pub fn build_finish_text(goal: &str, completed: &[String], remaining: &[String],
     )
 }
 
+/// 在基础消息后追加续跑简报（作为最后一条 user 消息），保留原有系统提示。
+pub fn next_segment_messages(base: &[Message], briefing: &str) -> Vec<Message> {
+    let mut next = base.to_vec();
+    next.push(Message::user(briefing.to_string()));
+    next
+}
+
 /// 从 todo 工具 payload 解析待办项内容。
 ///
 /// 格式为 `{"kind":"todo","todos":[{"id","content","status"}]}`，仅返回
@@ -386,6 +394,22 @@ mod tests {
         assert!(matches!(
             t.on_segment(&second, 2),
             HarnessDecision::Finish { .. }
+        ));
+    }
+
+    #[test]
+    fn next_segment_messages_keeps_system_and_appends_user_briefing() {
+        let base = vec![
+            Message::system("系统提示".to_string()),
+            Message::user("原始问题".to_string()),
+        ];
+        let next = next_segment_messages(&base, "续跑简报");
+        assert_eq!(next.len(), 3);
+        assert!(matches!(next.first(), Some(Message::System { .. })));
+        assert!(matches!(
+            next.last(),
+            Some(Message::User { content })
+                if matches!(content.first(), Some(rig::message::UserContent::Text(t)) if t.text == "续跑简报")
         ));
     }
 
