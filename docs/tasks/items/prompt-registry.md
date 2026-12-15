@@ -1,0 +1,10 @@
+---
+type: task
+status: 进行中
+req: "[[prd/thinking-chain-and-multi-agent]]"
+id: prompt-registry#1
+change: prompt-registry
+---
+# 提示词统一管理（文件 + 运行时覆盖）
+
+设计 `docs/design/2026-12-15-prompt-registry-design.md`，计划 `docs/plans/2026-12-15-prompt-registry.md`，change `openspec/changes/prompt-registry/`。

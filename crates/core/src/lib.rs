@@ -10,4 +10,5 @@ pub mod ipc;
 pub mod task_mode;
 pub mod keychain;
 pub mod llm_trace;
+pub mod prompts;
 pub mod util;
