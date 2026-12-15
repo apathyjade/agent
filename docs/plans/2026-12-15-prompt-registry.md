@@ -238,4 +238,29 @@
 - [ ] **Step 2: 清理残留**：按清单把剩余提示词迁到内置文件或删除已迁移的常量；不得用注释/字符串拼接绕过检查。
 - [ ] **Step 3: 全量验证**：`cargo make prompt-check`、`cargo make docs-check`、`cargo make ci`、`cargo make ui-test` → 全部 exit 0。
 - [ ] **Step 4: 归档**：`cargo make change-archive prompt-registry`、`cargo make board-archive`，任务卡补 `verified: <sha>`。
-- [ ] **Step 5: Commit**：`chore: guard prompt literals and archive prompt registry`
+- [x] **Step 5: Commit**：`chore: guard prompt literals and archive prompt registry`
+
+---
+
+## 实施结果（2026-12-15）
+
+计划已全部执行，验证提交 `6b6fe87`；归档提交见 `docs/tasks/archive/2026-12/`。Step 复选框保留为过程记录，以下表为准。
+
+| Task | 提交 | 实际落地 |
+|---|---|---|
+| 1 | `26faeba` | `core::prompts`（`PromptCatalog` / `PromptStore` / `save_override` / `reset_*` / `is_placeholder_body`）+ 4 个任务协议内置文件 |
+| 2 | `e4352b2` | `features::prompts::watch`（notify 热加载） |
+| 3 | `c1f8846` | `AppState.prompts` + `prompt.{list_catalog,save_override,reset_override,reset_all_overrides}` RPC + server/protocol 接线 |
+| 4 | `4343bf5` | api 调用点迁移：`task_protocol_text`、`session.default`、`session.scaffold` |
+| 5 | Task 5 提交 | agent-engine：`AgentProfile.prompt_id`、`role_system_prompt(&catalog, profile)`、executor 默认提示、thinker/critic/mcp_bridge/subagent 走目录 |
+| 6 | `6607ba5` | planner：`planner.system` / `planner.decompose`，占位替换，删除 `COT_STEPS` 常量 |
+| 7 | `f68a258` | llm：`routing.{rerank,decompose,clarify,scope}`、`LlmReranker::with_prompts`、`build_intent_router` 注入 |
+| 8 | `7cb6d05` | Settings：`PromptCatalogSection` + `promptSlice` + `api/prompts.ts`，4 个 UI 测试 |
+| 9 | `6b6fe87` | `scripts/check-prompt-literals.mjs` + `cargo make prompt-check`（并入 `docs-check`）+ `workflow.generate` 迁移 |
+
+偏离说明：
+- Task 8 不再新增四个 `#[tauri::command]`：桌面端只有通用 `rpc` 代理，业务方法由 daemon 暴露，故只加前端 api/store/UI。
+- Task 7 未给 `IntentRouter` 加 `with_prompts`：提示词全部在 `LlmReranker`（拆解器实现）内构造，往 router 加转发方法会引入无法下转型的死参数，故注入点在 `LlmReranker`。
+- `crates/api/src/clarification.rs` 只有面向用户的模板文案，没有发给模型的提示，未建文件。
+
+验证：`cargo make ci`、`cargo make ui-test`（29 文件 / 161 测试）、`cargo make docs-check`、`cargo make board-check` 全部通过；`prompt-check` 正反两向验证过（探针文件命中即 exit 1）。
