@@ -24,6 +24,7 @@ import * as api from '../../api/tauri';
 import { buildModelOptions } from '../../modelOptions';
 import { ManagerPageLayout } from '../common/ManagerPageLayout';
 import { DirectoryPicker } from '../common/DirectoryPicker';
+import { PromptCatalogSection } from './PromptCatalogSection';
 
 // OS-specific default workspace path
 // Based on research: ~/Code is the most common convention (HN 2024 survey),
@@ -589,8 +590,17 @@ export function SettingsPage() {
 
   function renderPromptsTab() {
     return (
-      <div className="space-y-4">
-        <PromptForm />
+      <div className="space-y-6">
+        <section className="space-y-3">
+          <div>
+            <h3 className="text-sm font-medium text-gray-900 dark:text-gray-100">
+              会话系统提示词
+            </h3>
+            <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
+              会话可选的系统提示词模板，存放在数据库，不随程序更新。
+            </p>
+          </div>
+          <PromptForm />
         <div className="space-y-2">
           {systemPrompts.map((prompt) => (
             <div
@@ -633,6 +643,8 @@ export function SettingsPage() {
             </div>
           ))}
         </div>
+        </section>
+        <PromptCatalogSection />
       </div>
     );
   }
