@@ -13,7 +13,7 @@
 
 ## 设计与计划归档
 
-- **设计决策**：`docs/design/`。重点：`2026-12-03-agent-daemon-split-design.md`（daemon 拆分）、`2026-10-29-rig-0.45-migration.md`（Rig 迁移）、`2026-11-04-intent-management-design.md`（意图）、`2026-11-04-src-tauri-restructure.md`（目录重构）。其余按文件名检索。
+- **设计决策**：`docs/design/`。重点：`2026-12-03-agent-daemon-split-design.md`（daemon 拆分）、`2026-10-29-rig-0.45-migration.md`（Rig 迁移）、`2026-11-04-intent-management-design.md`（意图）、`2026-11-04-src-tauri-restructure.md`（目录重构）、`2026-12-15-session-turn-workflow.md`（会话完整工作流程）。其余按文件名检索。
 - **实施计划**：`docs/plans/`，与 design 一一对应（daemon 拆分见 `2026-12-03-agent-daemon-split-phase-a…b4.md`）。
 - **需求 / 规格 / 路线图**：
   - `docs/prd/`：`mcp-management-v3.md`、`mcp-workflow-v2.md`、`persona.md`
