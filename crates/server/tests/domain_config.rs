@@ -107,6 +107,65 @@ async fn provider_list_returns_builtin_catalog() {
 }
 
 #[tokio::test]
+async fn custom_provider_setup_lists_metadata_without_header_values() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = test_server(dir.path());
+
+    let setup = server
+        .handle(request(
+            "provider.setup_provider",
+            json!({
+                "provider": "my-gw",
+                "api_key": "secret-key",
+                "base_url": "http://127.0.0.1:1/v1/chat/completions",
+                "name": "My Gateway",
+                "client": "openai-compatible",
+                "headers": { "Authorization": "Bearer secret" },
+                "models": [{ "id": "m1", "name": "M1", "context_window": 8192 }]
+            }),
+        ))
+        .await;
+    assert_eq!(result_of(&setup), Value::Null);
+
+    let list = server
+        .handle(request("provider.list_providers", json!({})))
+        .await;
+    let providers = result_of(&list)
+        .as_array()
+        .expect("providers array")
+        .clone();
+    let custom = providers
+        .iter()
+        .find(|p| p["id"] == "my-gw")
+        .expect("custom provider listed");
+    assert_eq!(custom["name"], "My Gateway");
+    assert_eq!(custom["client"], "openai-compatible");
+    assert_eq!(custom["is_custom"], true);
+    assert_eq!(custom["requires_api_key"], false);
+    assert_eq!(custom["configured"], true);
+    assert_eq!(custom["header_keys"], json!(["Authorization"]));
+    assert_eq!(custom["available_models"][0]["id"], "m1");
+
+    let text = serde_json::to_string(&providers).unwrap();
+    assert!(!text.contains("Bearer secret"), "响应不得暴露 header 值");
+    assert!(!text.contains("secret-key"), "响应不得暴露 api_key");
+}
+
+#[tokio::test]
+async fn setup_provider_rejects_invalid_client() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = test_server(dir.path());
+
+    let outcome = server
+        .handle(request(
+            "provider.update_provider_config",
+            json!({ "provider": "openai", "client": "bogus" }),
+        ))
+        .await;
+    assert_eq!(error_code(&outcome), -32602);
+}
+
+#[tokio::test]
 async fn fetch_models_for_unknown_provider_errors() {
     let dir = tempfile::tempdir().unwrap();
     let server = test_server(dir.path());

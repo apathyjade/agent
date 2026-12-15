@@ -38,7 +38,7 @@ use agent_llm::intent::classifier::LlmReranker;
 use agent_llm::intent::router::IntentRouter;
 use agent_llm::intent::scope::{CatalogTool, ResourceCatalog};
 use agent_llm::intent::RouterConfig;
-use agent_llm::model::{ModelConfig, ModelProvider};
+use agent_llm::model::ModelConfig;
 use agent_llm::provider::ProviderRegistry;
 use agent_runtime::toolchain::RuntimeServices;
 
@@ -1037,7 +1037,7 @@ impl agent_engine::orchestrator::runtime::ScopeUsageSink for RouterUsageSink {
 fn embedding_api_key(models: &[ModelConfig]) -> Option<String> {
     models
         .iter()
-        .find(|model| model.provider == ModelProvider::OpenAI && !model.api_key.is_empty())
+        .find(|model| model.provider == "openai" && !model.api_key.is_empty())
         .map(|model| model.api_key.clone())
 }
 
@@ -1150,14 +1150,24 @@ fn build_orchestrator(
 mod tests {
     use super::embedding_api_key;
     use crate::config::{AppConfig, CachedModel, ProviderConfig};
-    use agent_llm::model::{ModelConfig, ModelProvider};
+    use agent_llm::catalog::ClientKind;
+    use agent_llm::model::ModelConfig;
+    use std::collections::BTreeMap;
 
-    fn model(id: &str, provider: ModelProvider, api_key: &str, enabled: bool) -> ModelConfig {
+    fn model(
+        id: &str,
+        provider: &str,
+        client: ClientKind,
+        api_key: &str,
+        enabled: bool,
+    ) -> ModelConfig {
         ModelConfig {
             id: id.to_string(),
             name: id.to_string(),
             display_name: id.to_string(),
-            provider,
+            provider: provider.to_string(),
+            client,
+            headers: BTreeMap::new(),
             api_key: api_key.to_string(),
             base_url: None,
             is_default: false,
@@ -1172,8 +1182,11 @@ mod tests {
         let mut config = AppConfig::default();
         config.providers = vec![ProviderConfig {
             id: "deepseek".to_string(),
+            name: String::new(),
+            client: None,
             api_key: "plain".to_string(),
             base_url: String::new(),
+            headers: BTreeMap::new(),
             enabled: true,
             models: vec![CachedModel {
                 id: "m".to_string(),
@@ -1191,20 +1204,20 @@ mod tests {
     #[test]
     fn embedding_key_requires_an_openai_model_with_a_key() {
         assert_eq!(
-            embedding_api_key(&[model("o", ModelProvider::OpenAI, "key", true)]).as_deref(),
+            embedding_api_key(&[model("o", "openai", ClientKind::OpenAi, "key", true)]).as_deref(),
             Some("key")
         );
         assert_eq!(
-            embedding_api_key(&[model("o", ModelProvider::OpenAI, "key", false)]).as_deref(),
+            embedding_api_key(&[model("o", "openai", ClientKind::OpenAi, "key", false)]).as_deref(),
             Some("key"),
             "停用只影响聊天，key 仍可用于 embedding"
         );
         assert_eq!(
-            embedding_api_key(&[model("d", ModelProvider::DeepSeek, "key", true)]),
+            embedding_api_key(&[model("d", "deepseek", ClientKind::DeepSeek, "key", true)]),
             None
         );
         assert_eq!(
-            embedding_api_key(&[model("o", ModelProvider::OpenAI, "", true)]),
+            embedding_api_key(&[model("o", "openai", ClientKind::OpenAi, "", true)]),
             None
         );
     }

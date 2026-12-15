@@ -4,6 +4,7 @@ import type {
   LifecycleConfig,
   ProviderStatus,
   ProviderSetupParams,
+  ProviderModelInput,
   ModelConfig,
   ToolInfo,
   SystemPrompt,
@@ -37,6 +38,10 @@ export async function setupProvider(params: ProviderSetupParams): Promise<void> 
     provider: params.provider,
     api_key: params.apiKey,
     base_url: params.baseUrl,
+    name: params.name,
+    client: params.client,
+    headers: params.headers,
+    models: params.models,
   });
 }
 
@@ -44,11 +49,19 @@ export async function updateProviderConfig(params: {
   provider: string;
   apiKey?: string;
   baseUrl?: string;
+  name?: string;
+  client?: string;
+  headers?: Record<string, string>;
+  models?: ProviderModelInput[];
 }): Promise<void> {
   return rpc('provider.update_provider_config', {
     provider: params.provider,
     api_key: params.apiKey,
     base_url: params.baseUrl,
+    name: params.name,
+    client: params.client,
+    headers: params.headers,
+    models: params.models,
   });
 }
 

@@ -488,12 +488,14 @@ mod tests {
     use super::*;
     use rig::__core::tool::{Scope, Touches};
 
-    fn provider_test_config(provider: crate::model::ModelProvider, name: &str) -> ModelConfig {
+    fn provider_test_config(provider: &str, client: crate::catalog::ClientKind, name: &str) -> ModelConfig {
         ModelConfig {
             id: format!("{provider}:{name}"),
             name: name.to_string(),
             display_name: name.to_string(),
-            provider,
+            provider: provider.to_string(),
+            client,
+            headers: std::collections::BTreeMap::new(),
             api_key: String::new(),
             base_url: None,
             is_default: false,
@@ -506,7 +508,11 @@ mod tests {
     #[test]
     fn get_or_build_caches_by_id() {
         let mut registry = ProviderRegistry::new(&[]);
-        let target = provider_test_config(crate::model::ModelProvider::LMStudio, "local-model");
+        let target = provider_test_config(
+            "lmstudio",
+            crate::catalog::ClientKind::OpenAiCompatible,
+            "local-model",
+        );
 
         let first = registry.get_or_build(&target).expect("first build");
         let second = registry.get_or_build(&target).expect("cached lookup");
@@ -517,7 +523,11 @@ mod tests {
 
     #[test]
     fn registry_does_not_infer_a_default_model() {
-        let mut model = provider_test_config(crate::model::ModelProvider::LMStudio, "local-model");
+        let mut model = provider_test_config(
+            "lmstudio",
+            crate::catalog::ClientKind::OpenAiCompatible,
+            "local-model",
+        );
         model.is_default = true;
         let registry = ProviderRegistry::new(&[model]);
 

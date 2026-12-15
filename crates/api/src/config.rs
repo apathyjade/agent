@@ -9,11 +9,13 @@
 //! 废弃字段就让应用起不来。
 
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use agent_core::error::{AppError, Result};
 use agent_features::mcp::config::McpServerConfig;
-use agent_llm::model::{ModelConfig, ModelProvider};
+use agent_llm::catalog::{ClientKind, ProviderSpec};
+use agent_llm::model::ModelConfig;
 
 /// 系统默认模型 / 功能模型的引用：provider id + 发给 provider 的模型名。
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -32,19 +34,52 @@ pub struct CachedModel {
 }
 
 /// 单个 provider 的凭证 + 模型缓存（v2 起取代按模型分散存储的凭证）。
+///
+/// v3 起额外保存展示名、协议与附加请求头；未存储的预设 provider 由
+/// [`ProviderSpec`] 补齐默认值。header 值与 api_key 同为只写。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProviderConfig {
     pub id: String,
+    /// 用户自定义展示名；为空时回退预设 label 或 id。
+    #[serde(default)]
+    pub name: String,
+    /// 覆盖预设的底层客户端协议；`None` 时按id查预设，未知则 OpenAI 兼容。
+    #[serde(default)]
+    pub client: Option<ClientKind>,
     #[serde(default)]
     pub api_key: String,
     #[serde(default)]
     pub base_url: String,
+    /// 附加请求头（只写；对外只暴露键名）。
+    #[serde(default)]
+    pub headers: BTreeMap<String, String>,
     #[serde(default = "default_enabled")]
     pub enabled: bool,
     #[serde(default)]
     pub models: Vec<CachedModel>,
     #[serde(default)]
     pub models_fetched_at: Option<i64>,
+}
+
+impl ProviderConfig {
+    /// 实际生效的客户端协议：配置覆盖 → 预设 → OpenAI 兼容兜底。
+    pub fn resolved_client(&self) -> ClientKind {
+        self.client
+            .or_else(|| ProviderSpec::find(&self.id).map(|spec| spec.client))
+            .unwrap_or(ClientKind::OpenAiCompatible)
+    }
+
+    /// 展示名：自定义名 → 预设 label → id。
+    pub fn display_name(&self) -> String {
+        let trimmed = self.name.trim();
+        if !trimmed.is_empty() {
+            return trimmed.to_string();
+        }
+        if let Some(spec) = ProviderSpec::find(&self.id) {
+            return spec.label.to_string();
+        }
+        self.id.clone()
+    }
 }
 
 fn default_enabled() -> bool {
@@ -71,6 +106,39 @@ where
     })
 }
 
+/// 反序列化旧版按模型存储的 `models` 列表。
+///
+/// v1 配置里的模型条目没有 `client` / `headers` 字段；按 provider id 查预设
+/// 补出协议，未匹配预设时回退 OpenAI 兼容，保证旧配置能加载。
+fn de_legacy_models<'de, D>(deserializer: D) -> std::result::Result<Vec<ModelConfig>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let values: Vec<serde_json::Value> = Vec::deserialize(deserializer)?;
+    let mut out = Vec::with_capacity(values.len());
+    for mut value in values {
+        if let Some(obj) = value.as_object_mut() {
+            if !obj.contains_key("client") {
+                let pid = obj
+                    .get("provider")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("");
+                let client = ProviderSpec::find(pid)
+                    .map(|spec| spec.client)
+                    .unwrap_or(ClientKind::OpenAiCompatible);
+                if let Ok(client_value) = serde_json::to_value(client) {
+                    obj.insert("client".to_string(), client_value);
+                }
+            }
+            if !obj.contains_key("headers") {
+                obj.insert("headers".to_string(), serde_json::json!({}));
+            }
+        }
+        out.push(serde_json::from_value(value).map_err(serde::de::Error::custom)?);
+    }
+    Ok(out)
+}
+
 /// 应用级配置，序列化为 `<config_dir>/agent/config.json`。
 ///
 /// 字段全部是「用户可见设置」；运行时状态（缓存、连接句柄）不放这里。
@@ -78,7 +146,12 @@ where
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppConfig {
     /// 旧版按模型存的配置；仅用于 v1→v2 迁移，不再序列化。
-    #[serde(default, rename = "models", skip_serializing)]
+    #[serde(
+        default,
+        rename = "models",
+        skip_serializing,
+        deserialize_with = "de_legacy_models"
+    )]
     pub legacy_models: Vec<ModelConfig>,
     /// provider 凭证 + 模型缓存（v2 起为唯一数据源）。
     #[serde(default)]
@@ -295,7 +368,9 @@ impl Default for AppConfig {
                     id: "default-openai".to_string(),
                     name: "gpt-5.5".to_string(),
                     display_name: "GPT-5.5".to_string(),
-                    provider: ModelProvider::OpenAI,
+                    provider: "openai".to_string(),
+                    client: ClientKind::OpenAi,
+                    headers: BTreeMap::new(),
                     api_key: String::new(),
                     base_url: None,
                     is_default: true,
@@ -307,7 +382,9 @@ impl Default for AppConfig {
                     id: "default-ollama".to_string(),
                     name: "llama3.3".to_string(),
                     display_name: "Llama 3.3 (Ollama)".to_string(),
-                    provider: ModelProvider::Ollama,
+                    provider: "ollama".to_string(),
+                    client: ClientKind::Ollama,
+                    headers: BTreeMap::new(),
                     api_key: String::new(),
                     base_url: None,
                     is_default: false,
@@ -432,14 +509,14 @@ impl AppConfig {
                     log::warn!("config: failed to persist builtin tool migration: {error}");
                 }
             }
-            if config.schema_version < 2 {
+            if config.schema_version < 3 {
                 // 迁移前备份原配置，失败可回滚。
                 let backup = config_path.with_extension("json.bak");
                 if let Err(error) = std::fs::copy(&config_path, &backup) {
-                    log::warn!("config: failed to back up before v2 migration: {error}");
+                    log::warn!("config: failed to back up before migration: {error}");
                 }
                 config.migrate_config();
-                log::info!("config: migrated to schema v2 (providers)");
+                log::info!("config: migrated to schema v3 (providers)");
                 if let Err(error) = config.save() {
                     log::warn!("config: failed to persist provider migration: {error}");
                 }
@@ -527,53 +604,73 @@ impl AppConfig {
         }
     }
 
-    /// v1→v2：把按模型存凭证的 `models` 归并为按 provider 存凭证的 `providers`。
-    /// 幂等：`schema_version >= 2` 直接返回。
+    /// v1→v2：把按模型存凭证的 `models` 归并为按 provider 存凭证的 `providers`；
+    /// v2→v3：为已存 provider 补齐展示名与协议元数据。
+    /// 幂等：`schema_version >= 3` 直接返回。
     pub fn migrate_config(&mut self) {
-        if self.schema_version >= 2 {
-            return;
-        }
-        let mut providers: Vec<ProviderConfig> = Vec::new();
-        for model in &self.legacy_models {
-            let pid = model.provider.to_string();
-            let cached = CachedModel {
-                id: model.name.clone(),
-                name: model.display_name.clone(),
-                context_window: model.context_window,
-            };
-            match providers.iter_mut().find(|p| p.id == pid) {
-                Some(p) => {
-                    if p.api_key.is_empty() && !model.api_key.is_empty() {
-                        p.api_key = model.api_key.clone();
-                    }
-                    if p.base_url.is_empty() {
-                        if let Some(url) = model.base_url.as_ref().filter(|u| !u.is_empty()) {
-                            p.base_url = url.clone();
+        if self.schema_version < 2 {
+            let mut providers: Vec<ProviderConfig> = Vec::new();
+            for model in &self.legacy_models {
+                let pid = model.provider.clone();
+                let cached = CachedModel {
+                    id: model.name.clone(),
+                    name: model.display_name.clone(),
+                    context_window: model.context_window,
+                };
+                match providers.iter_mut().find(|p| p.id == pid) {
+                    Some(p) => {
+                        if p.api_key.is_empty() && !model.api_key.is_empty() {
+                            p.api_key = model.api_key.clone();
                         }
+                        if p.base_url.is_empty() {
+                            if let Some(url) = model.base_url.as_ref().filter(|u| !u.is_empty()) {
+                                p.base_url = url.clone();
+                            }
+                        }
+                        p.models.push(cached);
                     }
-                    p.models.push(cached);
+                    None => providers.push(ProviderConfig {
+                        id: pid,
+                        name: String::new(),
+                        client: None,
+                        api_key: model.api_key.clone(),
+                        base_url: model.base_url.clone().unwrap_or_default(),
+                        headers: BTreeMap::new(),
+                        enabled: true,
+                        models: vec![cached],
+                        models_fetched_at: None,
+                    }),
                 }
-                None => providers.push(ProviderConfig {
-                    id: pid,
-                    api_key: model.api_key.clone(),
-                    base_url: model.base_url.clone().unwrap_or_default(),
-                    enabled: true,
-                    models: vec![cached],
-                    models_fetched_at: None,
-                }),
             }
-        }
-        if self.default_model.is_none() {
-            if let Some(dm) = agent_llm::model::default_model(&self.legacy_models) {
-                self.default_model = Some(ModelRef {
-                    provider: dm.provider.to_string(),
-                    model_id: dm.name.clone(),
-                });
+            if self.default_model.is_none() {
+                if let Some(dm) = agent_llm::model::default_model(&self.legacy_models) {
+                    self.default_model = Some(ModelRef {
+                        provider: dm.provider.clone(),
+                        model_id: dm.name.clone(),
+                    });
+                }
             }
+            self.legacy_models.clear();
+            self.providers = providers;
+            self.schema_version = 2;
         }
-        self.legacy_models.clear();
-        self.providers = providers;
-        self.schema_version = 2;
+        if self.schema_version < 3 {
+            for provider in &mut self.providers {
+                let spec = ProviderSpec::find(&provider.id);
+                if provider.name.trim().is_empty() {
+                    provider.name = spec
+                        .map(|s| s.label.to_string())
+                        .unwrap_or_else(|| provider.id.clone());
+                }
+                if provider.client.is_none() {
+                    provider.client = Some(
+                        spec.map(|s| s.client)
+                            .unwrap_or(ClientKind::OpenAiCompatible),
+                    );
+                }
+            }
+            self.schema_version = 3;
+        }
     }
 
     /// 把 provider 凭证 + 缓存模型展开成瞬态 [`ModelConfig`]，供注册表构造。
@@ -583,10 +680,7 @@ impl AppConfig {
     pub fn resolved_model_configs(&self) -> Vec<ModelConfig> {
         let mut out = Vec::new();
         for provider in &self.providers {
-            let provider_enum = provider
-                .id
-                .parse::<ModelProvider>()
-                .unwrap_or(ModelProvider::Custom);
+            let client = provider.resolved_client();
             for model in &provider.models {
                 let api_key = agent_core::keychain::resolve_provider_key(
                     &provider.id,
@@ -597,7 +691,9 @@ impl AppConfig {
                     id: model.id.clone(),
                     name: model.id.clone(),
                     display_name: model.name.clone(),
-                    provider: provider_enum.clone(),
+                    provider: provider.id.clone(),
+                    client,
+                    headers: provider.headers.clone(),
                     api_key,
                     base_url: if provider.base_url.trim().is_empty() {
                         None
@@ -884,10 +980,12 @@ mod decouple_tests {
         }"#;
         let mut cfg: AppConfig = serde_json::from_str(json).expect("v1 loads");
         cfg.migrate_config();
-        assert_eq!(cfg.schema_version, 2);
+        assert_eq!(cfg.schema_version, 3);
         let p = cfg.get_provider("openai").expect("openai provider");
         assert_eq!(p.api_key, "sk-1");
         assert_eq!(p.models.len(), 2);
+        assert_eq!(p.display_name(), "OpenAI");
+        assert_eq!(p.resolved_client(), ClientKind::OpenAi);
         assert_eq!(
             cfg.default_model,
             Some(ModelRef {
@@ -900,10 +998,63 @@ mod decouple_tests {
     #[test]
     fn migration_is_idempotent() {
         let json =
-            r#"{"models":[],"providers":[],"default_model":null,"enabled_tools":[],"schema_version":2,"intent":{}}"#;
-        let mut cfg: AppConfig = serde_json::from_str(json).expect("v2 loads");
+            r#"{"models":[],"providers":[],"default_model":null,"enabled_tools":[],"schema_version":3,"intent":{}}"#;
+        let mut cfg: AppConfig = serde_json::from_str(json).expect("v3 loads");
         cfg.migrate_config();
-        assert_eq!(cfg.schema_version, 2);
+        assert_eq!(cfg.schema_version, 3);
         assert!(cfg.providers.is_empty());
+    }
+
+    #[test]
+    fn migrates_v2_provider_to_v3_with_preset_metadata() {
+        let mut config: AppConfig = serde_json::from_str(
+            r#"{
+            "providers": [
+                {"id":"anthropic","api_key":"k","base_url":"","enabled":true,
+                 "models":[{"id":"claude-sonnet-4-6","name":"Claude"}]},
+                {"id":"my-gateway","api_key":"k2","base_url":"http://x/v1/chat/completions","enabled":true}
+            ],
+            "enabled_tools": [],
+            "schema_version": 2
+        }"#,
+        )
+        .unwrap();
+        config.migrate_config();
+        assert_eq!(config.schema_version, 3);
+        let anthropic = config.get_provider("anthropic").unwrap();
+        assert_eq!(anthropic.display_name(), "Anthropic");
+        assert_eq!(anthropic.resolved_client(), ClientKind::Anthropic);
+        let custom = config.get_provider("my-gateway").unwrap();
+        assert_eq!(custom.display_name(), "my-gateway");
+        assert_eq!(custom.resolved_client(), ClientKind::OpenAiCompatible);
+        assert_eq!(custom.models.len(), 0);
+        // 幂等
+        config.migrate_config();
+        assert_eq!(config.schema_version, 3);
+    }
+
+    #[test]
+    fn resolved_model_configs_carry_provider_id_client_and_headers() {
+        let mut config = AppConfig::default();
+        config.upsert_provider(ProviderConfig {
+            id: "my-gateway".into(),
+            name: "My Gateway".into(),
+            client: Some(ClientKind::OpenAiCompatible),
+            api_key: "k".into(),
+            base_url: "http://x/v1/chat/completions".into(),
+            headers: BTreeMap::from([("X-Org".into(), "team".into())]),
+            enabled: true,
+            models: vec![CachedModel {
+                id: "m1".into(),
+                name: "M1".into(),
+                context_window: Some(32000),
+            }],
+            models_fetched_at: None,
+        });
+        let models = config.resolved_model_configs();
+        let m = models.iter().find(|m| m.id == "m1").unwrap();
+        assert_eq!(m.provider, "my-gateway");
+        assert_eq!(m.client, ClientKind::OpenAiCompatible);
+        assert_eq!(m.headers.get("X-Org").map(String::as_str), Some("team"));
     }
 }

@@ -1,10 +1,12 @@
 ---
 type: task
-status: 待办
+status: 已归档
 req: "[[prd/provider-data-driven]]"
 id: provider-data-driven#4
 dep: [provider-data-driven#3]
 change: provider-data-driven
+verified: a360c79
+completed: 2026-12-15
 ---
 # 设置页支持自定义 provider 与模型编辑
 

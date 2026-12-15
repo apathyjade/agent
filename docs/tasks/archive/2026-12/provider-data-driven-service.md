@@ -1,10 +1,12 @@
 ---
 type: task
-status: 待办
+status: 已归档
 req: "[[prd/provider-data-driven]]"
 id: provider-data-driven#3
 dep: [provider-data-driven#2]
 change: provider-data-driven
+verified: a360c79
+completed: 2026-12-15
 ---
 # Provider 服务与 JSON-RPC 支持自定义 provider
 

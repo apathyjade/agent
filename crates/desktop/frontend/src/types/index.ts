@@ -101,6 +101,12 @@ export interface ModelConfig {
 export interface ProviderStatus {
   id: string;
   name: string;
+  /** 协议（ClientKind 序列化名）。 */
+  client: string;
+  /** 已配置的 header key 列表；header 值不回传。 */
+  header_keys: string[];
+  /** 是否为用户自定义 provider（非内置预设）。 */
+  is_custom: boolean;
   configured: boolean;
   enabled?: boolean;
   base_url?: string;
@@ -109,12 +115,24 @@ export interface ProviderStatus {
   requires_api_key: boolean;
 }
 
+/** 手填/编辑模型条目。 */
+export interface ProviderModelInput {
+  id: string;
+  name?: string;
+  context_window?: number;
+}
+
 export interface ProviderSetupParams {
   provider: string;
   apiKey: string;
   baseUrl?: string;
   /** 已废弃：模型由 `/models` 派生，保留字段仅兼容旧调用。 */
   enabledModels?: string[];
+  name?: string;
+  client?: string;
+  /** 省略表示保持原值；{} 表示清空。 */
+  headers?: Record<string, string>;
+  models?: ProviderModelInput[];
 }
 
 export interface ToolInfo {

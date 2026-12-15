@@ -1,12 +1,44 @@
 //! `provider.*` 方法。
 
+use std::collections::BTreeMap;
+
+use agent_api::provider::{ClientKind, ProviderModelInput};
 use agent_api::state::AppState;
 use agent_protocol::jsonrpc::RpcError;
 use serde_json::Value;
 
 use super::params::{
-    internal, optional_str, optional_string_array, required_str, serialization_failure,
+    internal, invalid_params, optional_str, optional_string_array, required_str,
+    serialization_failure,
 };
+
+/// 取可选参数并按 serde 反序列化为目标类型；缺省与 `null` 视为未提供。
+fn optional_serde<T: serde::de::DeserializeOwned>(
+    params: &Value,
+    key: &str,
+) -> Result<Option<T>, RpcError> {
+    match params.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(value) => serde_json::from_value(value.clone())
+            .map(Some)
+            .map_err(|_| invalid_params(key)),
+    }
+}
+
+/// 解析可选的协议族参数。
+fn optional_client(params: &Value) -> Result<Option<ClientKind>, RpcError> {
+    optional_serde(params, "client")
+}
+
+/// 解析可选的附加请求头。
+fn optional_headers(params: &Value) -> Result<Option<BTreeMap<String, String>>, RpcError> {
+    optional_serde(params, "headers")
+}
+
+/// 解析可选的手填模型清单。
+fn optional_models(params: &Value) -> Result<Option<Vec<ProviderModelInput>>, RpcError> {
+    optional_serde(params, "models")
+}
 
 /// 列出所有内置 provider 的配置状态。
 pub async fn list_providers(state: &AppState, _params: &Value) -> Result<Value, RpcError> {
@@ -24,6 +56,10 @@ pub async fn setup_provider(state: &AppState, params: &Value) -> Result<Value, R
         required_str(params, "api_key")?,
         optional_str(params, "base_url")?,
         optional_string_array(params, "enabled_models")?.unwrap_or_default(),
+        optional_str(params, "name")?,
+        optional_client(params)?,
+        optional_headers(params)?,
+        optional_models(params)?,
     )
     .await
     .map_err(internal)?;
@@ -38,6 +74,10 @@ pub async fn update_provider_config(state: &AppState, params: &Value) -> Result<
         optional_str(params, "api_key")?,
         optional_str(params, "base_url")?,
         optional_string_array(params, "enabled_models")?,
+        optional_str(params, "name")?,
+        optional_client(params)?,
+        optional_headers(params)?,
+        optional_models(params)?,
     )
     .await
     .map_err(internal)?;

@@ -3,7 +3,9 @@
 //! 各家返回形状不同：OpenAI 兼容是 `{"data":[{"id":..}]}`，Gemini 是
 //! `{"models":[{"name":"models/.."}]}`，Ollama 是 `{"models":[{"name":".."}]}`。
 
-use agent_llm::catalog::{ClientKind, ProviderSpec};
+use std::collections::BTreeMap;
+
+use agent_llm::catalog::ClientKind;
 use serde_json::Value;
 
 use crate::config::CachedModel;
@@ -88,20 +90,30 @@ fn anthropic_models_base(url: &str) -> String {
     }
 }
 
+/// 把附加请求头追加到请求构造器上（后写覆盖同名头）。
+///
+/// header 值属于只写凭证，调用方不得把它写入日志或错误信息。
+fn apply_headers(
+    mut request: reqwest::RequestBuilder,
+    headers: &BTreeMap<String, String>,
+) -> reqwest::RequestBuilder {
+    for (key, value) in headers {
+        request = request.header(key.as_str(), value.as_str());
+    }
+    request
+}
+
 /// 从 provider 的 `/models` 拉取模型清单。
 ///
-/// `base_url` 为空时回退到 [`ProviderSpec::default_base_url`]。失败返回错误，
+/// `base_url` 为空时直接报错（预设默认地址由调用方补齐）。失败返回错误，
 /// 调用方应保留旧缓存。
 pub async fn fetch_models(
-    spec: &ProviderSpec,
+    client_kind: ClientKind,
     base_url: &str,
     api_key: &str,
+    headers: &BTreeMap<String, String>,
 ) -> Result<Vec<CachedModel>, String> {
-    let effective = if base_url.trim().is_empty() {
-        spec.default_base_url
-    } else {
-        base_url.trim()
-    };
+    let effective = base_url.trim();
     if effective.is_empty() {
         return Err("provider has no base URL".to_string());
     }
@@ -111,7 +123,7 @@ pub async fn fetch_models(
         .build()
         .map_err(|e| format!("failed to build HTTP client: {e}"))?;
 
-    let request = match spec.client {
+    let request = match client_kind {
         ClientKind::OpenAi
         | ClientKind::Groq
         | ClientKind::DeepSeek
@@ -136,6 +148,7 @@ pub async fn fetch_models(
             client.get(url)
         }
     };
+    let request = apply_headers(request, headers);
 
     let response = request
         .send()
@@ -148,7 +161,7 @@ pub async fn fetch_models(
         .json()
         .await
         .map_err(|e| format!("failed to parse provider response: {e}"))?;
-    Ok(normalize_models(spec.client, &body))
+    Ok(normalize_models(client_kind, &body))
 }
 
 #[cfg(test)]

@@ -2665,17 +2665,15 @@ fn build_model_config(
     provider: &crate::config::ProviderConfig,
     model_id: &str,
 ) -> agent_llm::model::ModelConfig {
-    let provider_enum = provider
-        .id
-        .parse::<agent_llm::model::ModelProvider>()
-        .unwrap_or(agent_llm::model::ModelProvider::Custom);
     let api_key =
         agent_core::keychain::resolve_provider_key(&provider.id, Some(model_id), &provider.api_key);
     agent_llm::model::ModelConfig {
         id: model_id.to_string(),
         name: model_id.to_string(),
         display_name: model_id.to_string(),
-        provider: provider_enum,
+        provider: provider.id.clone(),
+        client: provider.resolved_client(),
+        headers: provider.headers.clone(),
         api_key,
         base_url: if provider.base_url.trim().is_empty() {
             None

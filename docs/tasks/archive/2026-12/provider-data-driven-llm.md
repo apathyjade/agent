@@ -1,9 +1,11 @@
 ---
 type: task
-status: 待办
+status: 已归档
 req: "[[prd/provider-data-driven]]"
 id: provider-data-driven#1
 change: provider-data-driven
+verified: a360c79
+completed: 2026-12-15
 ---
 # LLM 层 provider 协议化（删除枚举，ModelConfig 扩展）
 

@@ -1,7 +1,11 @@
 use serde::{Deserialize, Serialize};
 
 /// 底层用哪个 Rig client 构造；决定 `rig.rs` 的分派。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+///
+/// 序列化名固定为 `openai`、`anthropic`、`gemini`、`groq`、`deepseek`、
+/// `moonshot`、`ollama`、`openai-compatible`。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum ClientKind {
     OpenAi,
     Anthropic,
@@ -11,6 +15,7 @@ pub enum ClientKind {
     Moonshot,
     Ollama,
     /// 用 Rig 的 OpenAI Chat Completions client + 自定义 base_url。
+    #[serde(rename = "openai-compatible")]
     OpenAiCompatible,
 }
 
@@ -190,15 +195,6 @@ pub const PROVIDER_SPECS: &[ProviderSpec] = &[
         client: ClientKind::OpenAiCompatible,
     },
     ProviderSpec {
-        id: "custom",
-        label: "自定义",
-        default_base_url: "",
-        default_model: "custom-model",
-        models: &["custom-model"],
-        requires_api_key: true,
-        client: ClientKind::OpenAiCompatible,
-    },
-    ProviderSpec {
         id: "llamacpp",
         label: "Llama / llama.cpp (本地)",
         default_base_url: "http://localhost:9931/v1/chat/completions",
@@ -238,7 +234,7 @@ impl From<&crate::model::ModelConfig> for ModelInfo {
             id: m.id.clone(),
             name: m.name.clone(),
             display_name: m.display_name.clone(),
-            provider: m.provider.to_string(),
+            provider: m.provider.clone(),
             api_key: m.api_key.clone(),
             base_url: m.base_url.clone(),
             is_default: m.is_default,
@@ -252,6 +248,25 @@ impl From<&crate::model::ModelConfig> for ModelInfo {
 #[cfg(test)]
 mod spec_tests {
     use super::*;
+
+    #[test]
+    fn client_kind_serde_uses_fixed_names() {
+        let pairs = [
+            (ClientKind::OpenAi, "\"openai\""),
+            (ClientKind::Anthropic, "\"anthropic\""),
+            (ClientKind::Gemini, "\"gemini\""),
+            (ClientKind::Groq, "\"groq\""),
+            (ClientKind::DeepSeek, "\"deepseek\""),
+            (ClientKind::Moonshot, "\"moonshot\""),
+            (ClientKind::Ollama, "\"ollama\""),
+            (ClientKind::OpenAiCompatible, "\"openai-compatible\""),
+        ];
+        for (kind, json) in pairs {
+            assert_eq!(serde_json::to_string(&kind).unwrap(), json);
+            assert_eq!(serde_json::from_str::<ClientKind>(json).unwrap(), kind);
+        }
+        assert!(ProviderSpec::find("custom").is_none());
+    }
 
     #[test]
     fn spec_ids_are_unique() {
@@ -275,7 +290,6 @@ mod spec_tests {
 
     #[test]
     fn legacy_requires_key_semantics_are_preserved() {
-        assert!(ProviderSpec::find("custom").unwrap().requires_api_key);
         assert!(ProviderSpec::find("openai").unwrap().requires_api_key);
         assert!(!ProviderSpec::find("ollama").unwrap().requires_api_key);
         assert!(!ProviderSpec::find("lmstudio").unwrap().requires_api_key);

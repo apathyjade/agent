@@ -352,7 +352,7 @@ pub fn create_rig_provider_with_approval(
 ) -> Result<Box<dyn ProviderBox>> {
     let model_id = model.name.clone();
 
-    match model.provider.spec().client {
+    match model.client {
         ClientKind::OpenAi => {
             let client = rig::providers::openai::OpenAI::new(model.api_key.clone());
             Ok(Box::new(RigProvider::new_with_approval(
@@ -437,6 +437,8 @@ pub fn create_rig_provider_with_approval(
         // ".../v1/chat/completions"）。由于 Rig 会自己再拼一次路径，这里先剥掉
         // 已知后缀。
         ClientKind::OpenAiCompatible => {
+            // 注意：Rig 0.46 的 OpenAIConfig 没有自定义请求头 hook，因此
+            // `model.headers` 不会随聊天请求发送（仅用于 `/models` 拉取等场景）。
             let effective_base_url = model.effective_base_url();
             let has_custom_base = model.base_url.is_some();
             let api_base = strip_api_suffix(&effective_base_url);
