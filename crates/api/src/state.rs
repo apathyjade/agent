@@ -107,6 +107,12 @@ pub struct AppState {
     pub agents_global_root: PathBuf,
     /// 子代理后台任务表；也是 `subagent` 工具的运行器。
     pub background: Arc<crate::subagent_runner::BackgroundRuns>,
+    /// 当前提示词快照句柄；热加载后整表替换，读侧只 clone 一次 Arc。
+    pub prompts: agent_core::prompts::PromptStore,
+    /// 全局覆盖层父目录（其下 `prompts/` 是提示词覆盖目录）。
+    pub prompts_global_root: PathBuf,
+    /// 项目覆盖层父目录（工作区根，其下 `prompts/` 是提示词覆盖目录）。
+    pub prompts_project_root: PathBuf,
 }
 
 impl AppState {
@@ -164,6 +170,13 @@ impl AppState {
             &global_agents,
         ));
         let agents = Arc::new(std::sync::RwLock::new(agent_catalog));
+        // 提示词覆盖层：全局在 `<config_dir>/prompts`，项目在工作区 `prompts/`。
+        let prompts_global_root = paths.config_dir.clone();
+        let prompts_project_root = workspace_root.clone();
+        let prompts = agent_core::prompts::new_store(
+            Some(&prompts_global_root),
+            Some(&prompts_project_root),
+        );
         let background = Arc::new(crate::subagent_runner::BackgroundRuns::new());
         // 内置工具的启用状态来自配置；MCP 工具在注册时自行决定，不受影响。
         let (tools_arc, builtin_catalog) = {
@@ -246,6 +259,9 @@ impl AppState {
             agents_project_root: project_agents,
             agents_global_root: global_agents,
             background,
+            prompts,
+            prompts_global_root,
+            prompts_project_root,
         })
     }
 
@@ -283,6 +299,52 @@ impl AppState {
             }),
         );
         // 线程随进程退出；这里只丢弃句柄，避免 unused 警告。
+        drop(handle);
+    }
+
+    /// 当前提示词快照；调用方 clone 后使用，不跨读取持有锁。
+    pub fn prompt_catalog(&self) -> Arc<agent_core::prompts::PromptCatalog> {
+        agent_core::prompts::snapshot(&self.prompts)
+    }
+
+    /// 重新加载提示词并替换快照（无需等待监听线程）。
+    pub fn reload_prompts(&self) -> Arc<agent_core::prompts::PromptCatalog> {
+        let catalog = Arc::new(agent_core::prompts::PromptCatalog::load(
+            Some(&self.prompts_global_root),
+            Some(&self.prompts_project_root),
+        ));
+        match self.prompts.write() {
+            Ok(mut guard) => *guard = catalog.clone(),
+            Err(_) => log::warn!("prompt catalog lock is poisoned; reload skipped"),
+        }
+        catalog
+    }
+
+    /// 广播提示词目录已更新。
+    pub fn notify_prompts_updated(&self) {
+        self.events
+            .emit("prompt_catalog_updated", None, None, serde_json::json!({}));
+    }
+
+    /// 启动提示词覆盖目录监听；只保留弱引用，`AppState` 释放后回调自然失效。
+    pub fn spawn_prompts_watcher(self: &Arc<Self>) {
+        let weak = Arc::downgrade(self);
+        let handle = agent_features::prompts::watch::spawn_prompts_watcher(
+            self.prompts_project_root.clone(),
+            self.prompts_global_root.clone(),
+            Arc::new(move |catalog| {
+                let Some(state) = weak.upgrade() else {
+                    return;
+                };
+                match state.prompts.write() {
+                    Ok(mut guard) => {
+                        *guard = catalog;
+                        state.notify_prompts_updated();
+                    }
+                    Err(_) => log::warn!("prompt catalog lock is poisoned; reload skipped"),
+                };
+            }),
+        );
         drop(handle);
     }
 }

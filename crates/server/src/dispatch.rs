@@ -234,6 +234,18 @@ impl Server {
             methods::PROMPT_GET_DEFAULT => {
                 prompt_methods::get_default_system_prompt(&self.state, &request.params).await
             }
+            methods::PROMPT_LIST_CATALOG => {
+                prompt_methods::list_prompt_catalog(&self.state, &request.params).await
+            }
+            methods::PROMPT_SAVE_OVERRIDE => {
+                prompt_methods::save_prompt_override(&self.state, &request.params).await
+            }
+            methods::PROMPT_RESET_OVERRIDE => {
+                prompt_methods::reset_prompt_override(&self.state, &request.params).await
+            }
+            methods::PROMPT_RESET_ALL_OVERRIDES => {
+                prompt_methods::reset_all_prompt_overrides(&self.state, &request.params).await
+            }
             methods::PROJECT_LIST => {
                 project_methods::list_projects(&self.state, &request.params).await
             }

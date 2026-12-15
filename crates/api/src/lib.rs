@@ -20,6 +20,7 @@ pub mod persona;
 pub mod project;
 pub mod project_env;
 pub mod prompt;
+pub mod prompt_registry;
 pub mod provider;
 pub mod provider_fetch;
 pub mod session;

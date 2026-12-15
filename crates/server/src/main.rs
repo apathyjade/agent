@@ -99,6 +99,7 @@ async fn run_stdio(paths: Paths, bootstrap: bool) -> Result<ExitCode, Box<dyn st
     let sink = Arc::new(ProtocolEventSink::new(out.clone(), HISTORY_CAPACITY));
     let state = AppState::new_shared(sink.clone(), paths)?;
     state.spawn_agents_watcher();
+    state.spawn_prompts_watcher();
     spawn_bootstrap(&state, bootstrap);
     // 退出前取消仍在跑的子代理任务，避免后台回合继续写库。
     let background = state.background.clone();
@@ -136,6 +137,7 @@ async fn run_pipe(
     let sink = Arc::new(ProtocolEventSink::new(out, HISTORY_CAPACITY));
     let state = AppState::new_shared(sink.clone(), paths)?;
     state.spawn_agents_watcher();
+    state.spawn_prompts_watcher();
     spawn_bootstrap(&state, bootstrap);
     // 退出前取消仍在跑的子代理任务，避免后台回合继续写库。
     let background = state.background.clone();

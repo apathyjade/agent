@@ -115,6 +115,14 @@ pub const PROMPT_DELETE: &str = "prompt.delete_system_prompt";
 pub const PROMPT_SET_DEFAULT: &str = "prompt.set_default_system_prompt";
 /// 读取默认提示词模板。
 pub const PROMPT_GET_DEFAULT: &str = "prompt.get_default_system_prompt";
+/// 列出全部提示词及生效正文。
+pub const PROMPT_LIST_CATALOG: &str = "prompt.list_catalog";
+/// 写入一层提示词覆盖。
+pub const PROMPT_SAVE_OVERRIDE: &str = "prompt.save_override";
+/// 删除单条提示词覆盖。
+pub const PROMPT_RESET_OVERRIDE: &str = "prompt.reset_override";
+/// 清空一层的全部提示词覆盖。
+pub const PROMPT_RESET_ALL_OVERRIDES: &str = "prompt.reset_all_overrides";
 
 /// 批量写入键值设置。
 pub const SETTINGS_UPDATE: &str = "settings.update_settings";
