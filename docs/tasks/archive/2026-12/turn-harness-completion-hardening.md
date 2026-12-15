@@ -1,7 +1,8 @@
 ---
 type: task
-status: 待验收
+status: 已归档
 verified: 058c69e
+completed: 2026-12-15
 req: "[[prd/turn-harness-completion-hardening]]"
 id: turn-harness-completion-hardening#1
 change: turn-harness-completion-hardening
