@@ -16,6 +16,18 @@ use serde::Deserialize;
 /// stdout + stderr 合计上限。
 const MAX_OUTPUT_BYTES: usize = 10 * 1024 * 1024;
 
+/// shell 默认超时秒数：未指定 `timeout_secs` 时也必须受约束，避免后台进程无限挂起。
+pub const DEFAULT_SHELL_TIMEOUT_SECS: u64 = 300;
+
+/// 把可选超时换算成实际使用的时长：`None` 用默认值，`Some(0)` 至少 1 秒。
+fn effective_timeout(timeout_secs: Option<u64>) -> Duration {
+    match timeout_secs {
+        None => Duration::from_secs(DEFAULT_SHELL_TIMEOUT_SECS),
+        Some(0) => Duration::from_secs(1),
+        Some(secs) => Duration::from_secs(secs),
+    }
+}
+
 /// shell 参数。
 #[derive(Clone, Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -24,7 +36,7 @@ pub struct ShellArgs {
     pub command: String,
     /// 工作目录；省略时用进程当前目录。
     pub cwd: Option<String>,
-    /// 超时秒数；省略表示不超时。
+    /// 超时秒数；省略时使用默认超时（300 秒）。
     pub timeout_secs: Option<u64>,
 }
 
@@ -203,21 +215,16 @@ async fn run_command(
     let pid = child.id();
 
     let wait = child.wait_with_output();
-    let output = match args.timeout_secs {
-        None => wait
-            .await
-            .map_err(|e| ToolExecutionError::other(format!("运行 shell 失败：{e}")))?,
-        Some(secs) => match tokio::time::timeout(Duration::from_secs(secs), wait).await {
-            Ok(res) => {
-                res.map_err(|e| ToolExecutionError::other(format!("运行 shell 失败：{e}")))?
-            }
-            Err(_) => {
-                kill_process_tree(pid).await;
-                return Err(ToolExecutionError::timeout(format!(
-                    "命令执行超时（{secs} 秒）"
-                )));
-            }
-        },
+    let timeout = effective_timeout(args.timeout_secs);
+    let output = match tokio::time::timeout(timeout, wait).await {
+        Ok(res) => res.map_err(|e| ToolExecutionError::other(format!("运行 shell 失败：{e}")))?,
+        Err(_) => {
+            kill_process_tree(pid).await;
+            return Err(ToolExecutionError::timeout(format!(
+                "命令执行超时（{} 秒）",
+                timeout.as_secs()
+            )));
+        }
     };
 
     let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
@@ -358,5 +365,13 @@ mod tests {
         let out = rewrite_for_legacy_pwsh("a && b");
         assert!(out.contains("; if($?) {"));
         assert_eq!(rewrite_for_legacy_pwsh("no separators"), "no separators");
+    }
+
+    #[test]
+    fn none_timeout_uses_default_shell_timeout() {
+        assert_eq!(effective_timeout(None), Duration::from_secs(300));
+        assert_eq!(effective_timeout(Some(5)), Duration::from_secs(5));
+        assert_eq!(effective_timeout(Some(0)), Duration::from_secs(1));
+        assert_eq!(DEFAULT_SHELL_TIMEOUT_SECS, 300);
     }
 }
