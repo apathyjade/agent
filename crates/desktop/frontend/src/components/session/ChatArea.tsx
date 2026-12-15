@@ -241,16 +241,15 @@ export function ChatArea() {
         className="flex-1 overflow-y-auto relative"
       >
         <div className="px-6 py-6 max-w-4xl mx-auto">
-          {messages.length === 0 && !isStreaming && (
+          {messages.length === 0 && !isStreaming && !loading && !error ? (
             <div className="flex flex-col items-center justify-center py-24 text-center select-none">
               <Sparkles size={28} className="text-gray-300 dark:text-gray-600 mb-4" />
               <p className="text-sm text-gray-400 dark:text-gray-500 mb-1">暂无消息</p>
               <p className="text-xs text-gray-300 dark:text-gray-600">输入消息开始对话</p>
             </div>
-          )}
-
-          {messages.length > 0 && (
-            <div className="space-y-4">
+          ) : (
+            /* 单一时间线容器：历史消息、工具、子代理、摘要与流式实时内容统一排布，避免脱离时间线。 */
+            <div className="space-y-3">
               {timeline.map((item) => {
                 if (item.kind === 'message') {
                   return <MessageBubble key={item.message.id} message={item.message} />;
@@ -278,65 +277,60 @@ export function ChatArea() {
                 }
                 return <SubagentCard key={item.id} item={item} />;
               })}
-            </div>
-          )}
 
-          {/* Phase indicator */}
-          {isStreaming && currentPhase && activeToolCalls.length === 0 && !streamingContent && (
-            <div className="mt-4 flex items-center gap-2 px-1 py-2">
-              <Loader2 size={12} className="animate-spin text-purple-500" />
-              <span className="text-xs text-purple-500 dark:text-purple-400">
-                {phaseLabel(currentPhase)}
-              </span>
-            </div>
-          )}
+              {/* Phase indicator */}
+              {isStreaming && currentPhase && activeToolCalls.length === 0 && !streamingContent && (
+                <div className="flex items-center gap-2 px-1 py-2">
+                  <Loader2 size={12} className="animate-spin text-purple-500" />
+                  <span className="text-xs text-purple-500 dark:text-purple-400">
+                    {phaseLabel(currentPhase)}
+                  </span>
+                </div>
+              )}
 
-          {/* 正在执行的工具调用 */}
-          {isStreaming && pendingToolCalls.length > 0 && (
-            <div className="mt-4 space-y-2">
-              {pendingToolCalls.map((tc) => (
-                <ToolCallCard
-                  key={tc.id}
-                  name={tc.name.replace(/_/g, ' ')}
-                  args={tc.arguments ? JSON.stringify(tc.arguments) : ''}
-                  result={tc.result || ''}
-                  status={tc.status}
-                />
-              ))}
-            </div>
-          )}
+              {/* 正在执行的工具调用 */}
+              {isStreaming &&
+                pendingToolCalls.map((tc) => (
+                  <ToolCallCard
+                    key={tc.id}
+                    name={tc.name.replace(/_/g, ' ')}
+                    args={tc.arguments ? JSON.stringify(tc.arguments) : ''}
+                    result={tc.result || ''}
+                    status={tc.status}
+                  />
+                ))}
 
-          {/* Streaming content */}
-          {isStreaming && streamingContent && (
-            <div className="mt-4">
-              <StreamingMessage content={streamingContent} />
-            </div>
-          )}
+              {/* Streaming content */}
+              {isStreaming && streamingContent && (
+                <StreamingMessage content={streamingContent} />
+              )}
 
-          {/* Loading */}
-          {loading && !isStreaming && (
-            <div className="mt-4 flex items-center gap-2 px-1">
-              <Loader2 size={12} className="animate-spin text-purple-500" />
-              <span className="text-xs text-gray-400">思考中...</span>
-            </div>
-          )}
+              {/* Loading */}
+              {loading && !isStreaming && (
+                <div className="flex items-center gap-2 px-1">
+                  <Loader2 size={12} className="animate-spin text-purple-500" />
+                  <span className="text-xs text-gray-400">思考中...</span>
+                </div>
+              )}
 
-          {/* Error */}
-          {error && (
-            <div className="mt-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 dark:border-red-800/60 dark:bg-red-900/20">
-              <div className="flex items-center gap-2 text-xs font-medium text-red-600 dark:text-red-400">
-                <XCircle size={13} />
-                <span>Error</span>
-              </div>
-              <div className="mt-1 text-sm text-red-600 dark:text-red-300">
-                {error}
-                <button
-                  onClick={handleRetry}
-                  className="ml-2 text-xs text-purple-600 hover:underline dark:text-purple-400"
-                >
-                  重试
-                </button>
-              </div>
+              {/* Error */}
+              {error && (
+                <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 dark:border-red-800/60 dark:bg-red-900/20">
+                  <div className="flex items-center gap-2 text-xs font-medium text-red-600 dark:text-red-400">
+                    <XCircle size={13} />
+                    <span>Error</span>
+                  </div>
+                  <div className="mt-1 text-sm text-red-600 dark:text-red-300">
+                    {error}
+                    <button
+                      onClick={handleRetry}
+                      className="ml-2 text-xs text-purple-600 hover:underline dark:text-purple-400"
+                    >
+                      重试
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
