@@ -1,11 +1,12 @@
 ---
 type: task
-status: 待验收
+status: 已完成
 req: "[[prd/thinking-chain-and-multi-agent]]"
 id: session-display#1
 change: session-content-display
 progress: 8/8
-verified: 6b56e9c
+verified: b807c10
+completed: 2026-12-16
 ---
 # 会话内容展示升级与子代理内联
 
