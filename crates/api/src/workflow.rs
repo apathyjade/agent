@@ -172,29 +172,12 @@ pub async fn generate_workflow(state: &AppState, description: String) -> Result<
         }
         let provider = providers.get(mid)?;
 
-        let system_prompt = "You are a workflow generator. Given a natural language description, generate a valid workflow YAML following this schema:
-```yaml
-name: string
-description: string
-trigger:
-  type: manual|cron
-  schedule: string (cron expression, only if type=cron)
-steps:
-  - id: string
-    type: tool_call|llm_call|condition
-    # For tool_call:
-    tool: string
-    params: object
-    # For llm_call:
-    prompt: string
-    # For condition:
-    condition: string
-    on_false: end
-```
+        let system_prompt = state
+            .prompt_catalog()
+            .get(agent_core::prompts::ids::WORKFLOW_GENERATE)
+            .to_string();
 
-Only output the YAML, nothing else.";
-
-        provider.prompt(system_prompt, &description).await
+        provider.prompt(&system_prompt, &description).await
     }?;
 
     // 写入工作流目录。

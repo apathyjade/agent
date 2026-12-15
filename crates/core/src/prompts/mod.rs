@@ -34,6 +34,7 @@ const BUILTIN_SOURCES: &[&str] = &[
     include_str!("builtin/routing/decompose.md"),
     include_str!("builtin/routing/clarify.md"),
     include_str!("builtin/routing/scope.md"),
+    include_str!("builtin/workflow/generate.md"),
 ];
 
 /// 提示词分类；关键类别拒绝保存空白正文。

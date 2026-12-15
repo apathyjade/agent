@@ -23,6 +23,7 @@ pub const ROUTING_RERANK: &str = "routing.rerank";
 pub const ROUTING_DECOMPOSE: &str = "routing.decompose";
 pub const ROUTING_CLARIFY: &str = "routing.clarify";
 pub const ROUTING_SCOPE: &str = "routing.scope";
+pub const WORKFLOW_GENERATE: &str = "workflow.generate";
 
 /// 全部已知 id；新增 id 必须同时加内置文件（有覆盖测试）。
 pub const ALL: &[&str] = &[
@@ -49,4 +50,5 @@ pub const ALL: &[&str] = &[
     ROUTING_DECOMPOSE,
     ROUTING_CLARIFY,
     ROUTING_SCOPE,
+    WORKFLOW_GENERATE,
 ];

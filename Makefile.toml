@@ -186,14 +186,20 @@ category = "composite"
 dependencies = ["rust-fmt", "rust-clippy", "ui-typecheck", "rust-test", "ui-build"]
 
 [tasks.docs-check]
-description = "文档与注释规范检查（注释语言 + IPC 文档 + 任务看板 + change 阶段门）"
+description = "文档与注释规范检查（注释语言 + IPC 文档 + 提示词字面量 + 任务看板 + change 阶段门）"
 category = "docs"
 script = [
     "node scripts/check-comment-language.mjs",
     "node scripts/check-ipc-docs.mjs",
+    "node scripts/check-prompt-literals.mjs",
     "node scripts/board-check.mjs",
     "node scripts/flow-check.mjs",
 ]
+
+[tasks.prompt-check]
+description = "检查代码里是否还硬编码着提示词正文"
+category = "docs"
+script = ["node scripts/check-prompt-literals.mjs"]
 
 [tasks.board-check]
 description = "校验任务看板格式与链接（含 tasks.md 进度核对）"
