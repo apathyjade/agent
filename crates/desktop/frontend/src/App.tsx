@@ -143,6 +143,7 @@ function App() {
         return;
       }
       void store.refreshMessages();
+      void store.fetchChildSessions();
     });
     return () => {
       unlisten.then((fn) => fn());

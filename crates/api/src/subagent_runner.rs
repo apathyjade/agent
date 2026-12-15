@@ -69,6 +69,30 @@ impl BackgroundRuns {
         }
     }
 
+    /// 该子会话当前是否有后台任务在跑。
+    pub fn is_running(&self, session_id: &str) -> bool {
+        let task_ids: Vec<String> = self
+            .tasks
+            .lock()
+            .ok()
+            .map(|tasks| {
+                tasks
+                    .iter()
+                    .filter(|(_, slot)| slot.session_id == session_id)
+                    .map(|(task_id, _)| task_id.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+        if task_ids.is_empty() {
+            return false;
+        }
+        self.handles
+            .lock()
+            .ok()
+            .map(|handles| task_ids.iter().any(|id| handles.contains_key(id)))
+            .unwrap_or(false)
+    }
+
     /// 取消某个子会话上仍在跑的任务；没有在跑的任务（或已结束）返回 `None`。
     ///
     /// 会话登记保留：用户之后仍可用同一个 `task_id` 在该子会话里续跑。

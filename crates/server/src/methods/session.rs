@@ -38,6 +38,18 @@ pub async fn list_sessions(state: &AppState, params: &Value) -> Result<Value, Rp
     serde_json::to_value(sessions).map_err(|error| serialization_failure(&error))
 }
 
+/// 列出某个父会话的全部子会话（含运行状态）。
+pub async fn list_children(state: &AppState, params: &Value) -> Result<Value, RpcError> {
+    let children = agent_api::session::list_child_sessions(
+        state,
+        required_str(params, "session_id")?,
+    )
+    .await
+    .map_err(internal)?;
+
+    serde_json::to_value(children).map_err(|error| serialization_failure(&error))
+}
+
 /// 发送消息并流式接收回合。
 ///
 /// 事件通过 `EventSink` 主动推送；本方法的返回值是回合结束时的最终文本，

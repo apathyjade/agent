@@ -23,6 +23,8 @@
   agent_id?: string | null;
   /** 会话类型：primary / subagent */
   kind?: string;
+  /** 子会话当前是否有后台任务在跑（仅 session.list_children 返回） */
+  running?: boolean;
 }
 
 /** 任务调度模式；缺失时按 auto 处理。 */

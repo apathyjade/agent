@@ -8,6 +8,8 @@ pub const INITIALIZE: &str = "initialize";
 pub const SESSION_CREATE: &str = "session.create_session";
 /// 列出会话。
 pub const SESSION_LIST: &str = "session.list_sessions";
+/// 列出某个父会话的全部子会话。
+pub const SESSION_LIST_CHILDREN: &str = "session.list_children";
 /// 发送消息并流式接收回合。
 pub const SESSION_SEND: &str = "session.send_message_stream";
 /// 取消正在进行的回合。

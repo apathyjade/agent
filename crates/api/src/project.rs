@@ -104,10 +104,14 @@ pub async fn delete_project(state: &AppState, id: String) -> Result<()> {
     db.delete_project(&id)
 }
 
-/// 列出某项目下的全部会话（含已归档）。
+/// 列出某项目下的全部会话（含已归档），不含子代理子会话。
 pub async fn get_project_sessions(state: &AppState, project_id: String) -> Result<Vec<DbSession>> {
     let db = state.db.lock().await;
-    db.get_sessions_by_project(&project_id)
+    Ok(db
+        .get_sessions_by_project(&project_id)?
+        .into_iter()
+        .filter(|s| s.kind != "subagent")
+        .collect())
 }
 
 /// 校验前端传入的相对路径，禁止 `..` 越界。

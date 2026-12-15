@@ -122,3 +122,71 @@ async fn missing_session_id_returns_invalid_params() {
         .await;
     assert_eq!(error_code(&outcome), -32602);
 }
+
+#[tokio::test]
+async fn list_children_returns_only_this_parents_children() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = test_server(dir.path());
+
+    let parent = agent_api::session::create_session(
+        server.state(),
+        "父会话".to_string(),
+        "m".to_string(),
+        "p".to_string(),
+        None,
+        None,
+        None,
+    )
+    .await
+    .expect("parent");
+    let other = agent_api::session::create_session(
+        server.state(),
+        "别的会话".to_string(),
+        "m".to_string(),
+        "p".to_string(),
+        None,
+        None,
+        None,
+    )
+    .await
+    .expect("other");
+    let child = {
+        let db = server.state().db.lock().await;
+        db.create_subagent_session(&parent.id, "explorer", "子会话", "m", "p", None)
+            .expect("child")
+    };
+
+    let listed = server
+        .handle(request("session.list_sessions", json!({})))
+        .await;
+    let listed = result_of(&listed);
+    let listed = listed.as_array().expect("sessions");
+    assert!(listed.iter().any(|s| s["id"] == parent.id));
+    assert!(listed.iter().all(|s| s["id"] != child.id));
+
+    let children = server
+        .handle(request(
+            "session.list_children",
+            json!({ "session_id": parent.id }),
+        ))
+        .await;
+    let children = result_of(&children);
+    let children = children.as_array().expect("children");
+    assert_eq!(children.len(), 1);
+    assert_eq!(children[0]["id"], child.id);
+    assert_eq!(children[0]["running"], false);
+    assert_eq!(children[0]["parent_session_id"], parent.id);
+
+    let empty = server
+        .handle(request(
+            "session.list_children",
+            json!({ "session_id": other.id }),
+        ))
+        .await;
+    assert_eq!(result_of(&empty), json!([]));
+
+    let missing = server
+        .handle(request("session.list_children", json!({})))
+        .await;
+    assert_eq!(error_code(&missing), -32602);
+}

@@ -15,6 +15,7 @@ vi.mock('../../api/tauri', () => ({
   getSessionIntentState: vi.fn(),
   getPendingClarification: vi.fn(),
   getSessionTaskState: vi.fn(),
+  listChildSessions: vi.fn().mockResolvedValue([]),
 }));
 
 import * as api from '../../api/tauri';

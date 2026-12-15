@@ -27,6 +27,11 @@ export async function listSessions(
   return rpc('session.list_sessions', { include_archived: includeArchived, project_id: projectId });
 }
 
+/** 列出某个父会话的全部子代理子会话（含运行状态）。 */
+export async function listChildSessions(sessionId: string): Promise<Session[]> {
+  return rpc('session.list_children', { session_id: sessionId });
+}
+
 export async function getSession(id: string): Promise<Session | null> {
   return rpc('session.get_session', { id });
 }

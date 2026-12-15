@@ -1,0 +1,147 @@
+//! 子代理会话可见性：主列表隐藏，父会话内可按父会话查询。
+
+use std::sync::Arc;
+
+use agent_api::state::{AppState, Paths};
+use agent_core::events::RecordingSink;
+
+fn test_state(dir: &std::path::Path) -> Arc<AppState> {
+    let paths = Paths {
+        data_dir: dir.join("data"),
+        config_dir: dir.join("config"),
+        resource_dir: dir.join("resource"),
+    };
+    AppState::new_shared(Arc::new(RecordingSink::default()), paths).expect("AppState")
+}
+
+#[tokio::test]
+async fn main_lists_and_project_sessions_hide_subagent_sessions() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let state = test_state(dir.path());
+
+    let project = agent_api::project::create_project(
+        &state,
+        "P".to_string(),
+        dir.path().join("ws").to_string_lossy().to_string(),
+    )
+    .await
+    .expect("project");
+
+    let parent = agent_api::session::create_session(
+        &state,
+        "父会话".to_string(),
+        "model-a".to_string(),
+        "provider-a".to_string(),
+        None,
+        None,
+        Some(project.id.clone()),
+    )
+    .await
+    .expect("parent session");
+
+    let child = {
+        let db = state.db.lock().await;
+        db.create_subagent_session(&parent.id, "explorer", "子会话", "model-a", "provider-a", None)
+            .expect("child session")
+    };
+
+    let all = agent_api::session::list_sessions(&state, Some(true), None)
+        .await
+        .expect("list sessions");
+    assert!(all.iter().any(|s| s.id == parent.id), "父会话应保留");
+    assert!(
+        all.iter().all(|s| s.kind != "subagent"),
+        "主列表不得包含子代理会话"
+    );
+
+    let by_project = agent_api::session::list_sessions(
+        &state,
+        Some(true),
+        Some(project.id.clone()),
+    )
+    .await
+    .expect("list by project");
+    assert!(by_project.iter().any(|s| s.id == parent.id));
+    assert!(
+        by_project.iter().all(|s| s.id != child.id),
+        "按项目过滤也不得包含子会话"
+    );
+
+    agent_api::session::archive_session(&state, child.id.clone())
+        .await
+        .expect("archive child");
+    let archived = agent_api::session::list_archived_sessions(&state)
+        .await
+        .expect("archived sessions");
+    assert!(
+        archived.iter().all(|s| s.id != child.id),
+        "归档列表也不得包含子会话"
+    );
+
+    let project_sessions = agent_api::project::get_project_sessions(&state, project.id.clone())
+        .await
+        .expect("project sessions");
+    assert!(project_sessions.iter().any(|s| s.id == parent.id));
+    assert!(
+        project_sessions.iter().all(|s| s.id != child.id),
+        "项目会话列表不得包含子会话"
+    );
+}
+
+#[tokio::test]
+async fn list_child_sessions_returns_only_children_of_parent() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let state = test_state(dir.path());
+
+    let parent_a = agent_api::session::create_session(
+        &state,
+        "A".to_string(),
+        "m".to_string(),
+        "p".to_string(),
+        None,
+        None,
+        None,
+    )
+    .await
+    .expect("parent A");
+    let parent_b = agent_api::session::create_session(
+        &state,
+        "B".to_string(),
+        "m".to_string(),
+        "p".to_string(),
+        None,
+        None,
+        None,
+    )
+    .await
+    .expect("parent B");
+
+    let (a1, a2, b1) = {
+        let db = state.db.lock().await;
+        let a1 = db
+            .create_subagent_session(&parent_a.id, "explorer", "A1", "m", "p", None)
+            .expect("A1");
+        let a2 = db
+            .create_subagent_session(&parent_a.id, "reviewer", "A2", "m", "p", None)
+            .expect("A2");
+        let b1 = db
+            .create_subagent_session(&parent_b.id, "explorer", "B1", "m", "p", None)
+            .expect("B1");
+        (a1, a2, b1)
+    };
+
+    let children = agent_api::session::list_child_sessions(&state, parent_a.id.clone())
+        .await
+        .expect("children of A");
+    assert_eq!(children.len(), 2);
+    assert!(children.iter().all(|c| !c.running));
+    let ids: Vec<&str> = children.iter().map(|c| c.session.id.as_str()).collect();
+    assert!(ids.contains(&a1.id.as_str()));
+    assert!(ids.contains(&a2.id.as_str()));
+    assert!(!ids.contains(&b1.id.as_str()));
+
+    let none = agent_api::session::list_child_sessions(&state, "missing".to_string())
+        .await
+        .expect("missing parent");
+    assert!(none.is_empty(), "不存在的父会话返回空数组");
+}

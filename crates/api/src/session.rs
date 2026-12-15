@@ -325,7 +325,12 @@ pub(crate) fn initial_intent_binding() -> (Option<String>, &'static str) {
     (None, MODE_NONE)
 }
 
-/// 列出会话，默认不含已归档。
+/// 子代理会话只在父会话内查看，不出现在任何主列表。
+fn is_subagent(session: &DbSession) -> bool {
+    session.kind == "subagent"
+}
+
+/// 列出会话，默认不含已归档；子代理子会话永远不返回。
 ///
 /// - `include_archived`：`Some(true)` 时连同归档会话一起返回，`None`/`false` 只返回未归档。
 /// - `project_id`：`Some(id)` 时只返回该项目下的会话，`None` 表示不按项目过滤。
@@ -340,11 +345,40 @@ pub async fn list_sessions(
     } else {
         db.list_sessions()?
     };
+    let all: Vec<DbSession> = all.into_iter().filter(|s| !is_subagent(s)).collect();
     if include_archived.unwrap_or(false) {
         Ok(all)
     } else {
         Ok(all.into_iter().filter(|s| !s.archived).collect())
     }
+}
+
+/// 子会话列表项：会话字段平铺，附加该子会话当前是否有后台任务在跑。
+#[derive(Debug, Clone, Serialize)]
+pub struct ChildSessionInfo {
+    #[serde(flatten)]
+    pub session: DbSession,
+    pub running: bool,
+}
+
+/// 列出某个父会话的全部子会话（按创建时间升序），并标注运行状态。
+///
+/// 父会话不存在或没有子会话时返回空数组，不报错。
+pub async fn list_child_sessions(
+    state: &AppState,
+    parent_session_id: String,
+) -> Result<Vec<ChildSessionInfo>> {
+    let children = {
+        let db = state.db.lock().await;
+        db.child_sessions(&parent_session_id)?
+    };
+    Ok(children
+        .into_iter()
+        .map(|session| ChildSessionInfo {
+            running: state.background.is_running(&session.id),
+            session,
+        })
+        .collect())
 }
 
 /// 把会话标记为已归档（不删除数据）。
@@ -359,11 +393,14 @@ pub async fn unarchive_session(state: &AppState, id: String) -> Result<()> {
     db.set_session_archived(&id, false)
 }
 
-/// 只列出已归档会话，供归档视图使用。
+/// 只列出已归档会话，供归档视图使用；不含子代理子会话。
 pub async fn list_archived_sessions(state: &AppState) -> Result<Vec<DbSession>> {
     let db = state.db.lock().await;
     let all = db.list_sessions()?;
-    Ok(all.into_iter().filter(|s| s.archived).collect())
+    Ok(all
+        .into_iter()
+        .filter(|s| s.archived && !is_subagent(s))
+        .collect())
 }
 
 /// 按 id 读取单个会话；不存在时返回 `Ok(None)`（而不是错误），

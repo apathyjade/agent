@@ -7,6 +7,7 @@ import {
   ArrowDown,
   FileText,
   History,
+  Bot,
 } from 'lucide-react';
 import { useStore } from '../../store';
 import { MessageBubble } from './MessageBubble';
@@ -20,6 +21,7 @@ import { TaskPanel } from './TaskPanel';
 import { IntentResolvedBadge, IntentUncertaintyNotice } from './IntentResolvedBadge';
 import { ToolApprovalBar } from './ToolApprovalBar';
 import { SessionLogPanel } from './SessionLogPanel';
+import { SubagentPanel } from './SubagentPanel';
 import { ClarifyPrompt } from './ClarifyPrompt';
 import type { Message } from '../../types';
 
@@ -92,6 +94,9 @@ export function ChatArea() {
   const currentTurnIntent = useStore((s) => s.currentTurnIntent);
   const clarifyPrompt = useStore((s) => s.clarifyPrompt);
   const openSessionLog = useStore((s) => s.openSessionLog);
+  const childSessions = useStore((s) => s.childSessions);
+  const openSubagentPanel = useStore((s) => s.openSubagentPanel);
+  const fetchChildSessions = useStore((s) => s.fetchChildSessions);
 
   // 拆解确认卡（受控）
   const planConfirmOpen = useStore((s) => s.planConfirmOpen);
@@ -140,6 +145,10 @@ export function ChatArea() {
 
   useEffect(() => {
     if (currentSession?.id) fetchSummaries(currentSession.id);
+  }, [currentSession?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (currentSession?.id) void fetchChildSessions(currentSession.id);
   }, [currentSession?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Esc key to cancel autonomous execution
@@ -198,6 +207,17 @@ export function ChatArea() {
           })()}
         </div>
         <div className="flex items-center gap-3 text-[11px] text-gray-400 dark:text-gray-500 flex-shrink-0 ml-3">
+          {childSessions.length > 0 && (
+            <button
+              type="button"
+              onClick={openSubagentPanel}
+              title="查看子代理"
+              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded hover:bg-gray-100 dark:hover:bg-gray-800 text-gray-500 dark:text-gray-400"
+            >
+              <Bot size={12} />
+              子代理 {childSessions.length}
+            </button>
+          )}
           <button
             type="button"
             onClick={openSessionLog}
@@ -430,6 +450,7 @@ export function ChatArea() {
       </div>
       </div>
       <SessionLogPanel />
+      <SubagentPanel />
     </div>
   );
 }

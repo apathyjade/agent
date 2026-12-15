@@ -22,6 +22,7 @@ import type {
   TurnLogSummary,
 } from '../api/session';
 import { buildPlanConfirmIntents } from '../api/plan';
+import { cancelSubagent } from '../api/agents';
 import * as api from '../api/tauri';
 import { applyStreamChunk } from './streamChunk';
 
@@ -77,6 +78,17 @@ export interface SessionSlice {
   sessionLogOpen: boolean;
   llmTracesByTurn: Record<string, LlmTraceSummary[]>;
   panelWidth: number;
+
+  // ── 子代理会话（仅父会话内查看）──
+  childSessions: Session[];
+  subagentPanelOpen: boolean;
+  selectedChildSessionId: string | null;
+  childMessages: Message[];
+  fetchChildSessions: (parentId?: string) => Promise<void>;
+  openSubagentPanel: () => void;
+  closeSubagentPanel: () => void;
+  selectChildSession: (childId: string) => Promise<void>;
+  cancelChildSession: (childId: string) => Promise<void>;
   /** 当前会话的清单 / DAG；由任务工具推送填充。 */
   taskState: TaskState | null;
 
@@ -183,6 +195,10 @@ export const createSessionSlice: StateCreator<any, [], [], SessionSlice> = (set,
   liveTurnLog: null,
   sessionLogs: [],
   sessionLogOpen: false,
+  childSessions: [],
+  subagentPanelOpen: false,
+  selectedChildSessionId: null,
+  childMessages: [],
   llmTracesByTurn: {},
   panelWidth: (() => {
     try {
@@ -231,6 +247,10 @@ export const createSessionSlice: StateCreator<any, [], [], SessionSlice> = (set,
         sessions: [conv, ...state.sessions],
         currentSession: conv,
         messages: [],
+        childSessions: [],
+        subagentPanelOpen: false,
+        selectedChildSessionId: null,
+        childMessages: [],
         loading: false,
         error: null,
       }));
@@ -254,8 +274,19 @@ export const createSessionSlice: StateCreator<any, [], [], SessionSlice> = (set,
             console.error('Failed to parse session messages:', err);
           }
         }
-        set({ currentSession: conv, messages, currentTurnIntent: null, clarifyPrompt: null, loading: false });
+        set({
+          currentSession: conv,
+          messages,
+          currentTurnIntent: null,
+          clarifyPrompt: null,
+          childSessions: [],
+          subagentPanelOpen: false,
+          selectedChildSessionId: null,
+          childMessages: [],
+          loading: false,
+        });
         await get().fetchSessionIntentState(id);
+        void get().fetchChildSessions(id);
         // 恢复上次落库的清单 / DAG；解析失败按无状态处理，不影响聊天。
         try {
           const record = await api.getSessionTaskState(id);
@@ -381,6 +412,10 @@ export const createSessionSlice: StateCreator<any, [], [], SessionSlice> = (set,
       planDraftContent: null,
       planUserMessageId: null,
       clarifyPrompt: null,
+      childSessions: [],
+      subagentPanelOpen: false,
+      selectedChildSessionId: null,
+      childMessages: [],
     });
   },
 
@@ -547,6 +582,52 @@ export const createSessionSlice: StateCreator<any, [], [], SessionSlice> = (set,
   },
 
   closeSessionLog: () => set({ sessionLogOpen: false }),
+
+  // ── 子代理会话 ──
+
+  fetchChildSessions: async (parentId) => {
+    const id = parentId ?? get().currentSession?.id;
+    if (!id) return;
+    try {
+      const childSessions = await api.listChildSessions(id);
+      // 会话已切换：丢弃过期结果，避免把别的父会话子列表写进当前视图。
+      if (get().currentSession?.id !== id) return;
+      set({ childSessions });
+    } catch (err) {
+      console.error('Failed to fetch child sessions:', err);
+    }
+  },
+
+  openSubagentPanel: () => {
+    set({ subagentPanelOpen: true, selectedChildSessionId: null, childMessages: [] });
+    void get().fetchChildSessions();
+  },
+
+  closeSubagentPanel: () =>
+    set({ subagentPanelOpen: false, selectedChildSessionId: null, childMessages: [] }),
+
+  selectChildSession: async (childId) => {
+    set({ selectedChildSessionId: childId, childMessages: [] });
+    try {
+      const childMessages = await api.getMessages(childId);
+      if (get().selectedChildSessionId !== childId) return;
+      set({ childMessages });
+    } catch (err) {
+      console.error('Failed to fetch child session messages:', err);
+    }
+  },
+
+  cancelChildSession: async (childId) => {
+    try {
+      await cancelSubagent(childId);
+      await get().fetchChildSessions();
+      if (get().selectedChildSessionId === childId) {
+        await get().selectChildSession(childId);
+      }
+    } catch (err) {
+      console.error('Failed to cancel child session:', err);
+    }
+  },
 
   setPanelWidth: (width) => {
     const panelWidth = Math.min(900, Math.max(360, Math.round(width)));

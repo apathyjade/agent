@@ -1,10 +1,9 @@
 import { useState, useEffect, useCallback } from 'react';
-import { Plus, Trash2, MessageSquare, Kanban, X, Square } from 'lucide-react';
+import { Plus, Trash2, MessageSquare, Kanban, X } from 'lucide-react';
 import { Popconfirm, Dropdown } from 'antd';
 import { Col } from '@jelper/component';
 import { useStore } from '../../store';
 import * as mgmt from '../../api/management';
-import * as agentApi from '../../api/agents';
 import type { Project, Session } from '../../types';
 
 export function Sidebar() {
@@ -15,7 +14,6 @@ export function Sidebar() {
     deleteSession,
     updateSessionTitle,
     archiveSession,
-    fetchSessions,
     activeProjectId,
     setActiveProjectId,
   } = useStore();
@@ -64,7 +62,9 @@ export function Sidebar() {
   }, []);
 
   // ── Session grouping ──
-  const filteredSessions = sessions.filter((s) => (showArchived ? s.archived : !s.archived));
+  const filteredSessions = sessions.filter(
+    (s) => s.kind !== 'subagent' && (showArchived ? s.archived : !s.archived),
+  );
 
   const sessionsByProject = new Map<string | null, Session[]>();
   for (const sess of filteredSessions) {
@@ -159,20 +159,11 @@ export function Sidebar() {
   const getMostRecentSession = useCallback(
     (projectId: string): Session | undefined => {
       return sessions
-        .filter((s) => s.project_id === projectId && !s.archived)
+        .filter((s) => s.project_id === projectId && !s.archived && s.kind !== 'subagent')
         .sort((a, b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime())[0];
     },
     [sessions],
   );
-
-  const handleCancelSubagent = async (sessionId: string) => {
-    try {
-      await agentApi.cancelSubagent(sessionId);
-      await fetchSessions();
-    } catch (err) {
-      console.error('Failed to cancel subagent:', err);
-    }
-  };
 
   const handleDeleteProject = async (projectId: string) => {    try {
       await mgmt.deleteProject(projectId);
@@ -201,29 +192,9 @@ export function Sidebar() {
           autoFocus
         />
       ) : (
-        <span className="title">
-          {sess.kind === 'subagent' && (
-            <span className="text-[10px] text-purple-500 dark:text-purple-400 mr-1">[子代理]</span>
-          )}
-          {sess.title}
-        </span>
+        <span className="title">{sess.title}</span>
       )}
       <div className="actions" onClick={(e) => e.stopPropagation()}>
-        {sess.kind === 'subagent' && (
-          <Popconfirm
-            title="停止这个子代理任务？"
-            onConfirm={() => handleCancelSubagent(sess.id)}
-            okText="停止"
-            cancelText="取消"
-            placement="right"
-            okButtonProps={{ danger: true, size: 'small' }}
-            cancelButtonProps={{ size: 'small' }}
-          >
-            <button title="停止任务">
-              <Square size={12} />
-            </button>
-          </Popconfirm>
-        )}
         <Popconfirm
           title={showArchived ? '确认删除此会话？' : '确认归档此会话？'}
           onConfirm={() => (showArchived ? deleteSession(sess.id) : archiveSession(sess.id))}

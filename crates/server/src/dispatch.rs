@@ -82,6 +82,9 @@ impl Server {
             methods::SESSION_LIST => {
                 session_methods::list_sessions(&self.state, &request.params).await
             }
+            methods::SESSION_LIST_CHILDREN => {
+                session_methods::list_children(&self.state, &request.params).await
+            }
             methods::SESSION_SEND => {
                 session_methods::send_message_stream(&self.state, &request.params).await
             }
