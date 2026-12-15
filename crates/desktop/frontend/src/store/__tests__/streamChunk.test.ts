@@ -1,0 +1,82 @@
+import { describe, expect, it, vi } from 'vitest';
+import { create } from 'zustand';
+import { applyStreamChunk } from '../streamChunk';
+import type { AppState } from '../index';
+import type { Message, Session } from '../../types';
+
+const session: Session = {
+  id: 's1',
+  title: '会话',
+  model_id: 'm',
+  created_at: '',
+  updated_at: '',
+};
+
+function setup(initialMessages: Message[] = []) {
+  const store = create<Partial<AppState>>((set, get) => ({
+    messages: initialMessages,
+    streamingContent: '',
+    activeToolCalls: [],
+    currentPhase: null,
+    loading: true,
+    isStreaming: true,
+    fetchSummaries: vi.fn(),
+    setState: set,
+    getState: get,
+  }));
+  // 用真实 set/get 驱动；把缺省字段补齐为可选访问所需形态。
+  return {
+    store,
+    apply: (chunk: Parameters<typeof applyStreamChunk>[2]) =>
+      applyStreamChunk(
+        store.setState as never,
+        store.getState as never,
+        chunk,
+        { id: session.id },
+      ),
+  };
+}
+
+describe('applyStreamChunk 正文与工具顺序', () => {
+  it('工具调用分片到达前先落已流式正文', () => {
+    const { store, apply } = setup();
+
+    apply({ content: '先说明一下', done: false });
+    apply({
+      content: '',
+      done: false,
+      tool_calls: [
+        {
+          id: 't1',
+          name: 'calculator',
+          status: 'completed',
+          result: '42',
+        },
+      ],
+    });
+
+    const messages = store.getState().messages ?? [];
+    expect(messages).toHaveLength(2);
+    expect(messages[0].role).toBe('assistant');
+    expect(messages[0].content).toBe('先说明一下');
+    expect(messages[1].role).toBe('tool');
+    expect(store.getState().streamingContent).toBe('');
+  });
+
+  it('工具之后的新正文在 done 时追加在工具消息之后', () => {
+    const { store, apply } = setup();
+
+    apply({ content: '正文A', done: false });
+    apply({
+      content: '',
+      done: false,
+      tool_calls: [{ id: 't1', name: 'calculator', status: 'completed', result: '42' }],
+    });
+    apply({ content: '正文B', done: false });
+    apply({ content: '', done: true });
+
+    const roles = (store.getState().messages ?? []).map((m) => m.role);
+    expect(roles).toEqual(['assistant', 'tool', 'assistant']);
+    expect(store.getState().messages?.[2].content).toBe('正文B');
+  });
+});

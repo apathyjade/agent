@@ -25,7 +25,13 @@ export interface UISlice {
   streamingContent: string;
   isStreaming: boolean;
   currentPhase: string | null;
-  activeToolCalls: Array<{ id: string; name: string; status: string; result?: string }>;
+  activeToolCalls: Array<{
+    id: string;
+    name: string;
+    status: string;
+    result?: string;
+    arguments?: unknown;
+  }>;
   darkMode: boolean;
   toasts: Toast[];
   currentView: AppView;

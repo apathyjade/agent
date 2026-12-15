@@ -1,16 +1,16 @@
-import { useState, useRef, useEffect, useCallback, memo } from 'react';
+import { useState, useRef, useEffect, useCallback, useMemo, memo } from 'react';
 import {
   Loader2,
   Sparkles,
-  CheckCircle,
-  XCircle,
   ArrowDown,
   FileText,
   History,
-  Bot,
+  XCircle,
 } from 'lucide-react';
 import { useStore } from '../../store';
-import { MessageBubble } from './MessageBubble';
+import { MessageBubble, ToolCallCard } from './MessageBubble';
+import { SubagentCard } from './SubagentCard';
+import { buildSessionTimeline } from './sessionTimeline';
 import { ChatInput } from './ChatInput';
 import { ExecutionStatusBar } from '../management/ExecutionStatusBar';
 import { PlanTimeline } from './PlanTimeline';
@@ -21,22 +21,23 @@ import { TaskPanel } from './TaskPanel';
 import { IntentResolvedBadge, IntentUncertaintyNotice } from './IntentResolvedBadge';
 import { ToolApprovalBar } from './ToolApprovalBar';
 import { SessionLogPanel } from './SessionLogPanel';
-import { SubagentPanel } from './SubagentPanel';
 import { ClarifyPrompt } from './ClarifyPrompt';
-import type { Message } from '../../types';
 
 const StreamingMessage = memo(function StreamingMessage({ content }: { content: string }) {
   return (
-    <div className="group">
-      <hr className="tui-divider" />
-      <div className="tui-header">
-        <Sparkles size={12} className="text-purple-500" />
-        <span className="text-purple-500 font-semibold">Agent</span>
-        <span className="tui-cursor">streaming</span>
+    <div className="flex gap-3">
+      <div className="mt-0.5 flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-full bg-purple-100 text-purple-600 dark:bg-purple-900/50 dark:text-purple-300">
+        <Sparkles size={14} />
       </div>
-      <div className="tui-content">
-        {content}
-        <span className="tui-cursor" />
+      <div className="min-w-0 flex-1 rounded-xl border border-gray-200/80 bg-white px-4 py-3 shadow-sm dark:border-gray-700 dark:bg-gray-800/50">
+        <div className="mb-2 flex items-center gap-2 text-[11px] text-gray-400 dark:text-gray-500">
+          <span className="font-semibold text-purple-600 dark:text-purple-400">Agent</span>
+          <span className="tui-cursor">生成中</span>
+        </div>
+        <div className="text-sm leading-relaxed whitespace-pre-wrap break-words text-gray-800 dark:text-gray-100">
+          {content}
+          <span className="tui-cursor" />
+        </div>
       </div>
     </div>
   );
@@ -51,30 +52,23 @@ const SummaryDivider = memo(function SummaryDivider({
 }) {
   const [expanded, setExpanded] = useState(false);
   return (
-    <div className="group">
-      <hr className="tui-divider" />
-      <div className="tui-header cursor-pointer select-none" onClick={() => setExpanded(!expanded)}>
+    <div className="rounded-xl border border-amber-200/70 bg-amber-50/60 dark:border-amber-800/50 dark:bg-amber-900/10">
+      <button
+        type="button"
+        className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs select-none"
+        onClick={() => setExpanded((v) => !v)}
+      >
         <FileText size={12} className="text-amber-500" />
-        <span className="text-amber-600 dark:text-amber-400 font-medium">Summary</span>
+        <span className="font-medium text-amber-600 dark:text-amber-400">摘要</span>
         <span className="text-gray-400">{messageCount} messages compressed</span>
-        <span className="ml-auto text-gray-400">{expanded ? 'hide' : 'show'}</span>
-      </div>
+        <span className="ml-auto text-gray-400">{expanded ? '收起' : '展开'}</span>
+      </button>
       {expanded && (
-        <div className="text-xs text-gray-500 dark:text-gray-400 leading-relaxed px-1 py-2">
+        <div className="border-t border-amber-200/60 px-3 py-2 text-xs leading-relaxed text-gray-600 dark:border-amber-800/40 dark:text-gray-300">
           {summary}
         </div>
       )}
     </div>
-  );
-});
-
-const MessageList = memo(function MessageList({ messages }: { messages: Message[] }) {
-  return (
-    <>
-      {messages.map((msg) => (
-        <MessageBubble key={msg.id} message={msg} />
-      ))}
-    </>
   );
 });
 
@@ -95,7 +89,6 @@ export function ChatArea() {
   const clarifyPrompt = useStore((s) => s.clarifyPrompt);
   const openSessionLog = useStore((s) => s.openSessionLog);
   const childSessions = useStore((s) => s.childSessions);
-  const openSubagentPanel = useStore((s) => s.openSubagentPanel);
   const fetchChildSessions = useStore((s) => s.fetchChildSessions);
 
   // 拆解确认卡（受控）
@@ -116,6 +109,17 @@ export function ChatArea() {
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const messagesContainerRef = useRef<HTMLDivElement>(null);
   const autoScrollTimeoutRef = useRef<number | null>(null);
+
+  const timeline = useMemo(
+    () => buildSessionTimeline(messages, childSessions),
+    [messages, childSessions],
+  );
+
+  // 仍在执行的调用显示在底部实时区；已落库的调用已进入时间线，不重复展示。
+  const pendingToolCalls = useMemo(
+    () => activeToolCalls.filter((tc) => tc.status === 'calling'),
+    [activeToolCalls],
+  );
 
   const scrollToBottom = useCallback((behavior: ScrollBehavior = 'smooth') => {
     if (messagesEndRef.current) {
@@ -182,7 +186,7 @@ export function ChatArea() {
   if (!currentSession) return null;
 
   return (
-    <div className="h-full min-w-0 flex flex-row bg-white dark:bg-gray-900 transition-colors">
+    <div className="h-full min-w-0 flex flex-row bg-gray-50/50 dark:bg-gray-900 transition-colors">
       <div className="h-full min-w-0 flex-1 flex flex-col">
       {/* Top status bar — session context badges */}
       <div className="flex items-center justify-between px-6 py-2.5 border-b border-gray-100 dark:border-gray-700 bg-white/80 dark:bg-gray-900/80 backdrop-blur-sm flex-shrink-0">
@@ -207,17 +211,6 @@ export function ChatArea() {
           })()}
         </div>
         <div className="flex items-center gap-3 text-[11px] text-gray-400 dark:text-gray-500 flex-shrink-0 ml-3">
-          {childSessions.length > 0 && (
-            <button
-              type="button"
-              onClick={openSubagentPanel}
-              title="查看子代理"
-              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded hover:bg-gray-100 dark:hover:bg-gray-800 text-gray-500 dark:text-gray-400"
-            >
-              <Bot size={12} />
-              子代理 {childSessions.length}
-            </button>
-          )}
           <button
             type="button"
             onClick={openSessionLog}
@@ -256,11 +249,32 @@ export function ChatArea() {
             </div>
           )}
 
-          <MessageList messages={messages} />
+          {messages.length > 0 && (
+            <div className="space-y-4">
+              {timeline.map((item) => {
+                if (item.kind === 'message') {
+                  return <MessageBubble key={item.message.id} message={item.message} />;
+                }
+                if (item.kind === 'tool') {
+                  return (
+                    <ToolCallCard
+                      key={item.id}
+                      name={item.name}
+                      args={item.args}
+                      result={item.result}
+                      status={item.status}
+                      createdAt={item.createdAt}
+                    />
+                  );
+                }
+                return <SubagentCard key={item.id} item={item} />;
+              })}
+            </div>
+          )}
 
           {/* Summary dividers */}
           {summaries.length > 0 && messages.length > 0 && (
-            <div className="space-y-0">
+            <div className="mt-4 space-y-2">
               {summaries.map((s) => (
                 <SummaryDivider
                   key={s.id}
@@ -273,7 +287,7 @@ export function ChatArea() {
 
           {/* Phase indicator */}
           {isStreaming && currentPhase && activeToolCalls.length === 0 && !streamingContent && (
-            <div className="flex items-center gap-2 px-6 py-2">
+            <div className="mt-4 flex items-center gap-2 px-1 py-2">
               <Loader2 size={12} className="animate-spin text-purple-500" />
               <span className="text-xs text-purple-500 dark:text-purple-400">
                 {phaseLabel(currentPhase)}
@@ -281,106 +295,48 @@ export function ChatArea() {
             </div>
           )}
 
-          {/* Process steps — tool calls & phase info shown inline */}
-          {isStreaming && (
-            <div className="space-y-0">
-              {/* Pre-stream phase hint */}
-              {currentPhase && activeToolCalls.length === 0 && !streamingContent && (
-                <div className="group">
-                  <hr className="tui-divider" />
-                  <div className="tui-header">
-                    <Loader2 size={12} className="animate-spin text-purple-500" />
-                    <span className="text-purple-600 dark:text-purple-400">
-                      {phaseLabel(currentPhase)}
-                    </span>
-                  </div>
-                </div>
-              )}
-
-              {/* Tool call & result cards */}
-              {activeToolCalls.map((tc) => (
-                <div key={tc.id} className="group">
-                  <hr className="tui-divider" />
-                  <div className="tui-header">
-                    {tc.status === 'calling' && (
-                      <>
-                        <Loader2 size={12} className="animate-spin text-orange-500" />
-                        <span className="text-orange-600 dark:text-orange-400 font-medium">
-                          正在执行: {tc.name.replace(/_/g, ' ')}
-                        </span>
-                      </>
-                    )}
-                    {tc.status === 'completed' && (
-                      <>
-                        <CheckCircle size={12} className="text-green-500" />
-                        <span className="text-green-600 dark:text-green-400 font-medium">
-                          已完成: {tc.name.replace(/_/g, ' ')}
-                        </span>
-                      </>
-                    )}
-                    {tc.status === 'failed' && (
-                      <>
-                        <XCircle size={12} className="text-red-500" />
-                        <span className="text-red-600 dark:text-red-400 font-medium">
-                          执行失败: {tc.name.replace(/_/g, ' ')}
-                        </span>
-                      </>
-                    )}
-                  </div>
-                  {(tc.status === 'completed' || tc.status === 'failed') && tc.result && (
-                    <div
-                      className={`mx-1 my-1.5 p-2 rounded-lg text-xs font-mono whitespace-pre-wrap max-h-48 overflow-y-auto ${
-                        tc.status === 'failed'
-                          ? 'bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 text-red-700 dark:text-red-300'
-                          : 'bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-gray-600 dark:text-gray-400'
-                      }`}
-                    >
-                      {tc.status === 'failed'
-                        ? tc.result.replace(/^Tool execution error: /, '')
-                        : (() => {
-                            try {
-                              const json = JSON.parse(tc.result);
-                              return JSON.stringify(json, null, 2);
-                            } catch {
-                              return tc.result.length > 500
-                                ? tc.result.substring(0, 500) + '...'
-                                : tc.result;
-                            }
-                          })()}
-                    </div>
-                  )}
-                </div>
+          {/* 正在执行的工具调用 */}
+          {isStreaming && pendingToolCalls.length > 0 && (
+            <div className="mt-4 space-y-2">
+              {pendingToolCalls.map((tc) => (
+                <ToolCallCard
+                  key={tc.id}
+                  name={tc.name.replace(/_/g, ' ')}
+                  args={tc.arguments ? JSON.stringify(tc.arguments) : ''}
+                  result={tc.result || ''}
+                  status={tc.status}
+                />
               ))}
             </div>
           )}
 
           {/* Streaming content */}
-          {isStreaming && streamingContent && <StreamingMessage content={streamingContent} />}
+          {isStreaming && streamingContent && (
+            <div className="mt-4">
+              <StreamingMessage content={streamingContent} />
+            </div>
+          )}
 
           {/* Loading */}
           {loading && !isStreaming && (
-            <div className="group">
-              <hr className="tui-divider" />
-              <div className="tui-header">
-                <Loader2 size={10} className="animate-spin text-purple-500" />
-                <span className="text-gray-400">思考中...</span>
-              </div>
+            <div className="mt-4 flex items-center gap-2 px-1">
+              <Loader2 size={12} className="animate-spin text-purple-500" />
+              <span className="text-xs text-gray-400">思考中...</span>
             </div>
           )}
 
           {/* Error */}
           {error && (
-            <div className="group">
-              <hr className="tui-divider" />
-              <div className="tui-header">
-                <XCircle size={12} className="text-red-500" />
-                <span className="text-red-500 font-medium">Error</span>
+            <div className="mt-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 dark:border-red-800/60 dark:bg-red-900/20">
+              <div className="flex items-center gap-2 text-xs font-medium text-red-600 dark:text-red-400">
+                <XCircle size={13} />
+                <span>Error</span>
               </div>
-              <div className="text-sm text-red-600 dark:text-red-400 px-1 py-2">
+              <div className="mt-1 text-sm text-red-600 dark:text-red-300">
                 {error}
                 <button
                   onClick={handleRetry}
-                  className="ml-2 text-purple-600 dark:text-purple-400 hover:underline text-xs"
+                  className="ml-2 text-xs text-purple-600 hover:underline dark:text-purple-400"
                 >
                   重试
                 </button>
@@ -450,7 +406,6 @@ export function ChatArea() {
       </div>
       </div>
       <SessionLogPanel />
-      <SubagentPanel />
     </div>
   );
 }

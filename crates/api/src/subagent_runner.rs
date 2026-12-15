@@ -33,6 +33,7 @@ struct TaskSlot {
 /// 被取消的任务信息：用于向父会话回报「已取消」。
 #[derive(Debug, Clone)]
 pub struct CancelledTask {
+    pub session_id: String,
     pub parent_session_id: String,
     pub agent_id: String,
 }
@@ -113,6 +114,7 @@ impl BackgroundRuns {
         handle.abort();
         log::info!("subagent task '{}' cancelled", task_id);
         Some(CancelledTask {
+            session_id: slot.session_id,
             parent_session_id: slot.parent_session_id,
             agent_id: slot.agent_id,
         })
@@ -239,6 +241,7 @@ impl SubagentRunner for BackgroundRuns {
             task_id: task_id.clone(),
             session_id: child_id.clone(),
         };
+        let child_id_for_report = child_id.clone();
 
         let state_for_task = state.clone();
         let parent_id = request.parent_session_id.clone();
@@ -261,7 +264,7 @@ impl SubagentRunner for BackgroundRuns {
                 Ok(text) => format!("[{agent_id}] {text}"),
                 Err(error) => format!("[{agent_id}] 失败：{error}"),
             };
-            deliver_report(&state_for_task, &parent_id, &report).await;
+            deliver_report(&state_for_task, &parent_id, &child_id_for_report, &report).await;
 
             // 任务已结束：句柄本身没有保留价值，及时回收。
             if let Ok(mut handles) = state_for_task.background.handles.lock() {
@@ -298,31 +301,41 @@ pub async fn cancel_task(state: &AppState, session_id: &str) -> bool {
     };
     let report = format!("[{}] 已取消", cancelled.agent_id);
     // 取消是用户主动操作：立刻回报，不排队等父回合空闲。
-    deliver_now(state, &cancelled.parent_session_id, &report).await;
+    deliver_now(state, &cancelled.parent_session_id, &cancelled.session_id, &report).await;
     true
 }
 
 /// 把子代理结果写进父会话并通知前端；父回合进行中时排队等待。
-async fn deliver_report(state: &AppState, parent_session_id: &str, report: &str) {
+async fn deliver_report(
+    state: &AppState,
+    parent_session_id: &str,
+    child_session_id: &str,
+    report: &str,
+) {
     for _ in 0..DELIVERY_ATTEMPTS {
         if state.turn_logs.turn_for_session(parent_session_id).is_none() {
             break;
         }
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
-    deliver_now(state, parent_session_id, report).await;
+    deliver_now(state, parent_session_id, child_session_id, report).await;
 }
 
 /// 不等待父回合空闲，直接落库并通知。
-async fn deliver_now(state: &AppState, parent_session_id: &str, report: &str) {
+async fn deliver_now(
+    state: &AppState,
+    parent_session_id: &str,
+    child_session_id: &str,
+    report: &str,
+) {
     let message = Message {
         id: uuid::Uuid::new_v4().to_string(),
         session_id: parent_session_id.to_string(),
         role: "assistant".to_string(),
         content: report.to_string(),
         tool_calls: None,
-        tool_call_id: None,
-        tool_name: None,
+        tool_call_id: Some(child_session_id.to_string()),
+        tool_name: Some("subagent_report".to_string()),
         tokens: None,
         created_at: chrono::Utc::now().to_rfc3339(),
     };
@@ -337,6 +350,7 @@ async fn deliver_now(state: &AppState, parent_session_id: &str, report: &str) {
     // 后台任务如果复用它会串进用户正在看的任意会话。这里把 session_id 放进 payload。
     let payload = serde_json::json!({
         "session_id": parent_session_id,
+        "child_session_id": child_session_id,
         "content": report,
     });
     state
@@ -519,12 +533,12 @@ mod tests {
             let db = state.db.lock().await;
             db.get_messages(&parent.id).unwrap_or_default()
         };
-        assert!(
-            messages
-                .iter()
-                .any(|message| message.content.contains("[explorer] 已取消")),
-            "取消后父会话必须收到回报"
-        );
+        let report = messages
+            .iter()
+            .find(|message| message.content.contains("[explorer] 已取消"))
+            .expect("取消后父会话必须收到回报");
+        assert_eq!(report.tool_name.as_deref(), Some("subagent_report"));
+        assert_eq!(report.tool_call_id.as_deref(), Some(child.id.as_str()));
         drop(tx);
     }
 

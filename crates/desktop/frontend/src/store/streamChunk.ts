@@ -21,6 +21,21 @@ export function applyStreamChunk(
     }));
   }
   if (chunk.tool_calls) {
+    // 工具调用到达前先把已流出的正文落为助手消息，保证「正文 → 工具 → 正文」顺序。
+    const pending = get().streamingContent;
+    const flushed: Message | null = pending.trim()
+      ? {
+          id: `assistant-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+          session_id: currentSession.id,
+          role: 'assistant',
+          content: pending,
+          created_at: new Date().toISOString(),
+        }
+      : null;
+    if (flushed) {
+      set({ streamingContent: '' });
+    }
+
     // 并行调用按 id 合并：后到的结果不能把同轮其它调用从列表里挤掉。
     set((state) => {
       const byId = new Map(state.activeToolCalls.map((tc) => [tc.id, tc]));
@@ -34,7 +49,7 @@ export function applyStreamChunk(
     const finished = chunk.tool_calls.filter(
       (tc) => tc.status === 'completed' || tc.status === 'failed',
     );
-    if (finished.length > 0) {
+    if (flushed || finished.length > 0) {
       set((state) => {
         const existing = new Set(state.messages.map((m) => m.id));
         const rows = finished
@@ -51,7 +66,8 @@ export function applyStreamChunk(
             }),
             created_at: new Date().toISOString(),
           }));
-        return rows.length > 0 ? { messages: [...state.messages, ...rows] } : {};
+        const additions = [...(flushed ? [flushed] : []), ...rows];
+        return additions.length > 0 ? { messages: [...state.messages, ...additions] } : {};
       });
     }
   }

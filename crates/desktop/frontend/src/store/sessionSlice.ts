@@ -79,15 +79,12 @@ export interface SessionSlice {
   llmTracesByTurn: Record<string, LlmTraceSummary[]>;
   panelWidth: number;
 
-  // ── 子代理会话（仅父会话内查看）──
+  // ── 子代理会话（内联卡片展开查看）──
   childSessions: Session[];
-  subagentPanelOpen: boolean;
-  selectedChildSessionId: string | null;
-  childMessages: Message[];
+  /** 已加载的子会话消息缓存，按子会话 id 索引。 */
+  childMessagesBySession: Record<string, Message[]>;
   fetchChildSessions: (parentId?: string) => Promise<void>;
-  openSubagentPanel: () => void;
-  closeSubagentPanel: () => void;
-  selectChildSession: (childId: string) => Promise<void>;
+  fetchChildMessages: (childId: string) => Promise<void>;
   cancelChildSession: (childId: string) => Promise<void>;
   /** 当前会话的清单 / DAG；由任务工具推送填充。 */
   taskState: TaskState | null;
@@ -196,9 +193,7 @@ export const createSessionSlice: StateCreator<any, [], [], SessionSlice> = (set,
   sessionLogs: [],
   sessionLogOpen: false,
   childSessions: [],
-  subagentPanelOpen: false,
-  selectedChildSessionId: null,
-  childMessages: [],
+  childMessagesBySession: {},
   llmTracesByTurn: {},
   panelWidth: (() => {
     try {
@@ -248,9 +243,7 @@ export const createSessionSlice: StateCreator<any, [], [], SessionSlice> = (set,
         currentSession: conv,
         messages: [],
         childSessions: [],
-        subagentPanelOpen: false,
-        selectedChildSessionId: null,
-        childMessages: [],
+        childMessagesBySession: {},
         loading: false,
         error: null,
       }));
@@ -280,9 +273,7 @@ export const createSessionSlice: StateCreator<any, [], [], SessionSlice> = (set,
           currentTurnIntent: null,
           clarifyPrompt: null,
           childSessions: [],
-          subagentPanelOpen: false,
-          selectedChildSessionId: null,
-          childMessages: [],
+          childMessagesBySession: {},
           loading: false,
         });
         await get().fetchSessionIntentState(id);
@@ -413,9 +404,7 @@ export const createSessionSlice: StateCreator<any, [], [], SessionSlice> = (set,
       planUserMessageId: null,
       clarifyPrompt: null,
       childSessions: [],
-      subagentPanelOpen: false,
-      selectedChildSessionId: null,
-      childMessages: [],
+      childMessagesBySession: {},
     });
   },
 
@@ -598,20 +587,12 @@ export const createSessionSlice: StateCreator<any, [], [], SessionSlice> = (set,
     }
   },
 
-  openSubagentPanel: () => {
-    set({ subagentPanelOpen: true, selectedChildSessionId: null, childMessages: [] });
-    void get().fetchChildSessions();
-  },
-
-  closeSubagentPanel: () =>
-    set({ subagentPanelOpen: false, selectedChildSessionId: null, childMessages: [] }),
-
-  selectChildSession: async (childId) => {
-    set({ selectedChildSessionId: childId, childMessages: [] });
+  fetchChildMessages: async (childId) => {
     try {
-      const childMessages = await api.getMessages(childId);
-      if (get().selectedChildSessionId !== childId) return;
-      set({ childMessages });
+      const messages = await api.getMessages(childId);
+      set((state: Pick<SessionSlice, 'childMessagesBySession'>) => ({
+        childMessagesBySession: { ...state.childMessagesBySession, [childId]: messages },
+      }));
     } catch (err) {
       console.error('Failed to fetch child session messages:', err);
     }
@@ -621,8 +602,8 @@ export const createSessionSlice: StateCreator<any, [], [], SessionSlice> = (set,
     try {
       await cancelSubagent(childId);
       await get().fetchChildSessions();
-      if (get().selectedChildSessionId === childId) {
-        await get().selectChildSession(childId);
+      if (get().childMessagesBySession[childId]) {
+        await get().fetchChildMessages(childId);
       }
     } catch (err) {
       console.error('Failed to cancel child session:', err);
