@@ -1439,7 +1439,7 @@ async fn prepare_turn_with_inputs(
     let session_system_prompt = resolve_system_prompt(&prompt_catalog, &inputs.session);
     let (persona_block, persona_model, persona_name) =
         resolve_persona_context(state, &inputs.session, content, active_persona_id).await;
-    // 已确认的计划由编排链路执行；其余消息按任务形状与本轮拆解出的意图决定路径。
+    // 已确认的计划统一走 harness；其余消息按任务形状与本轮拆解出的意图记录路由标签。
     let shape = TaskShape {
         subgoals: policy.intents.len(),
         files: count_file_like_tokens(content),
@@ -1451,7 +1451,7 @@ async fn prepare_turn_with_inputs(
         "执行已确认计划".to_string()
     } else if path == PathSelection::Orchestrate {
         format!(
-            "编排执行（{} 个意图 / {} 个文件 / {} 类角色）",
+            "编排路由（{} 个意图 / {} 个文件 / {} 类角色）",
             shape.subgoals, shape.files, shape.roles
         )
     } else if policy.intents.len() > 1 {

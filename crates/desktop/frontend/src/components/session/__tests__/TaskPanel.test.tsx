@@ -46,20 +46,30 @@ describe('TaskModeSwitch', () => {
   it('stores the pending mode when there is no session', async () => {
     render(<TaskModeSwitch />);
 
-    await userEvent.click(screen.getByTitle('强制依赖图调度'));
+    await userEvent.click(screen.getByTitle('强制线性任务清单'));
 
     expect(updateSessionTaskModeMock).not.toHaveBeenCalled();
-    expect(useStore.getState().pendingTaskMode).toBe('dag');
+    expect(useStore.getState().pendingTaskMode).toBe('todo');
     expect(useStore.getState().currentSession).toBeNull();
   });
 
   it('marks the session mode as active', () => {
-    useStore.setState({ currentSession: makeSession({ task_mode: 'dag' }) });
+    useStore.setState({ currentSession: makeSession({ task_mode: 'todo' }) });
     render(<TaskModeSwitch />);
 
     const root = screen.getByTestId('task-mode-switch');
     const active = root.querySelector('button.bg-purple-50');
-    expect(active?.textContent).toBe('DAG');
+    expect(active?.textContent).toBe('清单');
+  });
+
+  it('only offers auto and todo modes', () => {
+    render(<TaskModeSwitch />);
+
+    const root = screen.getByTestId('task-mode-switch');
+    expect(Array.from(root.querySelectorAll('button')).map((b) => b.textContent)).toEqual([
+      '自动',
+      '清单',
+    ]);
   });
 
   it('defaults to auto when the session has no task mode', () => {
@@ -124,41 +134,12 @@ describe('TaskPanel', () => {
     expect(panel.textContent).toContain('[ ]');
   });
 
-  it('renders DAG nodes with their dependencies', () => {
-    useStore.setState({
-      taskState: {
-        kind: 'dag',
-        rationale: '两个可并行子任务',
-        nodes: [
-          { id: 'a', role: 'explorer', instruction: '读代码' },
-          { id: 'b', role: 'editor', instruction: '改实现', needs: ['a'] },
-        ],
-        edges: [{ from: 'a', to: 'b' }],
-      },
-    });
+  it('renders an empty todo list for a task without todos', () => {
+    useStore.setState({ taskState: { kind: 'todo' } });
     render(<TaskPanel />);
 
     const panel = screen.getByTestId('task-panel');
-    expect(panel.textContent).toContain('任务图');
-    expect(panel.textContent).toContain('2 项');
-    expect(panel.textContent).toContain('explorer');
-    expect(panel.textContent).toContain('依赖：a');
-    expect(panel.textContent).toContain('两个可并行子任务');
-  });
-
-  it('derives dependencies from edges as well as needs', () => {
-    useStore.setState({
-      taskState: {
-        kind: 'dag',
-        nodes: [
-          { id: 'a', role: 'explorer', instruction: '读代码' },
-          { id: 'b', role: 'editor', instruction: '改实现' },
-        ],
-        edges: [{ from: 'a', to: 'b' }],
-      },
-    });
-    render(<TaskPanel />);
-
-    expect(screen.getByTestId('task-panel').textContent).toContain('依赖：a');
+    expect(panel.textContent).toContain('任务清单');
+    expect(panel.textContent).toContain('0 项');
   });
 });

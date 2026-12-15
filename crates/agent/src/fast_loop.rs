@@ -212,7 +212,7 @@ pub struct ToolLoop {
     policy: Option<crate::tools::policy::RunPolicy>,
     /// 本回合允许启动的子代理 `(id, description)`；`None` 表示不暴露该工具。
     subagent_agents: Option<Vec<(String, String)>>,
-    /// 本回合的任务工具（`todo_write` / `plan_dag`）；`None` 表示不暴露。
+    /// 本回合的任务工具（`todo_write`）；`None` 表示不暴露。
     task_extras: Option<Vec<crate::tools::convert::ToolEntry>>,
 }
 

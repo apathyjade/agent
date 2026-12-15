@@ -59,26 +59,28 @@ fn error_code(outcome: &agent_server::dispatch::Outcome) -> i64 {
 }
 
 #[tokio::test]
-async fn model_add_then_read_default() {
+async fn provider_setup_then_read_default_model() {
     let dir = tempfile::tempdir().unwrap();
     let server = test_server(dir.path());
 
-    let add = server
+    let setup = server
         .handle(request(
-            "model.add_model",
+            "provider.setup_provider",
             json!({
-                "id": "m1",
-                "name": "m1",
-                "display_name": "Model One",
-                "provider": "openai",
+                "provider": "custom-provider",
                 "api_key": "k",
+                "client": "openai-compatible",
+                "models": [{ "id": "m1", "name": "Model One" }],
             }),
         ))
         .await;
-    assert_eq!(result_of(&add), Value::Null);
+    assert_eq!(result_of(&setup), Value::Null);
 
     let set = server
-        .handle(request("model.set_default_model", json!({ "id": "m1" })))
+        .handle(request(
+            "model.set_default_model",
+            json!({ "provider": "custom-provider", "id": "m1" }),
+        ))
         .await;
     assert_eq!(result_of(&set), Value::Null);
 
@@ -86,8 +88,8 @@ async fn model_add_then_read_default() {
         .handle(request("model.get_default_model", json!({})))
         .await;
     let model = result_of(&read);
-    assert_eq!(model["id"], "m1");
-    assert_eq!(model["is_default"], true);
+    assert_eq!(model["provider"], "custom-provider");
+    assert_eq!(model["model_id"], "m1");
 }
 
 #[tokio::test]
@@ -212,7 +214,7 @@ async fn malformed_params_return_invalid_params() {
     let server = test_server(dir.path());
 
     let missing = server
-        .handle(request("model.add_model", json!({ "id": "m1" })))
+        .handle(request("model.set_default_model", json!({ "provider": "openai" })))
         .await;
     assert_eq!(error_code(&missing), -32602);
 

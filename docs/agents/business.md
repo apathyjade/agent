@@ -24,7 +24,7 @@
 - **首启播种**内置「程序开发」领域（12 条意图），成功后写 `settings` 的 `intent.seeded`，之后永不重播（删掉内置领域也不复活）；整段播种在一个事务内完成。
 - **分类提示词由数据生成**（描述 + 示例），加意图无需改提示词；LLM 不可用则退回示例/双字重合度打分，仍无结果按 `confidence_threshold` 落到 `fallback_intent`。
 - **`fallback_intent` 存意图 id**：导入时接受 id 或名字并改写成新 id，命令层同样归一化；删除意图同事务清空指向它的引用。
-- **`allowed_tools: []` = 不允许任何工具**（不是不限制）；但仅快路径成立——`path = deep` 会先返回 orchestrator，故「深路径 + 空工具清单」被 `IntentInput::validate` 拒绝。
+- **`allowed_tools: []` = 不允许任何工具**（不是不限制）；`IntentInput::validate` 拒绝「深路径 + 空工具清单」。
 - `workflow` / `default_agent` / `scope` 目前**只存不用**，待接入执行链。
 
 ## 开发流程（branch-per-session）

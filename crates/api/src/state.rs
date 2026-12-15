@@ -1093,7 +1093,7 @@ mod tests {
     fn plaintext_key_survives_resolution() {
         let mut config = AppConfig::default();
         config.providers = vec![ProviderConfig {
-            id: "deepseek".to_string(),
+            id: "test-provider-plain".to_string(),
             name: String::new(),
             client: None,
             api_key: "plain".to_string(),
@@ -1101,8 +1101,8 @@ mod tests {
             headers: BTreeMap::new(),
             enabled: true,
             models: vec![CachedModel {
-                id: "m".to_string(),
-                name: "m".to_string(),
+                id: "test-model-plain".to_string(),
+                name: "test-model-plain".to_string(),
                 context_window: None,
             }],
             models_fetched_at: None,

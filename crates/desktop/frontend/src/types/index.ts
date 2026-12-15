@@ -12,7 +12,7 @@
   created_at: string;
   updated_at: string;
   mode?: string;
-  /** 任务调度模式：auto 由模型选择，todo/dag 为手动强制。 */
+  /** 任务调度模式：auto 由模型选择，todo 为手动强制。 */
   task_mode?: TaskMode;
   execution_status?: string;
   active_plan_id?: string | null;
@@ -26,7 +26,7 @@
 }
 
 /** 任务调度模式；缺失时按 auto 处理。 */
-export type TaskMode = 'auto' | 'todo' | 'dag';
+export type TaskMode = 'auto' | 'todo';
 
 /** 单个清单项（todo_write 的产物）。 */
 export interface TodoItem {
@@ -35,21 +35,10 @@ export interface TodoItem {
   status: 'pending' | 'in_progress' | 'completed';
 }
 
-/** DAG 节点（plan_dag 的产物）。 */
-export interface DagNode {
-  id: string;
-  role: string;
-  instruction: string;
-  needs?: string[];
-}
-
 /** 会话当前任务状态；来自 `task_state_updated` 事件或会话恢复。 */
 export interface TaskState {
-  kind: 'todo' | 'dag';
+  kind: 'todo';
   todos?: TodoItem[];
-  rationale?: string;
-  nodes?: DagNode[];
-  edges?: Array<{ from: string; to: string }>;
 }
 
 /** 持久化的任务状态记录；`payload` 是 `TaskState` 的 JSON 字符串。 */

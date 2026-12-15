@@ -67,7 +67,12 @@ fn builds_openai_compatible_provider_from_a_full_chat_completions_url() {
 
 #[test]
 fn builds_openai_compatible_provider_without_a_config_path() {
-    let config = model_config("lmstudio", ClientKind::OpenAiCompatible, "local-model", None);
+    let config = model_config(
+        "lmstudio",
+        ClientKind::OpenAiCompatible,
+        "local-model",
+        None,
+    );
 
     let built =
         create_rig_provider(&config).expect("default openai-compatible provider should build");
@@ -89,7 +94,12 @@ fn builds_custom_provider_from_configured_base_url() {
 
 #[test]
 fn builds_llamacpp_provider_from_default_url() {
-    let config = model_config("llamacpp", ClientKind::OpenAiCompatible, "local-model", None);
+    let config = model_config(
+        "llamacpp",
+        ClientKind::OpenAiCompatible,
+        "local-model",
+        None,
+    );
 
     let built = create_rig_provider(&config).expect("llamacpp should build");
     assert_eq!(built.model_id(), "local-model");

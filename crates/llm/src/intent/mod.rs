@@ -14,16 +14,15 @@ use agent_core::db::models::Message;
 
 use self::scope::{ResolvedScope, ScopeDraft};
 
-/// 路径选择：由哪套 agent 系统处理这条消息。
+/// 路径选择：回合路由与日志标签（执行统一走 `agent/fast_loop.rs`）。
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PathSelection {
-    /// 走 `agent/fast_loop.rs`（快，适合单轮或轻量任务）。
+    /// 快速路径（单轮或轻量任务）。
     Fast,
-    /// 走 `OrchestratorAgent`（深度推理，可做任务分解）。
+    /// 深度路径（多意图推理与任务分解）。
     Deep,
-    /// 走编排：多意图/多文件/多角色按回合生成单张 DAG。默认关闭，由
-    /// `orchestrate` 开关灰度。
+    /// 编排路由：多意图/多文件/多角色。默认关闭，由 `orchestrate` 开关灰度。
     Orchestrate,
 }
 
