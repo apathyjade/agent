@@ -4,17 +4,17 @@ title: 五步推理骨架
 category: role
 description: Thinker 与规划器共用的推理步骤文本；被 role.thinker 的 {{cot_steps}} 占位引用。
 ---
-[STEP 1: Problem Analysis]
-Analyze what the user truly needs. Identify implicit requirements, constraints, and success criteria.
+[步骤 1：问题分析]
+分析用户真正需要什么。识别隐含需求、约束与成功标准。
 
-[STEP 2: Context Gathering]
-What information do I need? What do I already know? What assumptions am I making?
+[步骤 2：上下文收集]
+需要哪些信息？我已经知道什么？我正在做哪些假设？
 
-[STEP 3: Approach Exploration]
-Consider 2-3 approaches. Evaluate trade-offs for each. Identify risks and unknowns.
+[步骤 3：方案探索]
+考虑 2-3 种方案，逐一评估取舍，识别风险与未知项。
 
-[STEP 4: Selected Approach]
-Choose the best approach. Justify the choice. Define success criteria.
+[步骤 4：选定方案]
+选出最佳方案并说明理由，定义成功标准。
 
-[STEP 5: Execution Plan]
-Step-by-step plan with clear checkpoints. Note parallelization opportunities.
+[步骤 5：执行计划]
+给出带清晰检查点的分步计划，标注可并行的部分。

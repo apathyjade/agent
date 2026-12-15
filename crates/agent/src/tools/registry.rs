@@ -591,11 +591,11 @@ impl ToolRegistry {
                             .await;
                     }
                     return Err(AppError::ApprovalDenied(
-                        "User rejected this tool call".to_string(),
+                        "用户拒绝了这次工具调用".to_string(),
                     ));
                 }
                 return Err(AppError::Tool(format!(
-                    "Tool '{}' is not allowed in this scope",
+                    "工具 '{}' 不在当前允许范围内",
                     name_owned
                 )));
             }
@@ -638,12 +638,12 @@ impl ToolRegistry {
                             &call_id,
                             definition.name.as_str(),
                             &input,
-                            "This tool call may modify data and needs confirmation",
+                            "这次工具调用可能修改数据，需要你确认",
                         )
                         .await;
                     if !approved {
                         return Err(AppError::ApprovalDenied(
-                            "User rejected this tool call".to_string(),
+                            "用户拒绝了这次工具调用".to_string(),
                         ));
                     }
                 }
@@ -843,7 +843,7 @@ mod tests {
             .expect_err("越界调用必须被拒绝");
 
         let message = error.to_string();
-        assert!(message.contains("not allowed in this scope"), "{message}");
+        assert!(message.contains("不在当前允许范围内"), "{message}");
         assert!(message.contains("write"), "{message}");
     }
 
@@ -918,7 +918,7 @@ mod tests {
             .await
             .expect_err("用户拒绝后必须失败");
 
-        assert!(error.to_string().contains("User rejected"), "{error}");
+        assert!(error.to_string().contains("用户拒绝了这次工具调用"), "{error}");
     }
 
     #[tokio::test]

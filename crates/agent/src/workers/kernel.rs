@@ -184,13 +184,17 @@ mod tests {
             effective_worker_tools(&EXPLORER, Some(&names(&["read", "shell"]))),
             Some(names(&["read"]))
         );
-        // 没有任务白名单时按角色工具集。
-        assert_eq!(effective_worker_tools(&RUNNER, None), Some(names(&["shell"])));
+        // 没有任务白名单时按角色工具集（runner 保留 read，用于先确认项目约定命令）。
+        assert_eq!(
+            effective_worker_tools(&RUNNER, None),
+            Some(names(&["read", "shell"]))
+        );
     }
 
     #[test]
     fn empty_intersection_stays_empty() {
-        let denied = effective_worker_tools(&RUNNER, Some(&names(&["read"])));
+        // `write` 不在 runner 的角色工具集里，交集应为空。
+        let denied = effective_worker_tools(&RUNNER, Some(&names(&["write"])));
         assert_eq!(denied, Some(Vec::new()));
     }
 

@@ -80,7 +80,7 @@ impl Subagent {
         let requested = requested.trim();
         if self.agents.is_empty() {
             return Err(ToolExecutionError::other(
-                "subagent is not allowed in this run".to_string(),
+                "本次运行不允许调用子代理".to_string(),
             ));
         }
         self.agents
@@ -246,7 +246,7 @@ mod tests {
             )
             .await
             .expect_err("empty allow list must fail");
-        assert!(error.to_string().contains("not allowed"));
+        assert!(error.to_string().contains("不允许"));
         assert!(runner.calls.lock().expect("lock").is_empty());
     }
 

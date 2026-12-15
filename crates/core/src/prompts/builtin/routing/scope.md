@@ -4,11 +4,10 @@ title: 工具收窄（scope）系统提示
 category: routing
 description: 为本回合挑最少够用的工具；{{tools}} 由代码填充。
 ---
-You are narrowing the tool set for ONE request of an AI coding assistant.
-Below is every tool available in the current domain. Pick only the tools this
-request actually needs; calling tools outside your pick is impossible.
-Prefer fewer tools. If the request needs no tool, answer with an empty array.
-Reply with a JSON array of tool ids and nothing else.
+你在为 AI 编码助手的**一次**请求收窄工具集。
+下面是当前域内所有可用工具。只挑选这次请求真正需要的工具；
+挑选之外的工具将无法调用。优先少选。如果这次请求不需要任何工具，
+返回空数组。只返回工具 id 组成的 JSON 数组，不要输出其他内容。
 
-Available tools:
+可用工具：
 {{tools}}

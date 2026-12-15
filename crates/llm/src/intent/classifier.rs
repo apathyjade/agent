@@ -510,7 +510,7 @@ pub fn build_rerank_input(message: &str, recent_messages: &[Message]) -> String 
 
     let mut input = String::new();
     if !recent_messages.is_empty() {
-        input.push_str("Recent conversation (oldest first):\n");
+        input.push_str("近期对话（从旧到新）：\n");
         let mut used = 0usize;
         for recent in recent_messages {
             if used >= MAX_TOTAL_CHARS {
@@ -1163,18 +1163,18 @@ mod tests {
         let catalog = agent_core::prompts::builtin_catalog();
         let prompt = build_decompose_prompt(&fixtures(), &catalog);
 
-        assert!(prompt.contains("MORE THAN ONE"), "{prompt}");
-        assert!(prompt.contains("EVERY matching intent"), "{prompt}");
+        assert!(prompt.contains("不止一个"), "{prompt}");
+        assert!(prompt.contains("**每一个**"), "{prompt}");
         assert!(
-            prompt.contains("list the same id more than once"),
+            prompt.contains("把同一个 id 列两次"),
             "必须明确每个 id 至多出现一次：{prompt}"
         );
         assert!(
-            prompt.contains("Matching only some of the candidates still counts as a match"),
+            prompt.contains("只匹配到部分候选也算命中"),
             "部分匹配也算匹配：{prompt}"
         );
         assert!(
-            prompt.contains("unrelated to ALL"),
+            prompt.contains("与**所有**候选意图都无关"),
             "零意图条件必须收窄成「与所有候选都无关」：{prompt}"
         );
     }

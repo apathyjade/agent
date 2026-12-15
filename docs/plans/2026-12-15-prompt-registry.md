@@ -264,3 +264,5 @@
 - `crates/api/src/clarification.rs` 只有面向用户的模板文案，没有发给模型的提示，未建文件。
 
 验证：`cargo make ci`、`cargo make ui-test`（29 文件 / 161 测试）、`cargo make docs-check`、`cargo make board-check` 全部通过；`prompt-check` 正反两向验证过（探针文件命中即 exit 1）。
+
+后续修订（2026-12-15）：内置提示词正文全量中文化（`crates/core/src/prompts/builtin/`，frontmatter 未动），并同步中文化代码侧拼入提示的英文片段（planner 工具清单 / 无工具分支 / `## 近期对话`、intent 拆解头部）与工具审批 / 拒绝反馈文案（`agent` 的 `tools/registry.rs`、`tools/subagent.rs`，`llm` 的 `tool_policy.rs`）；`{{占位符}}`、工具名等契约字面量原样保留，测试断言同步更新。验证：`cargo test --workspace` 除 `agent-server` 的 `tests/domain_config.rs` 外全绿（该集成测试引用已不存在的 `model.add_model` 方法，属既有失败，与本次改动无关）；`cargo make ui-test`（29 文件 / 164 测试）、`cargo make docs-check`、`rust-fmt`、`rust-clippy` 全部通过。

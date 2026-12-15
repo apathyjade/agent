@@ -514,20 +514,19 @@ fn build_planner_prompt(
     let has_tools = tools_enabled && !tool_lines.is_empty();
 
     let tool_catalog = if has_tools {
-        format!("Available tools:\n{}", tool_lines.join("\n"))
+        format!("可用工具：\n{}", tool_lines.join("\n"))
     } else {
-        "No tools are available for this plan. You MUST NOT produce any `tool_call` steps, \
-         and `agent_task` steps must not call tools. Use only `llm_call`, `condition`, \
-         or purely textual `agent_task` steps."
+        "本次规划没有可用工具。你禁止产出任何 `tool_call` 步骤，`agent_task` 步骤也不得调用工具。\
+         只能使用 `llm_call`、`condition` 或纯文本的 `agent_task` 步骤。"
             .to_string()
     };
 
     let tool_guidelines = if has_tools {
-        "2. Use tool_call steps for single tool operations (read file, search, etc.)\n\
-         3. Use agent_task steps for multi-step reasoning that requires LLM + tools\n"
+        "2. 单个工具操作（读文件、搜索等）用 tool_call 步骤\n\
+         3. 需要 LLM 加工具的多步推理用 agent_task 步骤\n"
     } else {
-        "2. Never use tool_call steps — no tools are available this turn\n\
-         3. Use agent_task steps only for purely textual reasoning; they have no tools either\n"
+        "2. 绝不要使用 tool_call 步骤——本回合没有可用工具\n\
+         3. agent_task 步骤只用于纯文本推理；它们同样没有工具\n"
     };
 
     catalog
@@ -547,7 +546,7 @@ fn build_planner_user_message(
 ) -> String {
     let context_block = match context {
         Some(context) if !context.trim().is_empty() => {
-            format!("## Recent conversation\n{}\n\n", context)
+            format!("## 近期对话\n{}\n\n", context)
         }
         _ => String::new(),
     };
@@ -661,8 +660,8 @@ mod tests {
         let catalog = agent_core::prompts::builtin_catalog();
         let prompt = build_planner_prompt(&catalog, &[], false);
 
-        assert!(prompt.contains("No tools are available"));
-        assert!(prompt.contains("MUST NOT produce any `tool_call` steps"));
+        assert!(prompt.contains("本次规划没有可用工具"));
+        assert!(prompt.contains("禁止产出任何 `tool_call` 步骤"));
         assert!(!prompt.contains("- `"));
     }
 
@@ -671,8 +670,8 @@ mod tests {
         let catalog = agent_core::prompts::builtin_catalog();
         let prompt = build_planner_prompt(&catalog, &[], true);
 
-        assert!(prompt.contains("No tools are available"));
-        assert!(prompt.contains("MUST NOT produce any `tool_call` steps"));
+        assert!(prompt.contains("本次规划没有可用工具"));
+        assert!(prompt.contains("禁止产出任何 `tool_call` 步骤"));
         assert!(!prompt.contains("- `"));
     }
 
@@ -685,7 +684,7 @@ mod tests {
 
         assert!(prompt.contains("- `file_system`"));
         assert!(!prompt.contains("web_search"));
-        assert!(!prompt.contains("No tools are available"));
+        assert!(!prompt.contains("本次规划没有可用工具"));
     }
 
     #[test]
@@ -694,8 +693,8 @@ mod tests {
         let message =
             build_planner_user_message(&catalog, "do it", Some("user: earlier\nassistant: ok"));
 
-        let context_pos = message.find("Recent conversation").unwrap();
-        let goal_pos = message.find("Goal: do it").unwrap();
+        let context_pos = message.find("近期对话").unwrap();
+        let goal_pos = message.find("目标：do it").unwrap();
         assert!(context_pos < goal_pos);
     }
 
@@ -704,8 +703,8 @@ mod tests {
         let catalog = agent_core::prompts::builtin_catalog();
         let message = build_planner_user_message(&catalog, "do it", None);
 
-        assert!(message.starts_with("Goal: do it"));
-        assert!(!message.contains("Recent conversation"));
+        assert!(message.starts_with("目标：do it"));
+        assert!(!message.contains("近期对话"));
     }
 
     #[test]
@@ -713,7 +712,7 @@ mod tests {
         let catalog = agent_core::prompts::builtin_catalog();
         let message = build_planner_user_message(&catalog, "do it", Some("   \n  "));
 
-        assert!(!message.contains("Recent conversation"));
+        assert!(!message.contains("近期对话"));
     }
 
     /// 规划器给出的角色名必须原样落到执行步骤上，执行器才能按角色注入约束。
@@ -793,9 +792,9 @@ mod tests {
         let catalog = agent_core::prompts::builtin_catalog();
         let prompt = build_planner_prompt(&catalog, &["- `read_file`: read".to_string()], true);
 
-        assert!(prompt.contains("[STEP 1: Problem Analysis]"), "{prompt}");
-        assert!(prompt.contains("[STEP 5: Execution Plan]"), "{prompt}");
-        assert!(prompt.contains("Do not output them"), "{prompt}");
+        assert!(prompt.contains("[步骤 1：问题分析]"), "{prompt}");
+        assert!(prompt.contains("[步骤 5：执行计划]"), "{prompt}");
+        assert!(prompt.contains("不要把它们输出"), "{prompt}");
     }
 
     /// 规划提示必须显式要求 rationale，否则模型不会主动给。
@@ -805,7 +804,7 @@ mod tests {
         let prompt = build_planner_prompt(&catalog, &[], false);
 
         assert!(prompt.contains("\"rationale\""));
-        assert!(prompt.contains("trade-offs"));
+        assert!(prompt.contains("取舍"));
     }
 
     /// 模板名不存在时返回 `PlanNotFound`，调用方据此回落 LLM。

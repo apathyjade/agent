@@ -230,7 +230,7 @@ impl AgentHook for ToolPolicyHook {
                                 &call_id,
                                 &tool_name,
                                 &args,
-                                "This tool call may modify data and needs confirmation",
+                                "这次工具调用可能修改数据，需要你确认",
                             )
                             .await
                         }
@@ -255,7 +255,7 @@ impl AgentHook for ToolPolicyHook {
                         }
                         record(&state, &call_id, ToolCallStatus::Rejected);
                         DispatchAction::skip(
-                            "User rejected this tool call; do not retry it, choose another approach.",
+                            "用户拒绝了这次工具调用；不要重试，换一种做法。",
                         )
                     }
                 }
@@ -374,25 +374,25 @@ impl AgentHook for InvalidCallHook {
 fn build_invalid_call_feedback(event: &InvalidToolCallContext) -> String {
     let reason = match &event.reason {
         rig::run::policy::InvalidToolCallReason::MalformedArguments { error } => {
-            format!("the arguments were not a JSON object ({})", error)
+            format!("参数不是 JSON 对象（{}）", error)
         }
         rig::run::policy::InvalidToolCallReason::UnknownTool => {
-            "that tool name is not registered".to_string()
+            "工具名未注册".to_string()
         }
         rig::run::policy::InvalidToolCallReason::DisallowedByToolChoice => {
-            "that tool is not allowed by the current tool choice".to_string()
+            "当前工具选择策略不允许调用该工具".to_string()
         }
-        _ => "the call could not be dispatched".to_string(),
+        _ => "该次调用无法派发".to_string(),
     };
 
     let available = if event.available_tools.is_empty() {
-        "none".to_string()
+        "无".to_string()
     } else {
-        event.available_tools.join(", ")
+        event.available_tools.join("、")
     };
 
     format!(
-        "Your call to '{}' was rejected: {}. Send the call again with a single JSON object as its arguments. Available tools: {}.",
+        "你对 '{}' 的调用被拒绝了：{}。请把参数改成单个 JSON 对象后重新发起调用。可用工具：{}。",
         event.tool_name, reason, available
     )
 }
@@ -426,7 +426,7 @@ mod tests {
         let feedback = build_invalid_call_feedback(&malformed_event());
 
         assert!(
-            feedback.contains("single JSON object"),
+            feedback.contains("单个 JSON 对象"),
             "反馈应指明参数必须是 JSON 对象: {}",
             feedback
         );

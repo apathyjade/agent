@@ -1795,7 +1795,7 @@ mod tests {
         assert!(system
             .as_deref()
             .unwrap_or_default()
-            .starts_with("You are an autonomous agent"));
+            .starts_with("你是一个自主执行的智能体"));
     }
 
     #[tokio::test]
@@ -1901,7 +1901,7 @@ mod tests {
         });
         let system = system.expect("system message");
         assert!(system.starts_with("BASE PROMPT"), "运行级提示必须在前");
-        assert!(system.contains("code editing agent"), "角色提示必须被拼接");
+        assert!(system.contains("代码编辑智能体"), "角色提示必须被拼接");
     }
 
     #[tokio::test]

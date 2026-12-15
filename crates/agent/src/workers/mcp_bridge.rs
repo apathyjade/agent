@@ -315,7 +315,7 @@ mod tests {
             .await;
 
         assert!(
-            result.contains("not allowed in this scope"),
+            result.contains("不在当前允许范围内"),
             "should reject out-of-scope tool, got: {}",
             result
         );
