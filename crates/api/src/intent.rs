@@ -12,7 +12,7 @@ use agent_core::db::clarification_repo::ClarificationSession;
 use agent_core::db::models::{IntentDomainRecord, IntentRecord};
 use agent_core::db::repository::Database;
 use agent_core::error::{AppError, Result};
-use agent_engine::workers::profile::AgentProfile;
+use agent_engine::agents_catalog::profile::AgentProfile;
 use agent_features::intent_management::json::{parse_intent_array, to_json_array, to_records};
 
 // ── DTO（传输对象） ──

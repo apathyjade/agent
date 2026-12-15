@@ -7,7 +7,7 @@
 
 use serde_json::{json, Value};
 
-use crate::workers::profile::AgentProfile;
+use crate::agents_catalog::profile::AgentProfile;
 
 /// metadata 的格式版本；字段语义变化时必须递增。
 pub const METADATA_SCHEMA_VERSION: &str = "1";
@@ -168,7 +168,7 @@ pub fn context_prompt(context: Option<&Value>, summary: Option<&str>) -> Option<
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::workers::profile::{EDITOR, EXPLORER, PLANNER, RESEARCHER, REVIEWER, RUNNER};
+    use crate::agents_catalog::profile::{EDITOR, EXPLORER, PLANNER, RESEARCHER, REVIEWER, RUNNER};
 
     #[test]
     fn schema_root_is_read_from_each_builtin_profile() {

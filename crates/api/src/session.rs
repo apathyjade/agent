@@ -17,14 +17,10 @@ use tokio::sync::Mutex;
 use uuid::Uuid;
 
 use agent_engine::fast_loop::{SegmentEnd, StreamEvent, ToolLoop};
-use agent_engine::workers::agent_def::AgentCatalog;
-use agent_engine::workers::profile::{effective_tools_for_role, AgentProfile};
-use agent_engine::orchestrator::plan_types::{
-    append_verify_step, CompletedStep, ExecutionHandle, ExecutionLogEntry, PlanBudget, PlanFailure,
-    PlanProgressEvent, PlanRunMode,
-};
+use agent_engine::agents_catalog::agent_def::AgentCatalog;
+use agent_engine::agents_catalog::profile::{effective_tools_for_role, AgentProfile};
+use agent_engine::orchestrator::plan_types::{ExecStep, ExecutionLogEntry, ExecutionPlan, StepStatus};
 use agent_engine::orchestrator::planner::LlmPlanner;
-use agent_engine::orchestrator::runtime::ExecutionRuntime;
 /// 会话领域绑定模式：无领域。
 pub const MODE_NONE: &str = "none";
 /// 会话领域绑定模式：固定到某领域。
@@ -42,11 +38,11 @@ use agent_core::ipc::{StreamChunk, ToolCallEvent};
 use agent_core::llm_trace::TraceCtx;
 use agent_core::task_mode::TaskMode;
 use agent_features::persona::{PersonaInfo, PersonaResolution};
+use agent_llm::prompt::Fragment;
 use agent_llm::intent::{
     count_file_like_tokens, select_path, DecisionEvidence, DecisionSource, Decomposition,
     ExecutionPolicy, IntentCandidate, PathSelection, RouteContext, TaskShape,
 };
-use agent_llm::prompt::{compose, Fragment, PromptBudget};
 use rig::completion::Message;
 
 /// 解析持久化的工具调用 JSON（`[{id, name, arguments}]` 或 Rig 的 ToolCall 形态）。
@@ -246,7 +242,7 @@ pub(crate) fn user_row(session_id: &str, content: &str) -> DbMessage {
 }
 
 /// 组装一条最终的 assistant 行（transcript 为空时的兜底）。
-fn assistant_row(session_id: &str, content: String) -> DbMessage {
+pub(crate) fn assistant_row(session_id: &str, content: String) -> DbMessage {
     DbMessage {
         id: Uuid::new_v4().to_string(),
         session_id: session_id.to_string(),
@@ -260,19 +256,12 @@ fn assistant_row(session_id: &str, content: String) -> DbMessage {
     }
 }
 
-/// 交给 planner 的上下文块字符上限。
-const DEEP_CONTEXT_CHAR_LIMIT: usize = 4000;
-/// 深度路径纳入上下文的持久化消息条数。
-const DEEP_CONTEXT_MESSAGE_LIMIT: usize = 6;
 /// 写入提示词的记忆条数（与 fast 路径保持一致）。
 const MEMORY_PROMPT_LIMIT: i64 = 5;
 /// 路由只看最近 6 条历史，更早的对话不参与分类。
 const ROUTE_HISTORY_LIMIT: usize = 6;
 
-/// 提示词片段优先级：数字越大越先被裁掉。
-/// 系统提示词与人设是安全/身份底线，标记为不可裁；意图上下文先于它们被裁。
-const PRIORITY_SESSION: i32 = 10;
-const PRIORITY_PERSONA: i32 = 20;
+/// 意图上下文片段的裁剪优先级。
 const PRIORITY_INTENT: i32 = 30;
 
 /// 新建会话。
@@ -931,7 +920,6 @@ pub(crate) struct ClarificationTurn {
 /// 完全一致。
 pub(crate) struct PreparedTurn {
     pub session: DbSession,
-    pub messages: Vec<DbMessage>,
     /// 由拆解结果投影出的多意图执行策略（承载本轮全部意图）。
     pub policy: ExecutionPolicy,
     pub path: PathSelection,
@@ -940,64 +928,16 @@ pub(crate) struct PreparedTurn {
     /// 本轮工作区根目录（文件工具与 shell 的相对路径基准）；`None` 为进程 CWD。
     pub workspace: Option<std::path::PathBuf>,
     pub model_id: String,
-    pub max_iterations: Option<usize>,
-    /// 生效的会话系统提示词（会话值或内置默认值）。
-    pub session_system_prompt: String,
-    /// 解析出人设时的 `你的当前角色：...` 块。
-    pub persona_block: Option<String>,
-    /// 本轮的 memory 上下文；每回合只注入一次。
-    pub memory_prompt: Option<String>,
     /// 组装好的 fast 路径消息（system/persona/intents/memory/history）。
     pub fast_messages: Vec<Message>,
     /// 原始用户输入，planner 需要它作为目标。
     pub user_content: String,
-    /// 本回合的任务模式快照；手动切换不影响已开始的回合。
-    pub task_mode: TaskMode,
     /// 本回合的日志 id（由 `prepare_turn` 创建或复用）。
     pub turn_id: String,
     /// 本回合开始时的提示词快照；热加载不影响已开始的回合。
     pub prompt_catalog: Arc<agent_core::prompts::PromptCatalog>,
 }
 
-impl PreparedTurn {
-    /// 系统提示词、人设（可选）与意图上下文片段。
-    ///
-    /// 系统提示词与人设是安全/身份底线，不可裁；意图上下文排在后面，先被裁掉。
-    /// 只用于 planner；`agent_task` 子任务不继承会话提示（只带角色提示）。
-    fn system_fragments(&self) -> Vec<Fragment> {
-        let mut fragments = vec![Fragment::new(
-            "session",
-            PRIORITY_SESSION,
-            self.session_system_prompt.clone(),
-        )
-        .required()];
-        if let Some(persona) = &self.persona_block {
-            fragments.push(Fragment::new("persona", PRIORITY_PERSONA, persona.clone()).required());
-        }
-        fragments.extend(intent_fragments(&self.policy));
-        fragments.push(
-            Fragment::new(
-                "task_protocol",
-                PRIORITY_INTENT,
-                crate::task_protocol::task_protocol_text(&self.prompt_catalog, self.task_mode),
-            )
-            .required(),
-        );
-        fragments
-    }
-
-    /// 有界的 planner 上下文：配置、记忆与最近若干条消息。
-    fn deep_context(&self) -> String {
-        let budget = PromptBudget::from_chars(DEEP_CONTEXT_CHAR_LIMIT);
-        let system_block = compose(self.system_fragments(), &budget).text;
-        build_deep_context(
-            Some(&system_block),
-            self.memory_prompt.as_deref(),
-            &self.messages,
-            DEEP_CONTEXT_CHAR_LIMIT,
-        )
-    }
-}
 
 /// 把多意图策略拆成片段：每个意图一个片段，后插入的先被裁掉。
 ///
@@ -1099,30 +1039,6 @@ fn clip_text(text: &str, limit: usize) -> String {
     out
 }
 
-/// 把已完成的计划步骤逐条写进回合日志（label、产出摘录）。
-fn log_completed_steps(
-    state: &AppState,
-    turn_id: &str,
-    completed: &[CompletedStep],
-    total_steps: usize,
-) {
-    for step in completed {
-        log_turn(
-            state,
-            Some(turn_id),
-            "execute",
-            "info",
-            &format!("步骤 {}/{} 执行", step.index + 1, total_steps),
-            format!("{} · 完成", step.label),
-            Some(serde_json::json!({
-                "label": step.label,
-                "step_id": step.id,
-                "result": clip_text(&step_summary(&step.result), 300),
-            })),
-        );
-    }
-}
-
 /// 解析一个普通回合：把用户消息落库、生成本轮拆解结果、套用意图配方并组装提示词。
 ///
 /// `plan_id` 为 `Some` 时，用户已确认该计划：本轮不发起拆解调用，意图上下文
@@ -1162,8 +1078,12 @@ pub(crate) async fn prepare_planned_turn(
     plan_id: &str,
     turn_id: Option<&str>,
 ) -> Result<PreparedTurn> {
+    let plan = {
+        let db = state.db.lock().await;
+        crate::intent_plan::load_confirmable_plan(&db, session_id, plan_id)?
+    };
     let inputs = load_session_inputs(state, session_id).await?;
-    let content = planned_turn_content(&inputs);
+    let content = planned_turn_content(&inputs, &plan);
     let resolution = prepare_turn_with_inputs(
         state,
         inputs,
@@ -1189,17 +1109,34 @@ pub(crate) async fn prepare_planned_turn(
     }
 }
 
-/// 计划回合没有新的用户输入：用最近一条用户消息当回合内容。
+/// 计划回合没有新的用户输入：用最近一条用户消息作原始目标，并附上已确认步骤。
 ///
-/// 它只影响记忆检索、persona 匹配与回合日志标题，不参与意图判定。
-fn planned_turn_content(inputs: &TurnInputs) -> String {
-    inputs
+/// 它只影响模型提示、记忆检索、persona 匹配与回合日志标题，不参与意图判定。
+fn planned_turn_content(inputs: &TurnInputs, plan: &ExecutionPlan) -> String {
+    let goal = inputs
         .messages
         .iter()
         .rev()
         .find(|message| message.role == "user")
         .map(|message| message.content.clone())
-        .unwrap_or_else(|| "执行已确认的计划".to_string())
+        .unwrap_or_else(|| "执行已确认的计划".to_string());
+    let mut content = goal;
+    content.push_str("\n\n已确认的执行计划：");
+    // 已完成或已跳过的步骤不再交给模型，续跑不会重复做已经做完的工作。
+    let remaining = plan.steps.iter().filter(|step| {
+        matches!(step.status, StepStatus::Pending | StepStatus::Failed) || step.status == StepStatus::Running
+    });
+    for (index, step) in remaining.enumerate() {
+        let detail = match &step.execution {
+            ExecStep::AgentTask { instruction, .. } => instruction.as_str(),
+            ExecStep::LlmCall { prompt, .. } => prompt.as_str(),
+            ExecStep::ToolCall { tool, .. } => tool.as_str(),
+            ExecStep::Condition { expression, .. } => expression.as_str(),
+            ExecStep::Pipeline { name, .. } => name.as_str(),
+        };
+        content.push_str(&format!("\n{}. {}：{}", index + 1, step.label, detail));
+    }
+    content
 }
 
 /// 把本轮的意图产物推给前端（`emit == false` 的非流式入口不推）。
@@ -1599,26 +1536,18 @@ async fn prepare_turn_with_inputs(
     let fast_messages =
         compress_context_if_needed(state, session_id, &model_id, fast_messages).await?;
 
-    let max_iterations = resolve_max_iterations(&policy, agent_catalog.as_deref());
-
     let workspace = resolve_workspace(state, &inputs.session).await;
 
     Ok(TurnResolution::Ready(Box::new(PreparedTurn {
         session: inputs.session,
-        messages: inputs.messages,
         policy,
         path,
         tools_enabled: tools_enabled.unwrap_or(true),
         allowed_tools,
         workspace,
         model_id,
-        max_iterations,
-        session_system_prompt,
-        persona_block,
-        memory_prompt,
         fast_messages,
         user_content: content.to_string(),
-        task_mode,
         turn_id,
         prompt_catalog,
     })))
@@ -2386,7 +2315,7 @@ pub(crate) fn session_enabled_tools(session: &DbSession) -> Option<Vec<String>> 
 fn role_from_catalog<'a>(
     catalog: Option<&'a AgentCatalog>,
     role: &str,
-) -> Option<&'a agent_engine::workers::agent_def::ResolvedAgent> {
+) -> Option<&'a agent_engine::agents_catalog::agent_def::ResolvedAgent> {
     let found = catalog.and_then(|catalog| catalog.get(role));
     if found.is_none() {
         log::warn!(
@@ -2634,86 +2563,6 @@ fn build_model_config(
             .and_then(|model| model.context_window),
         max_tokens: None,
     }
-}
-
-// ── 深度上下文 ────────────────────────────────────────────────────────────
-
-/// 组装 planner 上下文：回合配置、记忆、最近
-/// [`DEEP_CONTEXT_MESSAGE_LIMIT`] 条持久化消息，整体不超过 `limit` 字符。
-///
-/// 配置块在构造上就不会被截断：历史预算等于 `limit` 减去固定段落，所以
-/// 截断丢掉的是旧对话文本，而不是会话指令。
-pub(crate) fn build_deep_context(
-    system_block: Option<&str>,
-    memory: Option<&str>,
-    messages: &[DbMessage],
-    limit: usize,
-) -> String {
-    let mut fixed = String::new();
-
-    if let Some(block) = system_block.map(str::trim).filter(|b| !b.is_empty()) {
-        fixed.push_str("## 回合配置\n");
-        fixed.push_str(block);
-        fixed.push_str("\n\n");
-    }
-
-    if let Some(memory) = memory.map(str::trim).filter(|m| !m.is_empty()) {
-        fixed.push_str(memory);
-        fixed.push_str("\n\n");
-    }
-
-    let history: Vec<String> = messages
-        .iter()
-        .rev()
-        .take(DEEP_CONTEXT_MESSAGE_LIMIT)
-        .rev()
-        .map(|m| format!("{}: {}", m.role, m.content))
-        .collect();
-    let history_text = history.join("\n");
-
-    let remaining = limit.saturating_sub(fixed.chars().count());
-    let history_text = truncate_tail(&history_text, remaining);
-
-    let mut block = fixed;
-    block.push_str(&history_text);
-    truncate_tail(&block, limit)
-}
-
-/// 截断时保留末尾 `limit` 个字符（即最新的上下文）。
-fn truncate_tail(text: &str, limit: usize) -> String {
-    if text.chars().count() <= limit {
-        return text.to_string();
-    }
-    let mut chars: Vec<char> = text.chars().rev().take(limit).collect();
-    chars.reverse();
-    chars.into_iter().collect()
-}
-
-// ── 深度失败的降级选择 ────────────────────────────────────────────────────
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum DeepFailureAction {
-    /// 什么都还没执行：可以安全地退回 fast 路径回答。
-    FallbackToFast,
-    /// 步骤已经跑过（产生了副作用）：只能返回已有结果。
-    ReturnPartial,
-}
-
-/// 执行前失败可以降级；执行中失败绝不能重放副作用。
-pub(crate) fn deep_failure_action(execution_started: bool) -> DeepFailureAction {
-    if execution_started {
-        DeepFailureAction::ReturnPartial
-    } else {
-        DeepFailureAction::FallbackToFast
-    }
-}
-
-// ── 执行辅助 ──────────────────────────────────────────────────────────────
-
-enum DeepAttempt {
-    Completed { text: String },
-    Partial { text: String, failed_step: String },
-    PlannerFailed { error: String },
 }
 
 /// 本回合可启动的子代理与运行级权限。
@@ -3179,40 +3028,6 @@ async fn execute_harness_non_streaming(state: &AppState, turn: &PreparedTurn) ->
     }
 }
 
-/// deep 路径的非流式执行：planner 失败则降级到 fast，执行失败则返回部分结果。
-#[allow(dead_code)]
-async fn execute_deep_non_streaming(state: &AppState, turn: &PreparedTurn) -> Result<String> {
-    let ui = Ui::from_state(state);
-    let attempt = run_deep_turn(state, turn, &ui, false).await;
-
-    match attempt {
-        DeepAttempt::PlannerFailed { error } => {
-            log::error!("deep planning failed, falling back to fast path: {}", error);
-            emit_execution_log(
-                &ui,
-                "error",
-                "planner",
-                format!("计划生成失败，降级到普通聊天模式: {}", error),
-            );
-            // 降级分支的判定与流式路径共用，避免「规划失败 vs 步骤失败」
-            // 两条规则各写一份后走偏。
-            match deep_failure_action(false) {
-                DeepFailureAction::FallbackToFast => {
-                    execute_harness_non_streaming(state, turn).await
-                }
-                DeepFailureAction::ReturnPartial => unreachable!(),
-            }
-        }
-        DeepAttempt::Completed { text } => Ok(text),
-        DeepAttempt::Partial { text, failed_step } => {
-            log::warn!(
-                "deep execution failed at step '{}'; returning partial result",
-                failed_step
-            );
-            Ok(text)
-        }
-    }
-}
 
 /// 根据工具是否失败，计算上报给前端的工具调用状态。
 ///
@@ -3348,222 +3163,23 @@ fn emit_done(app_handle: &Ui, content: String, phase: &str) {
     );
 }
 
-/// deep 路径的流式执行：计划执行结果以 `plan_progress` 事件推送，
-/// 最终文本作为一个结束 chunk 发出。
-#[allow(dead_code)]
-async fn execute_deep_streaming(
-    state: &AppState,
-    app_handle: &Ui,
-    turn: &PreparedTurn,
-) -> Result<String> {
-    let attempt = run_deep_turn(state, turn, app_handle, true).await;
 
-    match attempt {
-        DeepAttempt::PlannerFailed { error } => {
-            log::error!("deep planning failed, falling back to fast path: {}", error);
-            emit_execution_log(
-                app_handle,
-                "warn",
-                "degradation",
-                format!("深度编排降级为快速回答：{}", error),
-            );
-            match deep_failure_action(false) {
-                DeepFailureAction::FallbackToFast => {
-                    execute_harness_streaming(state, app_handle, turn).await
-                }
-                DeepFailureAction::ReturnPartial => unreachable!(),
-            }
-        }
-        DeepAttempt::Completed { text } => {
-            emit_done(app_handle, text.clone(), "completed");
-            Ok(text)
-        }
-        DeepAttempt::Partial { text, failed_step } => {
-            log::warn!(
-                "deep execution failed at step '{}'; returning partial result",
-                failed_step
-            );
-            // runtime 已经发过 `plan_failed`；这里只是把聊天回合本身标记为
-            // 失败，不重跑任何步骤。
-            emit_done(app_handle, text.clone(), "failed");
-            Ok(text)
-        }
-    }
-}
-
-/// 以 `Interactive` 作用域规划并执行一个深度回合。
-///
-/// 执行期间注册 `ExecutionHandle`，让现有的 cancel 命令能停掉它；无论成功
-/// 失败都会移除句柄，避免 `active_executions` 泄漏。
-async fn run_deep_turn(
-    state: &AppState,
-    turn: &PreparedTurn,
-    app_handle: &Ui,
-    forward_progress: bool,
-) -> DeepAttempt {
-    // 规划阶段对前端可见：deep 路径先报 planning，拿到计划后回到 deep_think。
-    if forward_progress {
-        emit_phase(app_handle, "planning");
-    }
-    let plan = match plan_deep_turn(state, turn).await {
-        Ok(plan) => plan,
-        Err(error) => return DeepAttempt::PlannerFailed { error },
-    };
-    if forward_progress {
-        emit_phase(app_handle, "deep_think");
-    }
-
-    let total_steps = plan.steps.len();
-    log_turn(
-        state,
-        Some(&turn.turn_id),
-        "plan",
-        "info",
-        "生成执行计划",
-        format!("{total_steps} 步，开始执行"),
-        Some(serde_json::json!({
-            "plan_id": plan.id,
-            "steps": plan.steps.iter().map(|step| serde_json::json!({
-                "label": step.label,
-                "intent": step.intent_id,
-            })).collect::<Vec<_>>(),
-        })),
-    );
-    emit_execution_log(
-        app_handle,
-        "info",
-        "planner",
-        format!("计划生成成功: {} 步", total_steps),
-    );
-
-    // 不 emit `plan_generated`：聊天回合不能弹出计划确认框，进度事件才是
-    // 唯一的 UI 信号。
-    let handle = ExecutionHandle::new(turn.session.id.clone(), plan.id.clone());
-    let cancel_flag = handle.cancel_flag.clone();
-    let pause_flag = handle.pause_flag.clone();
-    state
-        .active_executions
-        .lock()
-        .await
-        .insert(turn.session.id.clone(), handle);
-
-    let runtime = ExecutionRuntime::new(
-        state.providers.clone(),
-        state.tools.clone(),
-        state.db.clone(),
-    )
-    .with_agent_catalog(state.agents.read().ok().map(|guard| Arc::clone(&guard)))
-    .with_prompts(state.prompts.clone())
-    .with_session_id(Some(turn.session.id.clone()))
-    .with_resolver(state.tool_resolver.clone())
-    .with_usage_sink(state.usage_sink())
-    .with_events(state.events.clone())
-    .with_tool_policy(turn.allowed_tools.clone(), turn.tools_enabled)
-    // 子任务只带角色提示：会话人格、意图与任务协议都不进 agent_task。
-    .with_system_prompt(None)
-    .with_max_iterations(turn.max_iterations)
-    // 步骤没写模型的旧计划也要跑会话模型，别退回全局默认。
-    .with_session_model(Some(turn.model_id.clone()))
-    .with_workspace(turn.workspace.clone())
-    .with_trace(Some(TraceCtx {
-        sink: state.llm_traces.clone(),
-        turn_id: turn.turn_id.clone(),
-        session_id: turn.session.id.clone(),
-        stage: "execute".to_string(),
-    }));
-
-    let (event_tx, event_rx) = tokio::sync::mpsc::channel::<PlanProgressEvent>(32);
-    let forwarder = spawn_progress_forwarder(app_handle, event_rx, forward_progress);
-
-    let result = runtime
-        .run(
-            plan,
-            event_tx,
-            cancel_flag,
-            pause_flag,
-            PlanRunMode::Interactive,
-        )
-        .await;
-
-    if let Some(forwarder) = forwarder {
-        let _ = forwarder.await;
-    }
-    state
-        .active_executions
-        .lock()
-        .await
-        .remove(&turn.session.id);
-
-    match result {
-        Ok(outcome) => {
-            log_completed_steps(state, &turn.turn_id, &outcome.completed, total_steps);
-            log_turn(
-                state,
-                Some(&turn.turn_id),
-                "review",
-                "info",
-                "评审",
-                "通过",
-                Some(serde_json::json!({ "completed_steps": outcome.completed.len() })),
-            );
-            DeepAttempt::Completed {
-                text: deep_success_text(&outcome.completed, total_steps),
-            }
-        }
-        Err(failure) => {
-            log_completed_steps(state, &turn.turn_id, &failure.completed, total_steps);
-            log_turn(
-                state,
-                Some(&turn.turn_id),
-                "review",
-                "warn",
-                "评审",
-                "需要修正",
-                Some(serde_json::json!({
-                    "failed_step": failure.failed_step,
-                    "message": failure.message,
-                })),
-            );
-            match deep_failure_action(true) {
-                DeepFailureAction::ReturnPartial => {
-                    emit_execution_log(
-                        app_handle,
-                        "error",
-                        "execution",
-                        format!(
-                            "执行在第「{}」步失败: {}",
-                            failure.failed_step, failure.message
-                        ),
-                    );
-                    DeepAttempt::Partial {
-                        text: deep_partial_text(&failure),
-                        failed_step: failure.failed_step,
-                    }
-                }
-                DeepFailureAction::FallbackToFast => unreachable!(),
-            }
-        }
-    }
-}
-
-/// 以 `Planned` 模式顺序执行一个已确认的会话计划。
+/// 以统一回合执行器顺序执行一个已确认的会话计划。
 ///
 /// 计划在确认前已落库为 `pending`；这里只接受 `pending` 计划（`cancelled`
 /// 或已在执行的计划会被拒绝），因此「确认前无副作用」由状态机保证。
-///
-/// 执行结果按步骤顺序落成 assistant 消息，最终综合结果（各步骤文本按顺序
-/// 用空行拼接）作为结束 chunk 推给前端。
 pub(crate) async fn execute_planned_turn(
     state: &AppState,
     app_handle: &Ui,
     turn: &PreparedTurn,
     plan_id: &str,
 ) -> Result<String> {
-    let plan = {
+    let total_steps = {
         let db = state.db.lock().await;
         crate::intent_plan::load_confirmable_plan(&db, &turn.session.id, plan_id)?
+            .steps
+            .len()
     };
-    let total_steps = plan.steps.len();
     log_turn(
         state,
         Some(&turn.turn_id),
@@ -3571,401 +3187,15 @@ pub(crate) async fn execute_planned_turn(
         "info",
         "确认计划",
         format!("用户确认，开始执行 {total_steps} 步"),
-        Some(serde_json::json!({
-            "plan_id": plan.id,
-            "steps": plan.steps.iter().map(|step| serde_json::json!({
-                "label": step.label,
-                "intent": step.intent_id,
-            })).collect::<Vec<_>>(),
-        })),
+        Some(serde_json::json!({ "plan_id": plan_id })),
     );
-
     emit_execution_log(
         app_handle,
         "info",
         "planner",
         format!("计划已确认，开始执行: {total_steps} 步"),
     );
-
-    let handle = ExecutionHandle::new(turn.session.id.clone(), plan.id.clone());
-    let cancel_flag = handle.cancel_flag.clone();
-    let pause_flag = handle.pause_flag.clone();
-    state
-        .active_executions
-        .lock()
-        .await
-        .insert(turn.session.id.clone(), handle);
-
-    let runtime = ExecutionRuntime::new(
-        state.providers.clone(),
-        state.tools.clone(),
-        state.db.clone(),
-    )
-    .with_agent_catalog(state.agents.read().ok().map(|guard| Arc::clone(&guard)))
-    .with_prompts(state.prompts.clone())
-    .with_session_id(Some(turn.session.id.clone()))
-    .with_resolver(state.tool_resolver.clone())
-    .with_events(state.events.clone())
-    // 步骤级白名单是权威来源；运行级只保留工具总开关。
-    .with_tool_policy(None, turn.tools_enabled)
-    // 子任务只带角色提示：会话人格、意图与任务协议都不进 agent_task。
-    .with_system_prompt(None)
-    .with_max_iterations(turn.max_iterations)
-    // 计划步骤不是模型自己生成就是旧版本落库的；缺 `model_id` 时用会话模型。
-    .with_session_model(Some(turn.model_id.clone()))
-    .with_workspace(turn.workspace.clone())
-    .with_trace(Some(TraceCtx {
-        sink: state.llm_traces.clone(),
-        turn_id: turn.turn_id.clone(),
-        session_id: turn.session.id.clone(),
-        stage: "execute".to_string(),
-    }));
-
-    let (event_tx, event_rx) = tokio::sync::mpsc::channel::<PlanProgressEvent>(32);
-    let forwarder = spawn_progress_forwarder(app_handle, event_rx, true);
-
-    let result = runtime
-        .run(
-            plan,
-            event_tx,
-            cancel_flag,
-            pause_flag,
-            PlanRunMode::Planned,
-        )
-        .await;
-
-    if let Some(forwarder) = forwarder {
-        let _ = forwarder.await;
-    }
-    state
-        .active_executions
-        .lock()
-        .await
-        .remove(&turn.session.id);
-
-    match result {
-        Ok(outcome) => {
-            log_completed_steps(state, &turn.turn_id, &outcome.completed, total_steps);
-            log_turn(
-                state,
-                Some(&turn.turn_id),
-                "review",
-                "info",
-                "评审",
-                "通过",
-                Some(serde_json::json!({ "completed_steps": outcome.completed.len() })),
-            );
-            let text =
-                persist_plan_outcome(state, &turn.session.id, &outcome.completed, None).await;
-            emit_done(app_handle, text.clone(), "completed");
-            Ok(text)
-        }
-        Err(failure) => {
-            log_completed_steps(state, &turn.turn_id, &failure.completed, total_steps);
-            log_turn(
-                state,
-                Some(&turn.turn_id),
-                "review",
-                "warn",
-                "评审",
-                "需要修正",
-                Some(serde_json::json!({
-                    "failed_step": failure.failed_step,
-                    "message": failure.message,
-                })),
-            );
-            emit_execution_log(
-                app_handle,
-                "error",
-                "execution",
-                format!(
-                    "执行在第「{}」步失败: {}",
-                    failure.failed_step, failure.message
-                ),
-            );
-            let reason = format!(
-                "执行在第「{}」步失败：{}",
-                failure.failed_step, failure.message
-            );
-            let text =
-                persist_plan_outcome(state, &turn.session.id, &failure.completed, Some(&reason))
-                    .await;
-            emit_done(app_handle, text.clone(), "failed");
-            Ok(text)
-        }
-    }
-}
-
-/// 把已完成步骤的结果按顺序落成 assistant 消息，返回最终综合文本。
-///
-/// `combined_result()` 就是各步骤文本按空行拼接，因此逐条落库后历史里就包含
-/// 完整轨迹与最终综合结果；只有失败原因这类额外文本才单独补一条消息。
-async fn persist_plan_outcome(
-    state: &AppState,
-    session_id: &str,
-    completed: &[CompletedStep],
-    failure_reason: Option<&str>,
-) -> String {
-    let final_text = plan_outcome_text(completed, failure_reason);
-    let contents = plan_result_contents(completed, failure_reason);
-
-    let base = Utc::now();
-    let messages: Vec<DbMessage> = contents
-        .into_iter()
-        .enumerate()
-        .map(|(index, content)| DbMessage {
-            id: Uuid::new_v4().to_string(),
-            session_id: session_id.to_string(),
-            role: "assistant".to_string(),
-            content,
-            tool_calls: None,
-            tool_call_id: None,
-            tool_name: None,
-            tokens: None,
-            created_at: (base + chrono::Duration::microseconds(index as i64)).to_rfc3339(),
-        })
-        .collect();
-
-    {
-        let db = state.db.lock().await;
-        for row in &messages {
-            if let Err(error) = db.insert_message(row) {
-                log::error!(
-                    "failed to persist plan result for session '{}': {}",
-                    session_id,
-                    error
-                );
-            }
-        }
-    }
-
-    final_text
-}
-
-/// 计划执行结果要落成哪些 assistant 消息（按顺序）。
-///
-/// 每个已完成步骤一条，保持历史里的完整轨迹；失败时补一条说明失败的最终
-/// 消息；全部成功但没有任何文本产出时补一条步骤摘要。
-pub(crate) fn plan_result_contents(
-    completed: &[CompletedStep],
-    failure_reason: Option<&str>,
-) -> Vec<String> {
-    let mut contents: Vec<String> = completed.iter().filter_map(completed_step_text).collect();
-
-    match failure_reason {
-        Some(reason) => contents.push(reason.to_string()),
-        None if contents.is_empty() => contents.push(format!(
-            "计划已执行完成（{} 步），但没有产生文本结果。",
-            completed.len()
-        )),
-        None => {}
-    }
-
-    contents
-}
-
-/// 计划执行结果流式输出的最终文本。
-pub(crate) fn plan_outcome_text(
-    completed: &[CompletedStep],
-    failure_reason: Option<&str>,
-) -> String {
-    let combined = completed
-        .iter()
-        .filter_map(completed_step_text)
-        .collect::<Vec<_>>()
-        .join("\n\n");
-
-    match failure_reason {
-        Some(reason) if combined.is_empty() => reason.to_string(),
-        Some(reason) => format!("{combined}\n\n> {reason}"),
-        None if combined.is_empty() => {
-            format!(
-                "计划已执行完成（{} 步），但没有产生文本结果。",
-                completed.len()
-            )
-        }
-        None => combined,
-    }
-}
-
-/// 单个步骤结果的文本形态；与 [`PlanOutcome::combined_result`] 的口径一致。
-fn completed_step_text(step: &CompletedStep) -> Option<String> {
-    match &step.result {
-        serde_json::Value::String(text) if !text.trim().is_empty() => Some(text.clone()),
-        serde_json::Value::Null => None,
-        other => Some(other.to_string()),
-    }
-}
-
-/// 让 planner 生成一个深度执行计划。
-///
-/// 失败时按 [`deep_failure_action`] 判定：规划阶段还没执行任何步骤，因此
-/// 一律允许调用方降级到 fast 路径。
-async fn plan_deep_turn(
-    state: &AppState,
-    turn: &PreparedTurn,
-) -> std::result::Result<agent_engine::orchestrator::plan_types::ExecutionPlan, String> {
-    let planner = LlmPlanner::new(state.providers.clone(), state.tools.clone())
-        .with_prompts(state.prompts.clone());
-    let context = turn.deep_context();
-    // 规划调用的原文留痕：与回合共用出口，stage=plan。
-    let trace = TraceCtx {
-        sink: state.llm_traces.clone(),
-        turn_id: turn.turn_id.clone(),
-        session_id: turn.session.id.clone(),
-        stage: "plan".to_string(),
-    };
-
-    // FR-3.4：本轮意图共同指向一个可加载的计划模板时，优先用模板编译，
-    // 不消耗规划模型调用；模板不可用则回落 LLM 生成。
-    if let Some(name) = shared_plan_template(turn) {
-        let vars = HashMap::from([("goal".to_string(), turn.user_content.clone())]);
-        match LlmPlanner::plan_from_template(&name, &turn.session.id, &vars) {
-            Ok(plan) => {
-                let mut plan = plan;
-                // FR-5.2：模板计划同样补验证步骤（受节点预算约束）。
-                append_verify_step(&mut plan, PlanBudget::default().max_nodes);
-                if let Err(reason) = PlanBudget::default().check(&plan) {
-                    log::warn!("template plan exceeds budget, degrading: {}", reason);
-                    return Err(reason);
-                }
-                if let Some(rationale) = plan.rationale.as_deref() {
-                    trace.record_meta(
-                        None,
-                        Utc::now(),
-                        Some(0),
-                        &turn.user_content,
-                        Some(serde_json::json!({ "rationale": rationale }).to_string()),
-                        false,
-                        None,
-                    );
-                }
-                log::info!("plan compiled from template '{}'", name);
-                return Ok(plan);
-            }
-            Err(error) => log::warn!(
-                "plan template '{}' is not usable, falling back to LLM: {}",
-                name,
-                error
-            ),
-        }
-    }
-
-    match planner
-        .generate_plan_with_policy_traced(
-            &turn.user_content,
-            &turn.session.id,
-            Some(&turn.model_id),
-            turn.allowed_tools.as_deref(),
-            turn.tools_enabled,
-            Some(&context),
-            Some(&trace),
-        )
-        .await
-    {
-        Ok(plan) => {
-            let mut plan = plan;
-            // FR-5.2：末尾补验证步骤，失败会走既有的一次重规划。
-            append_verify_step(&mut plan, PlanBudget::default().max_nodes);
-            match PlanBudget::default().check(&plan) {
-                Ok(()) => Ok(plan),
-                Err(reason) => {
-                    log::warn!("generated plan exceeds budget, degrading: {}", reason);
-                    Err(reason)
-                }
-            }
-        }
-        Err(error) => match deep_failure_action(false) {
-            DeepFailureAction::FallbackToFast => Err(error.to_string()),
-            DeepFailureAction::ReturnPartial => unreachable!(),
-        },
-    }
-}
-
-/// 本轮意图共同指向的计划模板名。
-///
-/// 只有所有非空 `workflow` 都指向同一个名字时才返回它：多模板合并成一张
-/// DAG 不在本期范围内，混合时交给 LLM 生成。
-fn shared_plan_template(turn: &PreparedTurn) -> Option<String> {
-    let mut names = turn
-        .policy
-        .intents
-        .iter()
-        .filter_map(|policy| policy.intent.config.workflow.as_deref())
-        .map(str::trim)
-        .filter(|name| !name.is_empty());
-    let first = names.next()?;
-    if names.all(|name| name == first) {
-        Some(first.to_string())
-    } else {
-        None
-    }
-}
-
-/// 把执行进度事件转发给前端；非流式模式下直接丢弃接收端。
-///
-/// 返回转发任务的句柄，调用方必须 await 它，否则最后的进度事件可能在
-/// 回合结束前丢掉。
-fn spawn_progress_forwarder(
-    app_handle: &Ui,
-    event_rx: tokio::sync::mpsc::Receiver<PlanProgressEvent>,
-    forward_progress: bool,
-) -> Option<tokio::task::JoinHandle<()>> {
-    if !forward_progress {
-        drop(event_rx);
-        return None;
-    }
-
-    let handle = app_handle.clone();
-    let mut rx = event_rx;
-    Some(tokio::spawn(async move {
-        while let Some(event) = rx.recv().await {
-            handle.emit("plan_progress", event);
-        }
-    }))
-}
-
-/// 为已完成的计划挑选要展示给用户的助手文本。
-///
-/// 优先取最后一个产出了文本的步骤（最终答案通常在那里）；都没有时退化为
-/// 紧凑的步骤摘要。
-fn deep_success_text(completed: &[CompletedStep], total_steps: usize) -> String {
-    if let Some(text) = completed.iter().rev().find_map(|step| match &step.result {
-        serde_json::Value::String(text) if !text.trim().is_empty() => Some(text.clone()),
-        _ => None,
-    }) {
-        return text;
-    }
-
-    if completed.is_empty() {
-        return format!("计划已执行完成（{} 步），但没有产生文本结果。", total_steps);
-    }
-
-    completed
-        .iter()
-        .map(|step| format!("- {}：{}", step.label, step_summary(&step.result)))
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
-/// 汇报已完成步骤，并附上失败步骤与原因。
-fn deep_partial_text(failure: &PlanFailure) -> String {
-    let reason = format!(
-        "执行在第「{}」步失败：{}",
-        failure.failed_step, failure.message
-    );
-    match failure.combined_result() {
-        Some(text) => format!("{}\n\n> {}", text, reason),
-        None => reason,
-    }
-}
-
-/// 把单步结果压成一行摘要，最多 200 字符。
-fn step_summary(result: &serde_json::Value) -> String {
-    match result {
-        serde_json::Value::String(text) => text.chars().take(200).collect(),
-        other => other.to_string().chars().take(200).collect(),
-    }
+    execute_harness_streaming(state, app_handle, turn).await
 }
 
 // ── 零散共享辅助 ──────────────────────────────────────────────────────────
@@ -4190,50 +3420,6 @@ mod tests {
         assert_eq!(tool_status(false), "completed");
     }
 
-    #[test]
-    fn deep_context_keeps_only_the_last_six_messages() {
-        let messages: Vec<DbMessage> = (1..=8)
-            .map(|index| db_message("user", &format!("MESSAGE_{}", index)))
-            .collect();
-
-        let context = build_deep_context(None, None, &messages, DEEP_CONTEXT_CHAR_LIMIT);
-
-        assert!(!context.contains("MESSAGE_1"));
-        assert!(!context.contains("MESSAGE_2"));
-        assert!(context.contains("MESSAGE_3"));
-        assert!(context.contains("MESSAGE_8"));
-    }
-
-    #[test]
-    fn deep_context_truncates_the_whole_block_and_keeps_configuration() {
-        let messages: Vec<DbMessage> = (0..6)
-            .map(|index| db_message("assistant", &format!("{}{}", "x".repeat(1500), index)))
-            .collect();
-
-        let context = build_deep_context(
-            Some("SYSTEM_BLOCK"),
-            Some("MEMORY_BLOCK"),
-            &messages,
-            DEEP_CONTEXT_CHAR_LIMIT,
-        );
-
-        assert!(context.chars().count() <= DEEP_CONTEXT_CHAR_LIMIT);
-        assert!(context.contains("SYSTEM_BLOCK"));
-        assert!(context.contains("MEMORY_BLOCK"));
-    }
-
-    #[test]
-    fn deep_failure_before_execution_falls_back_to_fast() {
-        assert_eq!(
-            deep_failure_action(false),
-            DeepFailureAction::FallbackToFast
-        );
-    }
-
-    #[test]
-    fn deep_failure_after_execution_started_returns_partial() {
-        assert_eq!(deep_failure_action(true), DeepFailureAction::ReturnPartial);
-    }
 
     fn intent_result(id: &str, path: PathSelection) -> IntentResult {
         IntentResult {
@@ -4292,7 +3478,7 @@ mod tests {
 
     #[test]
     fn role_limits_come_from_the_agent_catalog_first() {
-        use agent_engine::workers::agent_def::{AgentDef, AgentMode, AgentSource};
+        use agent_engine::agents_catalog::agent_def::{AgentDef, AgentMode, AgentSource};
         // 目录里的同 id 定义覆盖内置 profile 的轮数（editor 静态为 2）。
         let catalog = AgentCatalog::from_defs(vec![AgentDef {
             id: "editor".to_string(),
@@ -4333,7 +3519,7 @@ mod tests {
 
     #[tokio::test]
     async fn subagent_session_tools_narrow_to_its_agent_definition() {
-        use agent_engine::workers::agent_def::{AgentDef, AgentMode, AgentSource};
+        use agent_engine::agents_catalog::agent_def::{AgentDef, AgentMode, AgentSource};
 
         let dir = tempfile::tempdir().expect("tempdir");
         let state = crate::state::AppState::new_shared(
@@ -4959,49 +4145,6 @@ mod tests {
         assert_eq!(resolved.origin, IntentOrigin::Plan);
         assert_eq!(resolved.decomposition.intents.len(), 1);
         assert_eq!(decomposer.calls(), 0);
-    }
-
-    fn completed_step(index: usize, text: &str) -> CompletedStep {
-        CompletedStep {
-            index,
-            id: format!("step-{}", index + 1),
-            label: format!("Step {}", index + 1),
-            result: serde_json::Value::String(text.to_string()),
-        }
-    }
-
-    #[test]
-    fn plan_results_become_one_assistant_message_per_step() {
-        let completed = vec![completed_step(0, "第一步"), completed_step(1, "第二步")];
-
-        let contents = plan_result_contents(&completed, None);
-
-        assert_eq!(contents, vec!["第一步".to_string(), "第二步".to_string()]);
-        assert_eq!(plan_outcome_text(&completed, None), "第一步\n\n第二步");
-    }
-
-    #[test]
-    fn a_failed_plan_reports_the_completed_steps_and_the_reason() {
-        let completed = vec![completed_step(0, "第一步")];
-
-        let contents = plan_result_contents(&completed, Some("执行在第「Step 2」步失败：boom"));
-        assert_eq!(contents.len(), 2);
-        assert_eq!(contents[0], "第一步");
-        assert!(contents[1].contains("boom"));
-        assert_eq!(
-            plan_outcome_text(&completed, Some("执行在第「Step 2」步失败：boom")),
-            "第一步\n\n> 执行在第「Step 2」步失败：boom"
-        );
-    }
-
-    #[test]
-    fn a_plan_without_textual_output_still_persists_a_summary() {
-        let contents = plan_result_contents(&[], None);
-        assert_eq!(contents.len(), 1);
-        assert!(contents[0].contains("没有产生文本结果"));
-
-        let contents = plan_result_contents(&[], Some("执行失败"));
-        assert_eq!(contents, vec!["执行失败".to_string()]);
     }
 
     #[test]

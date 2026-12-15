@@ -158,30 +158,6 @@ export async function unarchiveSession(id: string): Promise<void> {
 
 // ── Execution Commands ──
 
-export async function executePlan(
-  sessionId: string,
-  planJson: string,
-  turnId?: string,
-): Promise<void> {
-  return rpc('execution.execute_plan', {
-    session_id: sessionId,
-    plan_json: planJson,
-    turn_id: turnId ?? null,
-  });
-}
-
-export async function pauseExecution(sessionId: string): Promise<void> {
-  return rpc('execution.pause_execution', { session_id: sessionId });
-}
-
-export async function resumeExecution(sessionId: string): Promise<void> {
-  return rpc('execution.resume_execution', { session_id: sessionId });
-}
-
-export async function cancelExecution(sessionId: string): Promise<void> {
-  return rpc('execution.cancel_execution', { session_id: sessionId });
-}
-
 export async function getExecutionStatus(sessionId: string): Promise<string | null> {
   return rpc('execution.get_execution_status', { session_id: sessionId });
 }

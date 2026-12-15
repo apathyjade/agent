@@ -1,6 +1,6 @@
 //! 运行时可配置的 agent 定义与目录。
 //!
-//! 内置 [`AgentProfile`](crate::workers::profile::AgentProfile) 只作为种子；
+//! 内置 [`AgentProfile`](crate::agents_catalog::profile::AgentProfile) 只作为种子；
 //! 运行时以本模块的 owned 类型与 [`AgentCatalog`] 为唯一查询入口，支持从
 //! Markdown 文件加载并覆盖内置项。
 
@@ -9,7 +9,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use crate::workers::profile::BUILTIN_PROFILES;
+use crate::agents_catalog::profile::BUILTIN_PROFILES;
 
 /// agent 的接入方式。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

@@ -7,7 +7,7 @@ export function PlanTimeline() {
   const planProgress = useStore((s) => s.planProgress);
   const executionStatus = useStore((s) => s.executionStatus);
   const currentSession = useStore((s) => s.currentSession);
-  const cancelExecution = useStore((s) => s.cancelExecution);
+  const clearExecution = useStore((s) => s.clearExecution);
   const retryPlanStep = useStore((s) => s.retryPlanStep);
   const skipPlanStep = useStore((s) => s.skipPlanStep);
 
@@ -59,7 +59,7 @@ export function PlanTimeline() {
             <span
               onClick={(e) => {
                 e.stopPropagation();
-                cancelExecution(currentSession.id);
+                clearExecution();
               }}
               className="px-1.5 py-0.5 text-[10px] rounded bg-red-100 dark:bg-red-900/40 text-red-600 dark:text-red-400 hover:bg-red-200"
             >

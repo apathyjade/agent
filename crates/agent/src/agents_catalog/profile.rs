@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use agent_core::prompts::ids;
 
-use crate::workers::WorkerKind;
+use crate::agents_catalog::WorkerKind;
 
 /// 并发类别：决定调度器能否把节点放进同一批并行执行。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

@@ -17,8 +17,8 @@ use crate::methods::session as session_methods;
 use crate::methods::{
     agents as agents_methods, execution as execution_methods, intent as intent_methods,
     intent_plan as intent_plan_methods, lifecycle as lifecycle_methods, mcp as mcp_methods,
-    memory as memory_methods, model as model_methods, orchestrate as orchestrate_methods,
-    persona as persona_methods, project as project_methods, project_env as project_env_methods,
+    memory as memory_methods, model as model_methods, persona as persona_methods,
+    project as project_methods, project_env as project_env_methods,
     prompt as prompt_methods, provider as provider_methods, settings as settings_methods,
     workflow as workflow_methods,
 };
@@ -535,15 +535,6 @@ impl Server {
             methods::EXECUTION_EXECUTE_PLAN => {
                 execution_methods::execute_plan(&self.state, &request.params).await
             }
-            methods::EXECUTION_PAUSE => {
-                execution_methods::pause_execution(&self.state, &request.params).await
-            }
-            methods::EXECUTION_RESUME => {
-                execution_methods::resume_execution(&self.state, &request.params).await
-            }
-            methods::EXECUTION_CANCEL => {
-                execution_methods::cancel_execution(&self.state, &request.params).await
-            }
             methods::EXECUTION_GET_STATUS => {
                 execution_methods::get_execution_status(&self.state, &request.params).await
             }
@@ -600,9 +591,6 @@ impl Server {
             }
             methods::WORKFLOW_GENERATE => {
                 workflow_methods::generate_workflow(&self.state, &request.params).await
-            }
-            methods::ORCHESTRATE_MESSAGE => {
-                orchestrate_methods::orchestrate_message(&self.state, &request.params).await
             }
             other => Err(RpcError::new(
                 codes::METHOD_NOT_FOUND,

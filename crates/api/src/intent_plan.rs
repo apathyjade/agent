@@ -1107,13 +1107,30 @@ async fn execute_plan_inner(
     let result = crate::session::execute_planned_turn(state, &ui, &turn, plan_id).await;
 
     match &result {
-        Ok(_) => {
+        Ok(content) => {
+            let row = crate::session::assistant_row(session_id, content.clone());
+            let db = state.db.lock().await;
+            db.insert_message(&row)?;
+            db.update_execution_plan_status(
+                plan_id,
+                PlanStatus::Completed.as_str(),
+                Some(&chrono::Utc::now().to_rfc3339()),
+            )?;
+            drop(db);
             state
                 .turn_logs
                 .finish(&state.db, &turn_id, "completed", "planned")
                 .await;
         }
         Err(error) => {
+            {
+                let db = state.db.lock().await;
+                let _ = db.update_execution_plan_status(
+                    plan_id,
+                    PlanStatus::Failed.as_str(),
+                    Some(&chrono::Utc::now().to_rfc3339()),
+                );
+            }
             crate::session::log_turn(
                 state,
                 Some(&turn_id),
@@ -1155,8 +1172,8 @@ pub async fn retry_plan_step(
 
 /// 把某个步骤置成指定状态，并把计划退回 `pending` 后继续执行。
 ///
-/// 已完成的步骤状态先与步骤记录对齐，执行器（`ExecutionRuntime`）会跳过
-/// `Completed` / `Skipped` 的步骤，因此续跑不会重复做已经做完的工作。
+/// 已完成的步骤状态先与步骤记录对齐；构造计划回合时会排除 `Completed` / `Skipped`
+/// 的步骤，因此续跑不会重复做已经做完的工作。
 async fn resume_plan_after(
     state: &AppState,
     session_id: &str,

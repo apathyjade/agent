@@ -492,19 +492,6 @@ impl ProviderRegistry {
     pub fn get_registered_model_ids(&self) -> Vec<String> {
         self.providers.keys().cloned().collect()
     }
-
-    /// 直接用已装箱的供应商构造注册表，仅供测试替身使用。
-    #[cfg(test)]
-    pub(crate) fn from_boxes(
-        providers: HashMap<String, Arc<dyn ProviderBox>>,
-        default_model_id: Option<String>,
-    ) -> Self {
-        Self {
-            providers,
-            default_model_id,
-            approval: None,
-        }
-    }
 }
 
 #[cfg(test)]

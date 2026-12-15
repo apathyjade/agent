@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use agent_api::state::{AppState, Paths};
 use agent_core::events::RecordingSink;
-use agent_engine::workers::agent_def::AgentMode;
+use agent_engine::agents_catalog::agent_def::AgentMode;
 
 #[test]
 fn global_agents_dir_is_loaded_at_startup() {

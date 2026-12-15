@@ -11,7 +11,6 @@ pub mod lifecycle;
 pub mod mcp;
 pub mod memory;
 pub mod model;
-pub mod orchestrate;
 pub mod params;
 pub mod persona;
 pub mod project;

@@ -2,7 +2,7 @@
 
 use serde::Serialize;
 
-use agent_engine::workers::agent_def::{AgentCatalog, AgentSource};
+use agent_engine::agents_catalog::agent_def::{AgentCatalog, AgentSource};
 
 use crate::state::AppState;
 

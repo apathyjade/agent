@@ -1,8 +1,8 @@
-//! 回合执行域（execution / lifecycle / workflow / orchestrate）的协议方法：
+//! 回合执行域（execution / lifecycle / workflow）的协议方法：
 //! happy path 与参数校验。
 //!
-//! `orchestrate.orchestrate_message` 依赖外部模型，无法在单元测试里跑通，
-//! 这里只覆盖不需要模型的只读/轻量路径。
+//! 计划执行依赖外部模型，无法在单元测试里跑通，这里只覆盖不需要模型的
+//! 只读/轻量路径。
 
 use std::sync::{Arc, Mutex};
 

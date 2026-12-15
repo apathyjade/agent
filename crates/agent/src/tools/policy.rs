@@ -6,7 +6,7 @@ use agent_llm::provider::{ApprovalGate, ToolPolicy};
 use async_trait::async_trait;
 use serde_json::Value;
 
-use crate::workers::agent_def::{Effect, PermissionRule, ResolvedAgent};
+use crate::agents_catalog::agent_def::{Effect, PermissionRule, ResolvedAgent};
 
 /// 一次运行的权限策略。
 #[derive(Debug, Clone, Default)]
@@ -111,7 +111,7 @@ impl ApprovalGate for ScopedGate {
 mod tests {
     use super::*;
     use crate::tools::registry::ToolRegistry;
-    use crate::workers::agent_def::AgentSource;
+    use crate::agents_catalog::agent_def::AgentSource;
 
     fn rule(action: &str, resource: &str, effect: Effect) -> PermissionRule {
         PermissionRule {
@@ -123,10 +123,10 @@ mod tests {
 
     fn resolved(permissions: Vec<PermissionRule>) -> ResolvedAgent {
         ResolvedAgent {
-            def: crate::workers::agent_def::AgentDef {
+            def: crate::agents_catalog::agent_def::AgentDef {
                 id: "reviewer".into(),
                 description: String::new(),
-                mode: crate::workers::agent_def::AgentMode::Subagent,
+                mode: crate::agents_catalog::agent_def::AgentMode::Subagent,
                 model: None,
                 system: String::new(),
                 tools: None,

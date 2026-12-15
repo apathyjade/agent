@@ -147,8 +147,8 @@ export function ChatArea() {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         const state = useStore.getState();
-        if (state.sessionMode === 'autonomous' && state.currentSession?.id) {
-          state.cancelExecution(state.currentSession.id);
+        if (state.activePlan) {
+          state.clearExecution();
         }
       }
     };

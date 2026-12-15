@@ -15,18 +15,7 @@ use tokio::sync::Mutex;
 
 use crate::config::AppConfig;
 use agent_core::db::repository::Database;
-use agent_engine::critic::agent::CriticAgent;
-use agent_engine::orchestrator::agent::OrchestratorAgent;
-use agent_engine::orchestrator::dispatcher::Dispatcher;
-use agent_engine::orchestrator::plan_types::ExecutionHandle;
 use agent_engine::tools::registry::{ToolRegistry, ToolResolver};
-use agent_engine::workers::code_editor::CodeEditorWorker;
-use agent_engine::workers::code_explorer::CodeExplorerWorker;
-use agent_engine::workers::mcp_bridge::MCPBridgeWorker;
-use agent_engine::workers::memory::MemoryWorker;
-use agent_engine::workers::shell::ShellWorker;
-use agent_engine::workers::thinker::ThinkerWorker;
-use agent_engine::workers::web::WebWorker;
 use agent_features::mcp::config::on_demand_config;
 use agent_features::mcp::McpServerManager;
 use agent_features::memory::MemoryManager;
@@ -88,11 +77,6 @@ pub struct AppState {
     pub lifecycle: LifecycleManager,
     /// 意图路由器，持有内存索引。
     pub intent_router: Arc<IntentRouter>,
-    /// 分层 agent 编排器。
-    pub orchestrator: Arc<OrchestratorAgent>,
-    /// 运行中的执行句柄（session_id → ExecutionHandle）。
-    /// 深度执行注册进来，`pause/resume/cancel` 通过它控制运行中的计划。
-    pub active_executions: Arc<Mutex<HashMap<String, ExecutionHandle>>>,
     /// 人工确认通道，供 `respond_tool_approval` 命令使用。
     pub approval: Arc<agent_engine::tools::approval::ToolApprovalService>,
     /// 回合日志收集器：回合进行中只存内存，回合结束才落库。
@@ -100,7 +84,7 @@ pub struct AppState {
     /// LLM 原文留痕收集器：与 `turn_logs` 同生命周期，供各调用点投递。
     pub llm_traces: Arc<TurnTraceBook>,
     /// 运行时 agent 目录：内置种子 + 全局/项目文件定义。
-    pub agents: Arc<std::sync::RwLock<Arc<agent_engine::workers::agent_def::AgentCatalog>>>,
+    pub agents: Arc<std::sync::RwLock<Arc<agent_engine::agents_catalog::agent_def::AgentCatalog>>>,
     /// agent 目录的项目侧根（`<workspace>/agents`），热加载监听用。
     pub agents_project_root: PathBuf,
     /// agent 目录的全局侧根（`<config_dir>/agents`），热加载监听用。
@@ -116,13 +100,6 @@ pub struct AppState {
 }
 
 impl AppState {
-    /// 资源使用反馈接收端：把运行时上报的样本写入意图路由器。
-    pub fn usage_sink(&self) -> Arc<dyn agent_engine::orchestrator::runtime::ScopeUsageSink> {
-        Arc::new(RouterUsageSink {
-            router: self.intent_router.clone(),
-        })
-    }
-
     /// 构造全部子系统。只应在启动时调用一次。
     ///
     /// 顺序约束：
@@ -227,14 +204,6 @@ impl AppState {
             tools: tools_arc.clone(),
         });
 
-        let orchestrator = Arc::new(build_orchestrator(
-            providers_arc.clone(),
-            db_arc.clone(),
-            tools_arc.clone(),
-            tool_resolver.clone(),
-            prompts.clone(),
-        ));
-
         let turn_logs = Arc::new(TurnLogBook::new(events.clone()));
         let llm_traces = turn_logs.traces();
 
@@ -252,8 +221,6 @@ impl AppState {
             toolchain,
             lifecycle,
             intent_router,
-            orchestrator,
-            active_executions: Arc::new(Mutex::new(HashMap::new())),
             approval,
             turn_logs,
             llm_traces,
@@ -1014,22 +981,6 @@ where
     }
 }
 
-/// 资源使用反馈接收端：把运行时上报的样本写入意图路由器。
-///
-/// 运行时是同步上下文，路由器用 tokio 锁，因此转发到异步任务执行。
-struct RouterUsageSink {
-    router: Arc<IntentRouter>,
-}
-
-impl agent_engine::orchestrator::runtime::ScopeUsageSink for RouterUsageSink {
-    fn record_usage(&self, scoped: Vec<String>, used: Vec<String>) {
-        let router = self.router.clone();
-        spawn_detached(async move {
-            router.record_usage(scoped, used).await;
-        });
-    }
-}
-
 /// 选取 embedding 使用的 OpenAI key；没有带 key 的 OpenAI 模型时返回 `None`。
 ///
 /// 不要求模型处于启用状态：`enabled` 只决定它能否用于聊天，key 本身仍可用于
@@ -1105,45 +1056,6 @@ fn build_intent_router(
     });
 
     router
-}
-
-/// 构造编排器并注册全部 worker。
-///
-/// 新增 worker 必须在这里注册，否则 planner 生成的计划会在调度阶段报
-/// 「未知 agent」。
-fn build_orchestrator(
-    providers: Arc<Mutex<ProviderRegistry>>,
-    db: Arc<Mutex<Database>>,
-    tools: Arc<Mutex<ToolRegistry>>,
-    resolver: Arc<dyn ToolResolver>,
-    prompts: agent_core::prompts::PromptStore,
-) -> OrchestratorAgent {
-    let mut dispatcher = Dispatcher::new();
-    dispatcher.register(Box::new(
-        ThinkerWorker::new(providers.clone()).with_prompts(prompts.clone()),
-    ));
-    dispatcher.register(Box::new(
-        CodeExplorerWorker::new(providers.clone(), tools.clone())
-            .with_prompts(prompts.clone()),
-    ));
-    dispatcher.register(Box::new(
-        CodeEditorWorker::new(providers.clone(), tools.clone()).with_prompts(prompts.clone()),
-    ));
-    dispatcher.register(Box::new(
-        ShellWorker::new(providers.clone(), tools.clone()).with_prompts(prompts.clone()),
-    ));
-    dispatcher.register(Box::new(WebWorker));
-    dispatcher.register(Box::new(MemoryWorker::new(db.clone())));
-    dispatcher.register(Box::new(
-        MCPBridgeWorker::new(providers.clone(), tools.clone())
-            .with_resolver(resolver)
-            .with_prompts(prompts.clone()),
-    ));
-
-    let critic = Arc::new(CriticAgent::new(providers.clone()).with_prompts(prompts.clone()));
-    OrchestratorAgent::new(dispatcher, critic)
-        .with_prompts(prompts.clone())
-        .with_compiler(providers, tools, db, prompts)
 }
 
 #[cfg(test)]

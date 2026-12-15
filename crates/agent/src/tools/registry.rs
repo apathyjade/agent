@@ -356,11 +356,11 @@ impl ToolRegistry {
         for entry in self.active(capped.as_deref()) {
             let name = entry.name();
             let effect = crate::tools::policy::effect_for(&policy.rules, &name, "*")
-                .unwrap_or(crate::workers::agent_def::Effect::Allow);
+                .unwrap_or(crate::agents_catalog::agent_def::Effect::Allow);
             match effect {
-                crate::workers::agent_def::Effect::Deny => continue,
-                crate::workers::agent_def::Effect::Ask => confirm_list.push(name),
-                crate::workers::agent_def::Effect::Allow => allow_list.push(name),
+                crate::agents_catalog::agent_def::Effect::Deny => continue,
+                crate::agents_catalog::agent_def::Effect::Ask => confirm_list.push(name),
+                crate::agents_catalog::agent_def::Effect::Allow => allow_list.push(name),
             }
             entries.push(match base {
                 Some(base) => self.bind_entry(entry, base),
@@ -373,14 +373,14 @@ impl ToolRegistry {
         for entry in extras {
             let name = entry.name();
             match crate::tools::policy::effect_for(&policy.rules, &name, "*")
-                .unwrap_or(crate::workers::agent_def::Effect::Allow)
+                .unwrap_or(crate::agents_catalog::agent_def::Effect::Allow)
             {
-                crate::workers::agent_def::Effect::Deny => {}
-                crate::workers::agent_def::Effect::Ask => {
+                crate::agents_catalog::agent_def::Effect::Deny => {}
+                crate::agents_catalog::agent_def::Effect::Ask => {
                     confirm_list.push(name);
                     entries.push(entry);
                 }
-                crate::workers::agent_def::Effect::Allow => {
+                crate::agents_catalog::agent_def::Effect::Allow => {
                     allow_list.push(name);
                     entries.push(entry);
                 }

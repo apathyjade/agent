@@ -42,10 +42,7 @@ export function ExecutionStatusBar() {
   const executionStatus = useStore((s) => s.executionStatus);
   const activePlan = useStore((s) => s.activePlan);
   const planProgress = useStore((s) => s.planProgress);
-  const currentSession = useStore((s) => s.currentSession);
-  const pauseExecution = useStore((s) => s.pauseExecution);
-  const resumeExecution = useStore((s) => s.resumeExecution);
-  const cancelExecution = useStore((s) => s.cancelExecution);
+  const clearExecution = useStore((s) => s.clearExecution);
 
   // 计划执行的唯一判据是「有 activePlan」；会话 mode 保持 chat，不能再用 autonomous。
   if (!activePlan) return null;
@@ -54,8 +51,6 @@ export function ExecutionStatusBar() {
   if (!info.label) return null;
 
   const isRunning = executionStatus.type === 'running';
-  const isPaused = executionStatus.type === 'paused';
-  const sessionId = currentSession?.id;
 
   // Get current step label
   const currentStepLabel = planProgress?.step_label ?? null;
@@ -93,37 +88,13 @@ export function ExecutionStatusBar() {
       )}
 
       <div className="ml-auto flex gap-1 flex-shrink-0">
-        {isRunning && sessionId && (
-          <>
-            <button
-              onClick={() => pauseExecution(sessionId)}
-              className="px-2 py-0.5 text-xs rounded bg-yellow-100 dark:bg-yellow-800 hover:bg-yellow-200 dark:hover:bg-yellow-700 text-yellow-800 dark:text-yellow-200"
-            >
-              暂停
-            </button>
-            <button
-              onClick={() => cancelExecution(sessionId)}
-              className="px-2 py-0.5 text-xs rounded bg-red-100 dark:bg-red-800 hover:bg-red-200 dark:hover:bg-red-700 text-red-800 dark:text-red-200"
-            >
-              取消
-            </button>
-          </>
-        )}
-        {isPaused && sessionId && (
-          <>
-            <button
-              onClick={() => resumeExecution(sessionId)}
-              className="px-2 py-0.5 text-xs rounded bg-green-100 dark:bg-green-800 hover:bg-green-200 dark:hover:bg-green-700 text-green-800 dark:text-green-200"
-            >
-              继续
-            </button>
-            <button
-              onClick={() => cancelExecution(sessionId)}
-              className="px-2 py-0.5 text-xs rounded bg-red-100 dark:bg-red-800 hover:bg-red-200 dark:hover:bg-red-700 text-red-800 dark:text-red-200"
-            >
-              取消
-            </button>
-          </>
+        {!isRunning && (
+          <button
+            onClick={clearExecution}
+            className="px-2 py-0.5 text-xs rounded bg-red-100 dark:bg-red-800 hover:bg-red-200 dark:hover:bg-red-700 text-red-800 dark:text-red-200"
+          >
+            关闭
+          </button>
         )}
       </div>
     </div>

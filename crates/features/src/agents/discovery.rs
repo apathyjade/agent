@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use agent_engine::workers::agent_def::{
+use agent_engine::agents_catalog::agent_def::{
     AgentCatalog, AgentDef, AgentMode, AgentSource, ModelSpec, PermissionRule,
 };
 use serde::Deserialize;

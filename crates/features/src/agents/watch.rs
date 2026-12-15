@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use agent_engine::workers::agent_def::AgentCatalog;
+use agent_engine::agents_catalog::agent_def::AgentCatalog;
 
 use super::discovery::load_catalog;
 

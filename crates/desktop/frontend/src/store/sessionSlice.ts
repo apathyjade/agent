@@ -134,10 +134,7 @@ export interface SessionSlice {
   setPlanProgress: (progress: PlanProgressEvent | null) => void;
   addExecutionLog: (entry: ExecutionLogEntry) => void;
   clearExecutionLogs: () => void;
-  executePlan: (sessionId: string, plan: ExecutionPlan) => Promise<void>;
-  pauseExecution: (sessionId: string) => Promise<void>;
-  resumeExecution: (sessionId: string) => Promise<void>;
-  cancelExecution: (sessionId: string) => Promise<void>;
+  clearExecution: () => void;
   retryPlanStep: (stepId: string) => Promise<void>;
   skipPlanStep: (stepId: string) => Promise<void>;
 
@@ -865,50 +862,8 @@ export const createSessionSlice: StateCreator<any, [], [], SessionSlice> = (set,
 
   clearExecutionLogs: () => set({ executionLogs: [] }),
 
-  executePlan: async (sessionId, plan) => {
-    set({
-      sessionMode: 'autonomous',
-      executionStatus: { type: 'running', step_index: 0, started_at: new Date().toISOString() },
-      activePlan: plan,
-    });
-    try {
-      await api.executePlan(sessionId, JSON.stringify(plan), get().activeTurnId ?? undefined);
-    } catch (err) {
-      set({ executionStatus: { type: 'failed', step_index: 0, error: String(err) } });
-    }
-  },
-
-  pauseExecution: async (sessionId) => {
-    try {
-      await api.pauseExecution(sessionId);
-      set((state: any) => ({
-        executionStatus: {
-          type: 'paused',
-          step_index: state.planProgress?.step_index ?? 0,
-          reason: 'user_paused',
-        },
-      }));
-    } catch (err) {
-      console.error('Failed to pause:', err);
-    }
-  },
-
-  resumeExecution: async (sessionId) => {
-    try {
-      await api.resumeExecution(sessionId);
-    } catch (err) {
-      console.error('Failed to resume:', err);
-    }
-  },
-
-  cancelExecution: async (sessionId) => {
-    try {
-      await api.cancelExecution(sessionId);
-      set({ activePlan: null, executionStatus: { type: 'idle' }, planProgress: null });
-    } catch (err) {
-      console.error('Failed to cancel:', err);
-    }
-  },
+  clearExecution: () =>
+    set({ activePlan: null, executionStatus: { type: 'idle' }, planProgress: null }),
 
   retryPlanStep: async (stepId) => {
     const { activePlan, currentSession } = get();

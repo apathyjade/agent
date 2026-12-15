@@ -122,7 +122,7 @@ impl SubagentRunner for BackgroundRuns {
             })?;
         if matches!(
             resolved.0,
-            agent_engine::workers::agent_def::AgentMode::Primary
+            agent_engine::agents_catalog::agent_def::AgentMode::Primary
         ) {
             return Err(AppError::Execution(format!(
                 "agent '{}' is primary-only and cannot be started as a subagent",

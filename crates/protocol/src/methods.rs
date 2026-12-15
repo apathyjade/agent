@@ -335,14 +335,8 @@ pub const INTENT_PLAN_SKIP_STEP: &str = "intent_plan.skip_plan_step";
 /// 重试失败的计划步骤。
 pub const INTENT_PLAN_RETRY_STEP: &str = "intent_plan.retry_plan_step";
 
-/// 在后台执行一份计划。
+/// 执行一份已确认的计划。
 pub const EXECUTION_EXECUTE_PLAN: &str = "execution.execute_plan";
-/// 暂停计划执行。
-pub const EXECUTION_PAUSE: &str = "execution.pause_execution";
-/// 恢复计划执行。
-pub const EXECUTION_RESUME: &str = "execution.resume_execution";
-/// 取消计划执行。
-pub const EXECUTION_CANCEL: &str = "execution.cancel_execution";
 /// 读取会话执行状态。
 pub const EXECUTION_GET_STATUS: &str = "execution.get_execution_status";
 /// 读取计划详情。
@@ -383,6 +377,3 @@ pub const WORKFLOW_DELETE_SECRET: &str = "workflow.delete_workflow_secret";
 pub const WORKFLOW_LIST_SECRETS: &str = "workflow.list_workflow_secrets";
 /// AI 生成工作流。
 pub const WORKFLOW_GENERATE: &str = "workflow.generate_workflow";
-
-/// 用编排器处理一条目标。
-pub const ORCHESTRATE_MESSAGE: &str = "orchestrate.orchestrate_message";
