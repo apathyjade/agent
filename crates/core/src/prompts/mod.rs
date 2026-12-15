@@ -15,12 +15,15 @@ const BUILTIN_SOURCES: &[&str] = &[
     include_str!("builtin/task_protocol/auto.md"),
     include_str!("builtin/task_protocol/todo.md"),
     include_str!("builtin/task_protocol/dag.md"),
+    include_str!("builtin/session/default.md"),
+    include_str!("builtin/session/scaffold.md"),
 ];
 
 /// 提示词分类；关键类别拒绝保存空白正文。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum PromptCategory {
     TaskProtocol,
+    Session,
     Role,
     Planner,
     Routing,
@@ -33,6 +36,7 @@ impl PromptCategory {
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::TaskProtocol => "task_protocol",
+            Self::Session => "session",
             Self::Role => "role",
             Self::Planner => "planner",
             Self::Routing => "routing",
@@ -45,6 +49,7 @@ impl PromptCategory {
     pub fn parse(value: &str) -> Option<Self> {
         match value.trim() {
             "task_protocol" => Some(Self::TaskProtocol),
+            "session" => Some(Self::Session),
             "role" => Some(Self::Role),
             "planner" => Some(Self::Planner),
             "routing" => Some(Self::Routing),
@@ -59,7 +64,12 @@ impl PromptCategory {
     pub fn is_critical(&self) -> bool {
         matches!(
             self,
-            Self::TaskProtocol | Self::Role | Self::Planner | Self::Routing | Self::Clarification
+            Self::TaskProtocol
+                | Self::Session
+                | Self::Role
+                | Self::Planner
+                | Self::Routing
+                | Self::Clarification
         )
     }
 }

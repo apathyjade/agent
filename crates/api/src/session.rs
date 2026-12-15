@@ -254,14 +254,6 @@ fn assistant_row(session_id: &str, content: String) -> DbMessage {
     }
 }
 
-/// 用户未配置系统提示词时使用的默认值。
-/// 引导模型给出清晰、结构化、高质量的回答。
-const DEFAULT_SYSTEM_PROMPT: &str = "You are a helpful, respectful AI assistant. \
-Provide clear, accurate, and well-structured responses. \
-Use the same language as the user's input. \
-When responding in Chinese, ensure proper grammar and natural phrasing. \
-If you don't know something, say so rather than making up information.";
-
 /// 交给 planner 的上下文块字符上限。
 const DEEP_CONTEXT_CHAR_LIMIT: usize = 4000;
 /// 深度路径纳入上下文的持久化消息条数。
@@ -1016,6 +1008,8 @@ pub(crate) struct PreparedTurn {
     pub task_mode: TaskMode,
     /// 本回合的日志 id（由 `prepare_turn` 创建或复用）。
     pub turn_id: String,
+    /// 本回合开始时的提示词快照；热加载不影响已开始的回合。
+    pub prompt_catalog: Arc<agent_core::prompts::PromptCatalog>,
 }
 
 impl PreparedTurn {
@@ -1038,11 +1032,7 @@ impl PreparedTurn {
             Fragment::new(
                 "task_protocol",
                 PRIORITY_INTENT,
-                format!(
-                    "{}\n\n{}",
-                    crate::task_protocol::TASK_PROTOCOL_COMMON,
-                    crate::task_protocol::task_protocol_fragment(self.task_mode)
-                ),
+                crate::task_protocol::task_protocol_text(&self.prompt_catalog, self.task_mode),
             )
             .required(),
         );
@@ -1560,7 +1550,8 @@ async fn prepare_turn_with_inputs(
         }
     }
 
-    let session_system_prompt = resolve_system_prompt(&inputs.session);
+    let prompt_catalog = state.prompt_catalog();
+    let session_system_prompt = resolve_system_prompt(&prompt_catalog, &inputs.session);
     let (persona_block, persona_model, persona_name) =
         resolve_persona_context(state, &inputs.session, content, active_persona_id).await;
     // 已确认的计划由编排链路执行；其余消息按任务形状与本轮拆解出的意图决定路径。
@@ -1643,15 +1634,11 @@ async fn prepare_turn_with_inputs(
         })),
     );
     let task_mode = TaskMode::parse(&inputs.session.task_mode).unwrap_or_default();
-    let task_protocol = tools_enabled.unwrap_or(true).then(|| {
-        format!(
-            "{}\n\n{}",
-            crate::task_protocol::TASK_PROTOCOL_COMMON,
-            crate::task_protocol::task_protocol_fragment(task_mode)
-        )
-    });
+    let task_protocol = tools_enabled
+        .unwrap_or(true)
+        .then(|| crate::task_protocol::task_protocol_text(&prompt_catalog, task_mode));
     let memory_prompt = load_memory_prompt(state, content).await;
-    let scaffold = fast_reasoning_scaffold(&policy, content);
+    let scaffold = fast_reasoning_scaffold(&prompt_catalog, &policy, content);
     let fast_messages = assemble_fast_messages(
         &session_system_prompt,
         persona_block.as_deref(),
@@ -1685,6 +1672,7 @@ async fn prepare_turn_with_inputs(
         user_content: content.to_string(),
         task_mode,
         turn_id,
+        prompt_catalog,
     })))
 }
 
@@ -2223,13 +2211,16 @@ fn tail_history(messages: &[DbMessage]) -> Vec<DbMessage> {
 }
 
 /// 会话系统提示词；未配置或为空时回退到内置默认值。
-fn resolve_system_prompt(session: &DbSession) -> String {
+fn resolve_system_prompt(
+    catalog: &agent_core::prompts::PromptCatalog,
+    session: &DbSession,
+) -> String {
     session
         .system_prompt
         .as_ref()
         .filter(|s| !s.is_empty())
         .cloned()
-        .unwrap_or_else(|| DEFAULT_SYSTEM_PROMPT.to_string())
+        .unwrap_or_else(|| catalog.get(agent_core::prompts::ids::SESSION_DEFAULT).to_string())
 }
 
 /// 解析本轮生效的人设。
@@ -2577,7 +2568,11 @@ const FAST_ESCALATE_AFTER_FAILURES: usize = 3;
 ///
 /// 只在 `policy` 有低置信意图或用户输入偏长时注入；零意图的普通聊天不注入，
 /// 避免给闲聊加负担。脚手架要求内部推理、不输出，尽量减少额外 token。
-fn fast_reasoning_scaffold(policy: &ExecutionPolicy, content: &str) -> Option<String> {
+fn fast_reasoning_scaffold(
+    catalog: &agent_core::prompts::PromptCatalog,
+    policy: &ExecutionPolicy,
+    content: &str,
+) -> Option<String> {
     // 零意图是普通闲聊，不注入脚手架。
     if policy.is_empty() {
         return None;
@@ -2587,10 +2582,7 @@ fn fast_reasoning_scaffold(policy: &ExecutionPolicy, content: &str) -> Option<St
     if !low_confidence && !long_message {
         return None;
     }
-    Some(
-        "[推理提示] 回答前先在内部用一两句话梳理：目标是什么、需要哪些步骤与工具、如何确认完成；不要输出这段梳理，直接给出最终结果。"
-            .to_string(),
-    )
+    Some(catalog.get(agent_core::prompts::ids::SESSION_SCAFFOLD).to_string())
 }
 
 /// 组装 fast 路径消息：系统提示词、人设、意图上下文、推理脚手架、记忆、历史。
@@ -4929,7 +4921,8 @@ mod tests {
             }],
             path: PathSelection::Fast,
         };
-        assert!(fast_reasoning_scaffold(&low, "短消息").is_some());
+        let catalog = agent_core::prompts::builtin_catalog();
+        assert!(fast_reasoning_scaffold(&catalog, &low, "短消息").is_some());
 
         let high = ExecutionPolicy {
             intents: vec![agent_llm::intent::IntentPolicy {
@@ -4940,9 +4933,10 @@ mod tests {
             }],
             path: PathSelection::Fast,
         };
-        assert!(fast_reasoning_scaffold(&high, "短消息").is_none());
+        assert!(fast_reasoning_scaffold(&catalog, &high, "短消息").is_none());
         assert!(
-            fast_reasoning_scaffold(&high, &"a".repeat(FAST_SCAFFOLD_MIN_CHARS)).is_some()
+            fast_reasoning_scaffold(&catalog, &high, &"a".repeat(FAST_SCAFFOLD_MIN_CHARS))
+                .is_some()
         );
 
         // 零意图普通聊天即使很长也不注入。
@@ -4950,7 +4944,7 @@ mod tests {
             intents: Vec::new(),
             path: PathSelection::Fast,
         };
-        assert!(fast_reasoning_scaffold(&empty, "短消息").is_none());
+        assert!(fast_reasoning_scaffold(&catalog, &empty, "短消息").is_none());
     }
 
     #[test]
