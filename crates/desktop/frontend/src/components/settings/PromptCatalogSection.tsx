@@ -22,6 +22,19 @@ const SOURCE_LABELS: Record<PromptCatalogItem['source'], string> = {
   project: '项目覆盖',
 };
 
+/** 与解析器耦合的分类：改动字段名会让对应解析失败。 */
+const CONTRACT_NOTES: Record<string, string> = {
+  task_protocol:
+    '工具调用契约：必须保留任务协议段落与状态字段，删改会让任务状态机与工具审批失配。',
+  planner: '必须返回约定 JSON（rationale / steps / edges），改字段名会让计划解析失败。',
+  routing: '必须返回约定 JSON（intent / intents 数组），改字段名会让意图路由与拆解失败。',
+  workflow: '必须输出 name / trigger / steps 的 YAML schema，改结构会让工作流无法加载。',
+  role: '角色身份文案：只影响措辞与行为倾向，没有结构契约。',
+  session: '会话默认提示：只影响语气与开头行为，没有结构契约。',
+  clarification: '澄清追问文案：只影响问题措辞，没有结构契约。',
+  tool: '工具描述文案：会被模型当作工具说明阅读。',
+};
+
 /** 按分类分组，保持固定顺序。 */
 function groupByCategory(items: PromptCatalogItem[]): Array<[string, PromptCatalogItem[]]> {
   const buckets = new Map<string, PromptCatalogItem[]>();
@@ -65,6 +78,9 @@ export function PromptCatalogSection() {
   const [scope, setScope] = useState<PromptOverrideScope>('global');
   const [pendingReset, setPendingReset] = useState<{ item: PromptCatalogItem } | null>(null);
   const [confirmResetAll, setConfirmResetAll] = useState(false);
+  // 内置提示词与解析器耦合：选中后先只读，确认「高级编辑」才解锁。
+  const [unlockTarget, setUnlockTarget] = useState<PromptCatalogItem | null>(null);
+  const [unlockedId, setUnlockedId] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
   useEffect(() => {
@@ -86,7 +102,12 @@ export function PromptCatalogSection() {
 
   useEffect(() => {
     setDraft(selected?.body ?? '');
+    // 换条目即回到只读，避免顺手把上一条的解锁状态带过来。
+    setUnlockedId(null);
+    setUnlockTarget(null);
   }, [selectedId, selected?.body]);
+
+  const editable = selected !== null && unlockedId === selected.id;
 
   const applyReset = async (item: PromptCatalogItem) => {
     setPendingReset(null);
@@ -122,10 +143,16 @@ export function PromptCatalogSection() {
     <section className="space-y-3">
       <div className="flex items-start justify-between gap-3">
         <div>
-          <h3 className="text-sm font-medium text-gray-900 dark:text-gray-100">内置提示词</h3>
+          <div className="flex items-center gap-2">
+            <h3 className="text-sm font-medium text-gray-900 dark:text-gray-100">内置提示词</h3>
+            <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300">
+              高级
+            </span>
+          </div>
           <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
             内置默认随程序发布；全局与项目覆盖层优先于内置。保存写文件后立即热加载，
-            「恢复默认」删除对应覆盖文件即可回落。
+            「恢复默认」删除对应覆盖文件即可回落。这类提示与解析器耦合，默认只读，
+            点「编辑」并确认后才能改。
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -235,6 +262,14 @@ export function PromptCatalogSection() {
                   </p>
                 </div>
                 <div className="flex items-center gap-2">
+                  {!editable && (
+                    <button
+                      onClick={() => setUnlockTarget(selected)}
+                      className="flex items-center gap-1 px-2 py-1 text-xs rounded-lg border border-amber-300 dark:border-amber-800 text-amber-700 dark:text-amber-300 hover:bg-amber-50 dark:hover:bg-amber-900/20"
+                    >
+                      编辑
+                    </button>
+                  )}
                   <button
                     onClick={() => setPendingReset({ item: selected })}
                     disabled={selected.source === 'builtin'}
@@ -250,13 +285,42 @@ export function PromptCatalogSection() {
                   </button>
                   <button
                     onClick={save}
-                    className="flex items-center gap-1 px-2 py-1 text-xs rounded-lg bg-purple-600 text-white hover:bg-purple-700"
+                    disabled={!editable}
+                    title={editable ? '写入覆盖层' : '先点「编辑」确认后才能保存'}
+                    className="flex items-center gap-1 px-2 py-1 text-xs rounded-lg bg-purple-600 text-white hover:bg-purple-700 disabled:opacity-40 disabled:cursor-not-allowed"
                   >
                     <Save size={12} />
                     保存
                   </button>
                 </div>
               </div>
+
+              {unlockTarget && (
+                <div className="flex items-center justify-between gap-2 p-3 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-900/20 text-xs">
+                  <span className="text-amber-800 dark:text-amber-300">
+                    确认编辑「{unlockTarget.title}」？{CONTRACT_NOTES[unlockTarget.category] ??
+                      '改动会直接影响模型输入。'}
+                    改坏后可用「恢复默认」回落。
+                  </span>
+                  <div className="flex gap-2">
+                    <button
+                      onClick={() => {
+                        setUnlockedId(unlockTarget.id);
+                        setUnlockTarget(null);
+                      }}
+                      className="px-2 py-1 rounded-lg bg-amber-600 text-white hover:bg-amber-700"
+                    >
+                      确认编辑
+                    </button>
+                    <button
+                      onClick={() => setUnlockTarget(null)}
+                      className="px-2 py-1 rounded-lg border border-gray-200 dark:border-gray-600"
+                    >
+                      取消
+                    </button>
+                  </div>
+                </div>
+              )}
 
               {pendingReset && (
                 <div className="flex items-center justify-between gap-2 p-3 rounded-lg border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-900/20 text-xs">
@@ -284,12 +348,20 @@ export function PromptCatalogSection() {
               {selected.description && (
                 <p className="text-[11px] text-gray-400">{selected.description}</p>
               )}
+              <p className="text-[11px] text-amber-700 dark:text-amber-300">
+                {CONTRACT_NOTES[selected.category] ?? '改动会直接影响模型输入。'}
+              </p>
               <textarea
                 value={draft}
                 onChange={(event) => setDraft(event.target.value)}
+                readOnly={!editable}
                 rows={16}
                 spellCheck={false}
-                className="w-full font-mono text-xs p-3 rounded-xl border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-800 text-gray-800 dark:text-gray-200"
+                className={`w-full font-mono text-xs p-3 rounded-xl border bg-white dark:bg-gray-800 text-gray-800 dark:text-gray-200 ${
+                  editable
+                    ? 'border-gray-200 dark:border-gray-600'
+                    : 'border-gray-100 dark:border-gray-700 opacity-70'
+                }`}
               />
             </>
           ) : (

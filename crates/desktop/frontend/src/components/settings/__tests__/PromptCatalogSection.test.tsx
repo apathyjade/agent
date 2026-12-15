@@ -94,4 +94,53 @@ describe('PromptCatalogSection', () => {
 
     expect(screen.getByText('覆盖无效')).toBeDefined();
   });
+
+  it('选中后正文默认只读且保存禁用', () => {
+    render(<PromptCatalogSection />);
+
+    fireEvent.click(screen.getByText('编辑角色'));
+
+    const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
+    expect(textarea.readOnly).toBe(true);
+
+    const saveButton = screen.getByRole('button', { name: /保存/ }) as HTMLButtonElement;
+    expect(saveButton.disabled).toBe(true);
+  });
+
+  it('确认编辑后解锁正文并展示契约提示', async () => {
+    render(<PromptCatalogSection />);
+
+    fireEvent.click(screen.getByText('编辑角色'));
+    fireEvent.click(screen.getByRole('button', { name: /^编辑$/ }));
+
+    expect(screen.getByText(/确认编辑「编辑角色」/)).toBeDefined();
+
+    fireEvent.click(screen.getByText('确认编辑'));
+
+    await waitFor(() => {
+      const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
+      expect(textarea.readOnly).toBe(false);
+    });
+
+    const saveButton = screen.getByRole('button', { name: /保存/ }) as HTMLButtonElement;
+    expect(saveButton.disabled).toBe(false);
+  });
+
+  it('切换条目后回到只读', async () => {
+    render(<PromptCatalogSection />);
+
+    fireEvent.click(screen.getByText('编辑角色'));
+    fireEvent.click(screen.getByRole('button', { name: /^编辑$/ }));
+    fireEvent.click(screen.getByText('确认编辑'));
+
+    await waitFor(() =>
+      expect((screen.getByRole('textbox') as HTMLTextAreaElement).readOnly).toBe(false),
+    );
+
+    fireEvent.click(screen.getByText('执行角色'));
+
+    await waitFor(() =>
+      expect((screen.getByRole('textbox') as HTMLTextAreaElement).readOnly).toBe(true),
+    );
+  });
 });
