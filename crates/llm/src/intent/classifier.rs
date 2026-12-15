@@ -517,20 +517,20 @@ pub fn build_rerank_input(message: &str, recent_messages: &[Message]) -> String 
                 break;
             }
             let role = match recent.role.as_str() {
-                "assistant" => "assistant",
-                "system" => "system",
-                "tool" => "tool",
-                _ => "user",
+                "assistant" => "助手",
+                "system" => "系统",
+                "tool" => "工具",
+                _ => "用户",
             };
             let content: String = recent.content.chars().take(MAX_MESSAGE_CHARS).collect();
-            let line = format!("{role}: {content}\n");
+            let line = format!("{role}：{content}\n");
             used += line.chars().count();
             input.push_str(&line);
         }
         input.push('\n');
     }
 
-    input.push_str("Current user message:\n");
+    input.push_str("当前用户消息：\n");
     input.push_str(message);
     input
 }
@@ -624,14 +624,14 @@ pub fn build_decompose_input_with_clarify(
 /// 渲染澄清段落。`round` 是已经问过几轮，用于告诉模型还剩多少轮。
 fn build_clarification_section(clarify: &ClarifyContext) -> String {
     let mut section = format!(
-        "Clarification so far (round {}):\nOriginal request: {}\n",
+        "已澄清内容（第 {} 轮）：\n原始请求：{}\n",
         clarify.round, clarify.original_content
     );
     for (index, round) in clarify.rounds.iter().enumerate() {
         let turn = index + 1;
-        section.push_str(&format!("Q{turn}: {}\n", round.question));
+        section.push_str(&format!("问{turn}：{}\n", round.question));
         if !round.answer.is_empty() {
-            section.push_str(&format!("A{turn}: {}\n", round.answer));
+            section.push_str(&format!("答{turn}：{}\n", round.answer));
         }
     }
     let section = agent_core::util::truncate_chars(&section, MAX_CLARIFY_CHARS);
@@ -640,16 +640,16 @@ fn build_clarification_section(clarify: &ClarifyContext) -> String {
 
 /// 渲染追问生成的输入：原问题 + 已答轮次 + 当前是第几问。
 pub fn build_clarify_question_input(clarify: &ClarifyContext) -> String {
-    let mut input = format!("Original request: {}\n", clarify.original_content);
+    let mut input = format!("原始请求：{}\n", clarify.original_content);
     for (index, round) in clarify.rounds.iter().enumerate() {
         let turn = index + 1;
-        input.push_str(&format!("Q{turn}: {}\n", round.question));
+        input.push_str(&format!("问{turn}：{}\n", round.question));
         if !round.answer.is_empty() {
-            input.push_str(&format!("A{turn}: {}\n", round.answer));
+            input.push_str(&format!("答{turn}：{}\n", round.answer));
         }
     }
     let input = agent_core::util::truncate_chars(&input, MAX_CLARIFY_CHARS);
-    format!("{input}\nThis is question {} of at most 3.", clarify.round + 1)
+    format!("{input}\n这是第 {} 个问题（最多 3 个）。", clarify.round + 1)
 }
 
 /// 取模型回复的第一行非空内容，剥掉常见的包裹符号。
@@ -1117,9 +1117,9 @@ mod tests {
 
         let input = build_rerank_input("先看看日志", &recent);
 
-        assert!(input.contains("user: 登录接口报 500"));
-        assert!(input.contains("assistant: 我先看日志"));
-        assert!(input.contains("Current user message:\n先看看日志"));
+        assert!(input.contains("用户：登录接口报 500"));
+        assert!(input.contains("助手：我先看日志"));
+        assert!(input.contains("当前用户消息：\n先看看日志"));
     }
 
     #[test]
@@ -1130,7 +1130,7 @@ mod tests {
         let input = build_rerank_input("now", &recent);
 
         assert!(input.chars().count() < 2600);
-        assert!(input.contains("Current user message:\nnow"));
+        assert!(input.contains("当前用户消息：\nnow"));
     }
 
     #[test]
@@ -1248,7 +1248,7 @@ mod tests {
         assert!(!input.contains("MESSAGE_2"));
         assert!(input.contains("MESSAGE_3"));
         assert!(input.contains("MESSAGE_8"));
-        assert!(input.contains("Current user message:\nnow"));
+        assert!(input.contains("当前用户消息：\nnow"));
     }
 
     #[test]
@@ -1267,7 +1267,7 @@ mod tests {
         assert!(prompt.contains("帮我弄一下"));
         assert!(prompt.contains("想改哪个模块？"));
         assert!(prompt.contains("路由"));
-        assert!(prompt.contains("round 1"));
+        assert!(prompt.contains("第 1 轮"));
     }
 
     #[test]
@@ -1306,8 +1306,8 @@ mod tests {
 
         assert!(input.contains("帮我弄一下"));
         assert!(input.contains("想改哪个模块？"));
-        assert!(input.contains("A1: 路由"));
-        assert!(input.contains("question 2"));
+        assert!(input.contains("答1：路由"));
+        assert!(input.contains("第 2 个问题"));
     }
 
     #[test]

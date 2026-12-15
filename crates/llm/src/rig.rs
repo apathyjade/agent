@@ -151,7 +151,7 @@ impl ProviderBox for RigProvider {
             .preamble(preamble)
             .tool(ToolDefinition::new(
                 name.clone(),
-                "Bind the user's message to zero or more candidate intents.",
+                "把用户消息绑定到零个或多个候选意图。",
                 parameters,
             ))
             .tool_choice(tool_choice);

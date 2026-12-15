@@ -42,7 +42,7 @@ impl Tool for Shell {
     type Error = ToolExecutionError;
 
     fn description(&self) -> String {
-        "Run a shell command and return exit code, stdout and stderr".to_string()
+        "运行 shell 命令并返回退出码、stdout 与 stderr".to_string()
     }
 
     fn parameters(&self) -> serde_json::Value {
@@ -199,22 +199,22 @@ async fn run_command(
 
     let child = cmd
         .spawn()
-        .map_err(|e| ToolExecutionError::other(format!("failed to spawn shell: {e}")))?;
+        .map_err(|e| ToolExecutionError::other(format!("启动 shell 失败：{e}")))?;
     let pid = child.id();
 
     let wait = child.wait_with_output();
     let output = match args.timeout_secs {
         None => wait
             .await
-            .map_err(|e| ToolExecutionError::other(format!("failed to run shell: {e}")))?,
+            .map_err(|e| ToolExecutionError::other(format!("运行 shell 失败：{e}")))?,
         Some(secs) => match tokio::time::timeout(Duration::from_secs(secs), wait).await {
             Ok(res) => {
-                res.map_err(|e| ToolExecutionError::other(format!("failed to run shell: {e}")))?
+                res.map_err(|e| ToolExecutionError::other(format!("运行 shell 失败：{e}")))?
             }
             Err(_) => {
                 kill_process_tree(pid).await;
                 return Err(ToolExecutionError::timeout(format!(
-                    "command timed out after {secs} seconds"
+                    "命令执行超时（{secs} 秒）"
                 )));
             }
         },
@@ -253,8 +253,8 @@ async fn kill_process_tree(pid: Option<u32>) {
 pub fn render_shell_output(exit: Option<i32>, stdout: &str, stderr: &str) -> String {
     let mut out = String::new();
     match exit {
-        Some(code) => out.push_str(&format!("exit code: {code}")),
-        None => out.push_str("exit code: unknown"),
+        Some(code) => out.push_str(&format!("退出码：{code}")),
+        None => out.push_str("退出码：未知"),
     }
     let stdout = stdout.trim_end();
     if !stdout.is_empty() {
@@ -263,7 +263,7 @@ pub fn render_shell_output(exit: Option<i32>, stdout: &str, stderr: &str) -> Str
     }
     let stderr = stderr.trim_end();
     if !stderr.is_empty() {
-        out.push_str("\n--- stderr ---\n");
+        out.push_str("\n--- 标准错误 ---\n");
         out.push_str(stderr);
     }
     out
@@ -283,7 +283,7 @@ pub fn truncate_middle(text: &str, limit: usize) -> String {
         tail_start += 1;
     }
     format!(
-        "{}\n... [truncated {} bytes] ...\n{}",
+        "{}\n... [已截断 {} 字节] ...\n{}",
         &text[..head_end],
         text.len() - head_end - (text.len() - tail_start),
         &text[tail_start..]
@@ -297,16 +297,16 @@ mod tests {
     #[test]
     fn renders_exit_code_and_sections() {
         let out = render_shell_output(Some(2), "out", "boom");
-        assert!(out.starts_with("exit code: 2"), "{out}");
+        assert!(out.starts_with("退出码：2"), "{out}");
         assert!(out.contains("out"));
-        assert!(out.contains("--- stderr ---"));
+        assert!(out.contains("--- 标准错误 ---"));
         assert!(out.contains("boom"));
     }
 
     #[test]
     fn empty_stderr_is_omitted() {
         let out = render_shell_output(Some(0), "ok", "");
-        assert_eq!(out, "exit code: 0\nok");
+        assert_eq!(out, "退出码：0\nok");
     }
 
     #[test]
@@ -314,7 +314,7 @@ mod tests {
         let text = format!("HEAD{}TAIL", "a".repeat(20_000));
         let cut = truncate_middle(&text, 1024);
         assert!(cut.len() < 2_000);
-        assert!(cut.contains("truncated"));
+        assert!(cut.contains("已截断"));
         assert!(cut.starts_with("HEAD"), "{}", &cut[..20]);
         assert!(cut.ends_with("TAIL"));
     }

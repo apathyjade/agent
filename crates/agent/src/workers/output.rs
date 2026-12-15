@@ -37,13 +37,13 @@ pub fn schema_root(profile: &AgentProfile) -> &str {
 /// 角色系统提示的产出约定：要求模型以围栏块返回 metadata。
 pub fn metadata_instruction(profile: &AgentProfile) -> String {
     format!(
-        "## Output metadata\n\
-         When you finish, end your reply with a fenced JSON block tagged `{lang}`:\n\
+        "## 输出元数据\n\
+         完成后，在回复末尾附上一个标记为 `{lang}` 的 JSON 围栏代码块：\n\
          ```{lang}\n\
          {{{root}: ...}}\n\
          ```\n\
-         The root key MUST be `{root}` and the shape MUST follow: {schema}\n\
-         Do not rename keys or wrap the block in extra text.",
+         根键必须是 `{root}`，结构必须符合：{schema}\n\
+         不要重命名键，也不要在代码块外再包其他文字。",
         lang = METADATA_FENCE_LANG,
         root = schema_root(profile),
         schema = profile.output_schema
@@ -151,11 +151,11 @@ pub fn context_prompt(context: Option<&Value>, summary: Option<&str>) -> Option<
     if let Some(context) = context {
         if !context.is_null() {
             let rendered = serde_json::to_string(context).unwrap_or_else(|_| context.to_string());
-            parts.push(format!("[Upstream metadata]\n{}", rendered));
+            parts.push(format!("[上游元数据]\n{}", rendered));
         }
     }
     if let Some(summary) = summary {
-        parts.push(format!("[Summary]\n{}", summary));
+        parts.push(format!("[摘要]\n{}", summary));
     }
 
     if parts.is_empty() {
@@ -256,9 +256,9 @@ mod tests {
         )
         .expect("应有上下文");
 
-        assert!(prompt.contains("[Upstream metadata]"));
+        assert!(prompt.contains("[上游元数据]"));
         assert!(prompt.contains("\"lib.rs\""));
-        assert!(prompt.contains("[Summary]"));
+        assert!(prompt.contains("[摘要]"));
         assert!(prompt.contains("找到 1 处实现"));
     }
 

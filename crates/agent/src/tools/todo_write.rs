@@ -55,7 +55,7 @@ impl TodoWrite {
             "kind": "todo",
             "todos": args.todos,
         }))
-        .map_err(|error| format!("serialize todo payload failed: {error}"))?;
+        .map_err(|error| format!("序列化 todo 载荷失败：{error}"))?;
         TaskStateStore::save(
             self.turn.store.as_ref(),
             &self.turn.session_id,
@@ -74,14 +74,14 @@ fn validate(args: &TodoWriteArgs) -> Result<(), String> {
     let mut in_progress = 0usize;
     for item in &args.todos {
         if item.id.trim().is_empty() {
-            return Err("todo id must not be empty".to_string());
+            return Err("todo 的 id 不能为空".to_string());
         }
         if !seen.insert(item.id.as_str()) {
-            return Err(format!("duplicate todo id '{}'", item.id));
+            return Err(format!("重复的 todo id '{}'", item.id));
         }
         if !STATUSES.contains(&item.status.as_str()) {
             return Err(format!(
-                "invalid todo status '{}'; expected pending|in_progress|completed",
+                "无效的 todo 状态 '{}'；应为 pending|in_progress|completed",
                 item.status
             ));
         }
@@ -90,14 +90,14 @@ fn validate(args: &TodoWriteArgs) -> Result<(), String> {
         }
     }
     if in_progress > 1 {
-        return Err("only one todo may be in_progress at a time".to_string());
+        return Err("同一时间只允许一个 todo 处于 in_progress 状态".to_string());
     }
     Ok(())
 }
 
 /// 渲染成模型可读的文本。
 fn render(todos: &[TodoItem]) -> String {
-    let mut out = String::from("todo list:");
+    let mut out = String::from("待办清单：");
     for item in todos {
         let mark = match item.status.as_str() {
             "completed" => "[x]",
@@ -116,9 +116,9 @@ impl Tool for TodoWrite {
     type Error = ToolExecutionError;
 
     fn description(&self) -> String {
-        "Maintain the session todo list for single-threaded work.\n\
-         Rewrite the whole list on every call; exactly one item may be in_progress at a time.\n\
-         Mark an item completed immediately after finishing it. Do not silently drop unfinished items."
+        "维护会话的待办清单，适用于单线程工作。\n\
+         每次调用都重写整张清单；同一时间只允许一项处于 in_progress。\n\
+         完成一项后立即标记为 completed，不要悄悄丢弃未完成项。"
             .to_string()
     }
 
@@ -128,7 +128,7 @@ impl Tool for TodoWrite {
 
     fn annotations(&self) -> ToolAnnotations {
         ToolAnnotations::default()
-            .with_title("TodoWrite")
+            .with_title("待办写入")
             .with_read_only(false)
             .with_destructive(false)
             .with_open_world(false)
@@ -210,7 +210,7 @@ mod tests {
             })
             .await
             .expect_err("two in_progress");
-        assert!(error.contains("only one todo"));
+        assert!(error.contains("只允许一个 todo"));
         assert!(store.calls.lock().expect("lock").is_empty());
     }
 
@@ -227,7 +227,7 @@ mod tests {
             })
             .await
             .expect_err("locked to dag");
-        assert!(error.contains("locked to 'dag'"));
+        assert!(error.contains("已锁定为 'dag'"));
         assert!(store.calls.lock().expect("lock").is_empty());
     }
 }

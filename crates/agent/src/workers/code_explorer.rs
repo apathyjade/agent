@@ -54,7 +54,7 @@ impl WorkerAgent for CodeExplorerWorker {
     }
 
     fn description(&self) -> &str {
-        "Explores codebases using search, glob, and file reads."
+        "使用搜索、glob 和文件读取探索代码库。"
     }
 
     async fn execute(&self, task: SubTask) -> Result<WorkerResult> {

@@ -48,7 +48,7 @@ impl WorkerAgent for ThinkerWorker {
     }
 
     fn description(&self) -> &str {
-        "Deep reasoning and chain-of-thought analysis. No external tools — pure LLM thinking."
+        "深度推理与思维链分析。不调用外部工具——纯 LLM 思考。"
     }
 
     async fn execute(&self, task: SubTask) -> Result<WorkerResult> {
@@ -57,7 +57,7 @@ impl WorkerAgent for ThinkerWorker {
         let catalog = snapshot(&self.prompts);
         let system_prompt = if let Some(ctx) = &task.context {
             format!(
-                "{}\n\nAdditional context:\n{}",
+                "{}\n\n补充上下文：\n{}",
                 cot_system_prompt(&catalog),
                 serde_json::to_string_pretty(ctx).unwrap_or_default()
             )

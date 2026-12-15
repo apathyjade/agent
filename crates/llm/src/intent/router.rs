@@ -540,7 +540,7 @@ impl IntentRouter {
                     if let Some(text) = probe(record, project_root, wait).await {
                         item.probe_evidence = Some(text.clone());
                         item.instruction =
-                            format!("Project evidence:\n{text}\n\n{}", item.instruction);
+                            format!("项目证据：\n{text}\n\n{}", item.instruction);
                     }
                 }
             }
@@ -1597,7 +1597,7 @@ mod tests {
         assert!(decomposition.intents[0].probe_evidence.is_some());
         assert!(decomposition.intents[0]
             .instruction
-            .starts_with("Project evidence:"));
+            .starts_with("项目证据："));
         assert!(decomposition.intents[1].probe_evidence.is_none());
         assert!(decomposition.evidence.probe_used);
     }

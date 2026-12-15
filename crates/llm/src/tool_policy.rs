@@ -205,7 +205,7 @@ impl AgentHook for ToolPolicyHook {
                         if !reserve_or_wait(&state, &call_id, footprint).await {
                             record(&state, &call_id, ToolCallStatus::PolicyDenied);
                             return DispatchAction::skip(
-                                "Another tool call in this turn kept the same target busy too long",
+                                "本轮中另一个工具调用占用了同一目标过久",
                             );
                         }
                     }
@@ -219,7 +219,7 @@ impl AgentHook for ToolPolicyHook {
                         if !reserve_or_wait(&state, &call_id, footprint.clone()).await {
                             record(&state, &call_id, ToolCallStatus::PolicyDenied);
                             return DispatchAction::skip(
-                                "Another tool call in this turn kept the same target busy too long",
+                                "本轮中另一个工具调用占用了同一目标过久",
                             );
                         }
                     }

@@ -48,7 +48,7 @@ fn format_info(info: Option<RuntimeInfo>) -> String {
                 info.display_name, info.available, version, path
             )
         }
-        None => "not installed".to_string(),
+        None => "未安装".to_string(),
     }
 }
 
@@ -77,7 +77,7 @@ impl Tool for ToolchainStatus {
     type Error = ToolExecutionError;
 
     fn description(&self) -> String {
-        "Check which runtimes are installed and their versions (node, python, docker, etc.); read-only, local PATH probe".to_string()
+        "检查已安装的运行时及其版本（node、python、docker 等）；只读，探测本地 PATH".to_string()
     }
 
     fn parameters(&self) -> serde_json::Value {
@@ -86,7 +86,7 @@ impl Tool for ToolchainStatus {
 
     fn annotations(&self) -> ToolAnnotations {
         ToolAnnotations::default()
-            .with_title("Toolchain Status")
+            .with_title("工具链状态")
             .with_read_only(true)
             .with_destructive(false)
             .with_open_world(false)

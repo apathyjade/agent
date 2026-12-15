@@ -220,7 +220,7 @@ mod tests {
 
         let message = task_user_message(Some(&context), "edit the function");
 
-        assert!(message.starts_with("[Upstream metadata]"));
+        assert!(message.starts_with("[上游元数据]"));
         assert!(message.contains("lib.rs"));
         assert!(message.ends_with("edit the function"));
         assert_eq!(task_user_message(None, "edit the function"), "edit the function");

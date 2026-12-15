@@ -302,7 +302,7 @@ impl ExecutionRuntime {
                             return Err(ExecutionError::StepFailed {
                                 step: 0,
                                 message: format!(
-                                    "Tool '{}' timed out after {} seconds",
+                                    "工具 '{}' 在 {} 秒后超时",
                                     tool, secs
                                 ),
                             });
@@ -327,7 +327,7 @@ impl ExecutionRuntime {
                     return Err(ExecutionError::StepFailed {
                         step: 0,
                         message: format!(
-                            "Tool '{}' failed after {} retries: {}",
+                            "工具 '{}' 重试 {} 次后仍失败：{}",
                             tool, max_retries, e
                         ),
                     });
@@ -506,7 +506,7 @@ impl ExecutionRuntime {
             // 重试时把上一次的错误拼进指令，提示模型换一种做法。
             let final_instruction = if let Some(err) = &last_error {
                 format!(
-                    "{}\n\nNote: A previous attempt failed with this error:\n{}\n\nPlease try a different approach to avoid the same issue.",
+                    "{}\n\n注意：上一次尝试因以下错误失败：\n{}\n\n请换一种做法，避免重复同样的问题。",
                     instruction, err
                 )
             } else {
@@ -545,7 +545,7 @@ impl ExecutionRuntime {
                 Err(e) => {
                     return Err(ExecutionError::StepFailed {
                         step: 0,
-                        message: format!("Agent task failed after {} attempts: {}", attempt + 1, e),
+                        message: format!("代理任务在 {} 次尝试后仍失败：{}", attempt + 1, e),
                     });
                 }
             }
@@ -569,7 +569,7 @@ impl ExecutionRuntime {
     ///   是**任务上下文**而不是角色身份，并入用户消息；
     /// - `role_prompt` 是角色身份；编排调用不带运行级提示，因此 system 通常只有角色提示。
     ///   若调用方显式设置运行级提示，运行级提示在前、角色提示在后；
-    /// - `upstream` 是已完成步骤的结果摘要，作为 `[Upstream results]` 并入用户消息。
+    /// - `upstream` 是已完成步骤的结果摘要，作为 `[上游结果]` 并入用户消息。
     pub(super) fn agent_task_messages_with(
         &self,
         instruction: &str,
@@ -592,10 +592,10 @@ impl ExecutionRuntime {
 
         let mut user = instruction.to_string();
         if let Some(appendix) = task_appendix.map(str::trim).filter(|text| !text.is_empty()) {
-            user.push_str(&format!("\n\n[Task context]\n{}", appendix));
+            user.push_str(&format!("\n\n[任务上下文]\n{}", appendix));
         }
         if let Some(upstream) = upstream.map(str::trim).filter(|text| !text.is_empty()) {
-            user.push_str(&format!("\n\n[Upstream results]\n{}", upstream));
+            user.push_str(&format!("\n\n[上游结果]\n{}", upstream));
         }
 
         vec![Message::system(base), Message::user(user)]

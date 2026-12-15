@@ -46,7 +46,7 @@ impl TaskTurn {
         let mut chosen = self.chosen.lock().await;
         match *chosen {
             Some(existing) if existing != mode => Err(format!(
-                "task mode already locked to '{}'; continue with that representation",
+                "任务模式已锁定为 '{}'，请继续使用该表示方式",
                 existing.as_str()
             )),
             _ => {

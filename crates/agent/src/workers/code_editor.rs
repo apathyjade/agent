@@ -54,7 +54,7 @@ impl WorkerAgent for CodeEditorWorker {
     }
 
     fn description(&self) -> &str {
-        "Edits files using read, write, create, delete, and rename operations."
+        "使用读取、写入、创建、删除和重命名操作编辑文件。"
     }
 
     async fn execute(&self, task: SubTask) -> Result<WorkerResult> {

@@ -129,7 +129,7 @@ impl SearchEngine {
         let output = cmd.output().map_err(|e| {
             if e.kind() == std::io::ErrorKind::NotFound {
                 AppError::Workspace(
-                    "ripgrep (rg) is not installed. Please install it to use full-text search."
+                    "未安装 ripgrep (rg)，请先安装后再使用全文搜索。"
                         .to_string(),
                 )
             } else {
@@ -190,7 +190,7 @@ impl SearchEngine {
     /// * `root` — 搜索根目录
     pub fn glob(pattern: &str, root: &Path) -> Result<Vec<PathBuf>> {
         let glob_pattern = glob::Pattern::new(pattern).map_err(|e| {
-            AppError::InvalidInput(format!("Invalid glob pattern '{}': {}", pattern, e))
+            AppError::InvalidInput(format!("无效的 glob 模式 '{}'：{}", pattern, e))
         })?;
 
         let mut results = Vec::new();

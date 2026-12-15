@@ -219,7 +219,7 @@ impl SubagentRunner for BackgroundRuns {
 
             let report = match outcome {
                 Ok(text) => format!("[{agent_id}] {text}"),
-                Err(error) => format!("[{agent_id}] failed: {error}"),
+                Err(error) => format!("[{agent_id}] 失败：{error}"),
             };
             deliver_report(&state_for_task, &parent_id, &report).await;
 
@@ -256,7 +256,7 @@ pub async fn cancel_task(state: &AppState, session_id: &str) -> bool {
     let Some(cancelled) = state.background.cancel_session(session_id) else {
         return false;
     };
-    let report = format!("[{}] cancelled", cancelled.agent_id);
+    let report = format!("[{}] 已取消", cancelled.agent_id);
     // 取消是用户主动操作：立刻回报，不排队等父回合空闲。
     deliver_now(state, &cancelled.parent_session_id, &report).await;
     true
@@ -481,7 +481,7 @@ mod tests {
         assert!(
             messages
                 .iter()
-                .any(|message| message.content.contains("[explorer] cancelled")),
+                .any(|message| message.content.contains("[explorer] 已取消")),
             "取消后父会话必须收到回报"
         );
         drop(tx);

@@ -121,7 +121,7 @@ pub trait WorkerAgent: Send + Sync {
     ) -> Result<WorkerResult> {
         let mut amended = task.clone();
         amended.instruction = format!(
-            "Previous attempt had these issues:\n{}\n\nFeedback:\n{}\n\nPlease fix and retry.\n\n{}",
+            "上一次尝试存在以下问题：\n{}\n\n反馈：\n{}\n\n请修复后重试。\n\n{}",
             feedback.issues.join("\n"),
             feedback.suggestions.join("\n"),
             task.instruction

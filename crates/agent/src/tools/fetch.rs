@@ -43,7 +43,7 @@ impl Tool for Fetch {
     type Error = ToolExecutionError;
 
     fn description(&self) -> String {
-        "Fetch a URL and return its status, content type and (for HTML) readable text".to_string()
+        "抓取 URL，返回其状态码、内容类型以及（HTML 的）可读文本".to_string()
     }
 
     fn parameters(&self) -> serde_json::Value {
@@ -64,11 +64,11 @@ impl Tool for Fetch {
         args: Self::Args,
     ) -> Result<Self::Output, Self::Error> {
         let url = reqwest::Url::parse(&args.url)
-            .map_err(|e| ToolExecutionError::invalid_args(format!("invalid url: {e}")))?;
+            .map_err(|e| ToolExecutionError::invalid_args(format!("无效的 URL：{e}")))?;
         let scheme = url.scheme();
         if scheme != "http" && scheme != "https" {
             return Err(ToolExecutionError::other(
-                "only http/https URLs are supported",
+                "仅支持 http/https URL",
             ));
         }
 
@@ -76,13 +76,13 @@ impl Tool for Fetch {
             .timeout(Duration::from_secs(30))
             .user_agent(format!("agent/{}", env!("CARGO_PKG_VERSION")))
             .build()
-            .map_err(|e| ToolExecutionError::other(format!("failed to build http client: {e}")))?;
+            .map_err(|e| ToolExecutionError::other(format!("构建 HTTP 客户端失败：{e}")))?;
 
         let resp = client
             .get(url.clone())
             .send()
             .await
-            .map_err(|e| ToolExecutionError::network(format!("request failed: {e}")))?;
+            .map_err(|e| ToolExecutionError::network(format!("请求失败：{e}")))?;
         let status = resp.status();
         let content_type = resp
             .headers()
@@ -94,7 +94,7 @@ impl Tool for Fetch {
         let bytes = resp
             .bytes()
             .await
-            .map_err(|e| ToolExecutionError::network(format!("failed to read body: {e}")))?;
+            .map_err(|e| ToolExecutionError::network(format!("读取响应体失败：{e}")))?;
         let total = bytes.len();
         let body_bytes = &bytes[..total.min(MAX_BODY_BYTES)];
         let raw = String::from_utf8_lossy(body_bytes).into_owned();
@@ -205,7 +205,7 @@ pub fn paginate_text(text: &str, start: usize, max_chars: usize) -> String {
         e += 1;
     }
     format!(
-        "{}\n\n--- showing {s}..{e} of {n} chars; call again with start={e} ---",
+        "{}\n\n--- 显示第 {s}..{e} 个字符，共 {n} 个字符；再次调用时传 start={e} ---",
         &text[s..e]
     )
 }
@@ -235,7 +235,7 @@ mod tests {
     fn pagination_reports_next_start() {
         let text = "x".repeat(100);
         let page = paginate_text(&text, 0, 10);
-        assert!(page.contains("showing 0..10 of 100"), "{page}");
+        assert!(page.contains("显示第 0..10 个字符，共 100 个字符"), "{page}");
         assert!(page.contains("start=10"), "{page}");
     }
 }

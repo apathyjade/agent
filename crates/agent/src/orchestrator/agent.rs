@@ -387,33 +387,33 @@ impl OrchestratorAgent {
     /// 把已完成节点的结果汇总成一段连贯的最终输出。
     async fn synthesize_results(&self, graph: &TaskGraph) -> Result<String> {
         let mut output = String::new();
-        output.push_str(&format!("# Execution Results: {}\n\n", graph.goal));
+        output.push_str(&format!("# 执行结果：{}\n\n", graph.goal));
 
         for node in &graph.nodes {
             match &node.status {
                 NodeStatus::Completed => {
-                    let summary = node.result_summary.as_deref().unwrap_or("(no summary)");
+                    let summary = node.result_summary.as_deref().unwrap_or("（无摘要）");
                     let duration = node
                         .duration_ms
                         .map(|ms| format!("{}ms", ms))
-                        .unwrap_or_else(|| "unknown".into());
+                        .unwrap_or_else(|| "未知".into());
                     output.push_str(&format!(
-                        "## {} — {}\n- Worker: {:?}\n- Duration: {}\n- Result: {}\n\n",
+                        "## {} — {}\n- 工作者：{:?}\n- 耗时：{}\n- 结果：{}\n\n",
                         node.id, node.label, node.worker_kind, duration, summary
                     ));
                 }
                 NodeStatus::Failed(err) => {
                     output.push_str(&format!(
-                        "## {} — {}\n- **FAILED**: {}\n\n",
+                        "## {} — {}\n- **失败**：{}\n\n",
                         node.id, node.label, err
                     ));
                 }
                 NodeStatus::Skipped => {
-                    output.push_str(&format!("## {} — {}\n- _Skipped_\n\n", node.id, node.label));
+                    output.push_str(&format!("## {} — {}\n- _已跳过_\n\n", node.id, node.label));
                 }
                 NodeStatus::Pending | NodeStatus::Running => {
                     output.push_str(&format!(
-                        "## {} — {}\n- _Not executed (status: {:?})_\n\n",
+                        "## {} — {}\n- _未执行（状态：{:?}）_\n\n",
                         node.id, node.label, node.status
                     ));
                 }
@@ -515,7 +515,7 @@ fn summarize(content: &str) -> String {
 /// 把上一轮的 issues 与 suggestions 拼成重试指令，并保留原始任务描述。
 fn build_retry_instruction(original: &str, issues: &[String], suggestions: &[String]) -> String {
     format!(
-        "Previous attempt had these issues:\n{}\n\nFeedback:\n{}\n\nPlease fix and retry.\n\n{}",
+        "上一次尝试存在以下问题：\n{}\n\n反馈：\n{}\n\n请修复后重试。\n\n{}",
         issues.join("\n"),
         suggestions.join("\n"),
         original

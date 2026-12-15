@@ -49,15 +49,15 @@ pub async fn maybe_generate_title(
     let first_assistant = messages.iter().find(|m| m.role == "assistant");
 
     let context = match (first_user, first_assistant) {
-        (Some(u), Some(a)) => format!("User: {}\nAssistant: {}", u.content, a.content),
+        (Some(u), Some(a)) => format!("用户：{}\n助手：{}", u.content, a.content),
         _ => return Ok(()),
     };
 
     drop(db);
 
     let prompt = format!(
-        "Based on the following conversation, generate a concise title in the user's language (max 8 words). \
-         Return ONLY the title, no quotation marks or explanation.\n\nConversation:\n{}",
+        "根据以下对话，用用户的语言生成一个简洁的标题（不超过 8 个词）。\
+         只返回标题本身，不要引号或解释。\n\n对话：\n{}",
         context
     );
 

@@ -90,7 +90,7 @@ impl Subagent {
             .ok_or_else(|| {
                 let available: Vec<&str> = self.agents.iter().map(|(id, _)| id.as_str()).collect();
                 ToolExecutionError::other(format!(
-                    "unknown subagent '{requested}'; available: {}",
+                    "未知的子代理 '{requested}'；可用：{}",
                     available.join(", ")
                 ))
             })
@@ -105,9 +105,8 @@ impl Tool for Subagent {
 
     fn description(&self) -> String {
         let mut text = String::from(
-            "Start a subagent for a self-contained task. The subagent runs in its own \
-             session and reports back when idle; this call returns immediately with a \
-             task id.\n\nAvailable subagents:\n",
+            "为一个独立任务启动子代理。子代理在自己的会话中运行，空闲时回报结果；\
+             本次调用会立即返回一个任务 id。\n\n可用子代理：\n",
         );
         for (id, description) in self.agents.iter() {
             text.push_str(&format!("- {id}: {description}\n"));
@@ -135,7 +134,7 @@ impl Tool for Subagent {
         let agent_id = self.resolve(&args.agent)?.to_string();
         if args.prompt.trim().is_empty() {
             return Err(ToolExecutionError::other(
-                "prompt must not be empty".to_string(),
+                "prompt 不能为空".to_string(),
             ));
         }
 
@@ -151,7 +150,7 @@ impl Tool for Subagent {
             .map_err(|error| ToolExecutionError::other(error.to_string()))?;
 
         serde_json::to_string(&spawn).map_err(|error| {
-            ToolExecutionError::other(format!("failed to serialize spawn handle: {error}"))
+            ToolExecutionError::other(format!("序列化子代理句柄失败：{error}"))
         })
     }
 }
@@ -227,7 +226,7 @@ mod tests {
             )
             .await
             .expect_err("unknown agent must fail");
-        assert!(error.to_string().contains("unknown subagent"));
+        assert!(error.to_string().contains("未知的子代理"));
         assert!(runner.calls.lock().expect("lock").is_empty());
     }
 

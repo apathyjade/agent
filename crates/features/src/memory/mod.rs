@@ -418,7 +418,7 @@ impl MemoryManager {
 
         let mut lines = vec![
             "\n<remembered_context>".to_string(),
-            "The following information has been remembered from previous interactions:".to_string(),
+            "以下信息来自之前的交互，已被记住：".to_string(),
         ];
 
         for mem in &relevant {

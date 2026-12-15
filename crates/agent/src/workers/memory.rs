@@ -65,7 +65,7 @@ impl MemoryWorker {
         let (content, tags_opt) = Self::parse_store_args(args);
 
         if content.is_empty() {
-            output.push_str("Store error: content cannot be empty.\n");
+            output.push_str("存储错误：内容不能为空。\n");
             return;
         }
 
@@ -89,9 +89,9 @@ impl MemoryWorker {
         match self.db.lock().await.insert_memory(&record) {
             Ok(_) => {
                 let preview: String = content.chars().take(100).collect();
-                output.push_str(&format!("Stored memory: {}\n", preview));
+                output.push_str(&format!("已存储记忆：{}\n", preview));
             }
-            Err(e) => output.push_str(&format!("Store error: {}\n", e)),
+            Err(e) => output.push_str(&format!("存储错误：{}\n", e)),
         }
     }
 
@@ -117,7 +117,7 @@ impl MemoryWorker {
         let (query, limit) = Self::parse_search_args(args);
 
         if query.is_empty() {
-            output.push_str("Search query is empty.\n");
+            output.push_str("搜索查询为空。\n");
             return;
         }
 
@@ -125,7 +125,7 @@ impl MemoryWorker {
             Ok(records) => {
                 let shown: Vec<_> = records.iter().take(limit).collect();
                 if shown.is_empty() {
-                    output.push_str("No memories found matching the query.\n");
+                    output.push_str("没有找到与查询匹配的记忆。\n");
                 } else {
                     for mem in &shown {
                         let preview: String = mem.content.chars().take(200).collect();
@@ -140,13 +140,13 @@ impl MemoryWorker {
                             &mem.created_at
                         };
                         output.push_str(&format!(
-                            "- [{}] {} (relevance: {:.2}, {})\n",
+                            "- [{}] {}（相关度：{:.2}，{}）\n",
                             id_preview, preview, mem.relevance, date_preview,
                         ));
                     }
                 }
             }
-            Err(e) => output.push_str(&format!("Search error: {}\n", e)),
+            Err(e) => output.push_str(&format!("搜索错误：{}\n", e)),
         }
     }
 
@@ -174,7 +174,7 @@ impl MemoryWorker {
         match self.db.lock().await.list_memories() {
             Ok(records) => {
                 if records.is_empty() {
-                    output.push_str("No memories stored yet.\n");
+                    output.push_str("还没有存储任何记忆。\n");
                     return;
                 }
                 // 最近的排前面：list_memories 按 relevance 降序返回，
@@ -193,12 +193,12 @@ impl MemoryWorker {
                         &mem.created_at
                     };
                     output.push_str(&format!(
-                        "- [{}] {} (created: {})\n",
+                        "- [{}] {}（创建于：{}）\n",
                         id_preview, preview, date_preview,
                     ));
                 }
             }
-            Err(e) => output.push_str(&format!("List error: {}\n", e)),
+            Err(e) => output.push_str(&format!("列表错误：{}\n", e)),
         }
     }
 }
@@ -210,7 +210,7 @@ impl WorkerAgent for MemoryWorker {
     }
 
     fn description(&self) -> &str {
-        "Stores and retrieves memories using @@store, @@search, and @@list commands."
+        "通过 @@store、@@search 和 @@list 命令存储与检索记忆。"
     }
 
     async fn execute(&self, task: SubTask) -> Result<WorkerResult> {
@@ -221,7 +221,7 @@ impl WorkerAgent for MemoryWorker {
             worker: WorkerKind::Memory,
             task_id: task.id,
             content: if tool_results.is_empty() {
-                "No @@store, @@search, or @@list commands found.".to_string()
+                "未找到 @@store、@@search 或 @@list 命令。".to_string()
             } else {
                 tool_results
             },
@@ -252,7 +252,7 @@ mod tests {
         let worker = MemoryWorker::new(create_test_db());
         let result = worker.execute_tools("@@store(\"\")\n").await;
         assert!(
-            result.contains("cannot be empty"),
+            result.contains("不能为空"),
             "should reject empty content: {}",
             result
         );
@@ -329,7 +329,7 @@ mod tests {
         worker.execute_tools("@@store(\"unique content\")\n").await;
         let result = worker.execute_tools("@@search(\"nonexistent\")\n").await;
         assert!(
-            result.contains("No memories found"),
+            result.contains("没有找到"),
             "should report no matches: {}",
             result
         );
@@ -340,7 +340,7 @@ mod tests {
         let worker = MemoryWorker::new(create_test_db());
         let result = worker.execute_tools("@@search(\"\")\n").await;
         assert!(
-            result.contains("empty"),
+            result.contains("为空"),
             "should handle empty query: {}",
             result
         );
@@ -351,7 +351,7 @@ mod tests {
         let worker = MemoryWorker::new(create_test_db());
         let result = worker.execute_tools("@@list(10)\n").await;
         assert!(
-            result.contains("No memories"),
+            result.contains("还没有存储"),
             "should report empty: {}",
             result
         );
@@ -373,7 +373,7 @@ mod tests {
         };
         let wr = worker.execute(task).await.expect("execute should succeed");
         assert_eq!(wr.worker, WorkerKind::Memory);
-        assert!(wr.content.contains("Stored memory"));
+        assert!(wr.content.contains("已存储记忆"));
         assert!(wr.duration_ms.is_some());
     }
 }

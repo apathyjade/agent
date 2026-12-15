@@ -21,7 +21,7 @@ impl WebWorker {
             if trimmed.starts_with("@@search(") && trimmed.ends_with(')') {
                 let query = &trimmed[9..trimmed.len() - 1].trim().trim_matches('"');
                 if query.is_empty() {
-                    result.push_str("Search query is empty.\n");
+                    result.push_str("搜索查询为空。\n");
                     continue;
                 }
                 let encoded = urlencoding::encode(query);
@@ -35,13 +35,13 @@ impl WebWorker {
                         Ok(text) => {
                             let preview: String = text.chars().take(3000).collect();
                             result.push_str(&format!(
-                                "Search results for '{}':\n{}\n",
+                                "搜索 '{}' 的结果：\n{}\n",
                                 query, preview
                             ));
                         }
-                        Err(e) => result.push_str(&format!("Search error reading body: {}\n", e)),
+                        Err(e) => result.push_str(&format!("搜索错误（读取响应体）：{}\n", e)),
                     },
-                    Err(e) => result.push_str(&format!("Search error connecting: {}\n", e)),
+                    Err(e) => result.push_str(&format!("搜索错误（连接）：{}\n", e)),
                 }
             } else if trimmed.starts_with("@@fetch(") && trimmed.ends_with(')') {
                 let url = trimmed[8..trimmed.len() - 1].trim().trim_matches('"');
@@ -50,11 +50,11 @@ impl WebWorker {
                     Ok(resp) => match resp.text().await {
                         Ok(text) => {
                             let preview: String = text.chars().take(2000).collect();
-                            result.push_str(&format!("Content from {}:\n{}\n", url, preview));
+                            result.push_str(&format!("来自 {} 的内容：\n{}\n", url, preview));
                         }
-                        Err(e) => result.push_str(&format!("Fetch error reading body: {}\n", e)),
+                        Err(e) => result.push_str(&format!("抓取错误（读取响应体）：{}\n", e)),
                     },
-                    Err(e) => result.push_str(&format!("Fetch error connecting: {}\n", e)),
+                    Err(e) => result.push_str(&format!("抓取错误（连接）：{}\n", e)),
                 }
             }
         }
@@ -70,7 +70,7 @@ impl WorkerAgent for WebWorker {
     }
 
     fn description(&self) -> &str {
-        "Searches the web and fetches URL content."
+        "搜索网页并抓取 URL 内容。"
     }
 
     async fn execute(&self, task: SubTask) -> Result<WorkerResult> {
@@ -81,7 +81,7 @@ impl WorkerAgent for WebWorker {
             worker: WorkerKind::Web,
             task_id: task.id,
             content: if tool_results.is_empty() {
-                "No @@search or @@fetch commands found in instruction.".to_string()
+                "指令中未找到 @@search 或 @@fetch 命令。".to_string()
             } else {
                 tool_results
             },
@@ -107,7 +107,7 @@ mod tests {
         let result = WebWorker::execute_tools(instruction).await;
         assert!(!result.is_empty(), "search should return something");
         assert!(
-            result.contains("error") || result.len() > 10,
+            result.contains("错误") || result.len() > 10,
             "should have results or at least a clear error"
         );
     }
@@ -131,7 +131,7 @@ mod tests {
         let instruction = "@@search(\"\")\n";
         let result = WebWorker::execute_tools(instruction).await;
         assert!(!result.is_empty(), "should handle empty query gracefully");
-        assert!(result.contains("empty"), "should mention empty query");
+        assert!(result.contains("为空"), "should mention empty query");
     }
 
     #[tokio::test]
@@ -139,7 +139,7 @@ mod tests {
         let instruction = "@@fetch(\"https://nonexistent.example.com\")\n";
         let result = WebWorker::execute_tools(instruction).await;
         assert!(
-            result.contains("error") || result.contains("Error"),
+            result.contains("错误"),
             "should report fetch error"
         );
     }

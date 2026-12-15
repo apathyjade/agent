@@ -88,7 +88,7 @@ impl PlanDag {
             "nodes": args.nodes,
             "edges": args.edges,
         }))
-        .map_err(|error| format!("serialize dag payload failed: {error}"))?;
+        .map_err(|error| format!("序列化 DAG 载荷失败：{error}"))?;
         TaskStateStore::save(
             self.turn.store.as_ref(),
             &self.turn.session_id,
@@ -113,16 +113,16 @@ impl PlanDag {
 /// 校验节点非空且唯一、依赖引用存在、无环。
 fn validate(args: &PlanDagArgs) -> Result<(), String> {
     if args.nodes.is_empty() {
-        return Err("plan_dag requires at least one node".to_string());
+        return Err("plan_dag 至少需要一个节点".to_string());
     }
 
     let mut ids = HashSet::new();
     for node in &args.nodes {
         if node.id.trim().is_empty() {
-            return Err("dag node id must not be empty".to_string());
+            return Err("DAG 节点 id 不能为空".to_string());
         }
         if !ids.insert(node.id.as_str()) {
-            return Err(format!("duplicate dag node id '{}'", node.id));
+            return Err(format!("重复的 DAG 节点 id '{}'", node.id));
         }
     }
 
@@ -130,24 +130,24 @@ fn validate(args: &PlanDagArgs) -> Result<(), String> {
         for need in &node.needs {
             if !ids.contains(need.as_str()) {
                 return Err(format!(
-                    "node '{}' needs unknown node '{}'",
+                    "节点 '{}' 依赖了未知节点 '{}'",
                     node.id, need
                 ));
             }
             if need == &node.id {
-                return Err(format!("node '{}' cannot depend on itself", node.id));
+                return Err(format!("节点 '{}' 不能依赖自身", node.id));
             }
         }
     }
     for edge in &args.edges {
         if !ids.contains(edge.from.as_str()) || !ids.contains(edge.to.as_str()) {
             return Err(format!(
-                "edge {} -> {} references an unknown node",
+                "边 {} -> {} 引用了未知节点",
                 edge.from, edge.to
             ));
         }
         if edge.from == edge.to {
-            return Err(format!("edge {} -> {} is a self loop", edge.from, edge.to));
+            return Err(format!("边 {} -> {} 是自环", edge.from, edge.to));
         }
     }
 
@@ -200,7 +200,7 @@ fn detect_cycle(args: &PlanDagArgs) -> Result<(), String> {
     }
 
     if visited != args.nodes.len() {
-        return Err("dag contains a dependency cycle".to_string());
+        return Err("DAG 中存在依赖循环".to_string());
     }
     Ok(())
 }
@@ -212,10 +212,10 @@ impl Tool for PlanDag {
     type Error = ToolExecutionError;
 
     fn description(&self) -> String {
-        "Decompose the goal into a dependency graph before acting.\n\
-         Edges express real data/order dependencies only; cycles are rejected.\n\
-         Read-only nodes may run in parallel; write nodes run serially unless partitioned by workspace.\n\
-         Re-plan only after a node fails, not on every turn."
+        "在动手前把目标拆解成依赖图。\n\
+         边只表达真实的数据/顺序依赖；循环会被拒绝。\n\
+         只读节点可以并行，写入节点串行执行，除非按工作区分区。\n\
+         只在节点失败后才重新规划，而不是每回合都重规划。"
             .to_string()
     }
 
@@ -225,7 +225,7 @@ impl Tool for PlanDag {
 
     fn annotations(&self) -> ToolAnnotations {
         ToolAnnotations::default()
-            .with_title("PlanDag")
+            .with_title("计划有向无环图")
             .with_read_only(false)
             .with_destructive(false)
             .with_open_world(false)
@@ -323,7 +323,7 @@ mod tests {
             .apply(args(vec![node("a", &[]), node("a", &[])], Vec::new()))
             .await
             .expect_err("duplicate");
-        assert!(error.contains("duplicate"));
+        assert!(error.contains("重复"));
         assert_eq!(*runner.calls.lock().expect("lock"), 0);
         assert!(store.calls.lock().expect("lock").is_empty());
     }
@@ -335,7 +335,7 @@ mod tests {
             .apply(args(vec![node("a", &["missing"])], Vec::new()))
             .await
             .expect_err("unknown ref");
-        assert!(error.contains("unknown node"));
+        assert!(error.contains("未知节点"));
         assert_eq!(*runner.calls.lock().expect("lock"), 0);
     }
 
@@ -349,7 +349,7 @@ mod tests {
             ))
             .await
             .expect_err("cycle");
-        assert!(error.contains("cycle"));
+        assert!(error.contains("循环"));
         assert_eq!(*runner.calls.lock().expect("lock"), 0);
     }
 
@@ -363,7 +363,7 @@ mod tests {
             .apply(args(vec![node("a", &[])], Vec::new()))
             .await
             .expect_err("locked to todo");
-        assert!(error.contains("locked to 'todo'"));
+        assert!(error.contains("已锁定为 'todo'"));
         assert_eq!(*runner.calls.lock().expect("lock"), 0);
     }
 }

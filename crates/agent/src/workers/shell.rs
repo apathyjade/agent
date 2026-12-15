@@ -54,7 +54,7 @@ impl WorkerAgent for ShellWorker {
     }
 
     fn description(&self) -> &str {
-        "Executes shell commands in the workspace and analyses the output."
+        "在工作区执行 shell 命令并分析输出。"
     }
 
     async fn execute(&self, task: SubTask) -> Result<WorkerResult> {

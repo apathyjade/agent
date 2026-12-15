@@ -325,10 +325,10 @@ impl ExecutionRuntime {
         let PlanSource::Dynamic { goal, .. } = &plan.source else {
             return None;
         };
-        let done = upstream_context(&failure.completed).unwrap_or_else(|| "none".to_string());
+        let done = upstream_context(&failure.completed).unwrap_or_else(|| "无".to_string());
         let prompt = format!(
-            "Original goal: {goal}\n\nCompleted steps:\n{done}\n\nStep '{}' failed: {}\n\n\
-             Produce a revised plan that keeps the completed work and avoids this failure.",
+            "原始目标：{goal}\n\n已完成步骤：\n{done}\n\n步骤 '{}' 失败：{}\n\n\
+             请产出一份修订后的计划，保留已完成的工作并避开这次失败。",
             failure.failed_step, failure.message
         );
 
@@ -1339,7 +1339,7 @@ impl ExecutionRuntime {
                 return Err(ExecutionError::StepFailed {
                     step: 0,
                     message: format!(
-                        "Tool '{}' is not in the allowed tool list for this run",
+                        "工具 '{}' 不在本次运行允许的工具列表中",
                         tool
                     ),
                 });
@@ -1532,7 +1532,7 @@ fn result_summary(value: &Value) -> Option<String> {
         .map(|s| truncate_chars(s, RESULT_SUMMARY_CHARS).to_string())
 }
 
-/// 把已完成步骤的结果摘要拼成 `[Upstream results]` 段落。
+/// 把已完成步骤的结果摘要拼成 `[上游结果]` 段落。
 ///
 /// 只为顺序执行提供「上一步产出」上下文；没有可展示摘要时返回 `None`，
 /// 不注入空段落。
@@ -1768,7 +1768,7 @@ mod tests {
             .expect_err("out-of-whitelist tool should be rejected");
 
         assert!(
-            failure.message.contains("not in the allowed tool list"),
+            failure.message.contains("不在本次运行允许的工具列表中"),
             "unexpected message: {}",
             failure.message
         );
@@ -1924,7 +1924,7 @@ mod tests {
         });
         let user = user.expect("user message");
         assert!(user.contains("do it"));
-        assert!(user.contains("[Upstream results]"));
+        assert!(user.contains("[上游结果]"));
         assert!(user.contains("found 3 files"));
     }
 
@@ -2358,7 +2358,7 @@ mod tests {
             .expect_err("超时应让步骤失败");
 
         assert!(
-            error.to_string().contains("timed out"),
+            error.to_string().contains("超时"),
             "错误应说明超时: {}",
             error
         );

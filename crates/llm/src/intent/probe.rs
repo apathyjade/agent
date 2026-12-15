@@ -98,7 +98,7 @@ fn collect_evidence(root: &Path, keywords: &[String]) -> Option<String> {
             .collect();
         names.sort();
         if !names.is_empty() {
-            parts.push(format!("project root: {}", names.join(", ")));
+            parts.push(format!("项目根目录：{}", names.join(", ")));
         }
     }
 
@@ -107,7 +107,7 @@ fn collect_evidence(root: &Path, keywords: &[String]) -> Option<String> {
     walk(&root, &root, keywords, 0, &mut files_seen, &mut matches);
 
     if !matches.is_empty() {
-        parts.push(format!("keyword matches:\n{}", matches.join("\n")));
+        parts.push(format!("关键词匹配：\n{}", matches.join("\n")));
     }
 
     let mut evidence = parts.join("\n");
@@ -315,7 +315,7 @@ mod tests {
             .await
             .expect("listing evidence");
         assert!(evidence.contains("README.md"));
-        assert!(!evidence.contains("keyword matches"));
+        assert!(!evidence.contains("关键词匹配"));
     }
 
     #[tokio::test]

@@ -73,9 +73,9 @@ pub async fn maybe_generate_summary(
             format!(
                 "{}: {}",
                 if m.role == "user" {
-                    "User"
+                    "用户"
                 } else {
-                    "Assistant"
+                    "助手"
                 },
                 m.content
             )
@@ -91,8 +91,7 @@ pub async fn maybe_generate_summary(
     drop(db);
 
     let prompt = format!(
-        "Summarize the key information, decisions, and conclusions from this conversation segment. \
-         Be concise but preserve important technical details. Use the same language as the conversation.\n\n{}",
+        "总结这段对话中的关键信息、决策与结论。保持简洁，但保留重要的技术细节。使用与对话相同的语言。\n\n{}",
         conversation_text
     );
 

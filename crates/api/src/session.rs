@@ -996,7 +996,7 @@ pub(crate) struct PreparedTurn {
     pub max_iterations: Option<usize>,
     /// 生效的会话系统提示词（会话值或内置默认值）。
     pub session_system_prompt: String,
-    /// 解析出人设时的 `Your current role: ...` 块。
+    /// 解析出人设时的 `你的当前角色：...` 块。
     pub persona_block: Option<String>,
     /// 本轮的 memory 上下文；每回合只注入一次。
     pub memory_prompt: Option<String>,
@@ -1054,7 +1054,7 @@ impl PreparedTurn {
 
 /// 把多意图策略拆成片段：每个意图一个片段，后插入的先被裁掉。
 ///
-/// 首个片段带 `[Selected intents]` 表头；片段之间用单换行，保持原有排版。
+/// 首个片段带 `[已选意图]` 表头；片段之间用单换行，保持原有排版。
 fn intent_fragments(policy: &ExecutionPolicy) -> Vec<Fragment> {
     policy
         .intents
@@ -1063,7 +1063,7 @@ fn intent_fragments(policy: &ExecutionPolicy) -> Vec<Fragment> {
         .map(|(index, item)| {
             let mut text = String::new();
             if index == 0 {
-                text.push_str("[Selected intents]\n");
+                text.push_str("[已选意图]\n");
             }
             let description = item.intent.description.trim();
             if description.is_empty() {
@@ -2709,7 +2709,7 @@ pub(crate) fn build_deep_context(
     let mut fixed = String::new();
 
     if let Some(block) = system_block.map(str::trim).filter(|b| !b.is_empty()) {
-        fixed.push_str("## Turn configuration\n");
+        fixed.push_str("## 回合配置\n");
         fixed.push_str(block);
         fixed.push_str("\n\n");
     }
@@ -3890,11 +3890,11 @@ fn persona_info(resolution: &PersonaResolution) -> Option<&PersonaInfo> {
     }
 }
 
-/// 人设提示词块：`Your current role: <emoji> <title>` 加人设正文。
+/// 人设提示词块：`你的当前角色：<emoji> <title>` 加人设正文。
 fn persona_block(resolution: &PersonaResolution) -> Option<String> {
     persona_info(resolution).map(|persona| {
         format!(
-            "Your current role: {} {}\n{}",
+            "你的当前角色：{} {}\n{}",
             persona.emoji, persona.title, persona.system_prompt
         )
     })

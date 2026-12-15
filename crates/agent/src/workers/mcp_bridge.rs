@@ -62,16 +62,16 @@ impl MCPBridgeWorker {
             .into_iter()
             .filter(|tool| allowed.map_or(true, |list| registry.allowed_in_scope(&tool.name, list)))
             .collect();
-        out.push_str("## Available Tools\n");
+        out.push_str("## 可用工具\n");
         for tool in &tools {
-            let status = if tool.enabled { "enabled" } else { "disabled" };
+            let status = if tool.enabled { "已启用" } else { "已禁用" };
             out.push_str(&format!(
                 "- **{}**: {} ({})\n",
                 tool.name, tool.description, status
             ));
         }
         if tools.is_empty() {
-            out.push_str("(no tools registered)\n");
+            out.push_str("（未注册任何工具）\n");
         }
     }
 
@@ -85,19 +85,19 @@ impl MCPBridgeWorker {
             match self.call_tool(tool_name, params, allowed).await {
                 Ok(output) => {
                     out.push_str(&format!(
-                        "## Tool Call: {}\n```\n{}\n```\n",
+                        "## 工具调用：{}\n```\n{}\n```\n",
                         tool_name, output
                     ));
                 }
                 Err(e) => {
                     out.push_str(&format!(
-                        "## Tool Call Error: {}\n```\n{}\n```\n",
+                        "## 工具调用失败：{}\n```\n{}\n```\n",
                         tool_name, e
                     ));
                 }
             }
         } else {
-            out.push_str("Invalid @@call syntax: expected @@call(\"tool_name\", {...})\n");
+            out.push_str("无效的 @@call 语法：应为 @@call(\"tool_name\", {...})\n");
         }
     }
 
@@ -170,7 +170,7 @@ impl WorkerAgent for MCPBridgeWorker {
     }
 
     fn description(&self) -> &str {
-        "Bridges to MCP (Model Context Protocol) tools for listing and calling tools exposed by connected MCP servers."
+        "桥接 MCP（Model Context Protocol）工具，列出并调用已连接 MCP 服务器暴露的工具。"
     }
 
     async fn execute(&self, task: SubTask) -> Result<WorkerResult> {
@@ -196,10 +196,10 @@ impl WorkerAgent for MCPBridgeWorker {
         };
 
         let system_prompt = format!(
-            "{}\n\n## Tool Results\n{}",
+            "{}\n\n## 工具结果\n{}",
             snapshot(&self.prompts).get(ids::ROLE_MCP_BRIDGE),
             if tool_results.is_empty() {
-                "No @@ commands found in instruction.".to_string()
+                "指令中未找到 @@ 命令。".to_string()
             } else {
                 tool_results
             }
@@ -237,7 +237,7 @@ mod tests {
         let worker = MCPBridgeWorker::new(providers, tools);
 
         let result = worker.execute_tools("@@list_tools", None).await;
-        assert!(result.contains("Available Tools"), "should list tools");
+        assert!(result.contains("可用工具"), "should list tools");
         // 内置工具应已注册�?
         assert!(
             result.contains("read") || result.contains("write"),
@@ -255,7 +255,7 @@ mod tests {
         let result = worker
             .execute_tools("@@list_tools(\"my_server\")", None)
             .await;
-        assert!(result.contains("Available Tools"), "should list tools");
+        assert!(result.contains("可用工具"), "should list tools");
     }
 
     #[tokio::test]
@@ -267,7 +267,7 @@ mod tests {
         // 缺少工具名与参数之间的逗号�?
         let result = worker.execute_tools("@@call(\"bad_syntax\")", None).await;
         assert!(
-            result.contains("Invalid @@call syntax"),
+            result.contains("无效的 @@call 语法"),
             "should report syntax error"
         );
     }
@@ -294,7 +294,7 @@ mod tests {
             .execute_tools("@@call(\"nonexistent_tool\", {})", None)
             .await;
         assert!(
-            result.contains("Tool Call Error"),
+            result.contains("工具调用失败"),
             "should report error for unknown tool"
         );
         assert!(

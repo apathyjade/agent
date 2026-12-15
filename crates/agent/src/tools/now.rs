@@ -22,7 +22,7 @@ impl Tool for Now {
     type Error = ToolExecutionError;
 
     fn description(&self) -> String {
-        "Return the current time as UTC, local time, offset and unix milliseconds".to_string()
+        "返回当前时间：UTC、本地时间、时区偏移与 Unix 毫秒时间戳".to_string()
     }
 
     fn parameters(&self) -> serde_json::Value {

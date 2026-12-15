@@ -582,7 +582,7 @@ impl ToolRegistry {
                             &call_id,
                             "shell",
                             &input,
-                            "This shell call is outside the current tool scope and needs confirmation",
+                            "这次 shell 调用超出当前工具范围，需要确认",
                         )
                         .await;
                     if approved {
@@ -654,7 +654,7 @@ impl ToolRegistry {
             .tool
             .run(input)
             .await
-            .map_err(|e| AppError::Tool(format!("Tool '{}' failed: {}", name_owned, e)))?;
+            .map_err(|e| AppError::Tool(format!("工具 '{}' 执行失败：{}", name_owned, e)))?;
 
         let rendered = output.render();
         Ok(serde_json::from_str(&rendered).unwrap_or(Value::String(rendered)))
@@ -711,7 +711,7 @@ impl ToolRegistry {
             self.enabled.insert(name.to_string(), enabled);
             Ok(())
         } else {
-            Err(AppError::Tool(format!("Tool '{}' not found", name)))
+            Err(AppError::Tool(format!("未找到工具 '{}'", name)))
         }
     }
 }
