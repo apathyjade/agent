@@ -12,22 +12,6 @@ use agent_core::error::Result;
 use agent_core::prompts::{ids, snapshot, PromptCatalog, PromptStore};
 use agent_llm::provider::ProviderRegistry;
 
-/// 5 步推理骨架：Thinker 与规划器共用同一份文本，避免两份提示词漂移。
-pub(crate) const COT_STEPS: &str = r#"[STEP 1: Problem Analysis]
-Analyze what the user truly needs. Identify implicit requirements, constraints, and success criteria.
-
-[STEP 2: Context Gathering]
-What information do I need? What do I already know? What assumptions am I making?
-
-[STEP 3: Approach Exploration]
-Consider 2-3 approaches. Evaluate trade-offs for each. Identify risks and unknowns.
-
-[STEP 4: Selected Approach]
-Choose the best approach. Justify the choice. Define success criteria.
-
-[STEP 5: Execution Plan]
-Step-by-step plan with clear checkpoints. Note parallelization opportunities."#;
-
 /// Thinker 的系统提示：推理骨架 + 输出要求；正文来自提示词目录。
 fn cot_system_prompt(catalog: &PromptCatalog) -> String {
     catalog

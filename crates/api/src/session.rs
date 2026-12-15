@@ -1336,7 +1336,8 @@ async fn build_plan_preview(
     }
 
     let session_tools = session_enabled_tools(&inputs.session);
-    let planner = LlmPlanner::new(state.providers.clone(), state.tools.clone());
+    let planner = LlmPlanner::new(state.providers.clone(), state.tools.clone())
+        .with_prompts(state.prompts.clone());
     let plan = crate::intent_plan::persist_preview_plan(
         &state.db,
         session_id,
@@ -3714,7 +3715,8 @@ async fn plan_deep_turn(
     state: &AppState,
     turn: &PreparedTurn,
 ) -> std::result::Result<agent_engine::orchestrator::plan_types::ExecutionPlan, String> {
-    let planner = LlmPlanner::new(state.providers.clone(), state.tools.clone());
+    let planner = LlmPlanner::new(state.providers.clone(), state.tools.clone())
+        .with_prompts(state.prompts.clone());
     let context = turn.deep_context();
     // 规划调用的原文留痕：与回合共用出口，stage=plan。
     let trace = TraceCtx {

@@ -17,6 +17,8 @@ pub const ROLE_COT_STEPS: &str = "role.cot_steps";
 pub const ROLE_THINKER: &str = "role.thinker";
 pub const ROLE_CRITIC: &str = "role.critic";
 pub const ROLE_MCP_BRIDGE: &str = "role.mcp_bridge";
+pub const PLANNER_SYSTEM: &str = "planner.system";
+pub const PLANNER_DECOMPOSE: &str = "planner.decompose";
 
 /// 全部已知 id；新增 id 必须同时加内置文件（有覆盖测试）。
 pub const ALL: &[&str] = &[
@@ -37,4 +39,6 @@ pub const ALL: &[&str] = &[
     ROLE_THINKER,
     ROLE_CRITIC,
     ROLE_MCP_BRIDGE,
+    PLANNER_SYSTEM,
+    PLANNER_DECOMPOSE,
 ];

@@ -440,7 +440,8 @@ impl OrchestratorAgent {
             )
         })?;
 
-        let planner = LlmPlanner::new(deps.providers.clone(), deps.tools.clone());
+        let planner = LlmPlanner::new(deps.providers.clone(), deps.tools.clone())
+            .with_prompts(deps.prompts.clone());
         let plan = planner
             .generate_plan(goal, session_id, model_id)
             .await

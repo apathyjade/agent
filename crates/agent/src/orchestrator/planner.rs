@@ -16,6 +16,7 @@ use crate::orchestrator::plan_error::ExecutionError;
 use crate::orchestrator::plan_types::*;
 use crate::tools::registry::ToolRegistry;
 use agent_core::llm_trace::TraceCtx;
+use agent_core::prompts::{ids, PromptCatalog};
 use agent_core::util::truncate_chars;
 use agent_llm::provider::ProviderRegistry;
 use agent_llm::util::extract_json;
@@ -27,12 +28,23 @@ const RAW_RESPONSE_PREVIEW_CHARS: usize = 200;
 pub struct LlmPlanner {
     providers: Arc<Mutex<ProviderRegistry>>,
     tools: Arc<Mutex<ToolRegistry>>,
+    prompts: agent_core::prompts::PromptStore,
 }
 
 impl LlmPlanner {
     /// 用共享的 provider 与工具注册表构造规划器。
     pub fn new(providers: Arc<Mutex<ProviderRegistry>>, tools: Arc<Mutex<ToolRegistry>>) -> Self {
-        Self { providers, tools }
+        Self {
+            providers,
+            tools,
+            prompts: agent_core::prompts::builtin_store(),
+        }
+    }
+
+    /// 注入提示词快照句柄；热加载后下一次规划自动读到新正文。
+    pub fn with_prompts(mut self, prompts: agent_core::prompts::PromptStore) -> Self {
+        self.prompts = prompts;
+        self
     }
 
     /// 用默认策略生成执行计划（不限制工具、启用工具、无对话上下文）。
@@ -219,8 +231,16 @@ impl LlmPlanner {
             (mid, provider)
         };
 
-        let planner_system = build_planner_prompt(tool_lines, tools_enabled);
-        let user_message = build_planner_user_message(goal, context);
+        let planner_system = build_planner_prompt(
+            &agent_core::prompts::snapshot(&self.prompts),
+            tool_lines,
+            tools_enabled,
+        );
+        let user_message = build_planner_user_message(
+            &agent_core::prompts::snapshot(&self.prompts),
+            goal,
+            context,
+        );
 
         let request = serde_json::json!({
             "kind": "plan",
@@ -485,10 +505,15 @@ fn parse_rationale(plan_value: &serde_json::Value) -> Option<String> {
 ///
 /// `tool_lines` 是预渲染的工具目录条目（`- \`name\`: ...`）。工具被禁用或
 /// 目录为空时，提示词会明确禁止生成 `tool_call` 步骤，而不是留空。
-fn build_planner_prompt(tool_lines: &[String], tools_enabled: bool) -> String {
+/// 模板正文在 `planner.system`；工具清单与 `tools_enabled` 分支在代码里拼接。
+fn build_planner_prompt(
+    catalog: &PromptCatalog,
+    tool_lines: &[String],
+    tools_enabled: bool,
+) -> String {
     let has_tools = tools_enabled && !tool_lines.is_empty();
 
-    let catalog = if has_tools {
+    let tool_catalog = if has_tools {
         format!("Available tools:\n{}", tool_lines.join("\n"))
     } else {
         "No tools are available for this plan. You MUST NOT produce any `tool_call` steps, \
@@ -505,85 +530,31 @@ fn build_planner_prompt(tool_lines: &[String], tools_enabled: bool) -> String {
          3. Use agent_task steps only for purely textual reasoning; they have no tools either\n"
     };
 
-    // FR-5.4：规划器复用 Thinker 的 5 步推理骨架，先想清楚再输出 JSON。
-    let cot_steps = crate::workers::thinker::COT_STEPS;
-
-    format!(
-        r#"You are a planning expert. Your job is to decompose a user's goal into a structured execution plan.
-
-{}
-
-## Output Format
-
-Respond with a JSON object ONLY, no other text:
-
-```json
-{{
-  "rationale": "Why this decomposition: what you split, why these roles, what you skipped",
-  "steps": [
-    {{
-      "id": "step_1",
-      "label": "Human-readable step description",
-      "type": "tool_call | agent_task | llm_call | condition",
-      "params": {{
-        // type-specific parameters:
-        // for tool_call: {{"tool": "tool_name", "params": {{...}}}}
-        // for agent_task: {{"instruction": "what the agent should do", "role": "explorer"}}
-        // for llm_call: {{"prompt": "prompt text"}}
-        // for condition: {{"expression": "template expression"}}
-      }}
-    }}
-  ],
-  "edges": [
-    // `to` depends on `from`. Only add edges for real dependencies; steps with
-    // no incoming edge may run in parallel with other ready steps.
-    {{"from": "step_1", "to": "step_2"}}
-  ]
-}}
-```
-
-## Roles
-
-Every `agent_task` MUST carry a `params.role` from this list. The role decides the
-executor's system prompt, tool boundary and round budget:
-
-planner: decompose the goal; no file or shell access
-explorer: locate code and read evidence (read/search/list); never modifies files
-editor: change files (read/write/edit/move/delete); make the smallest diff
-runner: execute commands (shell) and report exit codes faithfully
-reviewer: review what was done (read/search/list); never modifies files
-researcher: fetch external references and quote sources (fetch)
-
-## Reasoning Checklist
-
-Think through these phases internally before writing the JSON. Do not output them:
-
-{cot_steps}
-
-## Guidelines
-1. Each step should be atomic and focused
-{tool_guidelines}4. Use llm_call for pure text generation (no tools needed)
-5. Use condition for branching logic
-6. Keep the plan focused — minimum steps needed to achieve the goal
-7. Label each step with a clear Chinese label describing what it does
-8. Always fill the top-level `rationale` with the trade-offs behind this decomposition
-9. Add `edges` for real dependencies only; independent read steps should have no edge
-   between them so they can run in parallel"#,
-        catalog
-    )
+    catalog
+        .get(ids::PLANNER_SYSTEM)
+        .replace("{{tool_catalog}}", &tool_catalog)
+        .replace("{{tool_guidelines}}", tool_guidelines)
+        .replace("{{cot_steps}}", catalog.get(ids::ROLE_COT_STEPS))
 }
 
 /// 构造规划器的用户消息。
 ///
-/// `context` 是调用方已截断的近期对话片段；本函数只负责把它渲染在目标之前。
-fn build_planner_user_message(goal: &str, context: Option<&str>) -> String {
-    match context {
-        Some(context) if !context.trim().is_empty() => format!(
-            "## Recent conversation\n{}\n\nGoal: {}\n\nGenerate a plan to accomplish this goal.",
-            context, goal
-        ),
-        _ => format!("Goal: {}\n\nGenerate a plan to accomplish this goal.", goal),
-    }
+/// `context` 是调用方已截断的近期对话片段；模板正文在 `planner.decompose`。
+fn build_planner_user_message(
+    catalog: &PromptCatalog,
+    goal: &str,
+    context: Option<&str>,
+) -> String {
+    let context_block = match context {
+        Some(context) if !context.trim().is_empty() => {
+            format!("## Recent conversation\n{}\n\n", context)
+        }
+        _ => String::new(),
+    };
+    catalog
+        .get(ids::PLANNER_DECOMPOSE)
+        .replace("{{context}}", &context_block)
+        .replace("{{goal}}", goal)
 }
 
 #[cfg(test)]
@@ -687,7 +658,8 @@ mod tests {
 
     #[test]
     fn test_prompt_without_tools_forbids_tool_calls() {
-        let prompt = build_planner_prompt(&[], false);
+        let catalog = agent_core::prompts::builtin_catalog();
+        let prompt = build_planner_prompt(&catalog, &[], false);
 
         assert!(prompt.contains("No tools are available"));
         assert!(prompt.contains("MUST NOT produce any `tool_call` steps"));
@@ -696,7 +668,8 @@ mod tests {
 
     #[test]
     fn test_prompt_with_empty_whitelist_forbids_tool_calls() {
-        let prompt = build_planner_prompt(&[], true);
+        let catalog = agent_core::prompts::builtin_catalog();
+        let prompt = build_planner_prompt(&catalog, &[], true);
 
         assert!(prompt.contains("No tools are available"));
         assert!(prompt.contains("MUST NOT produce any `tool_call` steps"));
@@ -707,7 +680,8 @@ mod tests {
     fn test_prompt_lists_only_given_tools() {
         let lines = vec![catalog_line("file_system")];
 
-        let prompt = build_planner_prompt(&lines, true);
+        let catalog = agent_core::prompts::builtin_catalog();
+        let prompt = build_planner_prompt(&catalog, &lines, true);
 
         assert!(prompt.contains("- `file_system`"));
         assert!(!prompt.contains("web_search"));
@@ -716,7 +690,9 @@ mod tests {
 
     #[test]
     fn test_context_precedes_goal() {
-        let message = build_planner_user_message("do it", Some("user: earlier\nassistant: ok"));
+        let catalog = agent_core::prompts::builtin_catalog();
+        let message =
+            build_planner_user_message(&catalog, "do it", Some("user: earlier\nassistant: ok"));
 
         let context_pos = message.find("Recent conversation").unwrap();
         let goal_pos = message.find("Goal: do it").unwrap();
@@ -725,7 +701,8 @@ mod tests {
 
     #[test]
     fn test_no_context_keeps_goal_shape() {
-        let message = build_planner_user_message("do it", None);
+        let catalog = agent_core::prompts::builtin_catalog();
+        let message = build_planner_user_message(&catalog, "do it", None);
 
         assert!(message.starts_with("Goal: do it"));
         assert!(!message.contains("Recent conversation"));
@@ -733,7 +710,8 @@ mod tests {
 
     #[test]
     fn test_blank_context_is_ignored() {
-        let message = build_planner_user_message("do it", Some("   \n  "));
+        let catalog = agent_core::prompts::builtin_catalog();
+        let message = build_planner_user_message(&catalog, "do it", Some("   \n  "));
 
         assert!(!message.contains("Recent conversation"));
     }
@@ -812,7 +790,8 @@ mod tests {
     /// FR-5.4：规划提示复用 Thinker 的 5 步推理骨架。
     #[test]
     fn planner_prompt_includes_thinker_cot() {
-        let prompt = build_planner_prompt(&["- `read_file`: read".to_string()], true);
+        let catalog = agent_core::prompts::builtin_catalog();
+        let prompt = build_planner_prompt(&catalog, &["- `read_file`: read".to_string()], true);
 
         assert!(prompt.contains("[STEP 1: Problem Analysis]"), "{prompt}");
         assert!(prompt.contains("[STEP 5: Execution Plan]"), "{prompt}");
@@ -822,7 +801,8 @@ mod tests {
     /// 规划提示必须显式要求 rationale，否则模型不会主动给。
     #[test]
     fn planner_prompt_requests_rationale() {
-        let prompt = build_planner_prompt(&[], false);
+        let catalog = agent_core::prompts::builtin_catalog();
+        let prompt = build_planner_prompt(&catalog, &[], false);
 
         assert!(prompt.contains("\"rationale\""));
         assert!(prompt.contains("trade-offs"));

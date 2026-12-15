@@ -332,7 +332,8 @@ impl ExecutionRuntime {
             failure.failed_step, failure.message
         );
 
-        let planner = LlmPlanner::new(self.providers.clone(), self.tools.clone());
+        let planner = LlmPlanner::new(self.providers.clone(), self.tools.clone())
+            .with_prompts(self.prompts.clone());
         match planner
             .generate_plan(&prompt, &plan.session_id, self.session_model_id.as_deref())
             .await

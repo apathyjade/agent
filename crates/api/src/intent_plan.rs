@@ -944,7 +944,8 @@ pub async fn decompose_message(
         .map(|item| intent_payload(session_tools.as_deref(), item))
         .collect();
 
-    let planner = LlmPlanner::new(state.providers.clone(), state.tools.clone());
+    let planner = LlmPlanner::new(state.providers.clone(), state.tools.clone())
+        .with_prompts(state.prompts.clone());
     let cached = cache_decomposition_plan(
         &state.db,
         &session_id,
