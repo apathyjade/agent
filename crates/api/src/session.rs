@@ -3272,7 +3272,6 @@ async fn execute_harness_streaming(
     turn: &PreparedTurn,
 ) -> Result<String> {
     let budget = harness_budget(state).await;
-    let per_segment_turns = budget.per_segment_turns.clamp(1, 100);
     let mut tracker = HarnessTracker::new(turn.user_content.clone(), budget);
     let started = std::time::Instant::now();
 
@@ -3292,7 +3291,8 @@ async fn execute_harness_streaming(
     let mut messages = turn.fast_messages.clone();
 
     loop {
-        let agent = build_tool_loop(state, turn, per_segment_turns);
+        let segment_turns = tracker.next_segment_turns().clamp(1, 100);
+        let agent = build_tool_loop(state, turn, segment_turns);
         let outcome = match agent
             .run_stream(
                 &turn.model_id,
@@ -3303,8 +3303,7 @@ async fn execute_harness_streaming(
             .await
         {
             Ok(stream) => {
-                consume_segment_stream(state, Some(app_handle), turn, stream, per_segment_turns)
-                    .await
+                consume_segment_stream(state, Some(app_handle), turn, stream, segment_turns).await
             }
             Err(error) => {
                 log::error!("turn harness stream start failed: {}", error);
@@ -3371,13 +3370,13 @@ async fn execute_harness_streaming(
 /// 统一回合执行器的非流式路径：复用事件收集与段决策，但不推实时事件。
 async fn execute_harness_non_streaming(state: &AppState, turn: &PreparedTurn) -> Result<String> {
     let budget = harness_budget(state).await;
-    let per_segment_turns = budget.per_segment_turns.clamp(1, 100);
     let mut tracker = HarnessTracker::new(turn.user_content.clone(), budget);
     let started = std::time::Instant::now();
     let mut messages = turn.fast_messages.clone();
 
     loop {
-        let agent = build_tool_loop(state, turn, per_segment_turns);
+        let segment_turns = tracker.next_segment_turns().clamp(1, 100);
+        let agent = build_tool_loop(state, turn, segment_turns);
         let outcome = match agent
             .run_stream(
                 &turn.model_id,
@@ -3387,9 +3386,7 @@ async fn execute_harness_non_streaming(state: &AppState, turn: &PreparedTurn) ->
             )
             .await
         {
-            Ok(stream) => {
-                consume_segment_stream(state, None, turn, stream, per_segment_turns).await
-            }
+            Ok(stream) => consume_segment_stream(state, None, turn, stream, segment_turns).await,
             Err(error) => {
                 log::error!("turn harness stream start failed: {}", error);
                 failed_outcome(&error)

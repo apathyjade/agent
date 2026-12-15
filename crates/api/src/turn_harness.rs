@@ -149,6 +149,12 @@ impl HarnessTracker {
         self.turns_used
     }
 
+    /// 下一段可用的回合上限：单段预算与剩余总回合预算取较小值。
+    pub fn next_segment_turns(&self) -> usize {
+        let remaining_turns = self.budget.total_turns.saturating_sub(self.turns_used);
+        self.budget.per_segment_turns.min(remaining_turns).max(1)
+    }
+
     /// 消费一段摘要并给出下一决策。
     pub fn on_segment(&mut self, summary: &SegmentSummary, elapsed_secs: u64) -> HarnessDecision {
         self.segment_no += 1;
@@ -189,8 +195,12 @@ impl HarnessTracker {
         }
 
         let remaining = remaining_items(summary);
+        // 正常完成（无剩余待办与失败工具）优先于预算边界：恰好用尽段数或回合预算
+        // 的本段若已完成目标，必须按完成收尾，不能被误报为「任务未完全验证」。
+        let completed_cleanly =
+            matches!(summary.end, SegmentEnd::Completed) && remaining.is_empty();
 
-        if budget_exhausted {
+        if budget_exhausted && !completed_cleanly {
             let remaining = if remaining.is_empty() {
                 vec!["任务未完全验证".to_string()]
             } else {
@@ -681,6 +691,98 @@ mod tests {
         let payload = r#"{"kind":"todo","todos":[{"id":"1","content":"跑测试","status":"pending"},{"id":"2","content":"改代码","status":"completed"},{"id":"3","content":"写文档","status":"in_progress"}]}"#;
         assert_eq!(pending_todo_items(payload), vec!["跑测试", "写文档"]);
         assert!(pending_todo_items("not json").is_empty());
+    }
+
+    #[test]
+    fn completed_segment_wins_over_segment_budget() {
+        let budget = HarnessBudget {
+            per_segment_turns: 12,
+            max_segments: 1,
+            total_turns: 40,
+            wall_time_limit_secs: 0,
+        };
+        let mut t = HarnessTracker::new("目标", budget);
+        let summary = SegmentSummary {
+            end: SegmentEnd::Completed,
+            turns_used: 3,
+            text: "已完成全部验证".into(),
+            failed_tools: 0,
+            pending_todos: vec![],
+            last_failure: None,
+        };
+        match t.on_segment(&summary, 5) {
+            HarnessDecision::Finish { completed, text } => {
+                assert!(completed);
+                assert_eq!(text, "已完成全部验证");
+            }
+            _ => panic!("expected finish"),
+        }
+    }
+
+    #[test]
+    fn completed_segment_wins_over_turn_budget() {
+        let budget = HarnessBudget {
+            per_segment_turns: 12,
+            max_segments: 4,
+            total_turns: 40,
+            wall_time_limit_secs: 0,
+        };
+        let mut t = HarnessTracker::new("目标", budget);
+        let limit = SegmentSummary {
+            end: SegmentEnd::HitTurnLimit,
+            turns_used: 12,
+            text: "阶段进展".into(),
+            failed_tools: 0,
+            pending_todos: vec![],
+            last_failure: None,
+        };
+        assert!(matches!(
+            t.on_segment(&limit, 1),
+            HarnessDecision::Continue { .. }
+        ));
+        assert!(matches!(
+            t.on_segment(&limit, 2),
+            HarnessDecision::Continue { .. }
+        ));
+        assert!(matches!(
+            t.on_segment(&limit, 3),
+            HarnessDecision::Continue { .. }
+        ));
+        let done = SegmentSummary {
+            end: SegmentEnd::Completed,
+            turns_used: 5,
+            text: "全部完成".into(),
+            failed_tools: 0,
+            pending_todos: vec![],
+            last_failure: None,
+        };
+        match t.on_segment(&done, 4) {
+            HarnessDecision::Finish { completed, text } => {
+                assert!(completed);
+                assert_eq!(text, "全部完成");
+            }
+            _ => panic!("expected finish"),
+        }
+    }
+
+    #[test]
+    fn next_segment_turns_is_clamped_to_remaining_total_budget() {
+        let mut t = HarnessTracker::new("目标", HarnessBudget::default());
+        assert_eq!(t.next_segment_turns(), 12);
+
+        let limit = SegmentSummary {
+            end: SegmentEnd::HitTurnLimit,
+            turns_used: 12,
+            text: "进展".into(),
+            failed_tools: 0,
+            pending_todos: vec![],
+            last_failure: None,
+        };
+        t.on_segment(&limit, 1);
+        t.on_segment(&limit, 2);
+        t.on_segment(&limit, 3);
+        assert_eq!(t.turns_used(), 36);
+        assert_eq!(t.next_segment_turns(), 4);
     }
 
     #[test]
