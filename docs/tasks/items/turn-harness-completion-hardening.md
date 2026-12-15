@@ -1,6 +1,7 @@
 ---
 type: task
-status: 进行中
+status: 待验收
+verified: 058c69e
 req: "[[prd/turn-harness-completion-hardening]]"
 id: turn-harness-completion-hardening#1
 change: turn-harness-completion-hardening
