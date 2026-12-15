@@ -46,15 +46,15 @@ describe('SubagentCard', () => {
     });
   });
 
-  it('展示 agent、目标和运行状态，运行中可停止', () => {
+  it('折叠时只展示调用记录，不暴露目标等子代理详情，运行中可停止', () => {
     render(<SubagentCard item={makeItem()} />);
     expect(screen.getByText('explorer')).toBeTruthy();
-    expect(screen.getByText('定位入口')).toBeTruthy();
     expect(screen.getByText('运行中')).toBeTruthy();
     expect(screen.getByTitle('停止任务')).toBeTruthy();
+    expect(screen.queryByText('定位入口')).toBeNull();
   });
 
-  it('展开时加载子会话消息并展示最终回报', async () => {
+  it('点击调用记录展开详情并展示目标、回报与子会话消息', async () => {
     useStore.setState({
       childMessagesBySession: {
         c1: [
@@ -71,9 +71,10 @@ describe('SubagentCard', () => {
     const user = userEvent.setup();
     render(<SubagentCard item={makeItem({ report: '[explorer] 最终结果', status: 'completed' })} />);
 
-    await user.click(screen.getByRole('button', { name: /展开子会话/ }));
+    await user.click(screen.getByRole('button', { name: '子代理调用记录：explorer' }));
 
     expect(fetchChildMessages).not.toHaveBeenCalled();
+    expect(screen.getByText('定位入口')).toBeTruthy();
     expect(screen.getByText('最终结果')).toBeTruthy();
     expect(screen.getByText('子代理回复')).toBeTruthy();
   });
@@ -82,7 +83,7 @@ describe('SubagentCard', () => {
     const user = userEvent.setup();
     render(<SubagentCard item={makeItem()} />);
 
-    await user.click(screen.getByRole('button', { name: /展开子会话/ }));
+    await user.click(screen.getByRole('button', { name: '子代理调用记录：explorer' }));
 
     expect(fetchChildMessages).toHaveBeenCalledWith('c1');
   });
