@@ -14,6 +14,14 @@ use serde_json::Value;
 
 use super::rig::create_rig_provider_with_approval;
 
+/// 判断一条错误文本是否表示工具循环触达最大回合上限。
+///
+/// Rig 的 max turns 错误意味着「本段预算用尽」而非硬失败，上层据此把段结束
+/// 结构化为可续跑的边界。
+pub fn is_max_turns_error(message: &str) -> bool {
+    message.contains("reached the max turns limit")
+}
+
 // ---------------------------------------------------------------------------
 // 工具策略：审批判定与运行时输入
 // ---------------------------------------------------------------------------
@@ -433,6 +441,22 @@ impl ProviderRegistry {
         self.get(mid)
     }
 
+    /// 解析指定模型，失败时告警并回退到默认模型。
+    ///
+    /// 默认模型也不可用时才返回错误。
+    pub fn resolve_or_default(&self, model_id: Option<&str>) -> Result<Arc<dyn ProviderBox>> {
+        if let Some(id) = model_id {
+            match self.resolve(Some(id)) {
+                Ok(provider) => return Ok(provider),
+                Err(_) => {
+                    log::warn!("model '{}' unavailable; falling back to default model", id);
+                }
+            }
+            return self.resolve(None);
+        }
+        self.resolve(None)
+    }
+
     /// 列出已注册的模型 id（顺序不保证）。
     pub fn list_models(&self) -> Vec<String> {
         self.providers.keys().cloned().collect()
@@ -670,5 +694,34 @@ mod tests {
             decide(&policy(), "unknown", &annotations(false, true), None),
             ApprovalDecision::Allow
         );
+    }
+
+    #[test]
+    fn max_turns_error_is_recognized() {
+        assert!(is_max_turns_error(
+            "Rig agent error: reached the max turns limit of 10"
+        ));
+        assert!(!is_max_turns_error("connection refused"));
+    }
+
+    #[test]
+    fn resolve_or_default_falls_back_to_default_model() {
+        let mut registry = ProviderRegistry::new(&[]);
+        let model = provider_test_config(
+            "lmstudio",
+            crate::catalog::ClientKind::OpenAiCompatible,
+            "local-model",
+        );
+        let default_id = model.id.clone();
+        registry.add_model(model);
+        registry.set_default_model_id(Some(&default_id));
+
+        // 配置了不存在的模型 id，仍解析到默认模型。
+        assert!(registry.resolve_or_default(Some("missing-model")).is_ok());
+        assert!(registry.resolve_or_default(None).is_ok());
+
+        // 没有任何可用模型时，默认模型也失败才报错。
+        let empty = ProviderRegistry::new(&[]);
+        assert!(empty.resolve_or_default(Some("missing-model")).is_err());
     }
 }

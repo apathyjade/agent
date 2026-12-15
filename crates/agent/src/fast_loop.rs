@@ -14,7 +14,7 @@ use rig::completion::Message;
 use crate::tools::registry::ToolRegistry;
 use agent_core::error::Result;
 use agent_core::llm_trace::TraceCtx;
-use agent_llm::provider::{ProviderRegistry, ToolRuntime, TurnOutcome};
+use agent_llm::provider::{is_max_turns_error, ProviderRegistry, ToolRuntime, TurnOutcome};
 
 // ================================================================
 // IPC 类型 —— 结构保持不变以兼容 Tauri 前端。
@@ -31,8 +31,39 @@ pub enum StreamEvent {
     ToolResult(ToolResultInfo),
     /// 流式错误：上层应把它展示为失败，而不是当普通文本追加。
     Error(String),
+    /// 工具循环触达最大回合上限（段结束，可由上层续跑）。
+    TurnLimitReached,
     /// 流结束。
     Done,
+}
+
+/// 一段工具循环的结束原因。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SegmentEnd {
+    /// 模型正常结束本段。
+    Completed,
+    /// 触达工具循环最大回合上限。
+    HitTurnLimit,
+    /// 硬错误（provider、取消等）。
+    Failed(String),
+}
+
+/// 一段工具循环的结果：输出文本 + 结束原因。
+#[derive(Debug, Clone)]
+pub struct SegmentResult {
+    /// 本段累积的最终文本。
+    pub output: String,
+    /// 本段结束原因。
+    pub end: SegmentEnd,
+}
+
+/// 把工具循环错误文本归类为段结束原因。
+fn classify_loop_error(message: &str) -> SegmentEnd {
+    if is_max_turns_error(message) {
+        SegmentEnd::HitTurnLimit
+    } else {
+        SegmentEnd::Failed(message.to_string())
+    }
 }
 
 /// 一次工具调用的标识信息。
@@ -349,6 +380,32 @@ impl ToolLoop {
         outcome
     }
 
+    /// 非流式运行一段，并把 max turns 错误结构化为 [`SegmentEnd::HitTurnLimit`]。
+    ///
+    /// 与 [`Self::run`] 的唯一区别是错误不再向上抛出，而是归类为段结束原因，
+    /// 供上层执行器决定续跑、验收或失败。
+    pub async fn run_segment(
+        &self,
+        model_id: &str,
+        messages: Vec<Message>,
+        tools_enabled: bool,
+        allowed_tools: Option<Vec<String>>,
+    ) -> SegmentResult {
+        match self
+            .run(model_id, messages, tools_enabled, allowed_tools)
+            .await
+        {
+            Ok(outcome) => SegmentResult {
+                output: outcome.output,
+                end: SegmentEnd::Completed,
+            },
+            Err(error) => SegmentResult {
+                output: String::new(),
+                end: classify_loop_error(&error.to_string()),
+            },
+        }
+    }
+
     /// 流式运行，支持工具调用。
     ///
     /// 消费 Rig 的 agent 流，并通过返回通道把文本增量、工具调用、工具结果
@@ -395,7 +452,12 @@ impl ToolLoop {
                             &e.to_string(),
                         );
                     }
-                    let _ = tx.send(StreamEvent::Error(e.to_string())).await;
+                    let message = e.to_string();
+                    if is_max_turns_error(&message) {
+                        let _ = tx.send(StreamEvent::TurnLimitReached).await;
+                    } else {
+                        let _ = tx.send(StreamEvent::Error(message)).await;
+                    }
                     let _ = tx.send(StreamEvent::Done).await;
                     return;
                 }
@@ -413,7 +475,12 @@ impl ToolLoop {
                 let item = match item {
                     Ok(item) => item,
                     Err(e) => {
-                        let _ = tx.send(StreamEvent::Error(e.to_string())).await;
+                        let message = e.to_string();
+                        if is_max_turns_error(&message) {
+                            let _ = tx.send(StreamEvent::TurnLimitReached).await;
+                        } else {
+                            let _ = tx.send(StreamEvent::Error(message)).await;
+                        }
                         break;
                     }
                 };
@@ -704,5 +771,17 @@ mod tests {
         assert_eq!(preamble, "");
         assert_eq!(prompt, "Hi");
         assert!(history.is_empty());
+    }
+
+    #[test]
+    fn classify_loop_error_maps_max_turns_to_hit_turn_limit() {
+        assert_eq!(
+            classify_loop_error("Rig agent error: reached the max turns limit of 10"),
+            SegmentEnd::HitTurnLimit
+        );
+        assert_eq!(
+            classify_loop_error("connection refused"),
+            SegmentEnd::Failed("connection refused".to_string())
+        );
     }
 }
