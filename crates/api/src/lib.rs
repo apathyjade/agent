@@ -32,6 +32,7 @@ pub mod state;
 pub mod subagent_runner;
 pub mod tool;
 pub mod toolchain;
+pub mod turn_harness;
 pub mod turn_intent;
 pub mod ui;
 pub mod workflow;

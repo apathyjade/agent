@@ -191,6 +191,9 @@ pub struct AppConfig {
     /// 应用级意图路由开关。单个意图的配置存在 `intents` 表里，不在配置文件中。
     #[serde(default)]
     pub intent: IntentAppConfig,
+    /// 统一回合执行器（TurnHarness）的预算配置。
+    #[serde(default)]
+    pub harness: HarnessAppConfig,
     /// 配置文件所在目录；仅在进程内使用，不序列化。
     ///
     /// 由 [`AppConfig::load_from`] 注入，`save()` 据此写回同一目录。为空时
@@ -356,6 +359,45 @@ impl Default for IntentAppConfig {
     }
 }
 
+/// 统一回合执行器的预算配置。
+///
+/// 所有字段带 `#[serde(default)]`，缺失 `harness` 段的旧配置按默认值加载。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct HarnessAppConfig {
+    /// 单段工具循环允许的最大回合数。
+    pub per_segment_turns: u32,
+    /// 单次用户请求最多执行的段数。
+    pub max_segments: u32,
+    /// 单次用户请求累计的最大回合数。
+    pub total_turns: u32,
+    /// 墙钟总预算（秒）；0 表示不限制。
+    pub wall_time_limit_secs: u64,
+}
+
+impl Default for HarnessAppConfig {
+    fn default() -> Self {
+        Self {
+            per_segment_turns: 12,
+            max_segments: 4,
+            total_turns: 40,
+            wall_time_limit_secs: 0,
+        }
+    }
+}
+
+impl HarnessAppConfig {
+    /// 转换为执行内核使用的纯值预算。
+    pub const fn to_budget(&self) -> crate::turn_harness::HarnessBudget {
+        crate::turn_harness::HarnessBudget {
+            per_segment_turns: self.per_segment_turns as usize,
+            max_segments: self.max_segments as usize,
+            total_turns: self.total_turns as usize,
+            wall_time_limit_secs: self.wall_time_limit_secs,
+        }
+    }
+}
+
 fn default_true() -> bool {
     true
 }
@@ -416,6 +458,7 @@ impl Default for AppConfig {
             active_managers: std::collections::HashMap::new(),
             runtime_defaults: std::collections::HashMap::new(),
             intent: IntentAppConfig::default(),
+            harness: HarnessAppConfig::default(),
             config_dir: None,
         }
     }
@@ -930,6 +973,22 @@ mod tests {
         assert!(!intent.migrate_legacy_timeouts());
         assert_eq!(intent.llm_timeout_ms, 30000);
         assert_eq!(intent.routing_budget_ms, 40000);
+    }
+
+    #[test]
+    fn harness_defaults_apply_to_legacy_config() {
+        // 旧配置没有 harness 段，必须按默认预算加载。
+        let json = r#"{ "models": [], "enabled_tools": [], "intent": {} }"#;
+        let config: AppConfig = serde_json::from_str(json).expect("旧配置必须能加载");
+        assert_eq!(config.harness.per_segment_turns, 12);
+        assert_eq!(config.harness.max_segments, 4);
+        assert_eq!(config.harness.total_turns, 40);
+        assert_eq!(config.harness.wall_time_limit_secs, 0);
+        let budget = config.harness.to_budget();
+        assert_eq!(budget.per_segment_turns, 12);
+        assert_eq!(budget.max_segments, 4);
+        assert_eq!(budget.total_turns, 40);
+        assert_eq!(budget.wall_time_limit_secs, 0);
     }
 
     #[test]
