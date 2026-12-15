@@ -1,4 +1,4 @@
-import type { Message, Session } from '../../types';
+import type { Message, Session, SessionSummary } from '../../types';
 
 /** 子代理卡片状态；`running` 表示子会话仍有后台任务。 */
 export type SubagentStatus = 'calling' | 'running' | 'completed' | 'failed' | 'stopped';
@@ -34,7 +34,19 @@ export interface TimelineSubagentItem {
   createdAt: string;
 }
 
-export type TimelineItem = TimelineMessageItem | TimelineToolItem | TimelineSubagentItem;
+export interface TimelineSummaryItem {
+  kind: 'summary';
+  id: string;
+  summary: string;
+  messageCount: number;
+  createdAt: string;
+}
+
+export type TimelineItem =
+  | TimelineMessageItem
+  | TimelineToolItem
+  | TimelineSubagentItem
+  | TimelineSummaryItem;
 
 interface CallInfo {
   name: string;
@@ -147,7 +159,30 @@ const LEGACY_REPORT_RE = /^\[([^\]]+)\]\s*([\s\S]*)$/;
 export function buildSessionTimeline(
   messages: Message[],
   childSessions: Session[] = [],
+  summaries: SessionSummary[] = [],
 ): TimelineItem[] {
+  const summariesByEnd = new Map<string, SessionSummary[]>();
+  for (const summary of summaries) {
+    const list = summariesByEnd.get(summary.message_end_id) ?? [];
+    list.push(summary);
+    summariesByEnd.set(summary.message_end_id, list);
+  }
+  const placedSummaries = new Set<string>();
+  const summaryItemsFor = (messageId: string): TimelineItem[] => {
+    const list = summariesByEnd.get(messageId);
+    if (!list) return [];
+    return list.map((summary) => {
+      placedSummaries.add(summary.id);
+      return {
+        kind: 'summary',
+        id: `summary-${summary.id}`,
+        summary: summary.summary,
+        messageCount: Math.max(3, Math.round(summary.original_token_count / 30)),
+        createdAt: summary.created_at,
+      };
+    });
+  };
+
   const calls = new Map<string, CallInfo>();
   const reportsByChild = new Map<string, string>();
   for (const message of messages) {
@@ -190,6 +225,7 @@ export function buildSessionTimeline(
 
       if (callCount > 0 && !content.trim()) continue;
       items.push({ kind: 'message', message });
+      items.push(...summaryItemsFor(message.id));
       continue;
     }
 
@@ -251,6 +287,19 @@ export function buildSessionTimeline(
 
     if (!message.content?.trim()) continue;
     items.push({ kind: 'message', message });
+    items.push(...summaryItemsFor(message.id));
+  }
+
+  // 摘要区间对应消息不在当前列表时兜底展示，避免摘要丢失。
+  for (const summary of summaries) {
+    if (placedSummaries.has(summary.id)) continue;
+    items.push({
+      kind: 'summary',
+      id: `summary-${summary.id}`,
+      summary: summary.summary,
+      messageCount: Math.max(3, Math.round(summary.original_token_count / 30)),
+      createdAt: summary.created_at,
+    });
   }
 
   return items;

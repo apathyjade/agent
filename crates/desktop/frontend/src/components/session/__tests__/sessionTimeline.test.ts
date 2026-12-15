@@ -126,6 +126,39 @@ describe('buildSessionTimeline', () => {
     }
   });
 
+  it('摘要按 message_end_id 插到对应消息之后，而不是固定堆在末尾', () => {
+    const messages: Message[] = [
+      msg({ id: 'u1', role: 'user', content: '第一轮' }),
+      msg({ id: 'a1', role: 'assistant', content: '第一轮回复' }),
+      msg({ id: 'u2', role: 'user', content: '第二轮' }),
+      msg({ id: 'a2', role: 'assistant', content: '第二轮回复' }),
+    ];
+    const summaries = [
+      {
+        id: 's1',
+        session_id: 'parent',
+        message_start_id: 'u1',
+        message_end_id: 'a1',
+        summary: '第一轮摘要',
+        key_points: null,
+        original_token_count: 120,
+        summary_token_count: 20,
+        model_used: null,
+        created_at: '2026-01-01T00:00:02Z',
+      },
+    ];
+
+    const timeline = buildSessionTimeline(messages, [], summaries);
+
+    expect(timeline.map((item) => item.kind)).toEqual([
+      'message',
+      'message',
+      'summary',
+      'message',
+      'message',
+    ]);
+  });
+
   it('旧数据无标记回报按 agent 前缀回退匹配', () => {
     const messages: Message[] = [
       msg({

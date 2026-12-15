@@ -111,8 +111,8 @@ export function ChatArea() {
   const autoScrollTimeoutRef = useRef<number | null>(null);
 
   const timeline = useMemo(
-    () => buildSessionTimeline(messages, childSessions),
-    [messages, childSessions],
+    () => buildSessionTimeline(messages, childSessions, summaries),
+    [messages, childSessions, summaries],
   );
 
   // 仍在执行的调用显示在底部实时区；已落库的调用已进入时间线，不重复展示。
@@ -267,21 +267,17 @@ export function ChatArea() {
                     />
                   );
                 }
+                if (item.kind === 'summary') {
+                  return (
+                    <SummaryDivider
+                      key={item.id}
+                      summary={item.summary}
+                      messageCount={item.messageCount}
+                    />
+                  );
+                }
                 return <SubagentCard key={item.id} item={item} />;
               })}
-            </div>
-          )}
-
-          {/* Summary dividers */}
-          {summaries.length > 0 && messages.length > 0 && (
-            <div className="mt-4 space-y-2">
-              {summaries.map((s) => (
-                <SummaryDivider
-                  key={s.id}
-                  summary={s.summary}
-                  messageCount={Math.max(3, Math.round(s.original_token_count / 30))}
-                />
-              ))}
             </div>
           )}
 
