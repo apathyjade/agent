@@ -208,6 +208,7 @@ impl AppState {
             providers_arc.clone(),
             embedding,
             builtin_catalog,
+            prompts.clone(),
         );
 
         let persona = PersonaManager::new(db_arc.clone());
@@ -1060,6 +1061,7 @@ fn build_intent_router(
     providers: Arc<Mutex<ProviderRegistry>>,
     embedding: Arc<EmbeddingService>,
     builtin_tools: Vec<agent_engine::tools::base::ToolInfo>,
+    prompts: agent_core::prompts::PromptStore,
 ) -> Arc<IntentRouter> {
     let router_config = RouterConfig {
         enabled: intent.enabled,
@@ -1069,13 +1071,16 @@ fn build_intent_router(
         probe_timeout_ms: intent.probe_timeout_ms,
         routing_budget_ms: intent.routing_budget_ms,
     };
-    let reranker = Arc::new(LlmReranker::new(
-        providers,
-        intent
-            .classifier_model_id
-            .as_ref()
-            .map(|reference| reference.model_id.clone()),
-    ));
+    let reranker = Arc::new(
+        LlmReranker::new(
+            providers,
+            intent
+                .classifier_model_id
+                .as_ref()
+                .map(|reference| reference.model_id.clone()),
+        )
+        .with_prompts(prompts),
+    );
     let router = Arc::new(IntentRouter::new(
         db,
         Some(embedding),

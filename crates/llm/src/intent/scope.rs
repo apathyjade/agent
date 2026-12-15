@@ -9,6 +9,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use agent_core::prompts::{ids, PromptCatalog};
 use serde::{Deserialize, Serialize};
 
 /// 当前声明格式版本。新增轴时递增，并保留旧版本的读取路径。
@@ -692,18 +693,16 @@ impl ResourceCatalog {
 }
 
 /// 第二级路由（资源收窄）的系统提示词：列出候选资源，只要求返回 id 数组。
-pub fn build_scope_prompt(resources: &[CatalogTool]) -> String {
-    let mut prompt = String::from(
-        "You are narrowing the tool set for ONE request of an AI coding assistant.\n\
-         Below is every tool available in the current domain. Pick only the tools this\n\
-         request actually needs; calling tools outside your pick is impossible.\n\
-         Prefer fewer tools. If the request needs no tool, answer with an empty array.\n\
-         Reply with a JSON array of tool ids and nothing else.\n\nAvailable tools:\n",
-    );
+///
+/// 模板正文在 `routing.scope`；候选清单在这里拼接。
+pub fn build_scope_prompt(resources: &[CatalogTool], catalog: &PromptCatalog) -> String {
+    let mut entries = String::new();
     for tool in resources {
-        prompt.push_str(&format!("- {} ({})\n", tool.id, tool.source));
+        entries.push_str(&format!("- {} ({})\n", tool.id, tool.source));
     }
-    prompt
+    catalog
+        .get(ids::ROUTING_SCOPE)
+        .replace("{{tools}}", entries.trim_end())
 }
 
 /// 解析第二级路由的回复。
@@ -1200,7 +1199,8 @@ mod scope_prompt_tests {
 
     #[test]
     fn prompt_lists_resource_ids_and_sources() {
-        let prompt = build_scope_prompt(&resources());
+        let catalog = agent_core::prompts::builtin_catalog();
+        let prompt = build_scope_prompt(&resources(), &catalog);
         assert!(prompt.contains("- read (builtin)"));
         assert!(prompt.contains("- create_issue (mcp:linear)"));
     }

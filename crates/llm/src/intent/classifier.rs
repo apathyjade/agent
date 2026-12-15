@@ -16,6 +16,7 @@ use crate::intent::ClarifyContext;
 use crate::provider::ProviderRegistry;
 use agent_core::db::models::{IntentRecord, Message};
 use agent_core::llm_trace::TraceCtx;
+use agent_core::prompts::{ids, snapshot, PromptCatalog, PromptStore};
 
 /// 澄清上下文写进拆解 prompt 时的字符上限（含模板文字）。
 const MAX_CLARIFY_CHARS: usize = 3000;
@@ -136,6 +137,7 @@ pub trait IntentReranker: Send + Sync {
 pub struct LlmReranker {
     providers: Arc<Mutex<ProviderRegistry>>,
     model_id: Option<String>,
+    prompts: PromptStore,
 }
 
 impl LlmReranker {
@@ -143,7 +145,14 @@ impl LlmReranker {
         Self {
             providers,
             model_id,
+            prompts: agent_core::prompts::builtin_store(),
         }
+    }
+
+    /// 注入提示词快照句柄；热加载后下一次路由自动读到新正文。
+    pub fn with_prompts(mut self, prompts: PromptStore) -> Self {
+        self.prompts = prompts;
+        self
     }
 
     /// 让 LLM 为 `message` 从候选中挑一个。
@@ -169,7 +178,7 @@ impl LlmReranker {
             return RerankOutcome::Unavailable;
         };
 
-        let preamble = build_rerank_prompt(candidates);
+        let preamble = build_rerank_prompt(candidates, &snapshot(&self.prompts));
         let prompt = build_rerank_input(message, recent_messages);
         match provider.prompt(&preamble, &prompt).await {
             Ok(reply) => parse_rerank_reply(&reply, candidates),
@@ -239,7 +248,7 @@ impl LlmReranker {
             return DecomposeOutcome::Unavailable;
         };
 
-        let preamble = build_decompose_prompt(candidates);
+        let preamble = build_decompose_prompt(candidates, &snapshot(&self.prompts));
         let prompt = build_decompose_input_with_clarify(message, recent_messages, clarify);
         let schema = build_bind_turn_intent_schema(candidates);
         let request = serde_json::json!({
@@ -331,7 +340,8 @@ impl LlmReranker {
             return None;
         };
         let input = build_clarify_question_input(clarify);
-        match provider.prompt(CLARIFY_QUESTION_PREAMBLE, &input).await {
+        let prompts = snapshot(&self.prompts);
+        match provider.prompt(prompts.get(ids::ROUTING_CLARIFY), &input).await {
             Ok(reply) => parse_clarify_question_reply(&reply),
             Err(_) => None,
         }
@@ -367,7 +377,7 @@ impl LlmReranker {
         else {
             return None;
         };
-        let preamble = build_scope_prompt(resources);
+        let preamble = build_scope_prompt(resources, &snapshot(&self.prompts));
         let request = serde_json::json!({
             "kind": "scope",
             "system": preamble,
@@ -471,16 +481,9 @@ impl IntentDecomposer for LlmReranker {
     }
 }
 
-/// 渲染 rerank 的候选列表。`none` 是显式合法的回答。
-pub fn build_rerank_prompt(candidates: &[IntentRecord]) -> String {
-    let mut prompt = String::from(
-        "You are an intent classifier for an AI coding assistant.\n\
-         Pick exactly one candidate intent for the user's current message.\n\
-         Use the recent conversation to resolve references such as \"that\" or \
-         \"what we just discussed\".\n\
-         If none of the candidates fits, answer with \"none\".\n\nCandidates:\n",
-    );
-
+/// 渲染 rerank 的候选列表。`none` 是显式合法的回答；模板在 `routing.rerank`。
+pub fn build_rerank_prompt(candidates: &[IntentRecord], catalog: &PromptCatalog) -> String {
+    let mut entries = String::new();
     for intent in candidates {
         let examples = intent
             .examples
@@ -489,19 +492,15 @@ pub fn build_rerank_prompt(candidates: &[IntentRecord]) -> String {
             .cloned()
             .collect::<Vec<_>>()
             .join(" | ");
-        prompt.push_str(&format!(
+        entries.push_str(&format!(
             "- id: {}\n  name: {}\n  when: {}\n  examples: {}\n",
             intent.id, intent.name, intent.description, examples
         ));
     }
 
-    prompt.push_str(
-        "\nRespond with one JSON object and nothing else:\n\
-         { \"intent\": \"<id|none>\", \"confidence\": 0.0-1.0, \"reason\": \"...\" }\n\
-         \"intent\" must be exactly one of the ids listed above, or \"none\".",
-    );
-
-    prompt
+    catalog
+        .get(ids::ROUTING_RERANK)
+        .replace("{{candidates}}", entries.trim_end())
 }
 
 /// 渲染当前消息，并附上一段有长度上限的最近对话。
@@ -536,26 +535,9 @@ pub fn build_rerank_input(message: &str, recent_messages: &[Message]) -> String 
     input
 }
 
-/// 渲染拆解的候选清单。零意图是显式合法的回答（空数组）。
-pub fn build_decompose_prompt(candidates: &[IntentRecord]) -> String {
-    let mut prompt = String::from(
-        "You are an intent decomposer for an AI coding assistant.\n\
-         Read the user's current message and decompose it into ZERO OR MORE candidate intents.\n\
-         Use the recent conversation to resolve references such as \"that\" or \n\
-         \"what we just discussed\".\n\
-         A single message often needs MORE THAN ONE intent: when it contains several\n\
-         independent things (for example \"plan first, then implement\" or \"fix the bug\n\
-         and add tests\"), list EVERY matching intent, each with its own concrete\n\
-         instruction. Do not just pick the single best match.\n\
-         Only use ids from the candidate list below; never invent an id, and never\n\
-         list the same id more than once.\n\
-         For each intent, write a concrete instruction that tells the agent what to do.\n\
-         Matching only some of the candidates still counts as a match.\n\
-         Return an empty intents array only when the message is unrelated to ALL\n\
-         candidate intents (greetings, chit-chat, weather, translation, emotional\n\
-         expression).\n\nCandidates:\n",
-    );
-
+/// 渲染拆解的候选清单。零意图是显式合法的回答（空数组）；模板在 `routing.decompose`。
+pub fn build_decompose_prompt(candidates: &[IntentRecord], catalog: &PromptCatalog) -> String {
+    let mut entries = String::new();
     for intent in candidates {
         let examples = intent
             .examples
@@ -564,19 +546,15 @@ pub fn build_decompose_prompt(candidates: &[IntentRecord]) -> String {
             .cloned()
             .collect::<Vec<_>>()
             .join(" | ");
-        prompt.push_str(&format!(
+        entries.push_str(&format!(
             "- id: {}\n  name: {}\n  when: {}\n  examples: {}\n",
             intent.id, intent.name, intent.description, examples
         ));
     }
 
-    prompt.push_str(
-        "\nRespond with one JSON object and nothing else:\n\
-         { \"intents\": [ { \"intent_id\": \"<id>\", \"instruction\": \"...\", \"confidence\": 0.0-1.0 } ] }\n\
-         Return {\"intents\": []} only when the message is unrelated to all candidates.",
-    );
-
-    prompt
+    catalog
+        .get(ids::ROUTING_DECOMPOSE)
+        .replace("{{candidates}}", entries.trim_end())
 }
 
 /// 拆解工具名。
@@ -659,12 +637,6 @@ fn build_clarification_section(clarify: &ClarifyContext) -> String {
     let section = agent_core::util::truncate_chars(&section, MAX_CLARIFY_CHARS);
     format!("<clarification>\n{section}\n</clarification>")
 }
-
-/// 追问生成用的系统提示：只要一个问题，不要解释、不要选项列表。
-const CLARIFY_QUESTION_PREAMBLE: &str = "You are clarifying an ambiguous coding request. \
-Given the original request and the questions already answered, ask exactly one short \
-question that unlocks the next decision. Reply with the question only: no preamble, \
-no numbering, no markdown.";
 
 /// 渲染追问生成的输入：原问题 + 已答轮次 + 当前是第几问。
 pub fn build_clarify_question_input(clarify: &ClarifyContext) -> String {
@@ -1128,7 +1100,8 @@ mod tests {
 
     #[test]
     fn rerank_prompt_lists_candidates_and_none_option() {
-        let prompt = build_rerank_prompt(&fixtures());
+        let catalog = agent_core::prompts::builtin_catalog();
+        let prompt = build_rerank_prompt(&fixtures(), &catalog);
         assert!(prompt.contains("builtin.software_dev.implement"));
         assert!(prompt.contains("builtin.software_dev.explain"));
         assert!(prompt.contains("none"));
@@ -1171,7 +1144,8 @@ mod tests {
 
     #[test]
     fn decompose_prompt_lists_candidates_and_zero_intent_contract() {
-        let prompt = build_decompose_prompt(&fixtures());
+        let catalog = agent_core::prompts::builtin_catalog();
+        let prompt = build_decompose_prompt(&fixtures(), &catalog);
 
         assert!(prompt.contains("builtin.software_dev.implement"));
         assert!(prompt.contains("builtin.software_dev.explain"));
@@ -1186,7 +1160,8 @@ mod tests {
 
     #[test]
     fn decompose_prompt_encourages_listing_every_matching_intent() {
-        let prompt = build_decompose_prompt(&fixtures());
+        let catalog = agent_core::prompts::builtin_catalog();
+        let prompt = build_decompose_prompt(&fixtures(), &catalog);
 
         assert!(prompt.contains("MORE THAN ONE"), "{prompt}");
         assert!(prompt.contains("EVERY matching intent"), "{prompt}");

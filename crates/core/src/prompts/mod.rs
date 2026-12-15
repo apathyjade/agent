@@ -30,6 +30,10 @@ const BUILTIN_SOURCES: &[&str] = &[
     include_str!("builtin/role/mcp_bridge.md"),
     include_str!("builtin/planner/system.md"),
     include_str!("builtin/planner/decompose.md"),
+    include_str!("builtin/routing/rerank.md"),
+    include_str!("builtin/routing/decompose.md"),
+    include_str!("builtin/routing/clarify.md"),
+    include_str!("builtin/routing/scope.md"),
 ];
 
 /// 提示词分类；关键类别拒绝保存空白正文。

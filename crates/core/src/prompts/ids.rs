@@ -19,6 +19,10 @@ pub const ROLE_CRITIC: &str = "role.critic";
 pub const ROLE_MCP_BRIDGE: &str = "role.mcp_bridge";
 pub const PLANNER_SYSTEM: &str = "planner.system";
 pub const PLANNER_DECOMPOSE: &str = "planner.decompose";
+pub const ROUTING_RERANK: &str = "routing.rerank";
+pub const ROUTING_DECOMPOSE: &str = "routing.decompose";
+pub const ROUTING_CLARIFY: &str = "routing.clarify";
+pub const ROUTING_SCOPE: &str = "routing.scope";
 
 /// 全部已知 id；新增 id 必须同时加内置文件（有覆盖测试）。
 pub const ALL: &[&str] = &[
@@ -41,4 +45,8 @@ pub const ALL: &[&str] = &[
     ROLE_MCP_BRIDGE,
     PLANNER_SYSTEM,
     PLANNER_DECOMPOSE,
+    ROUTING_RERANK,
+    ROUTING_DECOMPOSE,
+    ROUTING_CLARIFY,
+    ROUTING_SCOPE,
 ];
