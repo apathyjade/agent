@@ -77,6 +77,8 @@ pub struct ExecutionRuntime {
     trace: Option<agent_core::llm_trace::TraceCtx>,
     /// 运行时 agent 目录；`None` 时角色只认内置静态 profile。
     agent_catalog: Option<Arc<AgentCatalog>>,
+    /// 提示词快照句柄；角色与默认提示都从这里解析。
+    prompts: agent_core::prompts::PromptStore,
     /// 本次执行所属会话；用于给审批事件补会话归属。
     session_id: Option<String>,
     /// 运行预算：节点数、重规划次数与 LLM 型步骤估算。
@@ -111,7 +113,7 @@ impl ExecutionRuntime {
             trace: None,
             agent_catalog: None,
             session_id: None,
-            budget: PlanBudget::default(),
+            prompts: agent_core::prompts::builtin_store(),            budget: PlanBudget::default(),
             replan_used: AtomicBool::new(false),
         }
     }
@@ -131,6 +133,12 @@ impl ExecutionRuntime {
     /// 绑定运行时 agent 目录：步骤里的 `role` 先按目录解析工具集与步骤上限。
     pub fn with_agent_catalog(mut self, catalog: Option<Arc<AgentCatalog>>) -> Self {
         self.agent_catalog = catalog;
+        self
+    }
+
+    /// 注入提示词快照句柄；角色与默认提示从这里解析，热加载后自动生效。
+    pub fn with_prompts(mut self, prompts: agent_core::prompts::PromptStore) -> Self {
+        self.prompts = prompts;
         self
     }
 
@@ -1853,10 +1861,13 @@ mod tests {
     #[tokio::test]
     async fn role_prompt_is_the_whole_system_when_no_runtime_prompt_is_set() {
         let (runtime, _db) = test_runtime();
+        let runner_prompt = agent_core::prompts::builtin_catalog()
+            .get(crate::workers::profile::RUNNER.prompt_id)
+            .to_string();
         let messages = runtime.agent_task_messages_with(
             "do it",
             None,
-            Some(crate::workers::profile::RUNNER.system_prompt),
+            Some(&runner_prompt),
             None,
         );
 
@@ -1865,21 +1876,21 @@ mod tests {
             _ => None,
         });
         // 编排不给运行级提示：system 不得混入会话人格或任务协议。
-        assert_eq!(
-            system.as_deref(),
-            Some(crate::workers::profile::RUNNER.system_prompt)
-        );
+        assert_eq!(system.as_deref(), Some(runner_prompt.as_str()));
     }
 
     #[tokio::test]
     async fn role_prompt_is_appended_after_the_runtime_prompt() {
         let (runtime, _db) = test_runtime();
         let runtime = runtime.with_system_prompt(Some("BASE PROMPT".to_string()));
+        let editor_prompt = agent_core::prompts::builtin_catalog()
+            .get(crate::workers::profile::EDITOR.prompt_id)
+            .to_string();
 
         let messages = runtime.agent_task_messages_with(
             "do it",
             None,
-            Some(crate::workers::profile::EDITOR.system_prompt),
+            Some(&editor_prompt),
             None,
         );
 

@@ -13,6 +13,7 @@ use crate::workers::kernel::WorkerKernel;
 use crate::workers::profile::EDITOR;
 use crate::workers::{SubTask, WorkerAgent, WorkerKind, WorkerResult};
 use agent_core::error::Result;
+use agent_core::prompts::PromptStore;
 use agent_llm::provider::ProviderRegistry;
 
 /// 代码编辑 worker。
@@ -20,6 +21,7 @@ pub struct CodeEditorWorker {
     providers: Arc<Mutex<ProviderRegistry>>,
     tools: Arc<Mutex<ToolRegistry>>,
     workspace_root: Arc<Mutex<Option<String>>>,
+    prompts: PromptStore,
 }
 
 impl CodeEditorWorker {
@@ -29,7 +31,14 @@ impl CodeEditorWorker {
             providers,
             tools,
             workspace_root: Arc::new(Mutex::new(None)),
+            prompts: agent_core::prompts::builtin_store(),
         }
+    }
+
+    /// 注入提示词快照句柄；热加载后下次执行自动读到新正文。
+    pub fn with_prompts(mut self, prompts: PromptStore) -> Self {
+        self.prompts = prompts;
+        self
     }
 
     /// 设置工作区根目录，文件工具的路径都以它为基准。
@@ -57,7 +66,8 @@ impl WorkerAgent for CodeEditorWorker {
             .as_ref()
             .map(PathBuf::from);
 
-        let kernel = WorkerKernel::new(self.providers.clone(), self.tools.clone(), workspace);
+        let kernel = WorkerKernel::new(self.providers.clone(), self.tools.clone(), workspace)
+            .with_prompts(self.prompts.clone());
         let outcome = kernel.run(&EDITOR, &task).await?;
 
         Ok(WorkerResult {

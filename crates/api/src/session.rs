@@ -3362,6 +3362,7 @@ async fn run_deep_turn(
         state.db.clone(),
     )
     .with_agent_catalog(state.agents.read().ok().map(|guard| Arc::clone(&guard)))
+    .with_prompts(state.prompts.clone())
     .with_session_id(Some(turn.session.id.clone()))
     .with_resolver(state.tool_resolver.clone())
     .with_usage_sink(state.usage_sink())
@@ -3510,6 +3511,7 @@ pub(crate) async fn execute_planned_turn(
         state.db.clone(),
     )
     .with_agent_catalog(state.agents.read().ok().map(|guard| Arc::clone(&guard)))
+    .with_prompts(state.prompts.clone())
     .with_session_id(Some(turn.session.id.clone()))
     .with_resolver(state.tool_resolver.clone())
     .with_events(state.events.clone())

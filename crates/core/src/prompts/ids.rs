@@ -6,6 +6,17 @@ pub const TASK_PROTOCOL_TODO: &str = "task_protocol.todo";
 pub const TASK_PROTOCOL_DAG: &str = "task_protocol.dag";
 pub const SESSION_DEFAULT: &str = "session.default";
 pub const SESSION_SCAFFOLD: &str = "session.scaffold";
+pub const ROLE_PLANNER: &str = "role.planner";
+pub const ROLE_EXPLORER: &str = "role.explorer";
+pub const ROLE_EDITOR: &str = "role.editor";
+pub const ROLE_RUNNER: &str = "role.runner";
+pub const ROLE_REVIEWER: &str = "role.reviewer";
+pub const ROLE_RESEARCHER: &str = "role.researcher";
+pub const ROLE_DEFAULT: &str = "role.default";
+pub const ROLE_COT_STEPS: &str = "role.cot_steps";
+pub const ROLE_THINKER: &str = "role.thinker";
+pub const ROLE_CRITIC: &str = "role.critic";
+pub const ROLE_MCP_BRIDGE: &str = "role.mcp_bridge";
 
 /// 全部已知 id；新增 id 必须同时加内置文件（有覆盖测试）。
 pub const ALL: &[&str] = &[
@@ -15,4 +26,15 @@ pub const ALL: &[&str] = &[
     TASK_PROTOCOL_DAG,
     SESSION_DEFAULT,
     SESSION_SCAFFOLD,
+    ROLE_PLANNER,
+    ROLE_EXPLORER,
+    ROLE_EDITOR,
+    ROLE_RUNNER,
+    ROLE_REVIEWER,
+    ROLE_RESEARCHER,
+    ROLE_DEFAULT,
+    ROLE_COT_STEPS,
+    ROLE_THINKER,
+    ROLE_CRITIC,
+    ROLE_MCP_BRIDGE,
 ];

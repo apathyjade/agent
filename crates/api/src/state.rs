@@ -231,6 +231,7 @@ impl AppState {
             db_arc.clone(),
             tools_arc.clone(),
             tool_resolver.clone(),
+            prompts.clone(),
         ));
 
         let turn_logs = Arc::new(TurnLogBook::new(events.clone()));
@@ -1110,29 +1111,34 @@ fn build_orchestrator(
     db: Arc<Mutex<Database>>,
     tools: Arc<Mutex<ToolRegistry>>,
     resolver: Arc<dyn ToolResolver>,
+    prompts: agent_core::prompts::PromptStore,
 ) -> OrchestratorAgent {
     let mut dispatcher = Dispatcher::new();
-    dispatcher.register(Box::new(ThinkerWorker::new(providers.clone())));
-    dispatcher.register(Box::new(CodeExplorerWorker::new(
-        providers.clone(),
-        tools.clone(),
-    )));
-    dispatcher.register(Box::new(CodeEditorWorker::new(
-        providers.clone(),
-        tools.clone(),
-    )));
-    dispatcher.register(Box::new(ShellWorker::new(
-        providers.clone(),
-        tools.clone(),
-    )));
+    dispatcher.register(Box::new(
+        ThinkerWorker::new(providers.clone()).with_prompts(prompts.clone()),
+    ));
+    dispatcher.register(Box::new(
+        CodeExplorerWorker::new(providers.clone(), tools.clone())
+            .with_prompts(prompts.clone()),
+    ));
+    dispatcher.register(Box::new(
+        CodeEditorWorker::new(providers.clone(), tools.clone()).with_prompts(prompts.clone()),
+    ));
+    dispatcher.register(Box::new(
+        ShellWorker::new(providers.clone(), tools.clone()).with_prompts(prompts.clone()),
+    ));
     dispatcher.register(Box::new(WebWorker));
     dispatcher.register(Box::new(MemoryWorker::new(db.clone())));
     dispatcher.register(Box::new(
-        MCPBridgeWorker::new(providers.clone(), tools.clone()).with_resolver(resolver),
+        MCPBridgeWorker::new(providers.clone(), tools.clone())
+            .with_resolver(resolver)
+            .with_prompts(prompts.clone()),
     ));
 
-    let critic = Arc::new(CriticAgent::new(providers.clone()));
-    OrchestratorAgent::new(dispatcher, critic).with_compiler(providers, tools, db)
+    let critic = Arc::new(CriticAgent::new(providers.clone()).with_prompts(prompts.clone()));
+    OrchestratorAgent::new(dispatcher, critic)
+        .with_prompts(prompts.clone())
+        .with_compiler(providers, tools, db, prompts)
 }
 
 #[cfg(test)]

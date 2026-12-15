@@ -17,6 +17,17 @@ const BUILTIN_SOURCES: &[&str] = &[
     include_str!("builtin/task_protocol/dag.md"),
     include_str!("builtin/session/default.md"),
     include_str!("builtin/session/scaffold.md"),
+    include_str!("builtin/role/planner.md"),
+    include_str!("builtin/role/explorer.md"),
+    include_str!("builtin/role/editor.md"),
+    include_str!("builtin/role/runner.md"),
+    include_str!("builtin/role/reviewer.md"),
+    include_str!("builtin/role/researcher.md"),
+    include_str!("builtin/role/default.md"),
+    include_str!("builtin/role/cot_steps.md"),
+    include_str!("builtin/role/thinker.md"),
+    include_str!("builtin/role/critic.md"),
+    include_str!("builtin/role/mcp_bridge.md"),
 ];
 
 /// 提示词分类；关键类别拒绝保存空白正文。

@@ -98,6 +98,7 @@ pub struct TurnDagRunner {
     model_id: String,
     workspace: Option<std::path::PathBuf>,
     turn_id: String,
+    prompts: agent_core::prompts::PromptStore,
 }
 
 impl TurnDagRunner {
@@ -120,6 +121,7 @@ impl TurnDagRunner {
             model_id,
             workspace,
             turn_id,
+            prompts: state.prompts.clone(),
         }
     }
 }
@@ -188,6 +190,7 @@ impl DagRunner for TurnDagRunner {
             self.db.clone(),
         )
         .with_agent_catalog(self.agents.read().ok().map(|guard| Arc::clone(&guard)))
+        .with_prompts(self.prompts.clone())
         .with_session_id(Some(session_id.to_string()))
         .with_resolver(self.resolver.clone())
         .with_usage_sink(self.usage_sink.clone())

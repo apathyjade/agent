@@ -6,12 +6,7 @@
 use super::*;
 use crate::workers::profile::{effective_tools, AgentProfile};
 use agent_core::error::AppError;
-
-/// `AgentTask` 未指定系统提示词时使用的内置文案。
-const DEFAULT_AGENT_TASK_SYSTEM_PROMPT: &str =
-    "You are an autonomous agent executing a specific task. \
-    Use the available tools to complete the task step by step. \
-    When you are done, provide a clear summary of what you accomplished.";
+use agent_core::prompts::{ids, snapshot};
 
 /// 解析本次调用使用的模型 id：步骤模型 → 会话模型 → 全局默认模型。
 ///
@@ -443,6 +438,14 @@ impl ExecutionRuntime {
             (None, _) => role_max_iterations(profile, requested_iterations),
         };
 
+        let role_system = {
+            let prompts = snapshot(&self.prompts);
+            catalog_system
+                .as_deref()
+                .or_else(|| profile.map(|profile| prompts.get(profile.prompt_id)))
+                .map(str::to_string)
+        };
+
         self.run_agent(
             instruction,
             None,
@@ -451,9 +454,7 @@ impl ExecutionRuntime {
             &effective_allowed_tools,
             _temperature,
             task_appendix,
-            catalog_system
-                .as_deref()
-                .or_else(|| profile.map(|profile| profile.system_prompt)),
+            role_system.as_deref(),
             upstream,
             cancel_flag,
         )
@@ -586,7 +587,7 @@ impl ExecutionRuntime {
             (Some(runtime), Some(role)) => format!("{}\n\n{}", runtime, role),
             (Some(runtime), None) => runtime.to_string(),
             (None, Some(role)) => role.to_string(),
-            (None, None) => DEFAULT_AGENT_TASK_SYSTEM_PROMPT.to_string(),
+            (None, None) => snapshot(&self.prompts).get(ids::ROLE_DEFAULT).to_string(),
         };
 
         let mut user = instruction.to_string();

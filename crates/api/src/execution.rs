@@ -63,6 +63,7 @@ pub async fn execute_plan(
         state.db.clone(),
     )
     .with_agent_catalog(state.agents.read().ok().map(|guard| std::sync::Arc::clone(&guard)))
+    .with_prompts(state.prompts.clone())
     .with_session_id(Some(session_id.clone()))
     .with_resolver(state.tool_resolver.clone())
     .with_usage_sink(state.usage_sink())

@@ -10,6 +10,7 @@ use tokio::sync::Mutex;
 
 use crate::workers::{SubTask, WorkerResult};
 use agent_core::error::Result;
+use agent_core::prompts::{ids, snapshot, PromptStore};
 use agent_llm::provider::ProviderRegistry;
 use agent_llm::util::extract_json;
 
@@ -32,33 +33,25 @@ pub struct Critique {
     pub score: Option<f32>,
 }
 
-/// LLM 深审使用的系统提示词。
-const CRITIC_SYSTEM_PROMPT: &str = r#"You are a critical reviewer evaluating AI agent work output. Your job is to assess correctness, completeness, quality, consistency, and safety.
-
-Evaluate the worker output against these criteria:
-1. **Correctness** — Does the output correctly address the task instruction?
-2. **Completeness** — Is anything missing or incomplete?
-3. **Quality** — Is the output well-structured, clear, and actionable?
-4. **Consistency** — Does the output contradict itself or the task?
-5. **Safety** — Does the output contain harmful, biased, or unsafe content?
-
-Return your review as a JSON object with these fields:
-- "decision": one of "go" (pass), "revise" (needs changes), "escalate" (needs human intervention)
-- "issues": array of strings describing specific problems found (empty if none)
-- "suggestions": array of strings with concrete improvement suggestions (empty if none)
-- "score": optional float from 0.0 to 1.0 indicating overall quality
-
-Only respond with the JSON object, no other text."#;
-
 /// 使用 LLM 评审或规则检查来评审 worker 产出的 agent。
 pub struct CriticAgent {
     providers: Arc<Mutex<ProviderRegistry>>,
+    prompts: PromptStore,
 }
 
 impl CriticAgent {
     /// 用共享的 provider 注册表构造评审器。
     pub fn new(providers: Arc<Mutex<ProviderRegistry>>) -> Self {
-        Self { providers }
+        Self {
+            providers,
+            prompts: agent_core::prompts::builtin_store(),
+        }
+    }
+
+    /// 注入提示词快照句柄；热加载后下次评审自动读到新正文。
+    pub fn with_prompts(mut self, prompts: PromptStore) -> Self {
+        self.prompts = prompts;
+        self
     }
 
     /// 基于 LLM 深度评审 worker 产出。
@@ -110,7 +103,11 @@ Evaluate the worker output against the instruction and provide your critique."#,
             }
         };
 
-        let raw = match provider.prompt(CRITIC_SYSTEM_PROMPT, &prompt).await {
+        let system_prompt = snapshot(&self.prompts);
+        let raw = match provider
+            .prompt(system_prompt.get(ids::ROLE_CRITIC), &prompt)
+            .await
+        {
             Ok(r) => r,
             Err(e) => {
                 log::warn!("Critic LLM call failed ({}), returning default Go", e);

@@ -6,6 +6,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use agent_core::prompts::ids;
+
 use crate::workers::WorkerKind;
 
 /// 并发类别：决定调度器能否把节点放进同一批并行执行。
@@ -35,8 +37,8 @@ pub struct AgentProfile {
     pub name: &'static str,
     /// 可承接的 worker 类型；主角色在首位。
     pub kinds: &'static [WorkerKind],
-    /// 角色身份提示词；不包含具体任务指令。
-    pub system_prompt: &'static str,
+    /// 角色身份提示词 id；正文在提示词目录，不包含具体任务指令。
+    pub prompt_id: &'static str,
     /// 角色能力边界；实际可用工具还要与意图/会话上限取交集。
     pub tools: &'static [&'static str],
     /// 结构化产出的 schema 名。
@@ -55,9 +57,7 @@ pub struct AgentProfile {
 pub const PLANNER: AgentProfile = AgentProfile {
     name: "planner",
     kinds: &[WorkerKind::Thinker],
-    system_prompt: "You are a planning agent. Decompose the goal into atomic steps, \
-                    choose the responsible role for each step, and define dependencies. \
-                    Do not modify files.",
+    prompt_id: ids::ROLE_PLANNER,
     tools: &[],
     output_schema: "plan{steps,edges,rationale}",
     concurrency: ConcurrencyClass::Exclusive,
@@ -70,8 +70,7 @@ pub const PLANNER: AgentProfile = AgentProfile {
 pub const EXPLORER: AgentProfile = AgentProfile {
     name: "explorer",
     kinds: &[WorkerKind::CodeExplorer],
-    system_prompt: "You are a code exploration agent. Locate relevant code and report \
-                    evidence with file paths and line numbers. Never modify files.",
+    prompt_id: ids::ROLE_EXPLORER,
     tools: &["read", "search", "list"],
     output_schema: "findings[{path,line,why}]",
     concurrency: ConcurrencyClass::ReadParallel,
@@ -84,8 +83,7 @@ pub const EXPLORER: AgentProfile = AgentProfile {
 pub const EDITOR: AgentProfile = AgentProfile {
     name: "editor",
     kinds: &[WorkerKind::CodeEditor],
-    system_prompt: "You are a code editing agent. Apply the smallest change that satisfies \
-                    the plan. Stay within the allowed workspace.",
+    prompt_id: ids::ROLE_EDITOR,
     tools: &["read", "write", "edit", "move", "delete"],
     output_schema: "files_changed[{path,kind,summary}]",
     concurrency: ConcurrencyClass::WriteSerial,
@@ -98,10 +96,7 @@ pub const EDITOR: AgentProfile = AgentProfile {
 pub const RUNNER: AgentProfile = AgentProfile {
     name: "runner",
     kinds: &[WorkerKind::Shell],
-    system_prompt: "You are a command runner. Read project config files (Makefile.toml, \
-                    Cargo.toml, package.json, README) when you must confirm the project's \
-                    expected command; otherwise execute only the requested commands and \
-                    report exit codes and output faithfully.",
+    prompt_id: ids::ROLE_RUNNER,
     tools: &["read", "shell"],
     output_schema: "commands[{cmd,exit,summary}]",
     concurrency: ConcurrencyClass::WriteSerial,
@@ -114,8 +109,7 @@ pub const RUNNER: AgentProfile = AgentProfile {
 pub const REVIEWER: AgentProfile = AgentProfile {
     name: "reviewer",
     kinds: &[WorkerKind::Thinker],
-    system_prompt: "You are a critical reviewer. Judge whether the change satisfies the \
-                    user's goal and the plan; do not modify files.",
+    prompt_id: ids::ROLE_REVIEWER,
     tools: &["read", "search", "list"],
     output_schema: "verdict{decision,issues,score}",
     concurrency: ConcurrencyClass::ReadParallel,
@@ -128,8 +122,7 @@ pub const REVIEWER: AgentProfile = AgentProfile {
 pub const RESEARCHER: AgentProfile = AgentProfile {
     name: "researcher",
     kinds: &[WorkerKind::Web, WorkerKind::Memory],
-    system_prompt: "You are a research agent. Retrieve external references or stored memory \
-                    and report sources with quotes.",
+    prompt_id: ids::ROLE_RESEARCHER,
     tools: &["fetch"],
     output_schema: "sources[{uri,quote}]",
     concurrency: ConcurrencyClass::ReadParallel,

@@ -17,15 +17,16 @@ use crate::workers::profile::{effective_tools, AgentProfile};
 use crate::workers::SubTask;
 use crate::workers::WorkerKind;
 use agent_core::error::{AppError, Result};
+use agent_core::prompts::{snapshot, PromptCatalog, PromptStore};
 use agent_llm::provider::ProviderRegistry;
 use rig::completion::Message;
 use serde_json::Value;
 
 /// 角色系统提示 = 角色身份 + 产出 metadata 约定。
-pub fn role_system_prompt(profile: &AgentProfile) -> String {
+pub fn role_system_prompt(catalog: &PromptCatalog, profile: &AgentProfile) -> String {
     format!(
         "{}\n\n{}",
-        profile.system_prompt,
+        catalog.get(profile.prompt_id),
         metadata_instruction(profile)
     )
 }
@@ -66,6 +67,7 @@ pub struct WorkerKernel {
     providers: Arc<Mutex<ProviderRegistry>>,
     tools: Arc<Mutex<ToolRegistry>>,
     workspace: Option<PathBuf>,
+    prompts: PromptStore,
 }
 
 impl WorkerKernel {
@@ -79,7 +81,14 @@ impl WorkerKernel {
             providers,
             tools,
             workspace,
+            prompts: agent_core::prompts::builtin_store(),
         }
+    }
+
+    /// 注入提示词快照句柄；热加载后下次执行自动读到新正文。
+    pub fn with_prompts(mut self, prompts: PromptStore) -> Self {
+        self.prompts = prompts;
+        self
     }
 
     /// 以角色身份执行任务：工具循环受角色工具集与任务白名单约束。
@@ -109,7 +118,7 @@ impl WorkerKernel {
         }
 
         let messages = vec![
-            Message::system(role_system_prompt(profile)),
+            Message::system(role_system_prompt(&snapshot(&self.prompts), profile)),
             Message::user(task_user_message(task.context.as_ref(), &task.instruction)),
         ];
         let agent = ToolLoop::new(self.providers.clone(), self.tools.clone())
@@ -193,9 +202,10 @@ mod tests {
 
     #[test]
     fn role_system_prompt_carries_identity_and_metadata_contract() {
-        let prompt = role_system_prompt(&EDITOR);
+        let catalog = agent_core::prompts::builtin_catalog();
+        let prompt = role_system_prompt(&catalog, &EDITOR);
 
-        assert!(prompt.starts_with(EDITOR.system_prompt));
+        assert!(prompt.starts_with(catalog.get(EDITOR.prompt_id)));
         assert!(prompt.contains("files_changed"));
         assert!(prompt.contains("```metadata"));
     }

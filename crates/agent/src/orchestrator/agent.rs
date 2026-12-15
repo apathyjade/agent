@@ -81,13 +81,16 @@ pub struct OrchestratorAgent {
     max_critique_rounds: u32,
     /// 目标编译依赖；未注入时 `process_goal` 无法生成并执行计划。
     compiler: Option<CompilerDeps>,
+    /// 提示词快照句柄；传给执行运行时解析角色提示。
+    prompts: agent_core::prompts::PromptStore,
 }
 
-/// 目标编译所需的共享依赖（provider、工具注册表、数据库）。
+/// 目标编译所需的共享依赖（provider、工具注册表、数据库、提示词）。
 struct CompilerDeps {
     providers: Arc<Mutex<ProviderRegistry>>,
     tools: Arc<Mutex<ToolRegistry>>,
     db: Arc<Mutex<Database>>,
+    prompts: agent_core::prompts::PromptStore,
 }
 
 impl OrchestratorAgent {
@@ -99,7 +102,14 @@ impl OrchestratorAgent {
             event_tx: Arc::new(Mutex::new(None)),
             max_critique_rounds: 3,
             compiler: None,
+            prompts: agent_core::prompts::builtin_store(),
         }
+    }
+
+    /// 注入提示词快照句柄；热加载后下一次计划执行自动读到新正文。
+    pub fn with_prompts(mut self, prompts: agent_core::prompts::PromptStore) -> Self {
+        self.prompts = prompts;
+        self
     }
 
     /// 注入目标编译依赖，使 [`Self::process_goal`] 能用 `LlmPlanner` 生成计划
@@ -109,11 +119,13 @@ impl OrchestratorAgent {
         providers: Arc<Mutex<ProviderRegistry>>,
         tools: Arc<Mutex<ToolRegistry>>,
         db: Arc<Mutex<Database>>,
+        prompts: agent_core::prompts::PromptStore,
     ) -> Self {
         self.compiler = Some(CompilerDeps {
             providers,
             tools,
             db,
+            prompts,
         });
         self
     }
@@ -441,7 +453,8 @@ impl OrchestratorAgent {
             .map_err(|reason| AppError::Orchestrator(format!("Plan exceeds budget: {}", reason)))?;
 
         let runtime =
-            ExecutionRuntime::new(deps.providers.clone(), deps.tools.clone(), deps.db.clone());
+            ExecutionRuntime::new(deps.providers.clone(), deps.tools.clone(), deps.db.clone())
+                .with_prompts(deps.prompts.clone());
         // 该入口没有会话执行状态可接管，用 Interactive 只持久化计划与进度。
         let (event_tx, _event_rx) = tokio::sync::mpsc::channel::<PlanProgressEvent>(16);
         let outcome = runtime

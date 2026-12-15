@@ -148,6 +148,7 @@ impl AgentCatalog {
 
     /// 内置角色转成的种子定义；文件定义可按同 id 覆盖。
     pub fn builtin_seeds() -> Vec<AgentDef> {
+        let catalog = agent_core::prompts::builtin_catalog();
         BUILTIN_PROFILES
             .iter()
             .map(|profile| {
@@ -158,14 +159,14 @@ impl AgentCatalog {
                 };
                 AgentDef {
                     id: profile.name.to_string(),
-                    description: profile.system_prompt.to_string(),
+                    description: catalog.get(profile.prompt_id).to_string(),
                     mode: if profile.name == "planner" {
                         AgentMode::Primary
                     } else {
                         AgentMode::Subagent
                     },
                     model: None,
-                    system: profile.system_prompt.to_string(),
+                    system: catalog.get(profile.prompt_id).to_string(),
                     tools,
                     permissions: Vec::new(),
                     steps: Some(profile.max_rounds as usize),

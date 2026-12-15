@@ -14,15 +14,8 @@ use tokio::sync::Mutex;
 use crate::tools::registry::{ToolRegistry, ToolResolver};
 use crate::workers::{SubTask, WorkerAgent, WorkerKind, WorkerResult};
 use agent_core::error::Result;
+use agent_core::prompts::{ids, snapshot, PromptStore};
 use agent_llm::provider::ProviderRegistry;
-
-const MCP_SYSTEM_PROMPT: &str = r#"You are an MCP (Model Context Protocol) bridge agent. Your job is to
-help users interact with tools exposed by connected MCP servers.
-
-Use the @@list_tools command to discover available tools, and @@call to
-invoke them with JSON parameters. Tool results will be provided below.
-
-Analyze the results and explain them to the user."#;
 
 /// 通过全局 `ToolRegistry` 桥接 MCP 工具�?worker�?
 ///
@@ -33,6 +26,7 @@ pub struct MCPBridgeWorker {
     tools: Arc<Mutex<ToolRegistry>>,
     /// 按需解析钩子（MCP 按需连接）；`None` 表示不做按需连接�?
     resolver: Option<Arc<dyn ToolResolver>>,
+    prompts: PromptStore,
 }
 
 impl MCPBridgeWorker {
@@ -42,7 +36,14 @@ impl MCPBridgeWorker {
             providers,
             tools,
             resolver: None,
+            prompts: agent_core::prompts::builtin_store(),
         }
+    }
+
+    /// 注入提示词快照句柄；热加载后下次执行自动读到新正文。
+    pub fn with_prompts(mut self, prompts: PromptStore) -> Self {
+        self.prompts = prompts;
+        self
     }
 
     /// 注入按需解析钩子；解析在获取注册表锁之前调用，避免互锁�?
@@ -196,7 +197,7 @@ impl WorkerAgent for MCPBridgeWorker {
 
         let system_prompt = format!(
             "{}\n\n## Tool Results\n{}",
-            MCP_SYSTEM_PROMPT,
+            snapshot(&self.prompts).get(ids::ROLE_MCP_BRIDGE),
             if tool_results.is_empty() {
                 "No @@ commands found in instruction.".to_string()
             } else {

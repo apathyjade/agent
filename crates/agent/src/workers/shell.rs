@@ -13,6 +13,7 @@ use crate::workers::kernel::WorkerKernel;
 use crate::workers::profile::RUNNER;
 use crate::workers::{SubTask, WorkerAgent, WorkerKind, WorkerResult};
 use agent_core::error::Result;
+use agent_core::prompts::PromptStore;
 use agent_llm::provider::ProviderRegistry;
 
 /// shell 命令 worker。
@@ -20,6 +21,7 @@ pub struct ShellWorker {
     providers: Arc<Mutex<ProviderRegistry>>,
     tools: Arc<Mutex<ToolRegistry>>,
     workspace_root: Arc<Mutex<Option<String>>>,
+    prompts: PromptStore,
 }
 
 impl ShellWorker {
@@ -29,7 +31,14 @@ impl ShellWorker {
             providers,
             tools,
             workspace_root: Arc::new(Mutex::new(None)),
+            prompts: agent_core::prompts::builtin_store(),
         }
+    }
+
+    /// 注入提示词快照句柄；热加载后下次执行自动读到新正文。
+    pub fn with_prompts(mut self, prompts: PromptStore) -> Self {
+        self.prompts = prompts;
+        self
     }
 
     /// 设置工作区根目录，shell 命令都在该目录下执行。
@@ -57,7 +66,8 @@ impl WorkerAgent for ShellWorker {
             .as_ref()
             .map(PathBuf::from);
 
-        let kernel = WorkerKernel::new(self.providers.clone(), self.tools.clone(), workspace);
+        let kernel = WorkerKernel::new(self.providers.clone(), self.tools.clone(), workspace)
+            .with_prompts(self.prompts.clone());
         let outcome = kernel.run(&RUNNER, &task).await?;
 
         Ok(WorkerResult {

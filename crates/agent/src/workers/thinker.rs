@@ -9,6 +9,7 @@ use tokio::sync::Mutex;
 
 use crate::workers::{SubTask, WorkerAgent, WorkerKind, WorkerResult};
 use agent_core::error::Result;
+use agent_core::prompts::{ids, snapshot, PromptCatalog, PromptStore};
 use agent_llm::provider::ProviderRegistry;
 
 /// 5 步推理骨架：Thinker 与规划器共用同一份文本，避免两份提示词漂移。
@@ -27,22 +28,32 @@ Choose the best approach. Justify the choice. Define success criteria.
 [STEP 5: Execution Plan]
 Step-by-step plan with clear checkpoints. Note parallelization opportunities."#;
 
-/// Thinker 的系统提示：推理骨架 + 输出要求。
-fn cot_system_prompt() -> String {
-    format!(
-        "You are a deep thinking module. Structure your reasoning in these phases:\n\n{COT_STEPS}\n\nThen provide your final, detailed analysis."
-    )
+/// Thinker 的系统提示：推理骨架 + 输出要求；正文来自提示词目录。
+fn cot_system_prompt(catalog: &PromptCatalog) -> String {
+    catalog
+        .get(ids::ROLE_THINKER)
+        .replace("{{cot_steps}}", catalog.get(ids::ROLE_COT_STEPS))
 }
 
 /// 深度推理 worker。
 pub struct ThinkerWorker {
     providers: Arc<Mutex<ProviderRegistry>>,
+    prompts: PromptStore,
 }
 
 impl ThinkerWorker {
     /// 用共享的 provider 注册表构造 worker。
     pub fn new(providers: Arc<Mutex<ProviderRegistry>>) -> Self {
-        Self { providers }
+        Self {
+            providers,
+            prompts: agent_core::prompts::builtin_store(),
+        }
+    }
+
+    /// 注入提示词快照句柄；热加载后下次执行自动读到新正文。
+    pub fn with_prompts(mut self, prompts: PromptStore) -> Self {
+        self.prompts = prompts;
+        self
     }
 }
 
@@ -59,14 +70,15 @@ impl WorkerAgent for ThinkerWorker {
     async fn execute(&self, task: SubTask) -> Result<WorkerResult> {
         let start = std::time::Instant::now();
 
+        let catalog = snapshot(&self.prompts);
         let system_prompt = if let Some(ctx) = &task.context {
             format!(
                 "{}\n\nAdditional context:\n{}",
-                cot_system_prompt(),
+                cot_system_prompt(&catalog),
                 serde_json::to_string_pretty(ctx).unwrap_or_default()
             )
         } else {
-            cot_system_prompt()
+            cot_system_prompt(&catalog)
         };
 
         let content = {
