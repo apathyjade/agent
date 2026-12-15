@@ -34,8 +34,23 @@ fn builtin_task_protocol_documents_parse() {
         .doc(prompts::ids::TASK_PROTOCOL_AUTO)
         .expect("auto protocol doc");
     assert!(auto.body.contains("todo_write"));
-    assert!(auto.body.contains("plan_dag"));
+    assert!(!auto.body.contains("plan_dag"));
     assert_eq!(auto.source, PromptSource::Builtin);
+
+    let continuation = catalog
+        .doc(prompts::ids::SESSION_CONTINUATION)
+        .expect("continuation doc");
+    assert!(continuation.body.contains("{{goal}}"));
+    let closure = catalog
+        .doc(prompts::ids::SESSION_CLOSURE)
+        .expect("closure doc");
+    assert!(closure.body.contains("{{pending}}"));
+
+    let default_doc = catalog
+        .doc(prompts::ids::SESSION_DEFAULT)
+        .expect("default doc");
+    assert!(default_doc.body.contains("验证"));
+    assert!(default_doc.body.contains("完成"));
 }
 
 #[test]

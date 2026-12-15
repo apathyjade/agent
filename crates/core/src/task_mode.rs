@@ -1,4 +1,4 @@
-//! 会话任务模式：LLM 自主选择（auto）、线性清单（todo）或图调度（dag）。
+//! 会话任务模式：LLM 自主选择（auto）或线性清单（todo）。
 
 use serde::{Deserialize, Serialize};
 
@@ -6,13 +6,11 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TaskMode {
-    /// 由模型在本回合选择用清单还是 DAG。
+    /// 由模型在本回合使用清单。
     #[default]
     Auto,
     /// 强制线性状态机任务清单。
     Todo,
-    /// 强制有依赖的 DAG 调度。
-    Dag,
 }
 
 impl TaskMode {
@@ -21,16 +19,16 @@ impl TaskMode {
         match self {
             TaskMode::Auto => "auto",
             TaskMode::Todo => "todo",
-            TaskMode::Dag => "dag",
         }
     }
 
     /// 解析数据库或 IPC 传入的值；非法值返回 `None`。
+    ///
+    /// 历史值 `dag` 已收敛为 `todo`，兼容返回 [`TaskMode::Todo`]。
     pub fn parse(value: &str) -> Option<Self> {
         match value.trim() {
             "auto" => Some(TaskMode::Auto),
-            "todo" => Some(TaskMode::Todo),
-            "dag" => Some(TaskMode::Dag),
+            "todo" | "dag" => Some(TaskMode::Todo),
             _ => None,
         }
     }
@@ -44,15 +42,17 @@ mod tests {
     fn parse_accepts_known_modes_only() {
         assert_eq!(TaskMode::parse("auto"), Some(TaskMode::Auto));
         assert_eq!(TaskMode::parse(" todo "), Some(TaskMode::Todo));
-        assert_eq!(TaskMode::parse("dag"), Some(TaskMode::Dag));
+        assert_eq!(TaskMode::parse("dag"), Some(TaskMode::Todo));
         assert_eq!(TaskMode::parse("DAG"), None);
         assert_eq!(TaskMode::parse(""), None);
     }
 
     #[test]
     fn as_str_round_trips() {
-        for mode in [TaskMode::Auto, TaskMode::Todo, TaskMode::Dag] {
+        for mode in [TaskMode::Auto, TaskMode::Todo] {
             assert_eq!(TaskMode::parse(mode.as_str()), Some(mode));
         }
+        assert_eq!(TaskMode::Todo.as_str(), "todo");
+        assert_eq!(TaskMode::Auto.as_str(), "auto");
     }
 }

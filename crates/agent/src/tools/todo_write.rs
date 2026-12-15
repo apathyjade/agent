@@ -215,19 +215,17 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn dag_lock_blocks_todo_write() {
+    async fn todo_lock_allows_todo_write() {
         let store = Arc::new(MockStore::default());
         let turn = turn(store.clone());
-        turn.claim(TaskMode::Dag).await.expect("claim dag");
+        turn.claim(TaskMode::Todo).await.expect("claim todo");
         let tool = TodoWrite::new(turn);
 
-        let error = tool
-            .apply(TodoWriteArgs {
-                todos: vec![item("a", "pending")],
-            })
-            .await
-            .expect_err("locked to dag");
-        assert!(error.contains("已锁定为 'dag'"));
-        assert!(store.calls.lock().expect("lock").is_empty());
+        tool.apply(TodoWriteArgs {
+            todos: vec![item("a", "pending")],
+        })
+        .await
+        .expect("todo allowed");
+        assert_eq!(store.calls.lock().expect("lock").len(), 1);
     }
 }

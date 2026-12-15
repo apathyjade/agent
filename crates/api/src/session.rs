@@ -2820,10 +2820,9 @@ fn subagent_run_config(
     (agents, policy)
 }
 
-/// 本回合的任务工具条目：按会话任务模式暴露 `todo_write` / `plan_dag`。
+/// 本回合的任务工具条目：统一暴露 `todo_write`。
 ///
-/// `auto` 下两者都暴露，由首次调用在回合内锁定；手动模式预置锁定，
-/// 另一支工具不出现，模型无从误用。会话未显式设置时按 `auto` 处理。
+/// 任务模式已收敛为 auto / todo；手动模式预置锁定。会话未显式设置时按 `auto` 处理。
 fn task_tool_entries(
     state: &AppState,
     turn: &PreparedTurn,
@@ -2842,21 +2841,11 @@ fn task_tool_entries(
         TaskMode::Auto => agent_engine::tools::task::TaskTurn::new(session_id, store),
         pinned => agent_engine::tools::task::TaskTurn::pinned(session_id, pinned, store),
     });
-    let runner = Arc::new(crate::task_runtime::TurnDagRunner::new(
-        state,
-        turn.model_id.clone(),
-        turn.workspace.clone(),
-        turn.turn_id.clone(),
-    ));
-
     let extras: Vec<_> = crate::task_protocol::allowed_task_tools(mode)
         .iter()
         .filter_map(|name| match *name {
             "todo_write" => Some(agent_engine::tools::convert::into_dynamic(
                 agent_engine::tools::todo_write::TodoWrite::new(turn_state.clone()),
-            )),
-            "plan_dag" => Some(agent_engine::tools::convert::into_dynamic(
-                agent_engine::tools::plan_dag::PlanDag::new(turn_state.clone(), runner.clone()),
             )),
             _ => None,
         })
@@ -3103,6 +3092,10 @@ async fn execute_fast_streaming(
                 log::error!("fast streaming failed: {}", message);
                 emit_done(app_handle, String::new(), "failed");
                 break;
+            }
+            agent_engine::fast_loop::StreamEvent::TurnLimitReached => {
+                // 工具循环触达上限：按段结束处理，等待随后的 Done。
+                log::warn!("fast streaming reached max turns limit");
             }
             agent_engine::fast_loop::StreamEvent::Done => {
                 emit_done(app_handle, String::new(), "completed");

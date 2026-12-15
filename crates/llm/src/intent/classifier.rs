@@ -173,7 +173,7 @@ impl LlmReranker {
             .providers
             .lock()
             .await
-            .resolve(self.model_id.as_deref())
+            .resolve_or_default(self.model_id.as_deref())
         else {
             return RerankOutcome::Unavailable;
         };
@@ -243,7 +243,7 @@ impl LlmReranker {
             .providers
             .lock()
             .await
-            .resolve(self.model_id.as_deref())
+            .resolve_or_default(self.model_id.as_deref())
         else {
             return DecomposeOutcome::Unavailable;
         };
@@ -335,7 +335,7 @@ impl LlmReranker {
             .providers
             .lock()
             .await
-            .resolve(self.model_id.as_deref())
+            .resolve_or_default(self.model_id.as_deref())
         else {
             return None;
         };
@@ -373,7 +373,7 @@ impl LlmReranker {
             .providers
             .lock()
             .await
-            .resolve(self.model_id.as_deref())
+            .resolve_or_default(self.model_id.as_deref())
         else {
             return None;
         };

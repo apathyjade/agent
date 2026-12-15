@@ -3,9 +3,10 @@
 pub const TASK_PROTOCOL_COMMON: &str = "task_protocol.common";
 pub const TASK_PROTOCOL_AUTO: &str = "task_protocol.auto";
 pub const TASK_PROTOCOL_TODO: &str = "task_protocol.todo";
-pub const TASK_PROTOCOL_DAG: &str = "task_protocol.dag";
 pub const SESSION_DEFAULT: &str = "session.default";
 pub const SESSION_SCAFFOLD: &str = "session.scaffold";
+pub const SESSION_CONTINUATION: &str = "session.continuation";
+pub const SESSION_CLOSURE: &str = "session.closure";
 pub const ROLE_PLANNER: &str = "role.planner";
 pub const ROLE_EXPLORER: &str = "role.explorer";
 pub const ROLE_EDITOR: &str = "role.editor";
@@ -30,9 +31,10 @@ pub const ALL: &[&str] = &[
     TASK_PROTOCOL_COMMON,
     TASK_PROTOCOL_AUTO,
     TASK_PROTOCOL_TODO,
-    TASK_PROTOCOL_DAG,
     SESSION_DEFAULT,
     SESSION_SCAFFOLD,
+    SESSION_CONTINUATION,
+    SESSION_CLOSURE,
     ROLE_PLANNER,
     ROLE_EXPLORER,
     ROLE_EDITOR,

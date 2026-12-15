@@ -26,7 +26,8 @@ fn list_catalog_returns_builtin_task_protocol_entries() {
         prompts::ids::TASK_PROTOCOL_COMMON,
         prompts::ids::TASK_PROTOCOL_AUTO,
         prompts::ids::TASK_PROTOCOL_TODO,
-        prompts::ids::TASK_PROTOCOL_DAG,
+        prompts::ids::SESSION_CONTINUATION,
+        prompts::ids::SESSION_CLOSURE,
     ] {
         let item = items
             .iter()
@@ -93,30 +94,30 @@ fn reset_override_falls_back_to_builtin() {
 
     prompt_registry::save_override(
         &state,
-        prompts::ids::TASK_PROTOCOL_DAG,
-        "TEMP DAG BODY",
+        prompts::ids::SESSION_CONTINUATION,
+        "TEMP CONTINUATION BODY",
         OverrideScope::Global,
     )
     .expect("save override");
     assert_eq!(
-        state.prompt_catalog().get(prompts::ids::TASK_PROTOCOL_DAG),
-        "TEMP DAG BODY"
+        state.prompt_catalog().get(prompts::ids::SESSION_CONTINUATION),
+        "TEMP CONTINUATION BODY"
     );
 
     assert!(prompt_registry::reset_override(
         &state,
-        prompts::ids::TASK_PROTOCOL_DAG,
+        prompts::ids::SESSION_CONTINUATION,
         OverrideScope::Global
     )
     .expect("reset override"));
     assert!(state
         .prompt_catalog()
-        .get(prompts::ids::TASK_PROTOCOL_DAG)
-        .contains("plan_dag"));
+        .get(prompts::ids::SESSION_CONTINUATION)
+        .contains("{{goal}}"));
     let item = prompt_registry::list_catalog(&state)
         .into_iter()
-        .find(|item| item.id == prompts::ids::TASK_PROTOCOL_DAG)
-        .expect("dag item");
+        .find(|item| item.id == prompts::ids::SESSION_CONTINUATION)
+        .expect("continuation item");
     assert_eq!(item.source, "builtin");
 }
 

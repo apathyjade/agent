@@ -2,10 +2,10 @@
 id: task_protocol.auto
 title: 任务协议（自动模式）
 category: task_protocol
-description: 由模型在 todo_write 与 plan_dag 之间选择一种任务表示。
+description: 自动模式下使用 todo_write 维护线性任务清单。
 ---
 [Task protocol: auto]
-为本轮用户任务选择一种任务表示：
-- todo_write：单线推进、可边做边改、独立子任务 < 2。
-- plan_dag：≥ 2 个可独立推进的子任务，或 ≥ 3 个文件，或 ≥ 2 类角色可并发。
-规则：只用一种；首次任务工具调用后本轮锁定；拿不准用 todo_write。
+本轮统一使用 todo_write 维护线性任务清单：
+- 每次调用重写整张表；同一时刻只有一个 in_progress。
+- 完成一项立即标 completed；可增删项，但不得静默丢弃未完成项。
+- 任务拆解与推进都以清单为准，完成后先验证再收尾。
