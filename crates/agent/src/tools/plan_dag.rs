@@ -86,10 +86,23 @@ impl PlanDag {
         validate(&args)?;
         self.turn.claim(TaskMode::Dag).await?;
 
+        let nodes: Vec<serde_json::Value> = args
+            .nodes
+            .iter()
+            .map(|node| {
+                serde_json::json!({
+                    "id": node.id,
+                    "role": node.role,
+                    "instruction": node.instruction,
+                    "needs": node.needs,
+                    "status": "pending",
+                })
+            })
+            .collect();
         let payload = serde_json::to_string(&serde_json::json!({
             "kind": "dag",
             "rationale": args.rationale,
-            "nodes": args.nodes,
+            "nodes": nodes,
             "edges": args.edges,
         }))
         .map_err(|error| format!("序列化 DAG 载荷失败：{error}"))?;
@@ -391,6 +404,9 @@ mod tests {
         let payload: serde_json::Value = serde_json::from_str(&calls[0].2).expect("json");
         assert_eq!(payload["kind"], "dag");
         assert!(payload["rationale"].is_string());
+        assert_eq!(payload["nodes"][0]["status"], "pending");
+        assert_eq!(payload["nodes"][1]["status"], "pending");
+        assert_eq!(payload["nodes"][0]["id"], "a");
         assert_eq!(runner.calls.lock().expect("lock").len(), 1);
     }
 

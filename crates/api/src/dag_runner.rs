@@ -381,13 +381,14 @@ fn failure_summary(payload: &DagPayload) -> String {
         .and_then(|node| node.error.as_deref())
         .unwrap_or("unknown error");
     let failed_ids: Vec<&str> = failed.iter().map(|node| node.id.as_str()).collect();
-    format!(
+    let summary = format!(
         "dag failed at node '{}': {} ({} node(s) skipped; failed: {})",
         first_id,
         truncate_chars(first_error, NODE_SUMMARY_MAX_CHARS),
         skipped,
         failed_ids.join(", ")
-    )
+    );
+    truncate_chars(&summary, TOTAL_SUMMARY_MAX_CHARS).to_string()
 }
 
 /// 持久化状态并同步取消快照。
@@ -634,19 +635,16 @@ async fn run_dag(
                     }
                 }
             }
-            if join_failed
-                && !payload
-                    .nodes
-                    .iter()
-                    .any(|node| node.status == NodeStatus::Failed)
-            {
-                if let Some(node) = payload
-                    .nodes
-                    .iter_mut()
-                    .find(|node| node.status == NodeStatus::Running)
-                {
-                    node.status = NodeStatus::Failed;
-                    node.error = Some("node task terminated unexpectedly".to_string());
+            if join_failed {
+                let mut changed = false;
+                for node in &mut payload.nodes {
+                    if node.status == NodeStatus::Running {
+                        node.status = NodeStatus::Failed;
+                        node.error = Some("node task terminated unexpectedly".to_string());
+                        changed = true;
+                    }
+                }
+                if changed {
                     let _ = persist_state(&store, &session_id, &payload, &snapshot).await;
                 }
             }
@@ -1252,5 +1250,65 @@ mod tests {
 
         let sessions = db.lock().await.list_sessions().expect("列出会话");
         assert!(sessions.is_empty(), "节点执行不应创建任何会话");
+    }
+
+    #[test]
+    fn failure_summary_truncated_by_chars() {
+        let nodes: Vec<DagNodeState> = (0..500)
+            .map(|index| DagNodeState {
+                id: format!("节点-{index:04}"),
+                role: "editor".to_string(),
+                instruction: "指令".to_string(),
+                needs: Vec::new(),
+                status: NodeStatus::Failed,
+                result: None,
+                error: Some("错误".repeat(20)),
+            })
+            .collect();
+        let payload = DagPayload {
+            kind: "dag".to_string(),
+            rationale: "理由".to_string(),
+            nodes,
+            edges: Vec::new(),
+        };
+        let summary = failure_summary(&payload);
+        assert!(
+            summary.chars().count() <= TOTAL_SUMMARY_MAX_CHARS,
+            "失败摘要不应超过总长上限"
+        );
+        assert!(summary.starts_with("dag failed at node '节点-0000'"), "summary={summary}");
+    }
+
+    #[tokio::test]
+    async fn parallel_panics_mark_all_running_failed() {
+        let store = Arc::new(RecordingStore::default());
+        let executor = FakeExecutor::new(|args: CallArgs| -> FakeFuture {
+            Box::pin(async move {
+                if !args.node.id.is_empty() {
+                    panic!("node panic: {}", args.node.id);
+                }
+                Ok::<String, String>(String::new())
+            })
+        });
+        let req = request(
+            "panic-rationale",
+            vec![
+                dag_node("a", "explorer", &[]),
+                dag_node("b", "explorer", &[]),
+            ],
+            vec![],
+        );
+        let err = run_dag(store.clone(), executor, test_context("s-panic"), req)
+            .await
+            .expect_err("节点 panic 后应返回错误");
+        assert!(err.contains("dag failed at node"), "err={err}");
+        let json = store.last_json();
+        for index in 0..2 {
+            assert_eq!(json["nodes"][index]["status"], "failed", "json={json}");
+            assert_eq!(
+                json["nodes"][index]["error"], "node task terminated unexpectedly",
+                "json={json}"
+            );
+        }
     }
 }
