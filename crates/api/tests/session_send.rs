@@ -10,6 +10,27 @@ use agent_engine::orchestrator::plan_types::{
     ExecStep, ExecutionPlan, PlanSource, PlanStatus, PlanStep, StepStatus,
 };
 
+mod support;
+
+/// 建一个带 Git 仓库项目的测试会话。
+async fn create_test_session(
+    state: &AppState,
+    dir: &std::path::Path,
+) -> agent_core::db::models::Session {
+    let project_id = support::git_project_id(state, &dir.join("repo")).await;
+    agent_api::session::create_session(
+        state,
+        "t".into(),
+        "test-model".into(),
+        String::new(),
+        None,
+        None,
+        Some(project_id),
+    )
+    .await
+    .expect("session")
+}
+
 /// 在隔离目录里装配一个真实 [`AppState`]（建库、迁移、写种子）。
 fn test_state(dir: &std::path::Path) -> AppState {
     let paths = Paths {
@@ -25,17 +46,7 @@ async fn send_on_busy_session_is_rejected() {
     let dir = tempfile::tempdir().unwrap();
     let state = test_state(dir.path());
 
-    let session = agent_api::session::create_session(
-        &state,
-        "t".into(),
-        "test-model".into(),
-        String::new(),
-        None,
-        None,
-        None,
-    )
-    .await
-    .expect("session");
+    let session = create_test_session(&state, dir.path()).await;
 
     // 直接登记一个进行中的回合，模拟上一轮尚未结束。
     let turn_id = state
@@ -116,17 +127,7 @@ fn pending_plan(session_id: &str) -> ExecutionPlan {
 async fn send_stream_reuses_turn_of_same_request() {
     let dir = tempfile::tempdir().unwrap();
     let state = test_state(dir.path());
-    let session = agent_api::session::create_session(
-        &state,
-        "t".into(),
-        "test-model".into(),
-        String::new(),
-        None,
-        None,
-        None,
-    )
-    .await
-    .expect("session");
+    let session = create_test_session(&state, dir.path()).await;
 
     let turn_id = state
         .turn_logs
@@ -159,17 +160,7 @@ async fn send_stream_reuses_turn_of_same_request() {
 async fn execute_plan_reuses_decompose_turn() {
     let dir = tempfile::tempdir().unwrap();
     let state = test_state(dir.path());
-    let session = agent_api::session::create_session(
-        &state,
-        "t".into(),
-        "test-model".into(),
-        String::new(),
-        None,
-        None,
-        None,
-    )
-    .await
-    .expect("session");
+    let session = create_test_session(&state, dir.path()).await;
     let plan = pending_plan(&session.id);
     {
         let db = state.db.lock().await;
@@ -203,17 +194,7 @@ async fn execute_plan_reuses_decompose_turn() {
 async fn decompose_persists_user_message_once() {
     let dir = tempfile::tempdir().unwrap();
     let state = test_state(dir.path());
-    let session = agent_api::session::create_session(
-        &state,
-        "t".into(),
-        "test-model".into(),
-        String::new(),
-        None,
-        None,
-        None,
-    )
-    .await
-    .expect("session");
+    let session = create_test_session(&state, dir.path()).await;
 
     // 跳过「首条消息前必须选领域」的检查：先放一条历史消息。
     {
@@ -267,17 +248,7 @@ async fn decompose_persists_user_message_once() {
 async fn decompose_error_does_not_leave_turn_busy() {
     let dir = tempfile::tempdir().unwrap();
     let state = test_state(dir.path());
-    let session = agent_api::session::create_session(
-        &state,
-        "t".into(),
-        "test-model".into(),
-        String::new(),
-        None,
-        None,
-        None,
-    )
-    .await
-    .expect("session");
+    let session = create_test_session(&state, dir.path()).await;
     // 明确清空领域：新会话可能继承默认领域，这里模拟「未选领域就发送」。
     agent_api::intent::set_session_intent_domain(&state, session.id.clone(), None)
         .await
@@ -304,17 +275,7 @@ async fn decompose_error_does_not_leave_turn_busy() {
 async fn execute_plan_rejects_non_pending_plan() {
     let dir = tempfile::tempdir().unwrap();
     let state = test_state(dir.path());
-    let session = agent_api::session::create_session(
-        &state,
-        "t".into(),
-        "test-model".into(),
-        String::new(),
-        None,
-        None,
-        None,
-    )
-    .await
-    .expect("session");
+    let session = create_test_session(&state, dir.path()).await;
     let plan = pending_plan(&session.id);
     {
         let db = state.db.lock().await;

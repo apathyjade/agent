@@ -6,6 +6,8 @@ use agent_api::state::{AppState, Paths};
 use agent_core::events::RecordingSink;
 use agent_engine::tools::subagent::{SubagentRequest, SubagentRunner};
 
+mod support;
+
 #[tokio::test]
 async fn concurrent_subagent_requests_get_distinct_child_sessions() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -15,6 +17,7 @@ async fn concurrent_subagent_requests_get_distinct_child_sessions() {
         resource_dir: dir.path().join("resource"),
     };
     let state = AppState::new_shared(Arc::new(RecordingSink::default()), paths).expect("AppState");
+    let project_id = support::git_project_id(&state, &dir.path().join("repo")).await;
     let parent = agent_api::session::create_session(
         &state,
         "父会话".to_string(),
@@ -22,7 +25,7 @@ async fn concurrent_subagent_requests_get_distinct_child_sessions() {
         "provider-a".to_string(),
         None,
         None,
-        None,
+        Some(project_id),
     )
     .await
     .expect("create parent session");

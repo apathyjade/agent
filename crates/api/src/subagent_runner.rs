@@ -372,6 +372,39 @@ mod tests {
         AppState::new_shared(Arc::new(RecordingSink::default()), paths).expect("AppState should build")
     }
 
+    /// 在 `dir` 下建一个已初始化 Git 的项目，返回其 id（供 create_session 绑定）。
+    async fn git_project_id(state: &AppState, repo_dir: &std::path::Path) -> String {
+        std::fs::create_dir_all(repo_dir).expect("repo dir");
+        let run = |args: &[&str]| {
+            let output = std::process::Command::new("git")
+                .arg("-C")
+                .arg(repo_dir)
+                .args(args)
+                .output()
+                .expect("run git");
+            assert!(
+                output.status.success(),
+                "git {:?} failed: {}",
+                args,
+                String::from_utf8_lossy(&output.stderr)
+            );
+        };
+        run(&["init", "-b", "main"]);
+        run(&["config", "user.name", "Test"]);
+        run(&["config", "user.email", "test@example.com"]);
+        std::fs::write(repo_dir.join("README.md"), "init\n").expect("write readme");
+        run(&["add", "-A"]);
+        run(&["commit", "-m", "init"]);
+        crate::project::create_project(
+            state,
+            "test-project".to_string(),
+            repo_dir.to_string_lossy().into_owned(),
+        )
+        .await
+        .expect("project")
+        .id
+    }
+
     fn request(agent: &str) -> SubagentRequest {
         SubagentRequest {
             parent_session_id: "parent-1".to_string(),
@@ -492,6 +525,7 @@ mod tests {
     async fn cancelling_a_task_reports_to_the_parent_session() {
         let dir = tempfile::tempdir().unwrap();
         let state = test_state(dir.path());
+        let project_id = git_project_id(&state, &dir.path().join("repo")).await;
         let parent = crate::session::create_session(
             &state,
             "父会话".to_string(),
@@ -499,7 +533,7 @@ mod tests {
             "provider-a".to_string(),
             None,
             None,
-            None,
+            Some(project_id),
         )
         .await
         .expect("create parent session");
@@ -546,6 +580,7 @@ mod tests {
     async fn resuming_a_task_runs_the_prompt_in_the_existing_child_session() {
         let dir = tempfile::tempdir().unwrap();
         let state = test_state(dir.path());
+        let project_id = git_project_id(&state, &dir.path().join("repo")).await;
         let parent = crate::session::create_session(
             &state,
             "父会话".to_string(),
@@ -553,7 +588,7 @@ mod tests {
             "provider-a".to_string(),
             None,
             None,
-            None,
+            Some(project_id),
         )
         .await
         .expect("create parent session");

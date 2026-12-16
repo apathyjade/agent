@@ -80,7 +80,7 @@ pub async fn get_session(state: &AppState, params: &Value) -> Result<Value, RpcE
 
 /// 删除会话。
 pub async fn delete_session(state: &AppState, params: &Value) -> Result<Value, RpcError> {
-    agent_api::session::delete_session(state, required_str(params, "id")?)
+    agent_api::session::delete_session(state, required_str(params, "id")?, false)
         .await
         .map_err(internal)?;
     Ok(Value::Null)
@@ -88,7 +88,7 @@ pub async fn delete_session(state: &AppState, params: &Value) -> Result<Value, R
 
 /// 归档会话。
 pub async fn archive_session(state: &AppState, params: &Value) -> Result<Value, RpcError> {
-    agent_api::session::archive_session(state, required_str(params, "id")?)
+    agent_api::session::archive_session(state, required_str(params, "id")?, None)
         .await
         .map_err(internal)?;
     Ok(Value::Null)

@@ -7,6 +7,9 @@ use serde::{Deserialize, Serialize};
 /// 后台 shell 进程状态变化事件名；payload 为 `{ id, status }`。
 pub const SHELL_PROCESS_CHANGED: &str = "shell_process_changed";
 
+/// 会话分支合并回基线分支事件名；payload 含目标分支、来源分支、基线与合并提交及改动路径。
+pub const BRANCH_MERGED: &str = "branch_merged";
+
 /// 执行日志条目（发送到前端用于调试）
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ExecutionLogEntry {

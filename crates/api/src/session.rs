@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use chrono::Utc;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
 use uuid::Uuid;
 
@@ -39,6 +39,7 @@ use agent_core::ipc::{StreamChunk, ToolCallEvent};
 use agent_core::llm_trace::TraceCtx;
 use agent_core::task_mode::TaskMode;
 use agent_features::persona::{PersonaInfo, PersonaResolution};
+use agent_features::workspace::git::{GitIntegration, MergeOutcome};
 use agent_llm::prompt::Fragment;
 use agent_llm::intent::{
     count_file_like_tokens, select_path, DecisionEvidence, DecisionSource, DecomposedIntent,
@@ -268,7 +269,8 @@ const PRIORITY_INTENT: i32 = 30;
 
 /// 新建会话。
 ///
-/// `persona_id` / `project_id` 为 `None` 时表示不绑定。会话创建时**不**自动
+/// 会话必须绑定项目，并从项目当前分支与 HEAD 建立独立 worktree 与会话分支
+/// `ai/<id>`。`persona_id` 为 `None` 时表示不绑定人设。会话创建时**不**自动
 /// 绑定全局活跃领域：领域必须由用户在发送首条消息前显式选择。返回值是
 /// **落库后重新读取**的行。
 pub async fn create_session(
@@ -280,12 +282,44 @@ pub async fn create_session(
     persona_id: Option<String>,
     project_id: Option<String>,
 ) -> Result<DbSession> {
-    let db = state.db.lock().await;
-    let (intent_domain_id, intent_domain_mode) = initial_intent_binding();
+    let project_id = project_id
+        .ok_or_else(|| AppError::InvalidInput("session must bind a project".to_string()))?;
 
+    // 先读项目路径，再在锁外完成 Git 准备，避免长时间占用数据库锁。
+    let project_path = {
+        let db = state.db.lock().await;
+        let project = db
+            .get_project(&project_id)?
+            .ok_or_else(|| AppError::NotFound(format!("Project not found: {project_id}")))?;
+        std::path::PathBuf::from(&project.path)
+    };
+    let git = GitIntegration::open(&project_path)?;
+    if !git.is_repo() {
+        return Err(AppError::Workspace(
+            "project git not initialized; run project.git_init first".to_string(),
+        ));
+    }
+    let base_branch = git
+        .current_branch()?
+        .ok_or_else(|| AppError::Workspace("cannot resolve current branch".to_string()))?;
+    let base_commit = git
+        .head()?
+        .ok_or_else(|| AppError::Workspace("repository has no commits".to_string()))?;
+
+    let id = Uuid::new_v4().to_string();
+    let branch = format!("ai/{id}");
+    let worktree_path = state
+        .paths
+        .data_dir
+        .join("worktrees")
+        .join(&project_id)
+        .join(&id);
+    git.create_worktree(&worktree_path, &branch, &base_commit)?;
+
+    let (intent_domain_id, intent_domain_mode) = initial_intent_binding();
     let now = Utc::now().to_rfc3339();
     let sess = DbSession {
-        id: Uuid::new_v4().to_string(),
+        id: id.clone(),
         title,
         model_id,
         provider,
@@ -299,7 +333,7 @@ pub async fn create_session(
         mode: "chat".to_string(),
         execution_status: r#"{"type":"idle"}"#.to_string(),
         active_plan_id: None,
-        project_id,
+        project_id: Some(project_id),
         intent_domain_id,
         intent_domain_mode: intent_domain_mode.to_string(),
         parent_session_id: None,
@@ -307,17 +341,30 @@ pub async fn create_session(
         kind: "primary".to_string(),
         task_mode: "auto".to_string(),
         subagent_brief: None,
-        base_branch: None,
-        base_commit: None,
-        branch: None,
-        worktree_path: None,
+        base_branch: Some(base_branch),
+        base_commit: Some(base_commit),
+        branch: Some(branch.clone()),
+        worktree_path: Some(worktree_path.to_string_lossy().into_owned()),
     };
 
-    db.create_session(&sess)?;
+    {
+        let db = state.db.lock().await;
+        if let Err(error) = db.create_session(&sess) {
+            // 落库失败：尽力回滚 worktree 与分支，不覆盖原始错误。
+            drop(db);
+            if let Err(cleanup) = git.remove_worktree(&worktree_path) {
+                log::warn!("failed to remove worktree after create failure: {cleanup}");
+            }
+            if let Err(cleanup) = git.delete_branch(&branch) {
+                log::warn!("failed to delete branch after create failure: {cleanup}");
+            }
+            return Err(error);
+        }
+    }
     // `create_session` 在 SQL 里解析继承来的默认领域，内存里的值会是 `None`。
     // 重新读一次，让调用方（会话头部选择器）拿到真实的领域状态。
+    let db = state.db.lock().await;
     let stored = db.get_session(&sess.id)?.unwrap_or(sess);
-
     Ok(stored)
 }
 
@@ -385,16 +432,280 @@ pub async fn list_child_sessions(
         .collect())
 }
 
-/// 把会话标记为已归档（不删除数据）。
-pub async fn archive_session(state: &AppState, id: String) -> Result<()> {
-    let db = state.db.lock().await;
-    db.set_session_archived(&id, true)
+/// 归档会话的结果。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum ArchiveOutcome {
+    Merged {
+        target_branch: String,
+        base_commit: String,
+        merge_commit: String,
+        changed_paths: Vec<String>,
+    },
+    FastForwarded {
+        target_branch: String,
+        base_commit: String,
+        merge_commit: String,
+        changed_paths: Vec<String>,
+    },
+    NothingToMerge {
+        target_branch: String,
+    },
+    Conflict {
+        paths: Vec<String>,
+        message: String,
+    },
+    Legacy {
+        archived: bool,
+    },
 }
 
-/// 取消会话的归档标记。
-pub async fn unarchive_session(state: &AppState, id: String) -> Result<()> {
+/// `branch_merged` 事件负载。
+#[derive(Serialize)]
+struct BranchMergedPayload<'a> {
+    target_branch: &'a str,
+    source_branch: &'a str,
+    base_commit: &'a str,
+    merge_commit: &'a str,
+    changed_paths: &'a [String],
+}
+
+/// 归档成功后清理 worktree 与分支，并把会话标记为已归档。
+async fn finish_archive(
+    state: &AppState,
+    main_git: &GitIntegration,
+    worktree_path: &std::path::Path,
+    branch: &str,
+    id: &str,
+) -> Result<()> {
+    if let Err(error) = main_git.remove_worktree(worktree_path) {
+        log::warn!(
+            "failed to remove worktree '{}': {}",
+            worktree_path.display(),
+            error
+        );
+    }
+    main_git.delete_branch(branch)?;
     let db = state.db.lock().await;
-    db.set_session_archived(&id, false)
+    db.set_session_archived(id, true)
+}
+
+/// 发出 `branch_merged` 事件并通知概况服务记录变更信号。
+fn record_branch_merged(
+    state: &AppState,
+    project_root: &std::path::Path,
+    target_branch: &str,
+    source_branch: &str,
+    base_commit: &str,
+    merge_commit: &str,
+    changed_paths: &[String],
+) {
+    let payload = BranchMergedPayload {
+        target_branch,
+        source_branch,
+        base_commit,
+        merge_commit,
+        changed_paths,
+    };
+    agent_core::events::emit_serde(
+        state.events.as_ref(),
+        agent_protocol::events::BRANCH_MERGED,
+        None,
+        None,
+        &payload,
+    );
+    let short_sha: String = merge_commit.chars().take(7).collect();
+    let raw_signal = format!(
+        "merged {} into {} ({}): {}",
+        source_branch,
+        target_branch,
+        short_sha,
+        changed_paths.join(", ")
+    );
+    let signal = agent_core::util::truncate_chars(&raw_signal, 500).to_string();
+    if let Err(error) = state.overview.on_branch_merged(
+        project_root,
+        target_branch,
+        source_branch,
+        Some(signal),
+    ) {
+        log::warn!("failed to record branch merge in overview: {error}");
+    }
+}
+
+/// 归档会话：把会话 worktree 的改动合并回基线分支，成功后清理并标记归档。
+///
+/// 主工作区不在基线分支或有未提交改动时拒绝；合并冲突时回滚主工作区并保留
+/// 会话分支与 worktree，返回 [`ArchiveOutcome::Conflict`]。旧会话（无 worktree）
+/// 只标记归档。
+pub async fn archive_session(
+    state: &AppState,
+    id: String,
+    commit_message: Option<String>,
+) -> Result<ArchiveOutcome> {
+    let session = {
+        let db = state.db.lock().await;
+        db.get_session(&id)?
+            .ok_or_else(|| AppError::NotFound(format!("Session not found: {id}")))?
+    };
+    if session.archived {
+        return Err(AppError::InvalidInput(
+            "session already archived".to_string(),
+        ));
+    }
+
+    let (Some(worktree_string), Some(branch)) =
+        (session.worktree_path.clone(), session.branch.clone())
+    else {
+        let db = state.db.lock().await;
+        db.set_session_archived(&id, true)?;
+        return Ok(ArchiveOutcome::Legacy { archived: true });
+    };
+    let base_branch = session.base_branch.clone().ok_or_else(|| {
+        AppError::Workspace("cannot resolve base branch".to_string())
+    })?;
+    let base_commit = session.base_commit.clone().ok_or_else(|| {
+        AppError::Workspace("cannot resolve base commit".to_string())
+    })?;
+    let project_id = session.project_id.clone().ok_or_else(|| {
+        AppError::Workspace("session has no project".to_string())
+    })?;
+    let project_root = {
+        let db = state.db.lock().await;
+        let project = db
+            .get_project(&project_id)?
+            .ok_or_else(|| AppError::NotFound(format!("Project not found: {project_id}")))?;
+        std::path::PathBuf::from(&project.path)
+    };
+
+    let main_git = GitIntegration::open(&project_root)?;
+    let worktree_path = std::path::PathBuf::from(&worktree_string);
+    let worktree_git = GitIntegration::open(&worktree_path)?;
+
+    // 1) 自动提交 worktree 未提交改动。
+    if worktree_path.is_dir() && worktree_git.is_dirty()? {
+        let message = commit_message
+            .filter(|m| !m.trim().is_empty())
+            .unwrap_or_else(|| format!("session: {} ({})", session.title, session.id));
+        worktree_git.commit_all(&message)?;
+    }
+
+    // 2) 预检主工作区：必须在基线分支且干净（不自动 switch / stash）。
+    let current = main_git.current_branch()?;
+    if current.as_deref() != Some(base_branch.as_str()) {
+        return Err(AppError::Workspace(format!(
+            "main workspace is not on base branch '{base_branch}'; switch back before archiving"
+        )));
+    }
+    if main_git.is_dirty()? {
+        return Err(AppError::Workspace(
+            "main workspace has uncommitted changes; commit or stash them manually before archiving"
+                .to_string(),
+        ));
+    }
+
+    // 3) 判断会话分支是否确有新提交。
+    let worktree_head = worktree_git.head()?.unwrap_or_else(|| base_commit.clone());
+    let worktree_changes = if worktree_git.is_repo() {
+        worktree_git
+            .changed_paths_between(&base_commit, &worktree_head)
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    let main_head = main_git.head()?;
+    if worktree_changes.is_empty()
+        && worktree_head == base_commit
+        && main_head.as_deref() == Some(base_commit.as_str())
+    {
+        finish_archive(state, &main_git, &worktree_path, &branch, &id).await?;
+        return Ok(ArchiveOutcome::NothingToMerge {
+            target_branch: base_branch,
+        });
+    }
+
+    // 4) 合并会话分支回基线分支。
+    match main_git.merge_branch(&branch)? {
+        MergeOutcome::Conflict { paths } => Ok(ArchiveOutcome::Conflict {
+            paths,
+            message: "合并冲突，已回滚主工作区；会话分支与 worktree 保留，请手动解决后重试"
+                .to_string(),
+        }),
+        MergeOutcome::UpToDate { head } => {
+            let changed_paths = main_git
+                .changed_paths_between(&base_commit, &head)
+                .unwrap_or_default();
+            if changed_paths.is_empty() {
+                finish_archive(state, &main_git, &worktree_path, &branch, &id).await?;
+                Ok(ArchiveOutcome::NothingToMerge {
+                    target_branch: base_branch,
+                })
+            } else {
+                record_branch_merged(
+                    state,
+                    &project_root,
+                    &base_branch,
+                    &branch,
+                    &base_commit,
+                    &head,
+                    &changed_paths,
+                );
+                finish_archive(state, &main_git, &worktree_path, &branch, &id).await?;
+                Ok(ArchiveOutcome::Merged {
+                    target_branch: base_branch,
+                    base_commit,
+                    merge_commit: head,
+                    changed_paths,
+                })
+            }
+        }
+        MergeOutcome::MergeCommit { merge_commit } => {
+            let changed_paths = main_git.changed_paths_between(&base_commit, &merge_commit)?;
+            record_branch_merged(
+                state,
+                &project_root,
+                &base_branch,
+                &branch,
+                &base_commit,
+                &merge_commit,
+                &changed_paths,
+            );
+            finish_archive(state, &main_git, &worktree_path, &branch, &id).await?;
+            Ok(ArchiveOutcome::Merged {
+                target_branch: base_branch,
+                base_commit,
+                merge_commit,
+                changed_paths,
+            })
+        }
+        MergeOutcome::FastForward { merge_commit } => {
+            let changed_paths = main_git.changed_paths_between(&base_commit, &merge_commit)?;
+            record_branch_merged(
+                state,
+                &project_root,
+                &base_branch,
+                &branch,
+                &base_commit,
+                &merge_commit,
+                &changed_paths,
+            );
+            finish_archive(state, &main_git, &worktree_path, &branch, &id).await?;
+            Ok(ArchiveOutcome::FastForwarded {
+                target_branch: base_branch,
+                base_commit,
+                merge_commit,
+                changed_paths,
+            })
+        }
+    }
+}
+
+/// 归档是终态：不允许取消归档，新工作必须从当前基线分支另开会话。
+pub async fn unarchive_session(_state: &AppState, _id: String) -> Result<()> {
+    Err(AppError::InvalidInput(
+        "archived sessions are read-only; start a new session from the current base branch"
+            .to_string(),
+    ))
 }
 
 /// 只列出已归档会话，供归档视图使用；不含子代理子会话。
@@ -414,8 +725,83 @@ pub async fn get_session(state: &AppState, id: String) -> Result<Option<DbSessio
     db.get_session(&id)
 }
 
-/// 永久删除会话及其消息。
-pub async fn delete_session(state: &AppState, id: String) -> Result<()> {
+/// 删除 / 放弃会话前需要确认的风险信息。
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct SessionDeleteRisk {
+    pub dirty_files: Vec<String>,
+    pub unmerged_commits: usize,
+    pub has_worktree: bool,
+}
+
+/// 读取删除会话前需要确认的风险：worktree 未提交改动与未合并提交数。
+pub async fn session_delete_risk(state: &AppState, id: &str) -> Result<SessionDeleteRisk> {
+    let session = {
+        let db = state.db.lock().await;
+        db.get_session(id)?
+            .ok_or_else(|| AppError::NotFound(format!("Session not found: {id}")))?
+    };
+    let (dirty_files, unmerged_commits, has_worktree) =
+        crate::project::session_worktree_parts(&session)?;
+    Ok(SessionDeleteRisk {
+        dirty_files,
+        unmerged_commits,
+        has_worktree,
+    })
+}
+
+/// 永久删除会话及其消息；存在未提交改动或未合并提交时需要 `force`。
+///
+/// 删除前清理会话 worktree（失败时退回直接删目录）与分支。
+pub async fn delete_session(state: &AppState, id: String, force: bool) -> Result<()> {
+    let session = {
+        let db = state.db.lock().await;
+        db.get_session(&id)?
+    };
+    let Some(session) = session else {
+        return Ok(());
+    };
+
+    let (dirty_files, unmerged_commits, _) = crate::project::session_worktree_parts(&session)?;
+    if (!dirty_files.is_empty() || unmerged_commits > 0) && !force {
+        return Err(AppError::InvalidInput(
+            "session has uncommitted changes or unmerged commits; confirmation required"
+                .to_string(),
+        ));
+    }
+
+    if let (Some(worktree), Some(branch), Some(project_id)) = (
+        session.worktree_path.as_deref(),
+        session.branch.as_deref(),
+        session.project_id.as_deref(),
+    ) {
+        let project_root = {
+            let db = state.db.lock().await;
+            db.get_project(project_id)?
+                .map(|project| std::path::PathBuf::from(project.path))
+        };
+        if let Some(project_root) = project_root {
+            let git = GitIntegration::open(&project_root)?;
+            let path = std::path::PathBuf::from(worktree);
+            if path.exists() {
+                if let Err(error) = git.remove_worktree(&path) {
+                    log::warn!(
+                        "failed to remove worktree '{}': {}; falling back to directory removal",
+                        path.display(),
+                        error
+                    );
+                    if let Err(fs_error) = std::fs::remove_dir_all(&path) {
+                        log::warn!(
+                            "failed to remove worktree directory '{}': {}",
+                            path.display(),
+                            fs_error
+                        );
+                    }
+                }
+            }
+            git.delete_branch(branch)?;
+        }
+    }
+
     let db = state.db.lock().await;
     db.delete_session(&id)
 }
@@ -1899,6 +2285,12 @@ async fn load_turn_inputs(
         .get_session(session_id)?
         .ok_or_else(|| AppError::NotFound("Session not found".to_string()))?;
 
+    if session.archived {
+        return Err(AppError::InvalidInput(
+            "session is archived and read-only".to_string(),
+        ));
+    }
+
     // 领域必须在首条消息前选定：首条消息时领域为空直接拒绝。
     // 已有消息的历史会话允许领域为空，保持普通聊天兜底；子代理不参与路由，豁免。
     if session.kind != "subagent"
@@ -1944,6 +2336,11 @@ async fn load_session_inputs(state: &AppState, session_id: &str) -> Result<TurnI
     let session = db
         .get_session(session_id)?
         .ok_or_else(|| AppError::NotFound("Session not found".to_string()))?;
+    if session.archived {
+        return Err(AppError::InvalidInput(
+            "session is archived and read-only".to_string(),
+        ));
+    }
     let messages = db.get_messages(session_id)?;
 
     Ok(TurnInputs {
@@ -2163,13 +2560,21 @@ pub(crate) async fn decompose_with_session_traced(
     trace: Option<&TraceCtx>,
 ) -> Decomposition {
     let pinned = session.intent_domain_mode == MODE_PINNED && session.intent_domain_id.is_some();
-    let project_root: Option<std::path::PathBuf> = {
-        let db = db.lock().await;
-        session
-            .project_id
-            .as_deref()
-            .and_then(|id| db.get_project(id).ok().flatten())
-            .map(|project| std::path::PathBuf::from(project.path))
+    let project_root: Option<std::path::PathBuf> = match session
+        .worktree_path
+        .as_deref()
+        .map(std::path::PathBuf::from)
+        .filter(|path| path.is_dir())
+    {
+        Some(worktree) => Some(worktree),
+        None => {
+            let db = db.lock().await;
+            session
+                .project_id
+                .as_deref()
+                .and_then(|id| db.get_project(id).ok().flatten())
+                .map(|project| std::path::PathBuf::from(project.path))
+        }
     };
     let recent_messages: Vec<DbMessage> = match user_message_id {
         Some(id) => recent_history(messages, id),
@@ -2599,6 +3004,14 @@ pub(crate) async fn resolve_workspace(
     state: &AppState,
     session: &DbSession,
 ) -> Option<std::path::PathBuf> {
+    // 0) 会话已绑定 worktree 且目录存在：工具直接落在独立 worktree。
+    if let Some(worktree) = session.worktree_path.as_deref() {
+        let path = std::path::PathBuf::from(worktree);
+        if path.is_dir() {
+            return Some(path);
+        }
+    }
+
     // 1) 会话所属项目的路径：项目即项目空间。
     if let Some(project_id) = session.project_id.as_deref() {
         let project = state.db.lock().await.get_project(project_id).ok().flatten();
@@ -4358,6 +4771,7 @@ mod tests {
             },
         )
         .expect("state");
+        let project_id = git_project_id(&state, &dir.path().join("repo")).await;
         let parent = create_session(
             &state,
             "t".into(),
@@ -4365,7 +4779,7 @@ mod tests {
             String::new(),
             None,
             None,
-            None,
+            Some(project_id),
         )
         .await
         .expect("parent session");
@@ -5069,6 +5483,7 @@ mod tests {
             },
         )
         .expect("state");
+        let project_id = git_project_id(&state, &dir.path().join("repo")).await;
         let session = create_session(
             &state,
             "t".into(),
@@ -5076,7 +5491,7 @@ mod tests {
             String::new(),
             None,
             None,
-            None,
+            Some(project_id),
         )
         .await
         .expect("session");
@@ -5150,6 +5565,7 @@ mod tests {
             },
         )
         .expect("state");
+        let project_id = git_project_id(&state, &dir.path().join("repo")).await;
         let session = create_session(
             &state,
             "t".into(),
@@ -5157,7 +5573,7 @@ mod tests {
             String::new(),
             None,
             None,
-            None,
+            Some(project_id),
         )
         .await
         .expect("session");
@@ -5188,6 +5604,39 @@ mod tests {
         )
         .expect("state");
         (dir, state)
+    }
+
+    /// 在 `repo_dir` 下建一个已初始化 Git 的项目，返回其 id（供 create_session 绑定）。
+    async fn git_project_id(state: &AppState, repo_dir: &std::path::Path) -> String {
+        std::fs::create_dir_all(repo_dir).expect("repo dir");
+        let run = |args: &[&str]| {
+            let output = std::process::Command::new("git")
+                .arg("-C")
+                .arg(repo_dir)
+                .args(args)
+                .output()
+                .expect("run git");
+            assert!(
+                output.status.success(),
+                "git {:?} failed: {}",
+                args,
+                String::from_utf8_lossy(&output.stderr)
+            );
+        };
+        run(&["init", "-b", "main"]);
+        run(&["config", "user.name", "Test"]);
+        run(&["config", "user.email", "test@example.com"]);
+        std::fs::write(repo_dir.join("README.md"), "init\n").expect("write readme");
+        run(&["add", "-A"]);
+        run(&["commit", "-m", "init"]);
+        crate::project::create_project(
+            state,
+            "test-project".to_string(),
+            repo_dir.to_string_lossy().into_owned(),
+        )
+        .await
+        .expect("project")
+        .id
     }
 
     /// 构造最简回合输入，仅覆盖任务工具注入所需字段。
@@ -5292,7 +5741,8 @@ mod tests {
 
     #[tokio::test]
     async fn update_session_task_mode_accepts_dag() {
-        let (_dir, state) = task_test_state();
+        let (dir, state) = task_test_state();
+        let project_id = git_project_id(&state, &dir.path().join("repo")).await;
         let session = create_session(
             &state,
             "t".into(),
@@ -5300,7 +5750,7 @@ mod tests {
             String::new(),
             None,
             None,
-            None,
+            Some(project_id),
         )
         .await
         .expect("session");
@@ -5358,6 +5808,45 @@ mod tests {
         assert!(
             err.to_string().contains("任务模式已锁定为 'todo'"),
             "err={err}"
+        );
+    }
+
+    /// 任务 3：工作区根优先取会话 worktree，目录缺失时回退项目路径。
+    #[tokio::test]
+    async fn workspaces_follow_session_worktree() {
+        let (dir, state) = task_test_state();
+        let project_root = dir.path().join("project");
+        let worktree = dir.path().join("worktree");
+        std::fs::create_dir_all(&project_root).expect("project dir");
+        std::fs::create_dir_all(&worktree).expect("worktree dir");
+        let project = crate::project::create_project(
+            &state,
+            "p".into(),
+            project_root.to_string_lossy().into_owned(),
+        )
+        .await
+        .expect("project");
+
+        let mut session = test_session();
+        session.project_id = Some(project.id);
+        assert_eq!(
+            resolve_workspace(&state, &session).await,
+            Some(project_root.clone()),
+            "无 worktree 时回退项目路径"
+        );
+
+        session.worktree_path = Some(worktree.to_string_lossy().into_owned());
+        assert_eq!(
+            resolve_workspace(&state, &session).await,
+            Some(worktree.clone()),
+            "有 worktree 时优先 worktree"
+        );
+
+        std::fs::remove_dir_all(&worktree).expect("remove worktree");
+        assert_eq!(
+            resolve_workspace(&state, &session).await,
+            Some(project_root),
+            "worktree 目录不存在时回退项目路径"
         );
     }
 }

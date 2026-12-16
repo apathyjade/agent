@@ -5,6 +5,8 @@ use std::sync::Arc;
 use agent_api::state::{AppState, Paths};
 use agent_core::events::RecordingSink;
 
+mod support;
+
 fn test_state(dir: &std::path::Path) -> Arc<AppState> {
     let paths = Paths {
         data_dir: dir.join("data"),
@@ -19,6 +21,7 @@ async fn main_lists_and_project_sessions_hide_subagent_sessions() {
     let dir = tempfile::tempdir().expect("tempdir");
     let state = test_state(dir.path());
 
+    support::init_git_repo(&dir.path().join("ws"));
     let project = agent_api::project::create_project(
         &state,
         "P".to_string(),
@@ -67,7 +70,7 @@ async fn main_lists_and_project_sessions_hide_subagent_sessions() {
         "按项目过滤也不得包含子会话"
     );
 
-    agent_api::session::archive_session(&state, child.id.clone())
+    agent_api::session::archive_session(&state, child.id.clone(), None)
         .await
         .expect("archive child");
     let archived = agent_api::session::list_archived_sessions(&state)
@@ -93,6 +96,7 @@ async fn list_child_sessions_returns_only_children_of_parent() {
     let dir = tempfile::tempdir().expect("tempdir");
     let state = test_state(dir.path());
 
+    let project_id = support::git_project_id(&state, &dir.path().join("repo")).await;
     let parent_a = agent_api::session::create_session(
         &state,
         "A".to_string(),
@@ -100,7 +104,7 @@ async fn list_child_sessions_returns_only_children_of_parent() {
         "p".to_string(),
         None,
         None,
-        None,
+        Some(project_id.clone()),
     )
     .await
     .expect("parent A");
@@ -111,7 +115,7 @@ async fn list_child_sessions_returns_only_children_of_parent() {
         "p".to_string(),
         None,
         None,
-        None,
+        Some(project_id),
     )
     .await
     .expect("parent B");
