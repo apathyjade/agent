@@ -49,10 +49,39 @@ describe('WelcomePage Git 未初始化引导', () => {
     });
     fireEvent.click(screen.getByLabelText('发送'));
 
-    expect(await screen.findByText('项目尚未初始化 Git')).toBeTruthy();
+    expect(await screen.findByText('项目尚未完成 Git 初始化')).toBeTruthy();
     expect(initProjectGit).not.toHaveBeenCalled();
     expect(sendMessageStream).not.toHaveBeenCalled();
 
+    fireEvent.click(await screen.findByRole('button', { name: '初始化并继续' }));
+
+    await waitFor(() => expect(initProjectGit).toHaveBeenCalledWith('p1'));
+    await waitFor(() => expect(createSession).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(sendMessageStream).toHaveBeenCalledWith('你好'), {
+      timeout: 2000,
+    });
+  });
+
+  it('仓库无任何提交时同样引导初始化并重试', async () => {
+    let attempts = 0;
+    createSession.mockImplementation(async () => {
+      attempts += 1;
+      if (attempts === 1) {
+        throw new Error('Workspace error: repository has no commits');
+      }
+      useStore.setState({
+        currentSession: { id: 's2', title: '你好', model_id: 'gpt-4o' } as never,
+      });
+    });
+    initProjectGit.mockResolvedValue({ initialized: true });
+
+    render(<WelcomePage />);
+    fireEvent.change(screen.getByPlaceholderText('有什么可以帮你的？'), {
+      target: { value: '你好' },
+    });
+    fireEvent.click(screen.getByLabelText('发送'));
+
+    expect(await screen.findByText('项目尚未完成 Git 初始化')).toBeTruthy();
     fireEvent.click(await screen.findByRole('button', { name: '初始化并继续' }));
 
     await waitFor(() => expect(initProjectGit).toHaveBeenCalledWith('p1'));

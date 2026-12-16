@@ -11,9 +11,9 @@ function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-/** 判断失败是否源于项目尚未初始化 Git。 */
+/** 判断失败是否源于项目 Git 尚未初始化或没有任何提交。 */
 function isGitNotInitializedText(text: string): boolean {
-  return /not initialized/i.test(text) || text.includes('project.git_init');
+  return /not initialized|no commits/i.test(text) || text.includes('project.git_init');
 }
 
 export function WelcomePage() {
@@ -163,7 +163,7 @@ export function WelcomePage() {
 
       <Modal
         open={!!gitInitPrompt}
-        title="项目尚未初始化 Git"
+        title="项目尚未完成 Git 初始化"
         okText="初始化并继续"
         cancelText="取消"
         confirmLoading={gitInitBusy}
@@ -172,7 +172,9 @@ export function WelcomePage() {
           if (!gitInitBusy) setGitInitPrompt(null);
         }}
       >
-        <p>创建会话需要 Git 仓库与独立会话分支。是否初始化项目 Git 并创建新分支继续？</p>
+        <p>
+          创建会话需要 Git 仓库、至少一次初始提交与独立会话分支。是否初始化项目 Git（提交现有文件）并创建新分支继续？
+        </p>
       </Modal>
     </div>
   );
