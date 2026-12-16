@@ -24,6 +24,7 @@ import type {
 import { buildPlanConfirmIntents } from '../api/plan';
 import { cancelSubagent } from '../api/agents';
 import * as api from '../api/tauri';
+import { parseTaskState } from '../types';
 import { applyStreamChunk } from './streamChunk';
 
 export interface SessionSlice {
@@ -281,14 +282,7 @@ export const createSessionSlice: StateCreator<any, [], [], SessionSlice> = (set,
         // 恢复上次落库的清单 / DAG；解析失败按无状态处理，不影响聊天。
         try {
           const record = await api.getSessionTaskState(id);
-          let task: TaskState | null = null;
-          if (record) {
-            try {
-              task = JSON.parse(record.payload) as TaskState;
-            } catch (err) {
-              console.error('Failed to parse session task state:', err);
-            }
-          }
+          const task = record ? parseTaskState(record.payload) : null;
           set({ taskState: task });
         } catch (err) {
           console.error('Failed to fetch session task state:', err);

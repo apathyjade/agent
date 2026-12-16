@@ -12,7 +12,7 @@
   created_at: string;
   updated_at: string;
   mode?: string;
-  /** 任务调度模式：auto 由模型选择，todo 为手动强制。 */
+  /** 任务调度模式：auto 由模型选择，todo 强制线性清单，dag 强制任务图。 */
   task_mode?: TaskMode;
   execution_status?: string;
   active_plan_id?: string | null;
@@ -28,7 +28,27 @@
 }
 
 /** 任务调度模式；缺失时按 auto 处理。 */
-export type TaskMode = 'auto' | 'todo';
+export type TaskMode = 'auto' | 'todo' | 'dag';
+
+/** DAG 节点状态。 */
+export type DagNodeStatus = 'pending' | 'running' | 'completed' | 'failed' | 'skipped';
+
+/** DAG 节点（plan_dag 的产物）。 */
+export interface DagNode {
+  id: string;
+  role: string;
+  instruction: string;
+  needs?: string[];
+  status?: DagNodeStatus;
+  result?: string;
+  error?: string;
+}
+
+/** DAG 依赖边：`from` 完成后才执行 `to`。 */
+export interface DagEdge {
+  from: string;
+  to: string;
+}
 
 /** 单个清单项（todo_write 的产物）。 */
 export interface TodoItem {
@@ -38,9 +58,95 @@ export interface TodoItem {
 }
 
 /** 会话当前任务状态；来自 `task_state_updated` 事件或会话恢复。 */
-export interface TaskState {
-  kind: 'todo';
-  todos?: TodoItem[];
+export type TaskState =
+  | { kind: 'todo'; todos?: TodoItem[] }
+  | { kind: 'dag'; rationale?: string; nodes?: DagNode[]; edges?: DagEdge[] };
+
+const TODO_STATUSES: readonly TodoItem['status'][] = ['pending', 'in_progress', 'completed'];
+const DAG_NODE_STATUSES: readonly DagNodeStatus[] = [
+  'pending',
+  'running',
+  'completed',
+  'failed',
+  'skipped',
+];
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** 解析持久化任务状态载荷；非法 JSON、旧文本或未知 kind 返回 `null`。 */
+export function parseTaskState(payload: string): TaskState | null {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(payload);
+  } catch {
+    return null;
+  }
+  if (!isRecord(raw)) return null;
+
+  if (raw.kind === 'todo') {
+    const todos = Array.isArray(raw.todos)
+      ? raw.todos.flatMap((item): TodoItem[] => {
+          if (!isRecord(item)) return [];
+          const { id, content, status } = item;
+          if (
+            typeof id !== 'string' ||
+            typeof content !== 'string' ||
+            typeof status !== 'string' ||
+            !TODO_STATUSES.includes(status as TodoItem['status'])
+          ) {
+            return [];
+          }
+          return [{ id, content, status: status as TodoItem['status'] }];
+        })
+      : undefined;
+    return todos === undefined ? { kind: 'todo' } : { kind: 'todo', todos };
+  }
+
+  if (raw.kind === 'dag') {
+    const nodes = Array.isArray(raw.nodes)
+      ? raw.nodes.flatMap((item): DagNode[] => {
+          if (!isRecord(item)) return [];
+          const { id, role, instruction, needs, status, result, error } = item;
+          if (
+            typeof id !== 'string' ||
+            typeof role !== 'string' ||
+            typeof instruction !== 'string'
+          ) {
+            return [];
+          }
+          const node: DagNode = { id, role, instruction };
+          if (Array.isArray(needs)) {
+            node.needs = needs.filter((need): need is string => typeof need === 'string');
+          }
+          if (
+            typeof status === 'string' &&
+            DAG_NODE_STATUSES.includes(status as DagNodeStatus)
+          ) {
+            node.status = status as DagNodeStatus;
+          }
+          if (typeof result === 'string') node.result = result;
+          if (typeof error === 'string') node.error = error;
+          return [node];
+        })
+      : undefined;
+    const edges = Array.isArray(raw.edges)
+      ? raw.edges.flatMap((item): DagEdge[] => {
+          if (!isRecord(item)) return [];
+          const { from, to } = item;
+          return typeof from === 'string' && typeof to === 'string' ? [{ from, to }] : [];
+        })
+      : undefined;
+    return {
+      kind: 'dag',
+      ...(typeof raw.rationale === 'string' ? { rationale: raw.rationale } : {}),
+      ...(nodes === undefined ? {} : { nodes }),
+      ...(edges === undefined ? {} : { edges }),
+    };
+  }
+
+  return null;
 }
 
 /** 持久化的任务状态记录；`payload` 是 `TaskState` 的 JSON 字符串。 */

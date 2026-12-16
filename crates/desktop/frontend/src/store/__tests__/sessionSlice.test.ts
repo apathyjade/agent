@@ -15,12 +15,14 @@ vi.mock('../../api/tauri', () => ({
   getSessionIntentState: vi.fn(),
   getPendingClarification: vi.fn(),
   getSessionTaskState: vi.fn(),
+  updateSessionTaskMode: vi.fn().mockResolvedValue(undefined),
   listChildSessions: vi.fn().mockResolvedValue([]),
 }));
 
 import * as api from '../../api/tauri';
 import { createSessionSlice } from '../sessionSlice';
 import type { SessionSlice } from '../sessionSlice';
+import { parseTaskState } from '../../types';
 
 const apiMock = vi.mocked(api);
 
@@ -475,5 +477,166 @@ describe('sessionSlice plan confirmation', () => {
     await store.getState().selectSession('session-1');
 
     expect(store.getState().clarifyPrompt).toBeNull();
+  });
+});
+
+describe('parseTaskState', () => {
+  it('解析 todo 清单载荷', () => {
+    const payload = JSON.stringify({
+      kind: 'todo',
+      todos: [
+        { id: 'a', content: '先做', status: 'pending' },
+        { id: 'b', content: '已完成', status: 'completed' },
+      ],
+    });
+    expect(parseTaskState(payload)).toEqual({
+      kind: 'todo',
+      todos: [
+        { id: 'a', content: '先做', status: 'pending' },
+        { id: 'b', content: '已完成', status: 'completed' },
+      ],
+    });
+  });
+
+  it('解析 dag 载荷的节点与边', () => {
+    const payload = JSON.stringify({
+      kind: 'dag',
+      rationale: '先研究再实现',
+      nodes: [
+        {
+          id: 'research',
+          role: 'researcher',
+          instruction: '调研',
+          needs: [],
+          status: 'completed',
+          result: '结论',
+        },
+        {
+          id: 'build',
+          role: 'editor',
+          instruction: '实现',
+          needs: ['research'],
+          status: 'pending',
+          error: '未开始',
+        },
+      ],
+      edges: [{ from: 'research', to: 'build' }],
+    });
+    expect(parseTaskState(payload)).toEqual({
+      kind: 'dag',
+      rationale: '先研究再实现',
+      nodes: [
+        {
+          id: 'research',
+          role: 'researcher',
+          instruction: '调研',
+          needs: [],
+          status: 'completed',
+          result: '结论',
+        },
+        {
+          id: 'build',
+          role: 'editor',
+          instruction: '实现',
+          needs: ['research'],
+          status: 'pending',
+          error: '未开始',
+        },
+      ],
+      edges: [{ from: 'research', to: 'build' }],
+    });
+  });
+
+  it('非法 JSON、未知 kind 与旧文本返回 null', () => {
+    expect(parseTaskState('not json')).toBeNull();
+    expect(parseTaskState('{"kind":"bogus"}')).toBeNull();
+    expect(parseTaskState('旧版纯文本清单')).toBeNull();
+    expect(parseTaskState('{"kind":"todo","todos":[]}')).toEqual({
+      kind: 'todo',
+      todos: [],
+    });
+  });
+});
+
+describe('sessionSlice task mode', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    apiMock.updateSessionTaskMode.mockResolvedValue(undefined);
+  });
+
+  it('切换为 dag 模式并清空旧任务状态', async () => {
+    const { store } = testStore();
+    seedSession(store);
+    store.setState({
+      sessions: [
+        {
+          id: 'session-1',
+          title: '测试',
+          model_id: 'model-1',
+          created_at: '',
+          updated_at: '',
+          task_mode: 'auto',
+        },
+      ],
+      taskState: {
+        kind: 'todo',
+        todos: [{ id: 'a', content: '旧清单', status: 'pending' }],
+      },
+    });
+
+    await store.getState().setTaskMode('session-1', 'dag');
+
+    expect(apiMock.updateSessionTaskMode).toHaveBeenCalledWith('session-1', 'dag');
+    expect(store.getState().currentSession?.task_mode).toBe('dag');
+    expect(store.getState().sessions[0].task_mode).toBe('dag');
+    expect(store.getState().taskState).toBeNull();
+  });
+
+  it('恢复会话时解析 dag 任务状态，非法载荷不崩溃', async () => {
+    apiMock.getSession.mockResolvedValue({
+      id: 'session-1',
+      title: '测试',
+      model_id: 'model-1',
+      created_at: '',
+      updated_at: '',
+      task_mode: 'dag',
+    });
+    apiMock.getMessages.mockResolvedValue([]);
+    apiMock.getRequestContext.mockResolvedValue(null);
+    apiMock.getSessionIntentState.mockResolvedValue({
+      domain_id: null,
+      domain_name: null,
+      mode: 'none',
+    });
+    apiMock.getPendingClarification.mockResolvedValue(null);
+    apiMock.getSessionTaskState.mockResolvedValue({
+      session_id: 'session-1',
+      mode: 'dag',
+      payload: JSON.stringify({
+        kind: 'dag',
+        rationale: '拆解',
+        nodes: [{ id: 'a', role: 'editor', instruction: '做事', needs: [], status: 'running' }],
+        edges: [],
+      }),
+      updated_at: '',
+    });
+
+    const { store } = testStore();
+    await store.getState().selectSession('session-1');
+    expect(store.getState().taskState).toEqual({
+      kind: 'dag',
+      rationale: '拆解',
+      nodes: [{ id: 'a', role: 'editor', instruction: '做事', needs: [], status: 'running' }],
+      edges: [],
+    });
+
+    apiMock.getSessionTaskState.mockResolvedValue({
+      session_id: 'session-1',
+      mode: 'dag',
+      payload: '旧版文本',
+      updated_at: '',
+    });
+    await store.getState().selectSession('session-1');
+    expect(store.getState().taskState).toBeNull();
   });
 });
