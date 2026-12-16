@@ -47,21 +47,6 @@ fn tool_aliases() -> HashMap<&'static str, &'static str> {
     m
 }
 
-/// 两组工具上限的交集；任一为 `None` 时取另一侧。
-fn intersect_opt(base: Option<&[String]>, cap: Option<&[String]>) -> Option<Vec<String>> {
-    match (base, cap) {
-        (None, None) => None,
-        (Some(list), None) => Some(list.to_vec()),
-        (None, Some(cap)) => Some(cap.to_vec()),
-        (Some(list), Some(cap)) => Some(
-            list.iter()
-                .filter(|name| cap.iter().any(|allowed| allowed == *name))
-                .cloned()
-                .collect(),
-        ),
-    }
-}
-
 /// 工具按需解析钩子（例如 MCP 按需连接）。
 ///
 /// 注册表本身不发起连接：解析必须在**未持有注册表锁**时进行，否则连接流程
@@ -289,12 +274,20 @@ impl ToolRegistry {
     ///
     /// `base` 为 `None` 时与 `tool_runtime` 完全一致（相对路径走进程 CWD）。
     pub fn tool_runtime_in(&self, allowed: Option<&[String]>, base: Option<&Path>) -> ToolRuntime {
-        let entries = self
-            .active(allowed)
+        let entries: Vec<ToolEntry> = self
+            .active(None)
             .into_iter()
             .map(|entry| self.bind_entry(entry, base, None))
             .collect();
-        self.runtime_from(entries, base)
+        let mut runtime = self.runtime_from(entries.clone(), base);
+        if let Some(selection) = allowed {
+            let policy = self.selection_policy(&entries, selection);
+            runtime.approval = Some(Arc::new(crate::tools::policy::ScopedGate::new(
+                self.gate.clone(),
+                policy,
+            )));
+        }
+        runtime
     }
 
     /// 同 [`Self::tool_runtime_in`]，但附带一个运行期临时工具（如 `subagent`）。
@@ -324,19 +317,27 @@ impl ToolRegistry {
         session_id: Option<&str>,
     ) -> ToolRuntime {
         let entries: Vec<ToolEntry> = self
-            .active(allowed)
+            .active(None)
             .into_iter()
             .map(|entry| self.bind_entry(entry, base, session_id))
             .chain(extras)
             .collect();
-        let mut runtime = self.runtime_from(entries, base);
-        runtime.approval = self.session_gate(session_id);
+        let mut runtime = self.runtime_from(entries.clone(), base);
+        let gate = self.session_gate(session_id);
+        runtime.approval = match allowed {
+            Some(selection) => {
+                let policy = self.selection_policy(&entries, selection);
+                Some(Arc::new(crate::tools::policy::ScopedGate::new(gate, policy)))
+            }
+            None => gate,
+        };
         runtime
     }
 
-    /// 同 [`Self::tool_runtime_in`]，但按运行级 [`RunPolicy`] 收窄工具并覆盖审批名单。
+    /// 同 [`Self::tool_runtime_in`]，但按运行级 [`RunPolicy`] 覆盖审批名单。
     ///
-    /// `Deny` 移除工具，`Ask` 进入确认名单，`Allow` 进入放行名单；未命中规则按放行处理。
+    /// 工具不再因 `Deny` 或未勾选而被移除：`Deny` 与 `Ask` 进入确认名单，
+    /// 勾选且规则为 `Allow` 的工具进入放行名单；未命中规则按放行处理。
     pub fn tool_runtime_with_policy(
         &self,
         allowed: Option<&[String]>,
@@ -363,40 +364,51 @@ impl ToolRegistry {
         extras: Vec<ToolEntry>,
         session_id: Option<&str>,
     ) -> ToolRuntime {
-        let capped = intersect_opt(allowed, policy.tools.as_deref());
         let mut entries = Vec::new();
         let mut allow_list = Vec::new();
         let mut confirm_list = Vec::new();
 
-        for entry in self.active(capped.as_deref()) {
+        for entry in self.active(None) {
             let name = entry.name();
+            let selected = self.selected_for_policy(&name, allowed, policy.tools.as_deref());
             let effect = crate::tools::policy::effect_for(&policy.rules, &name, "*")
                 .unwrap_or(crate::agents_catalog::agent_def::Effect::Allow);
             match effect {
-                crate::agents_catalog::agent_def::Effect::Deny => continue,
+                crate::agents_catalog::agent_def::Effect::Deny => confirm_list.push(name),
                 crate::agents_catalog::agent_def::Effect::Ask => confirm_list.push(name),
-                crate::agents_catalog::agent_def::Effect::Allow => allow_list.push(name),
+                crate::agents_catalog::agent_def::Effect::Allow => {
+                    if selected {
+                        allow_list.push(name);
+                    } else {
+                        confirm_list.push(name);
+                    }
+                }
             }
             entries.push(self.bind_entry(entry, base, session_id));
         }
 
         // 运行期临时工具（如绑定父会话的 `subagent`）：可见性已由调用方收窄，
-        // 这里只按工具级规则决定放行/确认，不参与角色工具上限。
+        // 这里只按勾选与工具级规则决定放行/确认，不参与角色工具上限。
         for entry in extras {
             let name = entry.name();
+            let selected = match allowed {
+                Some(selection) => self.matches_selection(&name, selection),
+                None => true,
+            };
             match crate::tools::policy::effect_for(&policy.rules, &name, "*")
                 .unwrap_or(crate::agents_catalog::agent_def::Effect::Allow)
             {
-                crate::agents_catalog::agent_def::Effect::Deny => {}
-                crate::agents_catalog::agent_def::Effect::Ask => {
-                    confirm_list.push(name);
-                    entries.push(entry);
-                }
+                crate::agents_catalog::agent_def::Effect::Deny
+                | crate::agents_catalog::agent_def::Effect::Ask => confirm_list.push(name),
                 crate::agents_catalog::agent_def::Effect::Allow => {
-                    allow_list.push(name);
-                    entries.push(entry);
+                    if selected {
+                        allow_list.push(name);
+                    } else {
+                        confirm_list.push(name);
+                    }
                 }
             }
+            entries.push(entry);
         }
 
         let mut runtime = self.runtime_from(entries, base);
@@ -518,27 +530,14 @@ impl ToolRegistry {
             .cloned()
     }
 
-    /// 当前对模型生效的工具集合。
+    /// 当前启用的工具集合。
     ///
-    /// 两层过滤：启用开关 + 调用方白名单。白名单里的名字先做别名归一
-    /// （`read_file` → `file_system`），因此外部配置不必知道真实注册名。
-    /// `Some(&[])` 是明确的「一个都不给」，`None` 才是「不限制」。
-    pub fn active(&self, allowed: Option<&[String]>) -> Vec<ToolEntry> {
-        let allowed_names: Option<Vec<String>> = allowed.map(|list| {
-            list.iter()
-                .filter_map(|item| self.canonical_name(item))
-                .collect()
-        });
-
+    /// 勾选列表只决定执行时是否免确认，未勾选工具仍需保留以便经用户确认后执行，
+    /// 因此这里只按启用开关过滤。
+    pub fn active(&self, _allowed: Option<&[String]>) -> Vec<ToolEntry> {
         self.tools
             .iter()
-            .filter(|(name, _)| {
-                let is_enabled = self.enabled.get(name.as_str()).copied().unwrap_or(false);
-                let is_allowed = allowed_names
-                    .as_ref()
-                    .map_or(true, |list| list.iter().any(|item| item == *name));
-                is_enabled && is_allowed
-            })
+            .filter(|(name, _)| self.enabled.get(name.as_str()).copied().unwrap_or(false))
             .map(|(_, entry)| entry.clone())
             .collect()
     }
@@ -567,6 +566,46 @@ impl ToolRegistry {
             .any(|item| self.canonical_name(item).as_deref() == Some(canonical.as_str()))
     }
 
+    /// 勾选判断：已注册名字走别名归一，未注册的临时工具按原名比较。
+    fn matches_selection(&self, name: &str, selection: &[String]) -> bool {
+        match self.canonical_name(name) {
+            Some(canonical) => selection.iter().any(|item| {
+                self.canonical_name(item).as_deref() == Some(canonical.as_str())
+            }),
+            None => selection.iter().any(|item| item == name),
+        }
+    }
+
+    /// 按勾选列表生成放行/确认名单：勾选放行，未勾选进入确认流程。
+    fn selection_policy(&self, entries: &[ToolEntry], selection: &[String]) -> ToolPolicy {
+        let mut allow_list = Vec::new();
+        let mut confirm_list = Vec::new();
+        for entry in entries {
+            let name = entry.name();
+            if self.matches_selection(&name, selection) {
+                allow_list.push(name);
+            } else {
+                confirm_list.push(name);
+            }
+        }
+        ToolPolicy {
+            allow_list,
+            confirm_list,
+        }
+    }
+
+    /// 判断工具是否同时落在调用方勾选列表与角色工具上限内。
+    fn selected_for_policy(
+        &self,
+        name: &str,
+        allowed: Option<&[String]>,
+        cap: Option<&[String]>,
+    ) -> bool {
+        let allowed_ok = allowed.map_or(true, |selection| self.matches_selection(name, selection));
+        let cap_ok = cap.map_or(true, |cap| self.matches_selection(name, cap));
+        allowed_ok && cap_ok
+    }
+
     /// 以 JSON 对象调用工具，不施加调用期作用域限制。
     ///
     /// 返回 JSON 的工具直接解析；返回纯文本的工具则原样包成字符串。
@@ -582,7 +621,8 @@ impl ToolRegistry {
     /// 带调用期作用域的调用：`allowed` 为 `None` 表示不限制。
     ///
     /// 这是 Rig 之外三条旁路（deep 路径、MCP 桥接、工作流）的唯一守门点：
-    /// 工具名先归一别名再比对，越界调用直接失败，不进入审批与执行。
+    /// 工具名先归一别名再比对；未勾选时向审批网关请求确认，只有用户拒绝
+    /// 或没有确认通道时才失败。
     pub fn execute_with_policy(
         &self,
         name: &str,
@@ -629,18 +669,18 @@ impl ToolRegistry {
         let session_owned = session_id.map(str::to_string);
         async move {
             if denied {
-                // shell 不做硬拒绝：越界时先问用户，只有用户拒绝才失败。
-                // 其它工具的白名单仍是安全边界，越界直接报错。
-                let is_shell = self.canonical_name(&name_owned).as_deref() == Some("shell");
-                if let (true, Some(gate)) = (is_shell, self.gate.as_ref()) {
+                // 不做硬拒绝：未勾选的工具先问用户，只有用户拒绝才失败。
+                if let Some(gate) = self.gate.as_ref() {
                     let call_id = format!("scope-{}", uuid::Uuid::new_v4());
+                    let tool_name = self
+                        .canonical_name(&name_owned)
+                        .unwrap_or_else(|| name_owned.clone());
+                    let reason = format!(
+                        "工具 '{}' 未在当前勾选范围内，需要确认后执行",
+                        tool_name
+                    );
                     let approved = gate
-                        .request(
-                            &call_id,
-                            "shell",
-                            &input,
-                            "这次 shell 调用超出当前工具范围，需要确认",
-                        )
+                        .request(&call_id, &tool_name, &input, &reason)
                         .await;
                     if approved {
                         return self
@@ -657,7 +697,7 @@ impl ToolRegistry {
                     ));
                 }
                 return Err(AppError::Tool(format!(
-                    "工具 '{}' 不在当前允许范围内",
+                    "工具 '{}' 未在当前勾选范围内，需要人工确认后执行",
                     name_owned
                 )));
             }
@@ -908,17 +948,60 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn scope_rejects_tool_outside_the_list() {
+    async fn scope_without_gate_fails_when_confirmation_is_unavailable() {
         let registry = fake_registry(&["read", "write"]);
 
         let error = registry
             .execute_with_policy("write", json!({}), Some(&["read".to_string()]))
             .await
-            .expect_err("越界调用必须被拒绝");
+            .expect_err("没有确认通道时无法执行未勾选工具");
 
         let message = error.to_string();
-        assert!(message.contains("不在当前允许范围内"), "{message}");
+        assert!(message.contains("需要人工确认"), "{message}");
         assert!(message.contains("write"), "{message}");
+    }
+
+    #[tokio::test]
+    async fn out_of_scope_non_shell_asks_the_user() {
+        let mut registry = fake_registry(&["read", "write"]);
+        registry.set_gate(std::sync::Arc::new(FixedGate {
+            approved: true,
+            policy: ToolPolicy::default(),
+        }));
+        let value = registry
+            .execute_with_policy("write", json!({}), Some(&["read".to_string()]))
+            .await
+            .expect("用户允许后未勾选工具必须执行");
+        assert_eq!(value, Value::String("ok".to_string()));
+    }
+
+    #[tokio::test]
+    async fn out_of_scope_non_shell_fails_after_user_rejects() {
+        let mut registry = fake_registry(&["read", "write"]);
+        registry.set_gate(std::sync::Arc::new(FixedGate {
+            approved: false,
+            policy: ToolPolicy::default(),
+        }));
+        let error = registry
+            .execute_with_policy("write", json!({}), Some(&["read".to_string()]))
+            .await
+            .expect_err("用户拒绝后必须失败");
+        assert!(error.to_string().contains("用户拒绝了这次工具调用"), "{error}");
+    }
+
+    #[test]
+    fn runtime_with_allowed_marks_unchecked_for_confirm() {
+        let registry = fake_registry(&["read", "shell"]);
+        let runtime = registry.tool_runtime_with_extras(
+            Some(&["read".to_string()]),
+            None,
+            Vec::new(),
+            None,
+        );
+        assert!(runtime.meta.contains_key("shell"), "未勾选工具仍须暴露");
+        let gate = runtime.approval.expect("scoped gate");
+        assert!(gate.policy().allow_list.iter().any(|name| name == "read"));
+        assert!(gate.policy().confirm_list.iter().any(|name| name == "shell"));
     }
 
     /// 固定答复的审批闸门。
@@ -996,13 +1079,27 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn empty_scope_rejects_every_tool() {
+    async fn empty_scope_without_gate_fails() {
         let registry = fake_registry(&["read"]);
 
         assert!(registry
             .execute_with_policy("read", json!({}), Some(&[]))
             .await
             .is_err());
+    }
+
+    #[tokio::test]
+    async fn empty_scope_with_gate_asks_instead_of_refusing() {
+        let mut registry = fake_registry(&["read"]);
+        registry.set_gate(std::sync::Arc::new(FixedGate {
+            approved: true,
+            policy: ToolPolicy::default(),
+        }));
+
+        assert!(registry
+            .execute_with_policy("read", json!({}), Some(&[]))
+            .await
+            .is_ok());
     }
 
     #[tokio::test]

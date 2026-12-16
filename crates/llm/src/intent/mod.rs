@@ -107,7 +107,7 @@ pub struct RouteContext<'a> {
     pub pinned: bool,
     /// 可选只读探针使用的项目根。
     pub project_root: Option<&'a Path>,
-    /// 会话级工具白名单；`None` 表示不限制。参与本回合作用域解析。
+    /// 会话级工具勾选列表；`None` 表示不限制。参与本回合作用域解析。
     pub session_tools: Option<&'a [String]>,
     /// 仍在进行中的澄清会话；`None` 表示本轮是全新问题。
     pub clarify: Option<&'a ClarifyContext>,

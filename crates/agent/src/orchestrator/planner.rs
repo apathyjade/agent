@@ -4,7 +4,7 @@
 //! 约束：规划器可见的工具目录必须与本次运行的策略一致，否则会生成
 //! 运行时必然拒绝的 `tool_call` 步骤。
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -60,9 +60,9 @@ impl LlmPlanner {
 
     /// 在轮次工具策略约束下生成执行计划。
     ///
-    /// `allowed_tools` 把工具目录收窄到白名单；空切片表示「不允许任何工具」。
-    /// `tools_enabled == false` 时完全禁用工具。`context` 是调用方已截断的
-    /// 近期对话片段，会拼接在目标之前。
+    /// `allowed_tools` 只是免确认勾选集合，未勾选工具仍可经用户确认后执行，
+    /// 因此不再从规划器目录隐藏。`tools_enabled == false` 时完全禁用工具。
+    /// `context` 是调用方已截断的近期对话片段，会拼接在目标之前。
     pub async fn generate_plan_with_policy(
         &self,
         goal: &str,
@@ -448,28 +448,19 @@ fn agent_task_step(instruction: &str, max_iterations: Option<usize>) -> ExecStep
     }
 }
 
-/// 把完整工具列表收窄到规划器可见的工具。
+/// 计算规划器可见的工具列表。
 ///
-/// 工具被禁用或白名单为空时返回空列表。
+/// 勾选集合只影响执行时是否免确认，未勾选工具仍可通过用户确认执行，故不隐藏；
+/// 仅 `tools_enabled == false` 时返回空列表。
 fn filter_allowed_tools(
     all: &[String],
-    allowed_tools: Option<&[String]>,
+    _allowed_tools: Option<&[String]>,
     tools_enabled: bool,
 ) -> Vec<String> {
     if !tools_enabled {
         return Vec::new();
     }
-
-    match allowed_tools {
-        Some(allowed) => {
-            let allowed: HashSet<&str> = allowed.iter().map(String::as_str).collect();
-            all.iter()
-                .filter(|name| allowed.contains(name.as_str()))
-                .cloned()
-                .collect()
-        }
-        None => all.to_vec(),
-    }
+    all.to_vec()
 }
 
 /// 从规划器 JSON 顶层取依赖边；缺失或字段不全的边被忽略。
@@ -618,7 +609,7 @@ mod tests {
     }
 
     #[test]
-    fn test_filter_allowed_tools_excludes_non_whitelisted() {
+    fn test_filter_allowed_tools_keeps_unchecked_for_confirm() {
         let all = vec![
             "file_system".to_string(),
             "web_search".to_string(),
@@ -628,17 +619,15 @@ mod tests {
 
         let result = filter_allowed_tools(&all, Some(&allowed), true);
 
-        assert_eq!(result, vec!["file_system".to_string()]);
-        assert!(!result.contains(&"web_search".to_string()));
-        assert!(!result.contains(&"calculator".to_string()));
+        assert_eq!(result, all, "未勾选工具仍需对规划器可见，执行时走确认");
     }
 
     #[test]
-    fn test_filter_allowed_tools_empty_whitelist_yields_nothing() {
+    fn test_filter_allowed_tools_empty_selection_keeps_all() {
         let all = vec!["file_system".to_string()];
         let allowed: Vec<String> = Vec::new();
 
-        assert!(filter_allowed_tools(&all, Some(&allowed), true).is_empty());
+        assert_eq!(filter_allowed_tools(&all, Some(&allowed), true), all);
     }
 
     #[test]

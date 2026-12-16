@@ -157,7 +157,7 @@ export function SessionConfigPanel({ onStart, onCancel }: SessionConfigPanelProp
                 {tools.length === 0 && <p className="text-xs text-gray-400 py-2">暂无工具</p>}
                 <p className="text-[10px] text-gray-400 pt-1 border-t border-gray-100 dark:border-gray-700">
                   未启用可能来自全局开关；MCP
-                  工具由服务器配置决定；意图白名单在每轮路由时生效，无法在此固定。
+                  工具由服务器配置决定；勾选的工具免确认直接执行，未勾选工具执行前会请求确认。
                 </p>
               </div>
             )}

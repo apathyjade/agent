@@ -364,16 +364,10 @@ export function McpManagerPage() {
                         className={`text-[10px] px-1 py-0.5 rounded ${
                           tool.confirmation === 'auto_allow'
                             ? 'bg-green-100 text-green-600'
-                            : tool.confirmation === 'confirm_once'
-                              ? 'bg-amber-100 text-amber-600'
-                              : 'bg-red-100 text-red-600'
+                            : 'bg-amber-100 text-amber-600'
                         }`}
                       >
-                        {tool.confirmation === 'auto_allow'
-                          ? '自动'
-                          : tool.confirmation === 'confirm_once'
-                            ? '确认'
-                            : '拒绝'}
+                        {tool.confirmation === 'auto_allow' ? '自动' : '确认'}
                       </span>
                     </div>
                   ))}

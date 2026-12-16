@@ -612,7 +612,7 @@ function IntentEditorDrawer({
         </div>
 
         <div>
-          <label className={labelClass}>工具白名单</label>
+          <label className={labelClass}>工具权限（勾选免确认，未勾选需确认）</label>
           <div className="grid grid-cols-2 gap-2">
             {toolOptions.map((option) => {
               const checked = selectedTools.includes(option.value);

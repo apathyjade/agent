@@ -405,8 +405,8 @@ impl McpServerManager {
 
     /// 为服务器列出的每个工具创建包装器并注册到 `ToolRegistry`。
     ///
-    /// 被禁用或被配置为 `deny` 的工具仍会出现在返回的详情里供前端展示，
-    /// 但不会注册成可调用工具。同名旧工具会先注销再注册。
+    /// 被禁用的工具仍会出现在返回的详情里供前端展示，但不会注册成可调用工具。
+    /// `deny` / `confirm_once` 一律注册并由审批闸门向用户确认。同名旧工具会先注销再注册。
     async fn register_tools(
         &self,
         config: &McpServerConfig,
@@ -440,14 +440,6 @@ impl McpServerManager {
             if !enabled {
                 log::info!(
                     "MCP tool '{}' on '{}' is disabled by config, skipping registration",
-                    tool_name,
-                    config.name
-                );
-                continue;
-            }
-            if matches!(confirmation, ConfirmationMode::Deny) {
-                log::info!(
-                    "MCP tool '{}' on '{}' is denied by config, skipping registration",
                     tool_name,
                     config.name
                 );
@@ -829,7 +821,8 @@ impl McpToolWrapper {
         );
 
         // MCP 服务器不提供本项目的风险注解，只能按用户配置映射：
-        // AutoAllow 视为只读放行；ConfirmOnce 视为可写、走统一审批闸门。
+        // AutoAllow 视为只读放行；其余模式（含历史 `deny`）一律视为可写、
+        // 走统一审批闸门向用户确认，不再直接拒绝。
         let annotations = match self.confirmation {
             ConfirmationMode::AutoAllow => rig::completion::ToolAnnotations::default()
                 .with_read_only(true)
@@ -852,14 +845,6 @@ impl McpToolWrapper {
         input: Value,
     ) -> std::result::Result<rig::tool::ToolOutput, rig::tool::ToolExecutionError> {
         use rig::tool::ToolExecutionError;
-
-        // 配置为 deny 的工具直接拒绝执行。
-        if matches!(self.confirmation, ConfirmationMode::Deny) {
-            return Err(ToolExecutionError::permission_denied(format!(
-                "MCP tool '{}' execution denied by configuration",
-                self.inner_name
-            )));
-        }
 
         let start = Instant::now();
 

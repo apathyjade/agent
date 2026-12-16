@@ -443,7 +443,7 @@ pub async fn update_session_system_prompt(
     db.update_session_system_prompt(&id, &system_prompt)
 }
 
-/// 覆盖会话的 JSON 配置（当前用于 `enabled_tools` 白名单）。
+/// 覆盖会话的 JSON 配置（当前用于 `enabled_tools` 勾选免确认列表）。
 ///
 /// `config` 是序列化后的 JSON 字符串，后端不校验结构，读取方按需解析。
 pub async fn update_session_config(state: &AppState, id: String, config: String) -> Result<()> {
@@ -2635,7 +2635,8 @@ pub(crate) async fn resolve_workspace(
     }
 }
 
-/// 会话配置里的工具白名单；`config` 缺失或结构不对时返回 `None`（不限制）。
+/// 会话配置里的工具勾选列表；`config` 缺失或结构不对时返回 `None`（不限制，
+/// 所有工具按运行时规则决定是否确认）。
 pub(crate) fn session_enabled_tools(session: &DbSession) -> Option<Vec<String>> {
     session.config.as_ref().and_then(|c| {
         serde_json::from_str::<serde_json::Value>(c)
@@ -2677,7 +2678,8 @@ fn intersect_ceiling(ceiling: Option<Vec<String>>, allowed: &[String]) -> Option
     }
 }
 
-/// 工具白名单：`会话上限 ∩ 意图上限 ∩ 偏好角色工具集`。
+/// 工具勾选列表：`会话勾选 ∩ 意图勾选 ∩ 偏好角色勾选`，仅决定哪些工具免确认；
+/// 未勾选的工具仍可用，执行前需用户确认。
 ///
 /// 前两层沿用并集取交集，不允许借「多意图」放宽任何一项；角色层只在新配置
 /// 显式给出 `preferred_roles` 时生效——旧意图的 `default_agent` 是 worker

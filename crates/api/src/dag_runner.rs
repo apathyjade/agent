@@ -300,34 +300,23 @@ fn node_input(
     input
 }
 
-/// 最终工具集是否全部为只读工具；未知工具名按非只读处理。
+/// 当前暴露的全部启用工具是否都是只读。
+///
+/// 勾选集合只决定免确认，未勾选工具经用户确认后仍可执行，因此判断并发安全
+/// 必须覆盖所有已启用工具，不能只看勾选列表。
 async fn tools_are_read_only(
     tools: &Mutex<ToolRegistry>,
     tools_enabled: bool,
-    allowed_tools: Option<&[String]>,
+    _allowed_tools: Option<&[String]>,
 ) -> bool {
     if !tools_enabled {
         return true;
     }
     let registry = tools.lock().await;
-    match allowed_tools {
-        Some(names) => {
-            if names
-                .iter()
-                .any(|name| registry.canonical_name(name).is_none())
-            {
-                return false;
-            }
-            registry
-                .active(Some(names))
-                .iter()
-                .all(|entry| entry.tool.definition().annotations.read_only())
-        }
-        None => registry
-            .active(None)
-            .iter()
-            .all(|entry| entry.tool.definition().annotations.read_only()),
-    }
+    registry
+        .active(None)
+        .iter()
+        .all(|entry| entry.tool.definition().annotations.read_only())
 }
 
 /// 把未开始的节点标记为跳过。
@@ -847,6 +836,17 @@ mod tests {
     }
 
     fn test_context(session_id: &str) -> RunContext {
+        // 并发调度测试只启用只读工具，避免写工具使节点退化为串行。
+        let mut tools = ToolRegistry::new();
+        let non_read_only: Vec<String> = tools
+            .catalog()
+            .into_iter()
+            .filter(|tool| !tool.read_only)
+            .map(|tool| tool.name)
+            .collect();
+        for name in non_read_only {
+            let _ = tools.toggle(&name, false);
+        }
         RunContext {
             session_id: session_id.to_string(),
             model_id: "test-model".to_string(),
@@ -859,7 +859,7 @@ mod tests {
                 AgentCatalog::from_defs(AgentCatalog::builtin_seeds()),
             ))),
             providers: Arc::new(Mutex::new(ProviderRegistry::new(&[]))),
-            tools: Arc::new(Mutex::new(ToolRegistry::new())),
+            tools: Arc::new(Mutex::new(tools)),
             max_iterations: 3,
         }
     }

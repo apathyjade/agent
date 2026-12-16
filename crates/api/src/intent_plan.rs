@@ -3,7 +3,7 @@
 //! 本模块负责确认卡所需的后端能力：
 //! - [`decompose_message`]：拆解一条消息并落一条 `pending` 计划；用户消息在拆解前落库；
 //! - [`update_plan_step`] / [`remove_plan_step`] / [`cancel_plan`]：确认卡编辑操作；
-//! - 把拆解结果组装成 [`ExecutionPlan`]（工具白名单取交集，每条任务恰一个步骤）。
+//! - 把拆解结果组装成 [`ExecutionPlan`]（勾选列表取交集，未勾选需确认；每条任务恰一个步骤）。
 //!
 //! 「确认前不执行」是硬约束：本模块只落用户消息、写计划与步骤记录，从不执行步骤。
 
@@ -68,7 +68,7 @@ pub struct PlanAssemblyContext<'a> {
     /// 会话当前模型；意图与步骤都没指定模型时用它，避免退回全局默认模型
     /// （否则选了本地模型也会去调 OpenAI）。
     pub model_id: Option<&'a str>,
-    /// 会话工具白名单；步骤白名单与它取交集。
+    /// 会话勾选列表；步骤勾选列表与它求交（未勾选仅需确认，不拒绝）。
     pub session_tools: Option<Vec<String>>,
     pub tools_enabled: bool,
 }
@@ -76,7 +76,8 @@ pub struct PlanAssemblyContext<'a> {
 /// 把拆解结果组装成执行计划：每条任务 = 一个顺序步骤（确定性物化）。
 ///
 /// - `instruction` / `model_id` / `max_iterations` / `task_appendix` 取自意图；
-/// - 工具白名单 = `session_tools ∩ intent.allowed_tools ∩ resolved.tools`，**不放宽**；
+/// - 免确认工具列表 = `session_tools ∩ intent.allowed_tools ∩ resolved.tools`，
+///   仅表示勾选免确认，未勾选工具执行前由用户确认，不再硬性收窄；
 /// - 不再对 `path = deep` 的意图二次调用 LLM 展开：单段产出已给出完整任务清单。
 pub async fn assemble_plan(
     decomposition: &Decomposition,
@@ -87,13 +88,13 @@ pub async fn assemble_plan(
 
     for item in &decomposition.intents {
         let policy = IntentPolicy::from(item);
-        // 意图自己的白名单 = 会话白名单 ∩ 意图白名单；`None` 表示不限制。
+        // 意图自己的勾选列表 = 会话勾选 ∩ 意图勾选；`None` 表示不限制勾选（仍按运行时规则确认）。
         let intent_tools = intersect_tools(
             ctx.session_tools.clone(),
             policy.intent.config.enabled_tools.as_ref(),
         );
-        // 路由器已解析出本回合作用域时，再与它求交：作用域只收窄，不会把
-        // 某个意图不该有的工具放回来。
+        // 路由器已解析出本回合勾选集合时，再与它求交：列表只决定免确认范围，
+        // 未包含的工具仍会保留并进入确认流程。
         let allowed_tools = match decomposition.resolved.as_ref() {
             Some(resolved) => intersect_tools(Some(resolved.tools.clone()), intent_tools.as_ref()),
             None => intent_tools,
@@ -164,10 +165,10 @@ pub async fn assemble_plan(
     }
 }
 
-/// 步骤作用域快照：在工具白名单之上补上解析出的 MCP 服务器与技能绑定。
+/// 步骤作用域快照：在免确认勾选集合之上补上解析出的 MCP 服务器与技能绑定。
 ///
-/// 作用域只收窄：`base` 已按 `session ∩ intent ∩ resolved.tools` 求出工具集，
-/// 这里只追加 `resolved` 的 mcp/skills 供执行期下发，不放宽任何工具。
+/// 作用域快照：`base` 已按 `session ∩ intent ∩ resolved.tools` 求出免确认集合，
+/// 这里只追加 `resolved` 的 mcp/skills 供执行期下发，不改写勾选语义。
 fn scope_snapshot(base: Option<IntentScopeV1>, resolved: &ResolvedScope) -> IntentScopeV1 {
     let mut scope = base.unwrap_or_default();
     scope.tools.mcp_servers = resolved.mcp_servers.clone();

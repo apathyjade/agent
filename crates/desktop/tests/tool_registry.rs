@@ -1,4 +1,4 @@
-//! 注册表策略层测试：目录元数据、别名归一、白名单语义与调用结果形态。
+//! 注册表策略层测试：目录元数据、别名归一、勾选语义与调用结果形态。
 
 #![allow(clippy::disallowed_methods)]
 
@@ -98,32 +98,30 @@ fn test_catalog_reports_real_metadata() {
 }
 
 #[test]
-fn test_active_normalizes_aliases() {
+fn test_active_keeps_all_enabled_tools_regardless_of_selection() {
     let registry = ToolRegistry::new();
 
-    let active: Vec<String> = registry
+    let selected: Vec<String> = registry
         .active(Some(&["read_file".to_string()]))
         .iter()
         .map(|entry| entry.name())
         .collect();
 
-    assert_eq!(active, vec!["read".to_string()]);
-}
-
-#[test]
-fn test_active_empty_allowed_means_none() {
-    let registry = ToolRegistry::new();
-
     assert!(
-        registry.active(Some(&[])).is_empty(),
-        "空白名单应表示没有工具可用"
+        selected.len() > 1,
+        "勾选列表不应隐藏其它已启用工具，它们需经用户确认后执行"
+    );
+    assert_eq!(
+        registry.active(Some(&[])).len(),
+        registry.active(None).len(),
+        "空白名单也不应移出工具"
     );
     // 内置工具 = rig_tools 提供的条目 + 本项目注册的 shell/shell_output/shell_kill/fetch/now/toolchain_status。
     let expected = agent_engine::tools::rig_tools::tool_entries().len() + 6;
     assert_eq!(
         registry.active(None).len(),
         expected,
-        "无白名单应返回全部内置工具"
+        "无勾选限制应返回全部内置工具"
     );
 }
 

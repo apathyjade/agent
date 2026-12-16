@@ -1,7 +1,7 @@
 import { rpc } from './rpc';
 import type { ExecutionPlan, Message, PlanDetail } from '../types';
 
-/** `decompose_message` 返回的单个意图；`allowed_tools` 已是与会话白名单的交集。 */
+/** `decompose_message` 返回的单个意图；`allowed_tools` 为免确认勾选集合（已与会话选择求交）。 */
 export interface DecomposedIntentPayload {
   intent_id: string;
   intent_name: string;

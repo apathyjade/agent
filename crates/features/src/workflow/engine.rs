@@ -27,7 +27,7 @@ pub struct PipelineEngine {
     db: Arc<Mutex<agent_core::db::repository::Database>>,
     providers: Arc<Mutex<ProviderRegistry>>,
     event_tx: tokio::sync::mpsc::Sender<StepProgress>,
-    /// 本次运行的工具有效白名单；`None` 表示不限制。
+    /// 本次运行的免确认工具勾选列表；`None` 表示不限制（仍按运行时策略确认）。
     allowed_tools: Option<Vec<String>>,
     /// 按需解析钩子（MCP 按需连接）；`None` 表示不做按需连接。
     resolver: Option<Arc<dyn ToolResolver>>,

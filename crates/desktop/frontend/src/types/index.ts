@@ -432,7 +432,7 @@ export interface McpToolInfo {
   name: string;
   description: string;
   enabled: boolean;
-  confirmation: string; // "auto_allow" | "confirm_once" | "deny"
+  confirmation: string; // "auto_allow" | "confirm_once" | "deny"（历史值，语义同 confirm_once）
 }
 
 /** Health and usage stats for an MCP connection */

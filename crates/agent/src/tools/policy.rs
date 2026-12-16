@@ -169,7 +169,7 @@ mod tests {
     }
 
     #[test]
-    fn runtime_drops_denied_and_marks_ask() {
+    fn runtime_keeps_denied_and_marks_ask() {
         let registry = ToolRegistry::new();
         let policy = RunPolicy {
             tools: None,
@@ -181,9 +181,26 @@ mod tests {
             subagent_rules: Vec::new(),
         };
         let runtime = registry.tool_runtime_with_policy(None, None, &policy, None, None);
-        assert!(!runtime.meta.contains_key("shell"));
+        assert!(runtime.meta.contains_key("shell"), "Deny 不得移除工具");
         let gate = runtime.approval.expect("scoped gate");
+        assert!(gate.policy().confirm_list.iter().any(|name| name == "shell"));
         assert!(gate.policy().confirm_list.iter().any(|name| name == "fetch"));
         assert!(!gate.policy().allow_list.iter().any(|name| name == "shell"));
+    }
+
+    #[test]
+    fn runtime_marks_unchecked_tools_for_confirm() {
+        let registry = ToolRegistry::new();
+        let runtime = registry.tool_runtime_with_policy(
+            Some(&["read".to_string()]),
+            None,
+            &RunPolicy::default(),
+            None,
+            None,
+        );
+        assert!(runtime.meta.contains_key("shell"), "未勾选工具仍须可用");
+        let gate = runtime.approval.expect("scoped gate");
+        assert!(gate.policy().allow_list.iter().any(|name| name == "read"));
+        assert!(gate.policy().confirm_list.iter().any(|name| name == "shell"));
     }
 }

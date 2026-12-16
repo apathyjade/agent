@@ -21,7 +21,7 @@ pub enum ConfirmationMode {
     AutoAllow,
     /// 每次调用都询问
     ConfirmOnce,
-    /// 始终拒绝
+    /// 历史配置兼容值；语义与 `ConfirmOnce` 相同，仍走用户确认不直接拒绝
     Deny,
 }
 
