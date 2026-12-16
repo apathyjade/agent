@@ -10,6 +10,7 @@ pub fn task_protocol_text(catalog: &PromptCatalog, mode: TaskMode) -> String {
     let mode_id = match mode {
         TaskMode::Auto => ids::TASK_PROTOCOL_AUTO,
         TaskMode::Todo => ids::TASK_PROTOCOL_TODO,
+        TaskMode::Dag => ids::TASK_PROTOCOL_DAG,
     };
     format!(
         "{}\n\n{}",
@@ -18,9 +19,13 @@ pub fn task_protocol_text(catalog: &PromptCatalog, mode: TaskMode) -> String {
     )
 }
 
-/// 该模式允许暴露的任务工具名单；auto 与 todo 相同。
-pub fn allowed_task_tools(_mode: TaskMode) -> &'static [&'static str] {
-    &["todo_write"]
+/// 该模式允许暴露的任务工具名单：auto 同时暴露两种，todo / dag 各暴露一种。
+pub fn allowed_task_tools(mode: TaskMode) -> &'static [&'static str] {
+    match mode {
+        TaskMode::Auto => &["todo_write", "plan_dag"],
+        TaskMode::Todo => &["todo_write"],
+        TaskMode::Dag => &["plan_dag"],
+    }
 }
 
 #[cfg(test)]
@@ -36,7 +41,8 @@ mod tests {
         let catalog = catalog();
         assert!(catalog.get(ids::TASK_PROTOCOL_TODO).contains("todo_write"));
         assert!(catalog.get(ids::TASK_PROTOCOL_AUTO).contains("todo_write"));
-        assert!(!catalog.get(ids::TASK_PROTOCOL_AUTO).contains("plan_dag"));
+        assert!(catalog.get(ids::TASK_PROTOCOL_AUTO).contains("plan_dag"));
+        assert!(catalog.get(ids::TASK_PROTOCOL_DAG).contains("plan_dag"));
     }
 
     #[test]
@@ -48,9 +54,13 @@ mod tests {
     }
 
     #[test]
-    fn allowed_task_tools_only_todo_write() {
+    fn allowed_task_tools_by_mode() {
+        assert_eq!(
+            allowed_task_tools(TaskMode::Auto),
+            &["todo_write", "plan_dag"]
+        );
         assert_eq!(allowed_task_tools(TaskMode::Todo), &["todo_write"]);
-        assert_eq!(allowed_task_tools(TaskMode::Auto), &["todo_write"]);
+        assert_eq!(allowed_task_tools(TaskMode::Dag), &["plan_dag"]);
     }
 
     #[test]
@@ -64,5 +74,11 @@ mod tests {
         let todo = task_protocol_text(&catalog, TaskMode::Todo);
         assert!(todo.contains(catalog.get(ids::TASK_PROTOCOL_TODO)));
         assert!(!todo.contains(catalog.get(ids::TASK_PROTOCOL_AUTO)));
+
+        let dag = task_protocol_text(&catalog, TaskMode::Dag);
+        assert!(dag.contains(catalog.get(ids::TASK_PROTOCOL_COMMON)));
+        assert!(dag.contains(catalog.get(ids::TASK_PROTOCOL_DAG)));
+        assert!(!dag.contains(catalog.get(ids::TASK_PROTOCOL_AUTO)));
+        assert!(!dag.contains(catalog.get(ids::TASK_PROTOCOL_TODO)));
     }
 }
