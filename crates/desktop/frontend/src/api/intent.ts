@@ -24,6 +24,10 @@ export interface IntentInfo {
   examples: string[];
   workflow: string;
   allowed_tools: string[];
+  /** Intent-bound installed skill ids; sourced from `resource_scopes(owner=intent)`. */
+  skills: string[];
+  /** Intent-bound MCP server names; sourced from `resource_scopes(owner=intent)`. */
+  mcp_servers: string[];
   default_agent: string;
   scope: string;
   enabled: boolean;

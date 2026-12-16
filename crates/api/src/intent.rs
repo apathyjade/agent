@@ -11,9 +11,11 @@ use crate::state::AppState;
 use agent_core::db::clarification_repo::ClarificationSession;
 use agent_core::db::models::{IntentDomainRecord, IntentRecord};
 use agent_core::db::repository::Database;
+use agent_core::db::scope_repo::OWNER_INTENT;
 use agent_core::error::{AppError, Result};
 use agent_engine::agents_catalog::profile::AgentProfile;
 use agent_features::intent_management::json::{parse_intent_array, to_json_array, to_records};
+use agent_llm::intent::scope::{IntentScopeV1, ScopeMode, SkillScope, ToolScope};
 
 // ── DTO（传输对象） ──
 
@@ -61,6 +63,10 @@ pub struct IntentInfo {
     /// 工具上限的新名字，与 `allowed_tools` 同值（只读兼容，切写路径前不落新列）。
     pub tool_ceiling: Vec<String>,
     pub allowed_tools: Vec<String>,
+    /// 意图绑定的已安装 skill id；来自 `resource_scopes(owner=intent)`。
+    pub skills: Vec<String>,
+    /// 意图绑定的 MCP 服务器名；来自 `resource_scopes(owner=intent)`。
+    pub mcp_servers: Vec<String>,
     pub default_agent: String,
     pub scope: String,
     pub enabled: bool,
@@ -94,6 +100,8 @@ impl From<IntentRecord> for IntentInfo {
             workflow: record.workflow,
             tool_ceiling: record.allowed_tools.clone(),
             allowed_tools: record.allowed_tools,
+            skills: Vec::new(),
+            mcp_servers: Vec::new(),
             default_agent: record.default_agent,
             scope: record.scope,
             enabled: record.enabled,
@@ -281,6 +289,10 @@ pub struct IntentInput {
     pub examples: Option<Vec<String>>,
     pub workflow: Option<String>,
     pub allowed_tools: Option<Vec<String>>,
+    /// 意图绑定的已安装 skill id；发送 `[]` 表示清空绑定。
+    pub skills: Option<Vec<String>>,
+    /// 意图绑定的 MCP 服务器名；发送 `[]` 表示清空。
+    pub mcp_servers: Option<Vec<String>>,
     pub default_agent: Option<String>,
     pub scope: Option<String>,
     pub enabled: Option<bool>,
@@ -902,7 +914,7 @@ pub async fn list_intents(state: &AppState, domain_id: String) -> Result<Vec<Int
     Ok(db
         .list_intents(&domain_id)?
         .into_iter()
-        .map(IntentInfo::from)
+        .map(|record| info_with_bindings(&db, record))
         .collect())
 }
 
@@ -910,7 +922,73 @@ pub async fn list_intents(state: &AppState, domain_id: String) -> Result<Vec<Int
 pub async fn get_intent(state: &AppState, id: String) -> Result<IntentInfo> {
     let db = state.db.lock().await;
     let intent = db.get_intent(&id)?.ok_or_else(|| not_found_intent(&id))?;
-    Ok(intent.into())
+    Ok(info_with_bindings(&db, intent))
+}
+
+/// 把意图绑定的技能 / MCP 服务器写进 `resource_scopes(owner=intent)`。
+///
+/// 只覆盖本次发送的轴：`None` 表示保留已存储值。已存在的 scope 行先读后写，
+/// 以免抹掉工具轴等其它字段；技能为空时清掉整个技能轴（回到「不按技能收窄」）。
+/// 首次写入时用 `tools_seed`（即 `allowed_tools`）把工具轴一起固化成 `Allow`
+/// 精确集合，避免新行以「不限制」覆盖旧列原有的收窄语义。
+fn write_intent_bindings(
+    db: &Database,
+    intent_id: &str,
+    tools_seed: &[String],
+    skills: Option<&[String]>,
+    mcp_servers: Option<&[String]>,
+    timestamp: &str,
+) -> Result<()> {
+    let mut scope = db
+        .get_scope(OWNER_INTENT, intent_id)?
+        .and_then(|raw| serde_json::from_str::<IntentScopeV1>(&raw).ok())
+        .unwrap_or_else(|| {
+            if tools_seed.is_empty() {
+                IntentScopeV1::default()
+            } else {
+                IntentScopeV1::allow_exact(tools_seed)
+            }
+        });
+
+    if let Some(skills) = skills {
+        scope.skills = (!skills.is_empty()).then(|| SkillScope {
+            mode: ScopeMode::Allow,
+            selectors: skills.to_vec(),
+        });
+    }
+    if let Some(servers) = mcp_servers {
+        scope.tools.mcp_servers = servers.to_vec();
+    }
+
+    db.set_scope(
+        OWNER_INTENT,
+        intent_id,
+        &serde_json::to_string(&scope)?,
+        timestamp,
+    )
+}
+
+/// 从 `resource_scopes` 读回意图绑定；缺失或损坏时返回空绑定，不视为错误。
+fn read_intent_bindings(db: &Database, intent_id: &str) -> (Vec<String>, Vec<String>) {
+    let Some(raw) = db.get_scope(OWNER_INTENT, intent_id).ok().flatten() else {
+        return (Vec::new(), Vec::new());
+    };
+    let Ok(scope) = serde_json::from_str::<IntentScopeV1>(&raw) else {
+        log::warn!("intent scope of '{intent_id}' is unreadable; ignoring bindings");
+        return (Vec::new(), Vec::new());
+    };
+
+    let skills = scope.skills.map(|axis| axis.selectors).unwrap_or_default();
+    (skills, scope.tools.mcp_servers)
+}
+
+/// 记录 + 绑定 → 传输对象。
+fn info_with_bindings(db: &Database, record: IntentRecord) -> IntentInfo {
+    let mut info = IntentInfo::from(record);
+    let (skills, mcp_servers) = read_intent_bindings(db, &info.id);
+    info.skills = skills;
+    info.mcp_servers = mcp_servers;
+    info
 }
 
 /// 在指定领域下新建意图。
@@ -929,6 +1007,8 @@ pub async fn create_intent(
         .map(str::trim)
         .unwrap_or_default()
         .to_string();
+    let bound_skills = intent.skills.clone().unwrap_or_default();
+    let bound_servers = intent.mcp_servers.clone().unwrap_or_default();
 
     let timestamp = now();
     let db = state.db.lock().await;
@@ -949,9 +1029,18 @@ pub async fn create_intent(
     let mut record = intent.into_new_record(uuid::Uuid::new_v4().to_string(), domain_id, timestamp);
     record.fallback_intent = resolve_fallback_target(&intents, &record)?;
     db.insert_intent(&record)?;
+    write_intent_bindings(
+        &db,
+        &record.id,
+        &record.allowed_tools,
+        Some(&bound_skills),
+        Some(&bound_servers),
+        &record.created_at,
+    )?;
+    let info = info_with_bindings(&db, record);
     drop(db);
     refresh_intent_index(state);
-    Ok(record.into())
+    Ok(info)
 }
 
 /// 更新意图。
@@ -964,6 +1053,8 @@ pub async fn update_intent(
     intent: IntentInput,
 ) -> Result<IntentInfo> {
     intent.validate(false)?;
+    let bound_skills = intent.skills.clone();
+    let bound_servers = intent.mcp_servers.clone();
 
     let db = state.db.lock().await;
     let mut existing = db.get_intent(&id)?.ok_or_else(|| not_found_intent(&id))?;
@@ -984,11 +1075,21 @@ pub async fn update_intent(
     existing.updated_at = now();
     existing.fallback_intent = resolve_fallback_target(&intents, &existing)?;
     db.update_intent(&existing)?;
+    // `apply_to` 消耗输入，绑定轴要在它之前取走。
+    write_intent_bindings(
+        &db,
+        &id,
+        &existing.allowed_tools,
+        bound_skills.as_deref(),
+        bound_servers.as_deref(),
+        &existing.updated_at,
+    )?;
 
     let updated = db.get_intent(&id)?.ok_or_else(|| not_found_intent(&id))?;
+    let info = info_with_bindings(&db, updated);
     drop(db);
     refresh_intent_index(state);
-    Ok(updated.into())
+    Ok(info)
 }
 
 /// 删除意图；成功后重建内存索引。
@@ -1116,6 +1217,8 @@ mod tests {
             examples: None,
             workflow: None,
             allowed_tools: None,
+            skills: None,
+            mcp_servers: None,
             default_agent: None,
             scope: None,
             enabled: None,
@@ -1683,5 +1786,133 @@ mod tests {
         assert_eq!(info.question, "第二问");
         assert_eq!(info.round, 2);
         assert_eq!(info.max_rounds, 5);
+    }
+
+    // ── 意图绑定（resource_scopes, owner=intent） ──
+
+    fn bound_state(dir: &std::path::Path) -> std::sync::Arc<AppState> {
+        let paths = crate::state::Paths {
+            data_dir: dir.join("data"),
+            config_dir: dir.join("config"),
+            resource_dir: dir.join("resource"),
+        };
+        AppState::new_shared(
+            std::sync::Arc::new(agent_core::events::RecordingSink::default()),
+            paths,
+        )
+        .expect("AppState should build")
+    }
+
+    fn bound_input(skills: Option<Vec<String>>, mcp: Option<Vec<String>>) -> IntentInput {
+        IntentInput {
+            name: Some("评审".to_string()),
+            path: Some("fast".to_string()),
+            allowed_tools: Some(vec!["read_file".to_string()]),
+            skills,
+            mcp_servers: mcp,
+            ..blank_input()
+        }
+    }
+
+    #[tokio::test]
+    async fn intent_bindings_round_trip_through_resource_scopes() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = bound_state(dir.path());
+        let domain = create_intent_domain(&state, "绑定域".to_string(), String::new())
+            .await
+            .unwrap();
+
+        let created = create_intent(
+            &state,
+            domain.id.clone(),
+            bound_input(
+                Some(vec!["review".to_string()]),
+                Some(vec!["linear".to_string()]),
+            ),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(created.skills, vec!["review".to_string()]);
+        assert_eq!(created.mcp_servers, vec!["linear".to_string()]);
+
+        let listed = list_intents(&state, domain.id.clone()).await.unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].skills, vec!["review".to_string()]);
+        assert_eq!(listed[0].mcp_servers, vec!["linear".to_string()]);
+
+        let fetched = get_intent(&state, created.id.clone()).await.unwrap();
+        assert_eq!(fetched.mcp_servers, vec!["linear".to_string()]);
+
+        // 新行必须把旧工具列固化成 Allow 精确集合，避免日后读 scope 时放宽。
+        let raw = {
+            let db = state.db.lock().await;
+            db.get_scope(OWNER_INTENT, &created.id)
+                .unwrap()
+                .expect("scope row")
+        };
+        let scope: IntentScopeV1 = serde_json::from_str(&raw).unwrap();
+        assert_eq!(scope.tools.mode, ScopeMode::Allow);
+        assert_eq!(scope.tools.selectors, vec!["read_file".to_string()]);
+    }
+
+    #[tokio::test]
+    async fn update_clears_only_the_axis_that_was_sent() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = bound_state(dir.path());
+        let domain = create_intent_domain(&state, "绑定域".to_string(), String::new())
+            .await
+            .unwrap();
+        let created = create_intent(
+            &state,
+            domain.id.clone(),
+            bound_input(
+                Some(vec!["review".to_string()]),
+                Some(vec!["linear".to_string()]),
+            ),
+        )
+        .await
+        .unwrap();
+
+        let updated = update_intent(
+            &state,
+            created.id.clone(),
+            IntentInput {
+                skills: Some(Vec::new()),
+                ..blank_input()
+            },
+        )
+        .await
+        .unwrap();
+
+        assert!(updated.skills.is_empty(), "发送空数组表示清空技能");
+        assert_eq!(
+            updated.mcp_servers,
+            vec!["linear".to_string()],
+            "未发送的轴必须保留"
+        );
+    }
+
+    #[tokio::test]
+    async fn legacy_intent_without_scope_row_reads_empty_bindings() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = bound_state(dir.path());
+        let domain = create_intent_domain(&state, "旧库".to_string(), String::new())
+            .await
+            .unwrap();
+        let record = IntentRecord {
+            id: "legacy-intent".to_string(),
+            domain_id: domain.id.clone(),
+            ..mk_record()
+        };
+        {
+            let db = state.db.lock().await;
+            db.insert_intent(&record).unwrap();
+        }
+
+        let listed = list_intents(&state, domain.id.clone()).await.unwrap();
+        assert_eq!(listed.len(), 1);
+        assert!(listed[0].skills.is_empty(), "无 scope 行时技能为空");
+        assert!(listed[0].mcp_servers.is_empty(), "无 scope 行时 MCP 为空");
     }
 }

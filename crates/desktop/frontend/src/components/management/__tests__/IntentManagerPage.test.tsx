@@ -19,8 +19,14 @@ vi.mock('../../../api/intent', () => ({
   setRoutingConfig: vi.fn(),
 }));
 
+vi.mock('../../../api/management', () => ({
+  listInstalledSkills: vi.fn(),
+  listMcpConnections: vi.fn(),
+}));
+
 import * as api from '../../../api/intent';
 import type { IntentDomainInfo, IntentInfo } from '../../../api/intent';
+import { listInstalledSkills, listMcpConnections } from '../../../api/management';
 import { IntentManagerPage } from '../IntentManagerPage';
 
 function makeDomain(overrides: Partial<IntentDomainInfo> = {}): IntentDomainInfo {
@@ -46,6 +52,8 @@ function makeIntent(overrides: Partial<IntentInfo> = {}): IntentInfo {
     examples: [],
     workflow: '',
     allowed_tools: [],
+    skills: [],
+    mcp_servers: [],
     default_agent: '',
     scope: 'global',
     enabled: true,
@@ -72,6 +80,8 @@ describe('IntentManagerPage', () => {
     vi.mocked(api.listIntentDomains).mockResolvedValue([]);
     vi.mocked(api.getActiveIntentDomain).mockResolvedValue(null);
     vi.mocked(api.listIntents).mockResolvedValue([]);
+    vi.mocked(listInstalledSkills).mockResolvedValue([]);
+    vi.mocked(listMcpConnections).mockResolvedValue([]);
     vi.mocked(api.getRoutingConfig).mockResolvedValue({
       per_turn_routing: true,
       orchestrate: false,
@@ -229,6 +239,52 @@ describe('IntentManagerPage', () => {
     expect(domainId).toBe('domain-1');
     expect(payload.name).toBe('写周报');
     expect(payload).not.toHaveProperty('fallback_intent');
+  });
+
+  it('sends bound skills and mcp servers on create', async () => {
+    vi.mocked(api.listIntentDomains).mockResolvedValue([makeDomain()]);
+    vi.mocked(api.getActiveIntentDomain).mockResolvedValue(makeDomain());
+    vi.mocked(api.listIntents).mockResolvedValue([]);
+    vi.mocked(api.createIntent).mockResolvedValue(makeIntent());
+    vi.mocked(listInstalledSkills).mockResolvedValue([
+      {
+        name: 'review',
+        description: '',
+        scope: 'global',
+        agents: [],
+        status: 'installed',
+        has_skill_md: true,
+      },
+    ]);
+    vi.mocked(listMcpConnections).mockResolvedValue([
+      {
+        id: 'mcp-1',
+        name: 'linear',
+        status: 'ready',
+        tool_count: 0,
+        tools: [],
+        stats: {
+          uptime_seconds: 0,
+          total_calls: 0,
+          error_count: 0,
+          avg_latency_ms: 0,
+        },
+      },
+    ]);
+
+    const user = userEvent.setup();
+    render(<IntentManagerPage />);
+
+    await user.click(await screen.findByRole('button', { name: '新建意图' }));
+    fireEvent.change(screen.getByLabelText('名称'), { target: { value: '评审' } });
+    await user.click(await screen.findByLabelText('技能 review'));
+    await user.click(await screen.findByLabelText('服务器 linear'));
+    await user.click(screen.getByRole('button', { name: '创建' }));
+
+    await waitFor(() => expect(api.createIntent).toHaveBeenCalledTimes(1));
+    const [, payload] = vi.mocked(api.createIntent).mock.calls[0];
+    expect(payload.skills).toEqual(['review']);
+    expect(payload.mcp_servers).toEqual(['linear']);
   });
 
   it('does not render a fallback intent control in the intent editor', async () => {

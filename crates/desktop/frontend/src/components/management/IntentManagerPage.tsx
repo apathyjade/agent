@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import * as api from '../../api/intent';
 import type { IntentDomainInfo, IntentInfo, IntentInput, RoutingConfig } from '../../api/intent';
+import { listInstalledSkills, listMcpConnections } from '../../api/management';
 import { ManagerPageLayout } from '../common/ManagerPageLayout';
 import { RouteTracePanel } from './RouteTracePanel';
 
@@ -363,6 +364,10 @@ function IntentEditorDrawer({
   const [description, setDescription] = useState(editing?.description ?? '');
   const [examplesText, setExamplesText] = useState((editing?.examples ?? []).join('\n'));
   const [selectedTools, setSelectedTools] = useState<string[]>(editing?.allowed_tools ?? []);
+  const [boundSkills, setBoundSkills] = useState<string[]>(editing?.skills ?? []);
+  const [boundServers, setBoundServers] = useState<string[]>(editing?.mcp_servers ?? []);
+  const [installedSkills, setInstalledSkills] = useState<string[]>([]);
+  const [mcpServers, setMcpServers] = useState<string[]>([]);
   const [path, setPath] = useState(editing?.path === 'deep' ? 'deep' : 'fast');
   const [threshold, setThreshold] = useState(editing?.confidence_threshold ?? 0.7);
   const [appendix, setAppendix] = useState(editing?.system_prompt_appendix ?? '');
@@ -409,6 +414,49 @@ function IntentEditorDrawer({
     );
   };
 
+  // 只有带 SKILL.md 的已安装技能可绑定；被卸载的绑定会在执行期跳过并告警，
+  // 所以这里加载失败只意味着选项为空，不影响保存。
+  useEffect(() => {
+    let alive = true;
+    listInstalledSkills('global')
+      .then((skills) => {
+        if (alive) {
+          setInstalledSkills(skills.filter((skill) => skill.has_skill_md).map((skill) => skill.name));
+        }
+      })
+      .catch(() => undefined);
+    listMcpConnections()
+      .then((connections) => {
+        if (alive) setMcpServers(connections.map((connection) => connection.name));
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  // 已绑定但已卸载的技能 / 已移除的服务器仍显示出来，便于取消绑定。
+  const skillChoices = useMemo(
+    () => Array.from(new Set([...installedSkills, ...boundSkills])).sort(),
+    [installedSkills, boundSkills],
+  );
+  const serverChoices = useMemo(
+    () => Array.from(new Set([...mcpServers, ...boundServers])).sort(),
+    [mcpServers, boundServers],
+  );
+
+  const toggleSkill = (value: string) => {
+    setBoundSkills((prev) =>
+      prev.includes(value) ? prev.filter((item) => item !== value) : [...prev, value],
+    );
+  };
+
+  const toggleServer = (value: string) => {
+    setBoundServers((prev) =>
+      prev.includes(value) ? prev.filter((item) => item !== value) : [...prev, value],
+    );
+  };
+
   const handleSave = async () => {
     if (!name.trim()) {
       setFormError('名称不能为空');
@@ -441,6 +489,8 @@ function IntentEditorDrawer({
         if (description !== editing.description) patch.description = description;
         if (!sameList(examples, editing.examples)) patch.examples = examples;
         if (!sameSet(allowedTools, editing.allowed_tools)) patch.allowed_tools = allowedTools;
+        if (!sameSet(boundSkills, editing.skills)) patch.skills = boundSkills;
+        if (!sameSet(boundServers, editing.mcp_servers)) patch.mcp_servers = boundServers;
         if (path !== editing.path) patch.path = path;
         if (normalizedThreshold !== editing.confidence_threshold) {
           patch.confidence_threshold = normalizedThreshold;
@@ -461,6 +511,8 @@ function IntentEditorDrawer({
           description,
           examples,
           allowed_tools: allowedTools,
+          skills: boundSkills,
+          mcp_servers: boundServers,
           path,
           confidence_threshold: normalizedThreshold,
           system_prompt_appendix: appendix,
@@ -590,6 +642,84 @@ function IntentEditorDrawer({
               );
             })}
           </div>
+        </div>
+
+        <div>
+          <label className={labelClass}>绑定技能（执行时注入 SKILL.md）</label>
+          {skillChoices.length === 0 ? (
+            <p className="text-[11px] text-gray-400 dark:text-gray-500">
+              暂无已安装技能；先在「技能管理」里安装后再绑定。
+            </p>
+          ) : (
+            <div className="grid grid-cols-2 gap-2">
+              {skillChoices.map((value) => {
+                const checked = boundSkills.includes(value);
+                return (
+                  <label
+                    key={value}
+                    className={`flex items-center gap-2 px-2.5 py-1.5 rounded-lg border cursor-pointer transition-colors ${
+                      checked
+                        ? 'border-purple-200 dark:border-purple-800 bg-purple-50 dark:bg-purple-900/20'
+                        : 'border-gray-200 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-700/50'
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      aria-label={`技能 ${value}`}
+                      onChange={() => toggleSkill(value)}
+                      className="rounded border-gray-300 dark:border-gray-600"
+                    />
+                    <span className="text-xs text-gray-700 dark:text-gray-200 truncate">
+                      {value}
+                    </span>
+                  </label>
+                );
+              })}
+            </div>
+          )}
+          <p className="text-[11px] text-gray-400 dark:text-gray-500 mt-1">
+            只绑定已安装技能；绑定后若被卸载，执行时跳过并告警，不阻断任务。
+          </p>
+        </div>
+
+        <div>
+          <label className={labelClass}>MCP 服务器</label>
+          {serverChoices.length === 0 ? (
+            <p className="text-[11px] text-gray-400 dark:text-gray-500">
+              暂无 MCP 服务器；先在「MCP 管理」里连接。
+            </p>
+          ) : (
+            <div className="grid grid-cols-2 gap-2">
+              {serverChoices.map((value) => {
+                const checked = boundServers.includes(value);
+                return (
+                  <label
+                    key={value}
+                    className={`flex items-center gap-2 px-2.5 py-1.5 rounded-lg border cursor-pointer transition-colors ${
+                      checked
+                        ? 'border-purple-200 dark:border-purple-800 bg-purple-50 dark:bg-purple-900/20'
+                        : 'border-gray-200 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-700/50'
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      aria-label={`服务器 ${value}`}
+                      onChange={() => toggleServer(value)}
+                      className="rounded border-gray-300 dark:border-gray-600"
+                    />
+                    <span className="text-xs text-gray-700 dark:text-gray-200 truncate">
+                      {value}
+                    </span>
+                  </label>
+                );
+              })}
+            </div>
+          )}
+          <p className="text-[11px] text-gray-400 dark:text-gray-500 mt-1">
+            空表示不按服务器收窄；作用域只收窄工具，不放宽。
+          </p>
         </div>
 
         <div>
