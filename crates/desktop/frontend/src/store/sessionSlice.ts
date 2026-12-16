@@ -251,6 +251,8 @@ export const createSessionSlice: StateCreator<any, [], [], SessionSlice> = (set,
       }));
     } catch (err) {
       set({ error: String(err), loading: false });
+      // 把失败抛给调用方（如欢迎页），由页面决定是否引导初始化 Git 或提示。
+      throw err;
     }
   },
 
