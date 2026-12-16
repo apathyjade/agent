@@ -17,6 +17,7 @@ import { type RuntimeSlice, createRuntimeSlice } from './runtimeSlice';
 import { type WorkflowSlice, createWorkflowSlice } from './workflowSlice';
 import { type LifecycleSlice, createLifecycleSlice } from './lifecycleSlice';
 import { type PromptSlice, createPromptSlice } from './promptSlice';
+import { type ShellProcessSlice, createShellProcessSlice } from './shellProcessSlice';
 
 export type { Toast } from './uiSlice';
 
@@ -42,6 +43,7 @@ export type AppState = UISlice &
   WorkflowSlice &
   LifecycleSlice &
   PromptSlice &
+  ShellProcessSlice &
   StreamSlice & {
     summaries: SessionSummary[];
     fetchSummaries: (sessionId: string) => Promise<void>;
@@ -67,6 +69,7 @@ export const useStore = create<AppState>()((set, get, store) => ({
   ...createWorkflowSlice(set, get, store),
   ...createLifecycleSlice(set, get, store),
   ...createPromptSlice(set, get, store),
+  ...createShellProcessSlice(set, get, store),
 
   summaries: [],
 
