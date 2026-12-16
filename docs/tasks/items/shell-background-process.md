@@ -1,9 +1,11 @@
 ---
 type: task
-status: 进行中
+status: 待验收
+req: "[[prd/shell-approval-inline-confirm]]"
 id: shell-background-process#1
 change: shell-background-process
-progress: 0/5
+progress: 5/5
+verified: e56584b
 ---
 # shell 后台运行与进程管理
 
