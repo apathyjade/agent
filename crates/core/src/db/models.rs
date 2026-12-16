@@ -104,6 +104,18 @@ pub struct Session {
     /// 子代理会话保存的意图简报 JSON；`None` 表示未提供或非子代理会话。
     #[serde(default)]
     pub subagent_brief: Option<String>,
+    /// 会话分支的基线分支名（创建会话时项目当前分支）；旧会话为 `None`。
+    #[serde(default)]
+    pub base_branch: Option<String>,
+    /// 会话分支的基线提交 sha；旧会话为 `None`。
+    #[serde(default)]
+    pub base_commit: Option<String>,
+    /// 会话独占的分支名（如 `ai/<session_id>`）；旧会话为 `None`。
+    #[serde(default)]
+    pub branch: Option<String>,
+    /// 会话 worktree 目录路径；旧会话为 `None`。
+    #[serde(default)]
+    pub worktree_path: Option<String>,
 }
 
 /// [`Session::kind`] 的默认值；旧数据与未显式设置时都是主会话。
@@ -676,6 +688,10 @@ mod tests {
             kind: "primary".to_string(),
             task_mode: "auto".to_string(),
             subagent_brief: None,
+            base_branch: None,
+            base_commit: None,
+            branch: None,
+            worktree_path: None,
         }
     }
 

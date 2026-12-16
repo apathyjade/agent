@@ -783,6 +783,24 @@ impl Database {
             conn.execute_batch("ALTER TABLE sessions ADD COLUMN subagent_brief TEXT;")?;
         }
 
+        // 迁移 v17：为 sessions 增加会话 Git 绑定列；旧会话一律为 NULL。
+        let has_git_binding = conn
+            .query_row(
+                "SELECT COUNT(*) FROM pragma_table_info('sessions') WHERE name='base_branch'",
+                [],
+                |row| row.get::<_, i32>(0),
+            )
+            .unwrap_or(0);
+
+        if has_git_binding == 0 {
+            conn.execute_batch(
+                "ALTER TABLE sessions ADD COLUMN base_branch TEXT;
+                 ALTER TABLE sessions ADD COLUMN base_commit TEXT;
+                 ALTER TABLE sessions ADD COLUMN branch TEXT;
+                 ALTER TABLE sessions ADD COLUMN worktree_path TEXT;",
+            )?;
+        }
+
         // 迁移 v5：为尚未建立索引的历史记忆重建 FTS5 索引。
         // FTS 表刚在 init_tables 中创建（或上次运行就已存在），
         // 因此这里只需判断“memories 有数据而 FTS 索引为空”的情况。
@@ -1127,7 +1145,7 @@ impl Database {
     /// 取归属某项目的会话，按 `updated_at` 倒序。
     pub fn get_sessions_by_project(&self, project_id: &str) -> Result<Vec<Session>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, title, model_id, system_prompt, persona_id, config, title_source, archived, created_at, updated_at, mode, execution_status, active_plan_id, project_id, intent_domain_id, intent_domain_mode, provider, parent_session_id, agent_id, kind, task_mode, subagent_brief
+            "SELECT id, title, model_id, system_prompt, persona_id, config, title_source, archived, created_at, updated_at, mode, execution_status, active_plan_id, project_id, intent_domain_id, intent_domain_mode, provider, parent_session_id, agent_id, kind, task_mode, subagent_brief, base_branch, base_commit, branch, worktree_path
              FROM sessions WHERE project_id = ?1 ORDER BY updated_at DESC",
         )?;
         let sessions = stmt
@@ -1160,6 +1178,10 @@ impl Database {
                     kind: row.get(19)?,
                     task_mode: row.get(20)?,
                     subagent_brief: row.get(21)?,
+                    base_branch: row.get(22)?,
+                    base_commit: row.get(23)?,
+                    branch: row.get(24)?,
+                    worktree_path: row.get(25)?,
                 })
             })?
             .collect::<std::result::Result<Vec<_>, _>>()?;
@@ -1199,6 +1221,10 @@ mod tests {
             kind: "primary".to_string(),
             task_mode: "auto".to_string(),
             subagent_brief: None,
+            base_branch: None,
+            base_commit: None,
+            branch: None,
+            worktree_path: None,
         }
     }
 
@@ -1443,6 +1469,92 @@ mod tests {
             )
             .unwrap();
         assert_eq!(columns, 1, "升级后 sessions 必须存在 subagent_brief 列");
+    }
+
+    #[test]
+    fn session_git_binding_round_trips_and_child_inherits() {
+        let db = Database::new_test().expect("in-memory db");
+        let mut parent = mk_session("git-parent");
+        parent.base_branch = Some("main".to_string());
+        parent.base_commit = Some("abc123".to_string());
+        parent.branch = Some("ai/git-parent".to_string());
+        parent.worktree_path = Some("/tmp/worktrees/git-parent".to_string());
+        db.create_session(&parent).expect("create parent");
+
+        let loaded = db
+            .get_session("git-parent")
+            .expect("get session")
+            .expect("session exists");
+        assert_eq!(loaded.base_branch.as_deref(), Some("main"));
+        assert_eq!(loaded.base_commit.as_deref(), Some("abc123"));
+        assert_eq!(loaded.branch.as_deref(), Some("ai/git-parent"));
+        assert_eq!(
+            loaded.worktree_path.as_deref(),
+            Some("/tmp/worktrees/git-parent")
+        );
+
+        // 子会话继承父会话的 Git 绑定字段与 project_id。
+        let child = db
+            .create_subagent_session("git-parent", "reviewer", "子会话", "model-a", "test", None)
+            .expect("create child");
+        assert_eq!(child.base_branch.as_deref(), Some("main"));
+        assert_eq!(child.base_commit.as_deref(), Some("abc123"));
+        assert_eq!(child.branch.as_deref(), Some("ai/git-parent"));
+        assert_eq!(
+            child.worktree_path.as_deref(),
+            Some("/tmp/worktrees/git-parent")
+        );
+
+        // set_session_git_binding 覆盖 4 列并可读回。
+        db.set_session_git_binding(
+            "git-parent",
+            Some("ai/new"),
+            Some("develop"),
+            Some("def456"),
+            Some("/tmp/worktrees/new"),
+        )
+        .expect("set binding");
+        let updated = db
+            .get_session("git-parent")
+            .expect("get session")
+            .expect("session exists");
+        assert_eq!(updated.branch.as_deref(), Some("ai/new"));
+        assert_eq!(updated.base_branch.as_deref(), Some("develop"));
+        assert_eq!(updated.base_commit.as_deref(), Some("def456"));
+        assert_eq!(updated.worktree_path.as_deref(), Some("/tmp/worktrees/new"));
+    }
+
+    #[test]
+    fn migrates_sessions_git_binding_columns_from_old_schema() {
+        let conn = Connection::open_in_memory().unwrap();
+        Database::init_tables(&conn).unwrap();
+        conn.execute(
+            "INSERT INTO sessions (id, title, model_id, created_at, updated_at, task_mode)
+             VALUES ('legacy-git', '旧会话', 'gpt-x', ?1, ?1, 'auto')",
+            params![TEST_TS],
+        )
+        .unwrap();
+        Database::migrate_tables(&conn).unwrap();
+        Database::migrate_tables(&conn).unwrap();
+
+        let columns: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM pragma_table_info('sessions') WHERE name IN ('base_branch', 'base_commit', 'branch', 'worktree_path')",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(columns, 4, "升级后 sessions 必须存在 4 个 Git 绑定列");
+
+        let db = Database { conn };
+        let loaded = db
+            .get_session("legacy-git")
+            .expect("get session")
+            .expect("session exists");
+        assert!(loaded.base_branch.is_none());
+        assert!(loaded.base_commit.is_none());
+        assert!(loaded.branch.is_none());
+        assert!(loaded.worktree_path.is_none());
     }
 
     #[test]

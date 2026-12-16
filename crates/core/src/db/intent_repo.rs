@@ -1101,6 +1101,10 @@ mod tests {
             kind: "primary".to_string(),
             task_mode: "auto".to_string(),
             subagent_brief: None,
+            base_branch: None,
+            base_commit: None,
+            branch: None,
+            worktree_path: None,
         }
     }
 

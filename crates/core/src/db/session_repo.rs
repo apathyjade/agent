@@ -19,9 +19,9 @@ impl Database {
     /// （即新会话的默认领域）；其余字段按传入值原样写入。只影响这一列，不做其他联动。
     pub fn create_session(&self, sess: &Session) -> Result<()> {
         self.conn.execute(
-            "INSERT INTO sessions (id, title, model_id, system_prompt, persona_id, config, title_source, archived, created_at, updated_at, mode, execution_status, active_plan_id, project_id, intent_domain_id, intent_domain_mode, provider, parent_session_id, agent_id, kind, task_mode, subagent_brief)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, COALESCE(?15, (SELECT id FROM intent_domains WHERE is_active = 1 LIMIT 1)), ?16, ?17, ?18, ?19, ?20, ?21, ?22)",
-            params![sess.id, sess.title, sess.model_id, sess.system_prompt, sess.persona_id, sess.config, sess.title_source, sess.archived as i32, sess.created_at, sess.updated_at, sess.mode, sess.execution_status, sess.active_plan_id, sess.project_id, sess.intent_domain_id, sess.intent_domain_mode, sess.provider, sess.parent_session_id, sess.agent_id, sess.kind, sess.task_mode, sess.subagent_brief],
+            "INSERT INTO sessions (id, title, model_id, system_prompt, persona_id, config, title_source, archived, created_at, updated_at, mode, execution_status, active_plan_id, project_id, intent_domain_id, intent_domain_mode, provider, parent_session_id, agent_id, kind, task_mode, subagent_brief, base_branch, base_commit, branch, worktree_path)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, COALESCE(?15, (SELECT id FROM intent_domains WHERE is_active = 1 LIMIT 1)), ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26)",
+            params![sess.id, sess.title, sess.model_id, sess.system_prompt, sess.persona_id, sess.config, sess.title_source, sess.archived as i32, sess.created_at, sess.updated_at, sess.mode, sess.execution_status, sess.active_plan_id, sess.project_id, sess.intent_domain_id, sess.intent_domain_mode, sess.provider, sess.parent_session_id, sess.agent_id, sess.kind, sess.task_mode, sess.subagent_brief, sess.base_branch, sess.base_commit, sess.branch, sess.worktree_path],
         )?;
         Ok(())
     }
@@ -47,6 +47,11 @@ impl Database {
             .and_then(|item| item.intent_domain_id.clone());
         let intent_domain_mode =
             normalize_intent_domain_mode(intent_domain_id.as_deref(), "none");
+        // 子会话共享父会话的分支与 worktree，不另建分支。
+        let base_branch = parent.as_ref().and_then(|item| item.base_branch.clone());
+        let base_commit = parent.as_ref().and_then(|item| item.base_commit.clone());
+        let branch = parent.as_ref().and_then(|item| item.branch.clone());
+        let worktree_path = parent.as_ref().and_then(|item| item.worktree_path.clone());
         let now = chrono::Utc::now().to_rfc3339();
         let session = Session {
             id: uuid::Uuid::new_v4().to_string(),
@@ -71,6 +76,10 @@ impl Database {
             kind: "subagent".to_string(),
             task_mode: "auto".to_string(),
             subagent_brief: brief.map(str::to_string),
+            base_branch,
+            base_commit,
+            branch,
+            worktree_path,
         };
         self.create_session(&session)?;
         self.get_session(&session.id)?.ok_or_else(|| {
@@ -81,7 +90,7 @@ impl Database {
     /// 按父会话 id 列出子会话，按创建时间升序。
     pub fn child_sessions(&self, parent_session_id: &str) -> Result<Vec<Session>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, title, model_id, system_prompt, persona_id, config, title_source, archived, created_at, updated_at, mode, execution_status, active_plan_id, project_id, intent_domain_id, intent_domain_mode, provider, parent_session_id, agent_id, kind, task_mode, subagent_brief FROM sessions WHERE parent_session_id = ?1 ORDER BY created_at ASC",
+            "SELECT id, title, model_id, system_prompt, persona_id, config, title_source, archived, created_at, updated_at, mode, execution_status, active_plan_id, project_id, intent_domain_id, intent_domain_mode, provider, parent_session_id, agent_id, kind, task_mode, subagent_brief, base_branch, base_commit, branch, worktree_path FROM sessions WHERE parent_session_id = ?1 ORDER BY created_at ASC",
         )?;
         let sessions = stmt
             .query_map(params![parent_session_id], |row| {
@@ -113,6 +122,10 @@ impl Database {
                     kind: row.get(19)?,
                     task_mode: row.get(20)?,
                     subagent_brief: row.get(21)?,
+                    base_branch: row.get(22)?,
+                    base_commit: row.get(23)?,
+                    branch: row.get(24)?,
+                    worktree_path: row.get(25)?,
                 })
             })?
             .collect::<std::result::Result<Vec<_>, _>>()?;
@@ -122,7 +135,7 @@ impl Database {
     /// 列出全部会话（含已归档），按 `updated_at` 倒序。
     pub fn list_sessions(&self) -> Result<Vec<Session>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, title, model_id, system_prompt, persona_id, config, title_source, archived, created_at, updated_at, mode, execution_status, active_plan_id, project_id, intent_domain_id, intent_domain_mode, provider, parent_session_id, agent_id, kind, task_mode, subagent_brief FROM sessions ORDER BY updated_at DESC",
+            "SELECT id, title, model_id, system_prompt, persona_id, config, title_source, archived, created_at, updated_at, mode, execution_status, active_plan_id, project_id, intent_domain_id, intent_domain_mode, provider, parent_session_id, agent_id, kind, task_mode, subagent_brief, base_branch, base_commit, branch, worktree_path FROM sessions ORDER BY updated_at DESC",
         )?;
         let sessions = stmt
             .query_map([], |row| {
@@ -154,6 +167,10 @@ impl Database {
                     kind: row.get(19)?,
                     task_mode: row.get(20)?,
                     subagent_brief: row.get(21)?,
+                    base_branch: row.get(22)?,
+                    base_commit: row.get(23)?,
+                    branch: row.get(24)?,
+                    worktree_path: row.get(25)?,
                 })
             })?
             .collect::<std::result::Result<Vec<_>, _>>()?;
@@ -163,7 +180,7 @@ impl Database {
     /// 按 id 取会话；不存在返回 `None`。
     pub fn get_session(&self, id: &str) -> Result<Option<Session>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, title, model_id, system_prompt, persona_id, config, title_source, archived, created_at, updated_at, mode, execution_status, active_plan_id, project_id, intent_domain_id, intent_domain_mode, provider, parent_session_id, agent_id, kind, task_mode, subagent_brief FROM sessions WHERE id = ?1",
+            "SELECT id, title, model_id, system_prompt, persona_id, config, title_source, archived, created_at, updated_at, mode, execution_status, active_plan_id, project_id, intent_domain_id, intent_domain_mode, provider, parent_session_id, agent_id, kind, task_mode, subagent_brief, base_branch, base_commit, branch, worktree_path FROM sessions WHERE id = ?1",
         )?;
         let sess = stmt
             .query_row(params![id], |row| {
@@ -195,6 +212,10 @@ impl Database {
                     kind: row.get(19)?,
                     task_mode: row.get(20)?,
                     subagent_brief: row.get(21)?,
+                    base_branch: row.get(22)?,
+                    base_commit: row.get(23)?,
+                    branch: row.get(24)?,
+                    worktree_path: row.get(25)?,
                 })
             })
             .optional()?;
@@ -269,6 +290,22 @@ impl Database {
         self.conn.execute(
             "UPDATE sessions SET subagent_brief = ?2 WHERE id = ?1",
             params![id, brief],
+        )?;
+        Ok(())
+    }
+
+    /// 写入会话的 Git 绑定字段，并把 `updated_at` 刷新为当前时间。
+    pub fn set_session_git_binding(
+        &self,
+        id: &str,
+        branch: Option<&str>,
+        base_branch: Option<&str>,
+        base_commit: Option<&str>,
+        worktree_path: Option<&str>,
+    ) -> Result<()> {
+        self.conn.execute(
+            "UPDATE sessions SET branch = ?1, base_branch = ?2, base_commit = ?3, worktree_path = ?4, updated_at = datetime('now') WHERE id = ?5",
+            params![branch, base_branch, base_commit, worktree_path, id],
         )?;
         Ok(())
     }
