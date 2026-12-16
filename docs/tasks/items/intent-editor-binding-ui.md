@@ -1,9 +1,13 @@
 ---
 type: task
-status: 待办
+status: 已完成
 req: "[[prd/intent-task-binding-refactor]]"
 id: intent-editor-binding-ui#1
 dep: [intent-skill-scope-axis#1]
+change: intent-task-binding-refactor
+progress: 1/1
+verified: e355992
+completed: 2026-12-16
 ---
 # 意图编辑器绑定技能/MCP/工具
 

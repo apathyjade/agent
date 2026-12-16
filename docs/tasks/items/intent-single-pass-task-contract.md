@@ -1,8 +1,12 @@
 ---
 type: task
-status: 待办
+status: 已完成
 req: "[[prd/intent-task-binding-refactor]]"
 id: intent-single-pass-task-contract#1
+change: intent-task-binding-refactor
+progress: 1/1
+verified: e355992
+completed: 2026-12-16
 ---
 # 单段产出任务清单契约
 

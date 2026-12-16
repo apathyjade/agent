@@ -1,9 +1,13 @@
 ---
 type: task
-status: 待办
+status: 已完成
 req: "[[prd/intent-task-binding-refactor]]"
 id: intent-task-list-persistence#1
 dep: [intent-single-pass-task-contract#1, intent-deterministic-materialize#1]
+change: intent-task-binding-refactor
+progress: 1/1
+verified: e355992
+completed: 2026-12-16
 ---
 # 任务清单落库与评测适配
 
