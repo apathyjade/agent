@@ -8,6 +8,7 @@ pub mod base;
 pub mod convert;
 pub mod fetch;
 pub mod now;
+pub mod plan_dag;
 pub mod policy;
 pub mod registry;
 pub mod rig_tools;
