@@ -2975,12 +2975,37 @@ fn subagent_run_config(
     (agents, policy)
 }
 
-/// 本回合的任务工具条目：统一暴露 `todo_write`。
+/// 按任务模式装配条目；`plan_dag` 仅在注入执行器时提供。
+fn build_task_tool_entries(
+    mode: TaskMode,
+    turn_state: Arc<agent_engine::tools::task::TaskTurn>,
+    runner: Option<Arc<dyn agent_engine::tools::plan_dag::DagRunner>>,
+) -> Option<Vec<agent_engine::tools::convert::ToolEntry>> {
+    let extras: Vec<_> = crate::task_protocol::allowed_task_tools(mode)
+        .iter()
+        .filter_map(|name| match *name {
+            "todo_write" => Some(agent_engine::tools::convert::into_dynamic(
+                agent_engine::tools::todo_write::TodoWrite::new(turn_state.clone()),
+            )),
+            "plan_dag" => runner.as_ref().map(|runner| {
+                agent_engine::tools::convert::into_dynamic(
+                    agent_engine::tools::plan_dag::PlanDag::new(turn_state.clone(), runner.clone()),
+                )
+            }),
+            _ => None,
+        })
+        .collect();
+    (!extras.is_empty()).then_some(extras)
+}
+
+/// 本回合的任务工具条目：按任务模式注入 `todo_write` / `plan_dag`。
 ///
-/// 任务模式已收敛为 auto / todo；手动模式预置锁定。会话未显式设置时按 `auto` 处理。
+/// 同一回合的两种工具共享同一个 `TaskTurn` 以执行首次调用锁定；DAG 执行器
+/// 以当前回合上下文快照构造，节点在隔离的静默回合中运行。
 fn task_tool_entries(
     state: &AppState,
     turn: &PreparedTurn,
+    per_segment_turns: usize,
 ) -> Option<Vec<agent_engine::tools::convert::ToolEntry>> {
     let mode = TaskMode::parse(&turn.session.task_mode).unwrap_or_default();
     // 子会话不再向下编排；工具关闭时不注入任何任务工具。
@@ -2993,19 +3018,33 @@ fn task_tool_entries(
     ));
     let session_id = turn.session.id.clone();
     let turn_state = Arc::new(match mode {
-        TaskMode::Auto => agent_engine::tools::task::TaskTurn::new(session_id, store),
-        pinned => agent_engine::tools::task::TaskTurn::pinned(session_id, pinned, store),
+        TaskMode::Auto => agent_engine::tools::task::TaskTurn::new(session_id.clone(), store.clone()),
+        pinned => agent_engine::tools::task::TaskTurn::pinned(session_id.clone(), pinned, store.clone()),
     });
-    let extras: Vec<_> = crate::task_protocol::allowed_task_tools(mode)
-        .iter()
-        .filter_map(|name| match *name {
-            "todo_write" => Some(agent_engine::tools::convert::into_dynamic(
-                agent_engine::tools::todo_write::TodoWrite::new(turn_state.clone()),
-            )),
-            _ => None,
-        })
-        .collect();
-    (!extras.is_empty()).then_some(extras)
+    let runner: Option<Arc<dyn agent_engine::tools::plan_dag::DagRunner>> =
+        matches!(mode, TaskMode::Auto | TaskMode::Dag).then(|| {
+            let max_iterations = per_segment_turns.clamp(1, 100);
+            let (_, policy) = subagent_run_config(state, turn);
+            let context = crate::dag_runner::RunContext {
+                session_id,
+                model_id: turn.model_id.clone(),
+                workspace: turn.workspace.clone(),
+                tools_enabled: turn.tools_enabled,
+                tool_ceiling: turn.allowed_tools.clone(),
+                policy,
+                prompt_catalog: turn.prompt_catalog.clone(),
+                agents: state.agents.clone(),
+                providers: state.providers.clone(),
+                tools: state.tools.clone(),
+                max_iterations,
+            };
+            let executor = Arc::new(crate::dag_runner::HarnessNodeExecutor::new(
+                context.clone(),
+            ));
+            let runner = crate::dag_runner::HarnessDagRunner::new(store, context, executor);
+            Arc::new(runner) as Arc<dyn agent_engine::tools::plan_dag::DagRunner>
+        });
+    build_task_tool_entries(mode, turn_state, runner)
 }
 
 /// 读取会话当前待办载荷中未完成的事项；读取或解析失败时返回空列表。
@@ -3047,7 +3086,7 @@ fn build_tool_loop(
         .with_session_id(Some(turn.session.id.clone()))
         .with_policy(agent_policy)
         .with_subagent_agents(subagent_agents)
-        .with_task_extras(task_tool_entries(state, turn))
+        .with_task_extras(task_tool_entries(state, turn, max_turns))
         .with_max_iterations(max_turns);
     (loop_, max_turns)
 }
@@ -5084,5 +5123,191 @@ mod tests {
         }
         assert_eq!(pending_todos(&state, &session.id).await, vec!["跑测试"]);
         assert!(pending_todos(&state, "missing-session").await.is_empty());
+    }
+
+    /// 构造带独立目录的测试状态；返回值中的 `TempDir` 必须保活。
+    fn task_test_state() -> (tempfile::TempDir, AppState) {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let state = AppState::new(
+            Arc::new(agent_core::events::RecordingSink::default()),
+            crate::state::Paths {
+                data_dir: dir.path().join("data"),
+                config_dir: dir.path().join("config"),
+                resource_dir: dir.path().join("resource"),
+            },
+        )
+        .expect("state");
+        (dir, state)
+    }
+
+    /// 构造最简回合输入，仅覆盖任务工具注入所需字段。
+    fn task_test_turn(state: &AppState, task_mode: &str) -> PreparedTurn {
+        let mut session = test_session();
+        session.task_mode = task_mode.to_string();
+        PreparedTurn {
+            session,
+            policy: ExecutionPolicy {
+                intents: Vec::new(),
+                path: PathSelection::Fast,
+            },
+            path: PathSelection::Fast,
+            tools_enabled: true,
+            allowed_tools: None,
+            skill_appendix: None,
+            workspace: None,
+            model_id: "test-model".to_string(),
+            fast_messages: Vec::new(),
+            user_content: "test".to_string(),
+            turn_id: "turn-task-test".to_string(),
+            prompt_catalog: state.prompt_catalog(),
+        }
+    }
+
+    /// 只记录保存调用的任务存储。
+    #[derive(Default)]
+    struct RecordingTaskStore {
+        saves: std::sync::Mutex<Vec<(String, TaskMode, String)>>,
+    }
+
+    #[async_trait::async_trait]
+    impl agent_engine::tools::task::TaskStateStore for RecordingTaskStore {
+        async fn save(
+            &self,
+            session_id: &str,
+            mode: TaskMode,
+            payload: &str,
+        ) -> std::result::Result<(), String> {
+            self.saves
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .push((session_id.to_string(), mode, payload.to_string()));
+            Ok(())
+        }
+    }
+
+    /// 不应被调用的 DAG 执行器替身。
+    struct NeverDagRunner;
+
+    #[async_trait::async_trait]
+    impl agent_engine::tools::plan_dag::DagRunner for NeverDagRunner {
+        async fn run(
+            &self,
+            _session_id: &str,
+            _request: agent_engine::tools::plan_dag::DagRequest,
+        ) -> std::result::Result<String, String> {
+            Err("runner should not be invoked".to_string())
+        }
+    }
+
+    #[tokio::test]
+    async fn task_tool_entries_auto_injects_both_tools() {
+        let (_dir, state) = task_test_state();
+        let turn = task_test_turn(&state, "auto");
+        let entries = task_tool_entries(&state, &turn, 10).expect("auto 应注入任务工具");
+        let names: Vec<String> = entries.iter().map(|entry| entry.name()).collect();
+        assert_eq!(
+            names,
+            vec!["todo_write".to_string(), "plan_dag".to_string()]
+        );
+    }
+
+    #[tokio::test]
+    async fn task_tool_entries_pinned_injects_single_tool() {
+        let (_dir, state) = task_test_state();
+
+        let todo_turn = task_test_turn(&state, "todo");
+        let todo_entries =
+            task_tool_entries(&state, &todo_turn, 10).expect("todo 应注入 todo_write");
+        let todo_names: Vec<String> = todo_entries.iter().map(|entry| entry.name()).collect();
+        assert_eq!(todo_names, vec!["todo_write".to_string()]);
+
+        let dag_turn = task_test_turn(&state, "dag");
+        let dag_entries = task_tool_entries(&state, &dag_turn, 10).expect("dag 应注入 plan_dag");
+        let dag_names: Vec<String> = dag_entries.iter().map(|entry| entry.name()).collect();
+        assert_eq!(dag_names, vec!["plan_dag".to_string()]);
+    }
+
+    #[tokio::test]
+    async fn task_tool_entries_disabled_for_subagent_or_tools_off() {
+        let (_dir, state) = task_test_state();
+
+        let mut subagent = task_test_turn(&state, "auto");
+        subagent.session.kind = "subagent".to_string();
+        assert!(task_tool_entries(&state, &subagent, 10).is_none());
+
+        let mut tools_off = task_test_turn(&state, "auto");
+        tools_off.tools_enabled = false;
+        assert!(task_tool_entries(&state, &tools_off, 10).is_none());
+    }
+
+    #[tokio::test]
+    async fn update_session_task_mode_accepts_dag() {
+        let (_dir, state) = task_test_state();
+        let session = create_session(
+            &state,
+            "t".into(),
+            "test-model".into(),
+            String::new(),
+            None,
+            None,
+            None,
+        )
+        .await
+        .expect("session");
+
+        update_session_task_mode(&state, session.id.clone(), "dag".into())
+            .await
+            .expect("应接受 dag");
+        let stored = {
+            let db = state.db.lock().await;
+            db.get_session(&session.id)
+                .expect("查询会话")
+                .expect("会话应存在")
+        };
+        assert_eq!(stored.task_mode, "dag");
+
+        let err = update_session_task_mode(&state, session.id.clone(), "bogus".into())
+            .await
+            .expect_err("非法模式应报错");
+        assert!(err.to_string().contains("auto|todo|dag"), "err={err}");
+    }
+
+    #[tokio::test]
+    async fn dag_and_todo_share_turn_lock() {
+        let store = Arc::new(RecordingTaskStore::default());
+        let turn_state =
+            Arc::new(agent_engine::tools::task::TaskTurn::new("session-1", store.clone()));
+        let runner: Arc<dyn agent_engine::tools::plan_dag::DagRunner> = Arc::new(NeverDagRunner);
+        let entries = build_task_tool_entries(TaskMode::Auto, turn_state, Some(runner))
+            .expect("应注入任务工具");
+        let todo = entries
+            .iter()
+            .find(|entry| entry.name() == "todo_write")
+            .expect("todo_write 条目");
+        let dag = entries
+            .iter()
+            .find(|entry| entry.name() == "plan_dag")
+            .expect("plan_dag 条目");
+
+        todo.tool
+            .run(serde_json::json!({
+                "todos": [{"id": "1", "content": "步骤", "status": "pending"}]
+            }))
+            .await
+            .expect("todo_write 首次调用应成功");
+
+        let err = dag
+            .tool
+            .run(serde_json::json!({
+                "rationale": "r",
+                "nodes": [{"id": "a", "role": "editor", "instruction": "do"}],
+                "edges": []
+            }))
+            .await
+            .expect_err("同一回合已被 todo 锁定，plan_dag 必须拒绝");
+        assert!(
+            err.to_string().contains("任务模式已锁定为 'todo'"),
+            "err={err}"
+        );
     }
 }
