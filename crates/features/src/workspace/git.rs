@@ -276,6 +276,7 @@ impl GitIntegration {
         let tree = repo
             .find_tree(tree_id)
             .map_err(|e| AppError::Workspace(format!("Git find tree error: {e}")))?;
+        Self::ensure_identity(repo)?;
         let signature = repo.signature().map_err(|e| {
             AppError::Workspace(format!("git identity not configured: {e}"))
         })?;
@@ -284,6 +285,24 @@ impl GitIntegration {
             .commit(Some("HEAD"), &signature, &signature, message, &tree, &parents)
             .map_err(|e| AppError::Workspace(format!("Git commit error: {e}")))?;
         Ok(Some(oid.to_string()))
+    }
+
+    /// 仓库未配置 `user.name`/`user.email` 时写入本地兜底身份，避免初始化或提交失败。
+    fn ensure_identity(repo: &git2::Repository) -> Result<()> {
+        if repo.signature().is_ok() {
+            return Ok(());
+        }
+        let mut config = repo
+            .config()
+            .map_err(|e| AppError::Workspace(format!("Git config error: {e}")))?;
+        config
+            .set_str("user.name", "Agent")
+            .map_err(|e| AppError::Workspace(format!("Git config error: {e}")))?;
+        config
+            .set_str("user.email", "agent@local")
+            .map_err(|e| AppError::Workspace(format!("Git config error: {e}")))?;
+        log::warn!("git identity not configured; applied fallback identity (Agent <agent@local>)");
+        Ok(())
     }
 
     /// 在 `root` 初始化仓库（初始分支 `main`）并提交全部现有文件。
@@ -378,6 +397,9 @@ impl GitIntegration {
 
     /// 把 `branch` 合并进当前分支；冲突时回滚并返回冲突路径。
     pub fn merge_branch(&self, branch: &str) -> Result<MergeOutcome> {
+        if let Some(repo) = &self.repo {
+            Self::ensure_identity(repo)?;
+        }
         let out = self.run_git(&["merge", "--no-edit", branch])?;
         if out.success {
             let head = self.head()?.unwrap_or_default();
@@ -1098,6 +1120,19 @@ mod tests {
 
         let second = GitIntegration::init_repo(dir.path(), "init-again").unwrap();
         assert_eq!(first, second, "重复初始化应幂等返回当前 HEAD");
+    }
+
+    #[test]
+    fn test_commit_all_without_configured_identity_uses_fallback() {
+        let dir = TempDir::new().unwrap();
+        let _repo = git2::Repository::init(dir.path()).unwrap();
+        fs::write(dir.path().join("a.txt"), "a\n").unwrap();
+        let git = GitIntegration::open(dir.path()).unwrap();
+        // 本地未配置 user.name/user.email 时也应能提交（使用仓库本地兜底身份）。
+        let sha = git.commit_all("init without identity").unwrap();
+        assert!(sha.is_some());
+        assert!(!git.is_dirty().unwrap());
+        assert_eq!(git.head().unwrap(), sha);
     }
 
     #[test]
