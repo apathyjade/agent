@@ -10,7 +10,8 @@ import {
 import { useStore } from '../../store';
 import { MessageBubble, ToolCallCard } from './MessageBubble';
 import { SubagentCard } from './SubagentCard';
-import { buildSessionTimeline } from './sessionTimeline';
+import { SubagentDetailView } from './SubagentDetailView';
+import { buildSessionTimeline, type TimelineSubagentItem } from './sessionTimeline';
 import { ChatInput } from './ChatInput';
 import { ExecutionStatusBar } from '../management/ExecutionStatusBar';
 import { PlanTimeline } from './PlanTimeline';
@@ -105,15 +106,33 @@ export function ChatArea() {
 
   const [isNearBottom, setIsNearBottom] = useState(true);
   const [showScrollButton, setShowScrollButton] = useState(false);
+  const [subagentStack, setSubagentStack] = useState<TimelineSubagentItem[]>([]);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const messagesContainerRef = useRef<HTMLDivElement>(null);
   const autoScrollTimeoutRef = useRef<number | null>(null);
+  const savedScrollTopRef = useRef(0);
+
+  const viewingSubagent = subagentStack[subagentStack.length - 1] ?? null;
 
   const timeline = useMemo(
     () => buildSessionTimeline(messages, childSessions, summaries),
     [messages, childSessions, summaries],
   );
+
+  const openSubagent = useCallback(
+    (item: TimelineSubagentItem) => {
+      if (subagentStack.length === 0 && messagesContainerRef.current) {
+        savedScrollTopRef.current = messagesContainerRef.current.scrollTop;
+      }
+      setSubagentStack((stack) => [...stack, item]);
+    },
+    [subagentStack.length],
+  );
+
+  const handleSubagentBack = useCallback(() => {
+    setSubagentStack((stack) => stack.slice(0, -1));
+  }, []);
 
   // 仍在执行的调用显示在底部实时区；已落库的调用已进入时间线，不重复展示。
   const pendingToolCalls = useMemo(
@@ -138,17 +157,27 @@ export function ChatArea() {
   }, [isStreaming, messages.length]);
 
   useEffect(() => {
-    if (isNearBottom && (messages.length > 0 || streamingContent)) {
+    if (!viewingSubagent && isNearBottom && (messages.length > 0 || streamingContent)) {
       if (autoScrollTimeoutRef.current) clearTimeout(autoScrollTimeoutRef.current);
       autoScrollTimeoutRef.current = window.setTimeout(() => scrollToBottom('auto'), 50);
     }
     return () => {
       if (autoScrollTimeoutRef.current) clearTimeout(autoScrollTimeoutRef.current);
     };
-  }, [messages.length, streamingContent, activeToolCalls.length, isNearBottom, scrollToBottom]);
+  }, [messages.length, streamingContent, activeToolCalls.length, isNearBottom, scrollToBottom, viewingSubagent]);
+
+  // 返回主会话时恢复打开子页面前的滚动位置。
+  useEffect(() => {
+    if (subagentStack.length === 0 && savedScrollTopRef.current > 0 && messagesContainerRef.current) {
+      messagesContainerRef.current.scrollTop = savedScrollTopRef.current;
+    }
+  }, [subagentStack.length]);
 
   useEffect(() => {
-    if (currentSession?.id) fetchSummaries(currentSession.id);
+    if (currentSession?.id) {
+      setSubagentStack([]);
+      fetchSummaries(currentSession.id);
+    }
   }, [currentSession?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
@@ -241,7 +270,14 @@ export function ChatArea() {
         className="flex-1 overflow-y-auto relative"
       >
         <div className="px-6 py-6 max-w-4xl mx-auto">
-          {messages.length === 0 && !isStreaming && !loading && !error ? (
+          {viewingSubagent ? (
+            <SubagentDetailView
+              item={viewingSubagent}
+              backLabel={subagentStack.length > 1 ? '返回上一级' : '返回主会话'}
+              onBack={handleSubagentBack}
+              onOpenSubagent={openSubagent}
+            />
+          ) : messages.length === 0 && !isStreaming && !loading && !error ? (
             <div className="flex flex-col items-center justify-center py-24 text-center select-none">
               <Sparkles size={28} className="text-gray-300 dark:text-gray-600 mb-4" />
               <p className="text-sm text-gray-400 dark:text-gray-500 mb-1">暂无消息</p>
@@ -275,7 +311,7 @@ export function ChatArea() {
                     />
                   );
                 }
-                return <SubagentCard key={item.id} item={item} />;
+                return <SubagentCard key={item.id} item={item} onOpen={openSubagent} />;
               })}
 
               {/* Phase indicator */}

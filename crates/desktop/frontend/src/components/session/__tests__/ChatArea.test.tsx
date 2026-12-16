@@ -1,0 +1,149 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { ChatArea } from '../ChatArea';
+import { useStore } from '../../../store';
+import type { Message, Session } from '../../../types';
+
+vi.mock('../SessionLogPanel', () => ({ SessionLogPanel: () => null }));
+vi.mock('../TaskPanel', () => ({ TaskPanel: () => null }));
+vi.mock('../PlanTimeline', () => ({ PlanTimeline: () => null }));
+vi.mock('../../management/ExecutionStatusBar', () => ({ ExecutionStatusBar: () => null }));
+vi.mock('../SessionIntentSelector', () => ({ SessionIntentSelector: () => null }));
+vi.mock('../IntentResolvedBadge', () => ({
+  IntentResolvedBadge: () => null,
+  IntentUncertaintyNotice: () => null,
+}));
+vi.mock('../PlanConfirmDialog', () => ({ PlanConfirmDialog: () => null }));
+vi.mock('../ClarifyPrompt', () => ({ ClarifyPrompt: () => null }));
+vi.mock('../ToolApprovalBar', () => ({ ToolApprovalBar: () => null }));
+vi.mock('../ChatInput', () => ({ ChatInput: () => null }));
+
+const NOW = '2026-01-01T00:00:00Z';
+
+function makeSession(overrides: Partial<Session> = {}): Session {
+  return {
+    id: 's1',
+    title: '主会话',
+    model_id: 'm',
+    created_at: NOW,
+    updated_at: NOW,
+    kind: 'primary',
+    ...overrides,
+  };
+}
+
+function userMessage(content: string): Message {
+  return { id: `u-${content}`, session_id: 's1', role: 'user', content, created_at: NOW };
+}
+
+function subagentToolMessage(agent: string, childId: string): Message {
+  return {
+    id: `tool-${childId}`,
+    session_id: 's1',
+    role: 'tool',
+    tool_call_id: `call-${childId}`,
+    content: JSON.stringify({
+      name: 'subagent',
+      args: { agent, prompt: '查找入口' },
+      result: JSON.stringify({ session_id: childId }),
+      status: 'completed',
+    }),
+    created_at: NOW,
+  };
+}
+
+describe('ChatArea 子代理子页面切换', () => {
+  const fetchChildMessages = vi.fn();
+  const cancelChildSession = vi.fn();
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    Element.prototype.scrollIntoView = vi.fn();
+    useStore.setState({
+      currentSession: makeSession(),
+      messages: [userMessage('主会话内容'), subagentToolMessage('explorer', 'c1')],
+      loading: false,
+      error: null,
+      isStreaming: false,
+      streamingContent: '',
+      activeToolCalls: [],
+      currentPhase: null,
+      personas: [],
+      summaries: [],
+      currentTurnIntent: null,
+      clarifyPrompt: null,
+      childSessions: [makeSession({ id: 'c1', kind: 'subagent', parent_session_id: 's1', running: false })],
+      childMessagesBySession: {
+        c1: [{ id: 'c1-m1', session_id: 'c1', role: 'assistant', content: '子代理回复', created_at: NOW }],
+      },
+      planConfirmOpen: false,
+      planId: null,
+      planIntents: [],
+      planScope: null,
+      planConfirmLoading: false,
+      fetchSummaries: vi.fn(),
+      fetchChildSessions: vi.fn(),
+      fetchChildMessages,
+      cancelChildSession,
+      openSessionLog: vi.fn(),
+    });
+  });
+
+  it('点击子代理状态条进入子页面，返回后恢复主会话与滚动位置', async () => {
+    const user = userEvent.setup();
+    render(<ChatArea />);
+
+    expect(screen.getByText('主会话内容')).toBeTruthy();
+    const scroller = document.querySelector('.overflow-y-auto') as HTMLElement;
+    scroller.scrollTop = 120;
+
+    await user.click(screen.getByRole('button', { name: '子代理调用记录：explorer' }));
+
+    expect(screen.getByRole('button', { name: '返回主会话' })).toBeTruthy();
+    expect(screen.getByText('子代理回复')).toBeTruthy();
+    expect(screen.queryByText('主会话内容')).toBeNull();
+    expect(fetchChildMessages).not.toHaveBeenCalled();
+
+    scroller.scrollTop = 0;
+    await user.click(screen.getByRole('button', { name: '返回主会话' }));
+
+    await waitFor(() => expect(screen.getByText('主会话内容')).toBeTruthy());
+    expect(screen.queryByRole('button', { name: '返回主会话' })).toBeNull();
+    expect(scroller.scrollTop).toBe(120);
+  });
+
+  it('嵌套子代理返回上一级而非直接回主会话', async () => {
+    useStore.setState({
+      childMessagesBySession: {
+        c1: [
+          {
+            id: 'c1-sub',
+            session_id: 'c1',
+            role: 'tool',
+            tool_call_id: 'call-c2',
+            content: JSON.stringify({
+              name: 'subagent',
+              args: { agent: 'fixer', prompt: '修改代码' },
+              result: JSON.stringify({ session_id: 'c2' }),
+              status: 'completed',
+            }),
+            created_at: NOW,
+          },
+        ],
+        c2: [{ id: 'c2-m1', session_id: 'c2', role: 'assistant', content: '深层回复', created_at: NOW }],
+      },
+    });
+    const user = userEvent.setup();
+    render(<ChatArea />);
+
+    await user.click(screen.getByRole('button', { name: '子代理调用记录：explorer' }));
+    await user.click(screen.getByRole('button', { name: '子代理调用记录：fixer' }));
+
+    expect(screen.getByText('深层回复')).toBeTruthy();
+    expect(screen.getByRole('button', { name: '返回上一级' })).toBeTruthy();
+
+    await user.click(screen.getByRole('button', { name: '返回上一级' }));
+    expect(screen.getByRole('button', { name: '返回主会话' })).toBeTruthy();
+  });
+});
