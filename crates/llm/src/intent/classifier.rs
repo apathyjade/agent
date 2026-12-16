@@ -38,7 +38,7 @@ pub enum RerankOutcome {
     Unavailable,
 }
 
-/// 一次拆解里的单个意图项（已通过网络边界与候选校验）。
+/// 一次拆解里的单条任务：每个任务恰绑一个意图，顺序即执行顺序。
 #[derive(Debug, Clone, PartialEq)]
 pub struct DecomposedItem {
     pub intent_id: String,
@@ -565,10 +565,10 @@ pub fn build_bind_turn_intent_schema(candidates: &[IntentRecord]) -> serde_json:
     let ids: Vec<&str> = candidates.iter().map(|intent| intent.id.as_str()).collect();
     serde_json::json!({
         "type": "object",
-        "required": ["intents"],
+        "required": ["tasks"],
         "additionalProperties": false,
         "properties": {
-            "intents": {
+            "tasks": {
                 "type": "array",
                 "items": {
                     "type": "object",
@@ -676,7 +676,9 @@ pub fn parse_clarify_question_reply(reply: &str) -> Option<String> {
 /// - `intent_id` 不在候选集合内 → 丢弃该项；
 /// - `instruction` 为空 → 丢弃该项；
 /// - `confidence` 缺失或非数值 → 记 `0.0`；
-/// - 回复里没有可解析的 `intents` 数组 → 空列表（零意图）。
+/// - 回复里没有可解析的 `tasks`（兼容旧 `intents`）数组 → 空列表（零任务）。
+///
+/// 保留模型给出的顺序；同一意图允许多次出现（每个任务独立）。
 pub fn parse_decompose_reply(reply: &str, candidates: &[IntentRecord]) -> Vec<DecomposedItem> {
     let mut items: Vec<DecomposedItem> = Vec::new();
 
@@ -687,7 +689,11 @@ pub fn parse_decompose_reply(reply: &str, candidates: &[IntentRecord]) -> Vec<De
         let Ok(value) = serde_json::from_str::<serde_json::Value>(&reply[start..=end]) else {
             continue;
         };
-        let Some(entries) = value.get("intents").and_then(|v| v.as_array()) else {
+        let entries = value
+            .get("tasks")
+            .or_else(|| value.get("intents"))
+            .and_then(|v| v.as_array());
+        let Some(entries) = entries else {
             continue;
         };
 
@@ -711,9 +717,6 @@ pub fn parse_decompose_reply(reply: &str, candidates: &[IntentRecord]) -> Vec<De
                 .get("confidence")
                 .and_then(parse_confidence)
                 .unwrap_or(0.0);
-            if items.iter().any(|item| item.intent_id == intent_id) {
-                continue;
-            }
             items.push(DecomposedItem {
                 intent_id: intent_id.to_string(),
                 instruction,
@@ -1143,7 +1146,7 @@ mod tests {
     }
 
     #[test]
-    fn decompose_prompt_lists_candidates_and_zero_intent_contract() {
+    fn decompose_prompt_lists_candidates_and_zero_task_contract() {
         let catalog = agent_core::prompts::builtin_catalog();
         let prompt = build_decompose_prompt(&fixtures(), &catalog);
 
@@ -1153,29 +1156,27 @@ mod tests {
         assert!(prompt.contains("when: 把需求实现为代码"));
         assert!(prompt.contains("examples: 把这段改成异步"));
         assert!(
-            prompt.contains("{\"intents\": []}"),
-            "必须给出零意图的确定表达路径：{prompt}"
+            prompt.contains("{\"tasks\": []}"),
+            "必须给出零任务的确定表达路径：{prompt}"
         );
     }
 
     #[test]
-    fn decompose_prompt_encourages_listing_every_matching_intent() {
+    fn decompose_prompt_requests_ordered_task_list() {
         let catalog = agent_core::prompts::builtin_catalog();
         let prompt = build_decompose_prompt(&fixtures(), &catalog);
 
-        assert!(prompt.contains("不止一个"), "{prompt}");
-        assert!(prompt.contains("**每一个**"), "{prompt}");
         assert!(
-            prompt.contains("把同一个 id 列两次"),
-            "必须明确每个 id 至多出现一次：{prompt}"
+            prompt.contains("任务清单"),
+            "提示词必须要求产出任务清单：{prompt}"
         );
         assert!(
-            prompt.contains("只匹配到部分候选也算命中"),
-            "部分匹配也算匹配：{prompt}"
+            prompt.contains("每个任务") && prompt.contains("一个意图"),
+            "提示词必须要求每个任务恰绑一个意图：{prompt}"
         );
         assert!(
-            prompt.contains("与**所有**候选意图都无关"),
-            "零意图条件必须收窄成「与所有候选都无关」：{prompt}"
+            prompt.contains("顺序"),
+            "提示词必须要求按执行顺序排列任务：{prompt}"
         );
     }
 
@@ -1233,6 +1234,46 @@ mod tests {
         let items = parse_decompose_reply(reply, &fixtures());
 
         assert_eq!(items.len(), 1, "候选外的 id 必须被丢弃");
+        assert_eq!(items[0].intent_id, "builtin.software_dev.implement");
+    }
+
+    #[test]
+    fn parse_task_list_preserves_order() {
+        let reply = r#"{"tasks": [
+            {"intent_id": "builtin.software_dev.explain", "instruction": "先解释现状"},
+            {"intent_id": "builtin.software_dev.implement", "instruction": "再实现"}
+        ]}"#;
+
+        let items = parse_decompose_reply(reply, &fixtures());
+
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].intent_id, "builtin.software_dev.explain");
+        assert_eq!(items[1].intent_id, "builtin.software_dev.implement");
+    }
+
+    #[test]
+    fn parse_task_list_keeps_duplicate_intents_as_separate_tasks() {
+        let reply = r#"{"tasks": [
+            {"intent_id": "builtin.software_dev.implement", "instruction": "实现 A"},
+            {"intent_id": "builtin.software_dev.implement", "instruction": "实现 B"}
+        ]}"#;
+
+        let items = parse_decompose_reply(reply, &fixtures());
+
+        assert_eq!(items.len(), 2, "每个任务独立，同一意图可出现多次");
+        assert_eq!(items[0].instruction, "实现 A");
+        assert_eq!(items[1].instruction, "实现 B");
+    }
+
+    #[test]
+    fn legacy_intents_key_still_parses_as_tasks() {
+        let reply = r#"{"intents": [
+            {"intent_id": "builtin.software_dev.implement", "instruction": "实现"}
+        ]}"#;
+
+        let items = parse_decompose_reply(reply, &fixtures());
+
+        assert_eq!(items.len(), 1, "旧 intents 键必须容错读取");
         assert_eq!(items[0].intent_id, "builtin.software_dev.implement");
     }
 
@@ -1322,7 +1363,7 @@ mod tests {
     #[test]
     fn bind_turn_intent_schema_limits_ids_to_candidates() {
         let schema = build_bind_turn_intent_schema(&fixtures());
-        let ids = schema["properties"]["intents"]["items"]["properties"]["intent_id"]["enum"]
+        let ids = schema["properties"]["tasks"]["items"]["properties"]["intent_id"]["enum"]
             .as_array()
             .expect("intent_id 必须是枚举");
 
@@ -1333,7 +1374,7 @@ mod tests {
     #[test]
     fn bind_turn_intent_args_drop_unknown_ids_and_clamp_confidence() {
         let args = serde_json::json!({
-            "intents": [
+            "tasks": [
                 {"intent_id": "builtin.software_dev.implement", "instruction": "实现导出", "confidence": 2.5},
                 {"intent_id": "ghost.intent", "instruction": "越权", "confidence": 0.9}
             ]
@@ -1348,7 +1389,7 @@ mod tests {
 
     #[test]
     fn bind_turn_intent_args_without_intents_is_zero_intent() {
-        let args = serde_json::json!({ "intents": [] });
+        let args = serde_json::json!({ "tasks": [] });
 
         assert!(parse_bind_turn_intent_args(&args, &fixtures()).is_empty());
     }
