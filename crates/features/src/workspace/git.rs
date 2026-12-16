@@ -162,7 +162,7 @@ impl GitIntegration {
         let dirty_count = self.status()?.len();
         let has_remote = repo
             .remotes()
-            .map(|remotes| remotes.len() > 0)
+            .map(|remotes| !remotes.is_empty())
             .unwrap_or(false);
 
         let mut ahead = 0usize;
