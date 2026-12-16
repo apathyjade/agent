@@ -108,6 +108,9 @@ Profile 随 L2 一起保存 `fingerprints`（`sha256`）。指纹由三组信号
   （`model.get_default_model` / `model.set_default_model`，不继承触发会话的模型）；
   刷新任务由应用 / 服务运行时持有，**不绑定触发会话**——触发会话取消或删除不会中止刷新；
   单飞表按 workspace root 为 key。实现走现有模型调用通路（由 builder 定接线点）。
+- **审批（用户决定）**：每次 L2 生成 / 刷新**都走工具审批门**
+  （复用 `ToolPolicy` / `ApprovalGate`）确认后才调用模型；用户拒绝或未确认时只返回
+  L1 最新事实 + `stale: true` 与提示，不发起模型调用。
 - **无 workspace 绑定**：工具直接返回明确错误（不执行刷新）。
 
 ### 5.4 工具接口
@@ -134,6 +137,7 @@ Profile 随 L2 一起保存 `fingerprints`（`sha256`）。指纹由三组信号
 - 后台刷新用应用默认模型配置，任务生命周期独立于触发会话，按 workspace root 单飞。
 - 刷新失败按 `last_failed_fingerprint` + 冷却期退避，指纹再变立即重试。
 - 无 workspace 绑定时工具返回明确错误。
+- 每次 L2 生成 / 刷新走审批确认（用户选定）。
 
 ## 7. 留给 builder 决定的
 
