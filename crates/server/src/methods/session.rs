@@ -93,25 +93,9 @@ pub async fn archive_session(state: &AppState, params: &Value) -> Result<Value, 
     let commit_message = optional_str(params, "commit_message")?;
     // 归档实现内部跨 await 持有 git2 Repository，返回的 future 不是 Send；
     // 在独立线程的单线程运行时上执行，避免连接任务的 Send 约束报错。
-    let outcome = std::thread::scope(|scope| {
-        scope
-            .spawn(move || -> Result<agent_api::session::ArchiveOutcome, RpcError> {
-                let runtime = tokio::runtime::Builder::new_current_thread()
-                    .enable_all()
-                    .build()
-                    .map_err(|error| {
-                        RpcError::new(
-                            codes::INTERNAL,
-                            format!("failed to build archive runtime: {error}"),
-                        )
-                    })?;
-                runtime
-                    .block_on(agent_api::session::archive_session(state, id, commit_message))
-                    .map_err(internal)
-            })
-            .join()
-            .map_err(|_| RpcError::new(codes::INTERNAL, "archive worker panicked".to_string()))?
-    })?;
+    let outcome = agent_api::session::archive_session(state, id, commit_message)
+        .await
+        .map_err(internal)?;
     serde_json::to_value(outcome).map_err(|error| serialization_failure(&error))
 }
 

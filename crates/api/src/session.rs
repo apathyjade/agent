@@ -470,14 +470,117 @@ struct BranchMergedPayload<'a> {
     changed_paths: &'a [String],
 }
 
-/// 归档成功后清理 worktree 与分支，并把会话标记为已归档。
-async fn finish_archive(
-    state: &AppState,
-    main_git: &GitIntegration,
+/// 归档 Git 阶段的结果（同步阶段内创建并释放 git 句柄，不跨 await 持有）。
+enum ArchiveGitStep {
+    Conflict { paths: Vec<String> },
+    NothingToMerge,
+    Merged {
+        merge_commit: String,
+        changed_paths: Vec<String>,
+        fast_forward: bool,
+    },
+}
+
+/// 同步执行归档的 Git 阶段：提交 worktree 改动、预检主工作区、合并会话分支。
+///
+/// `GitIntegration` 持有非 `Send` 的 `git2::Repository`，必须在本函数内创建并
+/// 释放，不能跨 `.await` 持有。
+#[allow(clippy::too_many_arguments)]
+fn prepare_archive_git(
+    project_root: &std::path::Path,
     worktree_path: &std::path::Path,
     branch: &str,
+    base_branch: &str,
+    base_commit: &str,
+    title: &str,
     id: &str,
+    commit_message: Option<String>,
+) -> Result<ArchiveGitStep> {
+    let main_git = GitIntegration::open(project_root)?;
+    let worktree_git = GitIntegration::open(worktree_path)?;
+
+    // 1) 自动提交 worktree 未提交改动。
+    if worktree_path.is_dir() && worktree_git.is_dirty()? {
+        let message = commit_message
+            .filter(|m| !m.trim().is_empty())
+            .unwrap_or_else(|| format!("session: {title} ({id})"));
+        worktree_git.commit_all(&message)?;
+    }
+
+    // 2) 预检主工作区：必须在基线分支且干净（不自动 switch / stash）。
+    let current = main_git.current_branch()?;
+    if current.as_deref() != Some(base_branch) {
+        return Err(AppError::Workspace(format!(
+            "main workspace is not on base branch '{base_branch}'; switch back before archiving"
+        )));
+    }
+    if main_git.is_dirty()? {
+        return Err(AppError::Workspace(
+            "main workspace has uncommitted changes; commit or stash them manually before archiving"
+                .to_string(),
+        ));
+    }
+
+    // 3) 判断会话分支是否确有新提交。
+    let worktree_head = worktree_git.head()?.unwrap_or_else(|| base_commit.to_string());
+    let worktree_changes = if worktree_git.is_repo() {
+        worktree_git
+            .changed_paths_between(base_commit, &worktree_head)
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    let main_head = main_git.head()?;
+    if worktree_changes.is_empty()
+        && worktree_head == base_commit
+        && main_head.as_deref() == Some(base_commit)
+    {
+        return Ok(ArchiveGitStep::NothingToMerge);
+    }
+
+    // 4) 合并会话分支回基线分支。
+    match main_git.merge_branch(branch)? {
+        MergeOutcome::Conflict { paths } => Ok(ArchiveGitStep::Conflict { paths }),
+        MergeOutcome::UpToDate { head } => {
+            let changed_paths = main_git
+                .changed_paths_between(base_commit, &head)
+                .unwrap_or_default();
+            if changed_paths.is_empty() {
+                Ok(ArchiveGitStep::NothingToMerge)
+            } else {
+                Ok(ArchiveGitStep::Merged {
+                    merge_commit: head,
+                    changed_paths,
+                    fast_forward: false,
+                })
+            }
+        }
+        MergeOutcome::MergeCommit { merge_commit } => {
+            let changed_paths = main_git.changed_paths_between(base_commit, &merge_commit)?;
+            Ok(ArchiveGitStep::Merged {
+                merge_commit,
+                changed_paths,
+                fast_forward: false,
+            })
+        }
+        MergeOutcome::FastForward { merge_commit } => {
+            let changed_paths = main_git.changed_paths_between(base_commit, &merge_commit)?;
+            Ok(ArchiveGitStep::Merged {
+                merge_commit,
+                changed_paths,
+                fast_forward: true,
+            })
+        }
+    }
+}
+
+/// 归档成功后清理 worktree 与分支（同步阶段，同样不跨 await）。
+fn cleanup_archive_git(
+    project_root: &std::path::Path,
+    worktree_path: &std::path::Path,
+    branch: &str,
 ) -> Result<()> {
+    let main_git = GitIntegration::open(project_root)?;
     if let Err(error) = main_git.remove_worktree(worktree_path) {
         log::warn!(
             "failed to remove worktree '{}': {}",
@@ -485,9 +588,7 @@ async fn finish_archive(
             error
         );
     }
-    main_git.delete_branch(branch)?;
-    let db = state.db.lock().await;
-    db.set_session_archived(id, true)
+    main_git.delete_branch(branch)
 }
 
 /// 发出 `branch_merged` 事件并通知概况服务记录变更信号。
@@ -578,124 +679,65 @@ pub async fn archive_session(
         std::path::PathBuf::from(&project.path)
     };
 
-    let main_git = GitIntegration::open(&project_root)?;
     let worktree_path = std::path::PathBuf::from(&worktree_string);
-    let worktree_git = GitIntegration::open(&worktree_path)?;
 
-    // 1) 自动提交 worktree 未提交改动。
-    if worktree_path.is_dir() && worktree_git.is_dirty()? {
-        let message = commit_message
-            .filter(|m| !m.trim().is_empty())
-            .unwrap_or_else(|| format!("session: {} ({})", session.title, session.id));
-        worktree_git.commit_all(&message)?;
-    }
+    let step = prepare_archive_git(
+        &project_root,
+        &worktree_path,
+        &branch,
+        &base_branch,
+        &base_commit,
+        &session.title,
+        &session.id,
+        commit_message,
+    )?;
 
-    // 2) 预检主工作区：必须在基线分支且干净（不自动 switch / stash）。
-    let current = main_git.current_branch()?;
-    if current.as_deref() != Some(base_branch.as_str()) {
-        return Err(AppError::Workspace(format!(
-            "main workspace is not on base branch '{base_branch}'; switch back before archiving"
-        )));
-    }
-    if main_git.is_dirty()? {
-        return Err(AppError::Workspace(
-            "main workspace has uncommitted changes; commit or stash them manually before archiving"
-                .to_string(),
-        ));
-    }
-
-    // 3) 判断会话分支是否确有新提交。
-    let worktree_head = worktree_git.head()?.unwrap_or_else(|| base_commit.clone());
-    let worktree_changes = if worktree_git.is_repo() {
-        worktree_git
-            .changed_paths_between(&base_commit, &worktree_head)
-            .unwrap_or_default()
-    } else {
-        Vec::new()
-    };
-    let main_head = main_git.head()?;
-    if worktree_changes.is_empty()
-        && worktree_head == base_commit
-        && main_head.as_deref() == Some(base_commit.as_str())
-    {
-        finish_archive(state, &main_git, &worktree_path, &branch, &id).await?;
-        return Ok(ArchiveOutcome::NothingToMerge {
-            target_branch: base_branch,
-        });
-    }
-
-    // 4) 合并会话分支回基线分支。
-    match main_git.merge_branch(&branch)? {
-        MergeOutcome::Conflict { paths } => Ok(ArchiveOutcome::Conflict {
+    match step {
+        ArchiveGitStep::Conflict { paths } => Ok(ArchiveOutcome::Conflict {
             paths,
             message: "合并冲突，已回滚主工作区；会话分支与 worktree 保留，请手动解决后重试"
                 .to_string(),
         }),
-        MergeOutcome::UpToDate { head } => {
-            let changed_paths = main_git
-                .changed_paths_between(&base_commit, &head)
-                .unwrap_or_default();
-            if changed_paths.is_empty() {
-                finish_archive(state, &main_git, &worktree_path, &branch, &id).await?;
-                Ok(ArchiveOutcome::NothingToMerge {
+        ArchiveGitStep::NothingToMerge => {
+            cleanup_archive_git(&project_root, &worktree_path, &branch)?;
+            let db = state.db.lock().await;
+            db.set_session_archived(&id, true)?;
+            Ok(ArchiveOutcome::NothingToMerge {
+                target_branch: base_branch,
+            })
+        }
+        ArchiveGitStep::Merged {
+            merge_commit,
+            changed_paths,
+            fast_forward,
+        } => {
+            record_branch_merged(
+                state,
+                &project_root,
+                &base_branch,
+                &branch,
+                &base_commit,
+                &merge_commit,
+                &changed_paths,
+            );
+            cleanup_archive_git(&project_root, &worktree_path, &branch)?;
+            let db = state.db.lock().await;
+            db.set_session_archived(&id, true)?;
+            if fast_forward {
+                Ok(ArchiveOutcome::FastForwarded {
                     target_branch: base_branch,
+                    base_commit,
+                    merge_commit,
+                    changed_paths,
                 })
             } else {
-                record_branch_merged(
-                    state,
-                    &project_root,
-                    &base_branch,
-                    &branch,
-                    &base_commit,
-                    &head,
-                    &changed_paths,
-                );
-                finish_archive(state, &main_git, &worktree_path, &branch, &id).await?;
                 Ok(ArchiveOutcome::Merged {
                     target_branch: base_branch,
                     base_commit,
-                    merge_commit: head,
+                    merge_commit,
                     changed_paths,
                 })
             }
-        }
-        MergeOutcome::MergeCommit { merge_commit } => {
-            let changed_paths = main_git.changed_paths_between(&base_commit, &merge_commit)?;
-            record_branch_merged(
-                state,
-                &project_root,
-                &base_branch,
-                &branch,
-                &base_commit,
-                &merge_commit,
-                &changed_paths,
-            );
-            finish_archive(state, &main_git, &worktree_path, &branch, &id).await?;
-            Ok(ArchiveOutcome::Merged {
-                target_branch: base_branch,
-                base_commit,
-                merge_commit,
-                changed_paths,
-            })
-        }
-        MergeOutcome::FastForward { merge_commit } => {
-            let changed_paths = main_git.changed_paths_between(&base_commit, &merge_commit)?;
-            record_branch_merged(
-                state,
-                &project_root,
-                &base_branch,
-                &branch,
-                &base_commit,
-                &merge_commit,
-                &changed_paths,
-            );
-            finish_archive(state, &main_git, &worktree_path, &branch, &id).await?;
-            Ok(ArchiveOutcome::FastForwarded {
-                target_branch: base_branch,
-                base_commit,
-                merge_commit,
-                changed_paths,
-            })
         }
     }
 }
