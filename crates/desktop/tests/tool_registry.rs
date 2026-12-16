@@ -118,8 +118,8 @@ fn test_active_empty_allowed_means_none() {
         registry.active(Some(&[])).is_empty(),
         "空白名单应表示没有工具可用"
     );
-    // 内置工具 = rig_tools 提供的条目 + 本项目注册的 shell/fetch/now/toolchain_status。
-    let expected = agent_engine::tools::rig_tools::tool_entries().len() + 4;
+    // 内置工具 = rig_tools 提供的条目 + 本项目注册的 shell/shell_output/shell_kill/fetch/now/toolchain_status。
+    let expected = agent_engine::tools::rig_tools::tool_entries().len() + 6;
     assert_eq!(
         registry.active(None).len(),
         expected,

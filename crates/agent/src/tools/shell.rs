@@ -38,6 +38,9 @@ pub struct ShellArgs {
     pub cwd: Option<String>,
     /// 超时秒数；省略时使用默认超时（300 秒）。
     pub timeout_secs: Option<u64>,
+    /// 是否后台运行；`true` 时立即返回进程句柄，不等待退出。
+    #[serde(default)]
+    pub background: Option<bool>,
 }
 
 /// 跨平台 shell 工具。
@@ -45,6 +48,10 @@ pub struct ShellArgs {
 pub struct Shell {
     /// 工作区根目录：未指定 `cwd` 时用它，相对 `cwd` 也以它为基准；`None` 为进程 CWD。
     pub base: Option<std::path::PathBuf>,
+    /// 后台进程表；`None` 时后台运行不可用。
+    pub procs: Option<std::sync::Arc<crate::tools::shell_process::ShellProcesses>>,
+    /// 所属会话 id，写入后台进程记录。
+    pub session_id: Option<String>,
 }
 
 impl Tool for Shell {
@@ -74,6 +81,24 @@ impl Tool for Shell {
         _context: &mut ToolContext,
         args: Self::Args,
     ) -> Result<Self::Output, Self::Error> {
+        if args.background == Some(true) {
+            let procs = self
+                .procs
+                .as_ref()
+                .ok_or_else(|| ToolExecutionError::other("后台运行未启用"))?;
+            let dir = resolve_cwd(args.cwd.as_deref(), self.base.as_deref());
+            let info = procs
+                .start(&args.command, dir, self.session_id.clone())
+                .await?;
+            let pid = info
+                .pid
+                .map(|p| p.to_string())
+                .unwrap_or_else(|| "未知".to_string());
+            return Ok(format!(
+                "后台进程 id={} pid={}；用 shell_output 查看输出，用 shell_kill 结束",
+                info.id, pid
+            ));
+        }
         run_command(args, self.base.as_deref()).await
     }
 }
@@ -189,18 +214,23 @@ pub(crate) fn build_command(shell: ShellKind, command: &str) -> tokio::process::
 /// 实现已下沉到 `agent_core::util`，此处保留同名转出以兼容既有调用点。
 pub use agent_core::util::extract_abs_paths;
 
+/// 解析工作目录：相对 `cwd` 以 `base` 为基准，`PathBuf::join` 遇到绝对路径直接采用它。
+fn resolve_cwd(cwd: Option<&str>, base: Option<&std::path::Path>) -> Option<std::path::PathBuf> {
+    match (cwd, base) {
+        (Some(dir), Some(base)) => Some(base.join(dir)),
+        (Some(dir), None) => Some(std::path::PathBuf::from(dir)),
+        (None, Some(base)) => Some(base.to_path_buf()),
+        (None, None) => None,
+    }
+}
+
 async fn run_command(
     args: ShellArgs,
     base: Option<&std::path::Path>,
 ) -> Result<String, ToolExecutionError> {
     let mut cmd = build_command(shell_kind(), &args.command);
     // `PathBuf::join` 遇到绝对路径会直接采用它，因此绝对 cwd 不受工作区约束。
-    let dir = match (args.cwd.as_deref(), base) {
-        (Some(dir), Some(base)) => Some(base.join(dir)),
-        (Some(dir), None) => Some(std::path::PathBuf::from(dir)),
-        (None, Some(base)) => Some(base.to_path_buf()),
-        (None, None) => None,
-    };
+    let dir = resolve_cwd(args.cwd.as_deref(), base);
     if let Some(dir) = dir {
         cmd.current_dir(dir);
     }
@@ -336,6 +366,7 @@ mod tests {
                     command: "Write-Output \"hi\"".into(),
                     cwd: None,
                     timeout_secs: None,
+                    background: None,
                 },
             )
             .await
@@ -353,6 +384,7 @@ mod tests {
                     command: "printf hi".into(),
                     cwd: None,
                     timeout_secs: None,
+                    background: None,
                 },
             )
             .await

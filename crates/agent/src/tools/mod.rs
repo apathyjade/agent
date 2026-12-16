@@ -12,6 +12,7 @@ pub mod policy;
 pub mod registry;
 pub mod rig_tools;
 pub mod shell;
+pub mod shell_control;
 pub mod shell_process;
 pub mod subagent;
 pub mod task;

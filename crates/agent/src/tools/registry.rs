@@ -90,6 +90,8 @@ pub struct ToolRegistry {
     root: Option<std::path::PathBuf>,
     /// 子代理运行器；`None` 时不暴露 `subagent` 工具。
     subagent_runner: Option<Arc<dyn crate::tools::subagent::SubagentRunner>>,
+    /// 后台 shell 进程表；注入后 shell 后台运行与两个控制工具才可用。
+    shell_processes: Option<Arc<crate::tools::shell_process::ShellProcesses>>,
 }
 
 impl ToolRegistry {
@@ -110,6 +112,7 @@ impl ToolRegistry {
             approval_service: None,
             root: None,
             subagent_runner: None,
+            shell_processes: None,
         };
 
         for entry in rig_tools::tool_entries() {
@@ -121,6 +124,16 @@ impl ToolRegistry {
         registry.register(
             "shell",
             into_dynamic(crate::tools::shell::Shell::default()),
+            true,
+        );
+        registry.register(
+            "shell_output",
+            into_dynamic(crate::tools::shell_control::ShellOutput::default()),
+            true,
+        );
+        registry.register(
+            "shell_kill",
+            into_dynamic(crate::tools::shell_control::ShellKill::default()),
             true,
         );
         registry.register("fetch", into_dynamic(crate::tools::fetch::Fetch), true);
@@ -206,6 +219,14 @@ impl ToolRegistry {
         self.root = root;
     }
 
+    /// 注入后台 shell 进程表；shell 后台分支与 `shell_output` / `shell_kill` 依赖它。
+    pub fn set_shell_processes(
+        &mut self,
+        procs: Arc<crate::tools::shell_process::ShellProcesses>,
+    ) {
+        self.shell_processes = Some(procs);
+    }
+
     pub fn set_gate(&mut self, gate: Arc<dyn ApprovalGate>) {
         self.gate = Some(gate);
     }
@@ -271,10 +292,7 @@ impl ToolRegistry {
         let entries = self
             .active(allowed)
             .into_iter()
-            .map(|entry| match base {
-                Some(base) => self.bind_entry(entry, base),
-                None => entry,
-            })
+            .map(|entry| self.bind_entry(entry, base, None))
             .collect();
         self.runtime_from(entries, base)
     }
@@ -308,10 +326,7 @@ impl ToolRegistry {
         let entries: Vec<ToolEntry> = self
             .active(allowed)
             .into_iter()
-            .map(|entry| match base {
-                Some(base) => self.bind_entry(entry, base),
-                None => entry,
-            })
+            .map(|entry| self.bind_entry(entry, base, session_id))
             .chain(extras)
             .collect();
         let mut runtime = self.runtime_from(entries, base);
@@ -362,10 +377,7 @@ impl ToolRegistry {
                 crate::agents_catalog::agent_def::Effect::Ask => confirm_list.push(name),
                 crate::agents_catalog::agent_def::Effect::Allow => allow_list.push(name),
             }
-            entries.push(match base {
-                Some(base) => self.bind_entry(entry, base),
-                None => entry,
-            });
+            entries.push(self.bind_entry(entry, base, session_id));
         }
 
         // 运行期临时工具（如绑定父会话的 `subagent`）：可见性已由调用方收窄，
@@ -399,13 +411,34 @@ impl ToolRegistry {
         runtime
     }
 
-    /// 内置工具换成绑定工作区的版本；MCP 工具与无法绑定的条目原样返回。
-    fn bind_entry(&self, entry: ToolEntry, base: &Path) -> ToolEntry {
+    /// 内置工具换成绑定工作区、进程表与会话的版本；MCP 工具原样返回。
+    fn bind_entry(
+        &self,
+        entry: ToolEntry,
+        base: Option<&Path>,
+        session_id: Option<&str>,
+    ) -> ToolEntry {
         let name = entry.name();
         if self.sources.get(&name).map(String::as_str) != Some("builtin") {
             return entry;
         }
-        rig_tools::workspace_entry(&name, base).unwrap_or(entry)
+        match name.as_str() {
+            "shell" => into_dynamic(crate::tools::shell::Shell {
+                base: base.map(Path::to_path_buf),
+                procs: self.shell_processes.clone(),
+                session_id: session_id.map(str::to_string),
+            }),
+            "shell_output" => into_dynamic(crate::tools::shell_control::ShellOutput {
+                procs: self.shell_processes.clone(),
+            }),
+            "shell_kill" => into_dynamic(crate::tools::shell_control::ShellKill {
+                procs: self.shell_processes.clone(),
+            }),
+            _ => match base {
+                Some(base) => rig_tools::workspace_entry(&name, base).unwrap_or(entry),
+                None => entry,
+            },
+        }
     }
 
     /// 由已选定的条目组装 Rig 运行时与策略元数据。
@@ -556,7 +589,18 @@ impl ToolRegistry {
         input: Value,
         allowed: Option<&[String]>,
     ) -> impl Future<Output = Result<Value>> + Send + '_ {
-        self.execute_in_workspace(name, input, allowed, None)
+        self.execute_with_policy_in_session(name, input, allowed, None)
+    }
+
+    /// 同 [`Self::execute_with_policy`]，但把会话归属透传给 shell。
+    pub fn execute_with_policy_in_session(
+        &self,
+        name: &str,
+        input: Value,
+        allowed: Option<&[String]>,
+        session_id: Option<&str>,
+    ) -> impl Future<Output = Result<Value>> + Send + '_ {
+        self.execute_in_workspace_with_session(name, input, allowed, None, session_id)
     }
 
     /// 带工作区的调用：内置工具绑定到 `base`；`None` 时用默认根目录。
@@ -567,9 +611,22 @@ impl ToolRegistry {
         allowed: Option<&[String]>,
         base: Option<&Path>,
     ) -> impl Future<Output = Result<Value>> + Send + '_ {
+        self.execute_in_workspace_with_session(name, input, allowed, base, None)
+    }
+
+    /// 同 [`Self::execute_in_workspace`]，但附带会话归属。
+    pub fn execute_in_workspace_with_session(
+        &self,
+        name: &str,
+        input: Value,
+        allowed: Option<&[String]>,
+        base: Option<&Path>,
+        session_id: Option<&str>,
+    ) -> impl Future<Output = Result<Value>> + Send + '_ {
         let denied = allowed.is_some_and(|list| !self.allowed_in_scope(name, list));
         let name_owned = name.to_string();
         let base_owned = base.map(Path::to_path_buf);
+        let session_owned = session_id.map(str::to_string);
         async move {
             if denied {
                 // shell 不做硬拒绝：越界时先问用户，只有用户拒绝才失败。
@@ -587,7 +644,12 @@ impl ToolRegistry {
                         .await;
                     if approved {
                         return self
-                            .run_entry(&name_owned, input, base_owned.as_deref())
+                            .run_entry(
+                                &name_owned,
+                                input,
+                                base_owned.as_deref(),
+                                session_owned.as_deref(),
+                            )
                             .await;
                     }
                     return Err(AppError::ApprovalDenied(
@@ -599,17 +661,28 @@ impl ToolRegistry {
                     name_owned
                 )));
             }
-            self.run_entry(&name_owned, input, base_owned.as_deref())
-                .await
+            self.run_entry(
+                &name_owned,
+                input,
+                base_owned.as_deref(),
+                session_owned.as_deref(),
+            )
+            .await
         }
     }
 
     /// 真正执行工具条目（审批闸门 + 运行 + 结果渲染）。
-    async fn run_entry(&self, name: &str, input: Value, base: Option<&Path>) -> Result<Value> {
+    async fn run_entry(
+        &self,
+        name: &str,
+        input: Value,
+        base: Option<&Path>,
+        session_id: Option<&str>,
+    ) -> Result<Value> {
         let name_owned = name.to_string();
         // deep 路径没有会话工作区，统一绑定到默认根目录，保证相对路径不落进程 CWD。
         let entry = match base.or(self.root.as_deref()) {
-            Some(root) => self.bind_entry(self.get(&name_owned)?, root),
+            Some(root) => self.bind_entry(self.get(&name_owned)?, Some(root), session_id),
             None => self.get(&name_owned)?,
         };
 
@@ -760,6 +833,7 @@ mod tests {
             approval_service: None,
             root: None,
             subagent_runner: None,
+            shell_processes: None,
         };
         for name in tools {
             registry.register(name, echo_entry(name), true);
@@ -945,6 +1019,68 @@ mod tests {
             .execute_with_policy("read_file", json!({}), Some(&["read".to_string()]))
             .await
             .is_ok());
+    }
+
+    #[test]
+    fn category_of_puts_shell_controls_in_exec() {
+        assert_eq!(category_of("shell_output"), "exec");
+        assert_eq!(category_of("shell_kill"), "exec");
+    }
+
+    #[tokio::test]
+    async fn background_shell_without_process_table_errors() {
+        let mut registry = fake_registry(&[]);
+        registry.register(
+            "shell",
+            crate::tools::convert::into_dynamic(crate::tools::shell::Shell::default()),
+            true,
+        );
+        let error = registry
+            .execute(
+                "shell",
+                json!({ "command": "echo hi", "background": true }),
+            )
+            .await
+            .expect_err("未注入进程表时后台运行必须报错");
+        assert!(error.to_string().contains("后台运行未启用"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn registry_binds_session_into_shell() {
+        let dir = std::env::temp_dir().join(format!(
+            "agent-registry-session-test-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&dir).expect("创建临时目录");
+        let procs = Arc::new(crate::tools::shell_process::ShellProcesses::new(
+            dir.clone(),
+        ));
+        let mut registry = fake_registry(&[]);
+        registry.register(
+            "shell",
+            crate::tools::convert::into_dynamic(crate::tools::shell::Shell::default()),
+            true,
+        );
+        registry.set_shell_processes(procs.clone());
+        #[cfg(windows)]
+        let command = "Write-Output hi";
+        #[cfg(unix)]
+        let command = "printf 'hi\\n'";
+
+        let _ = registry
+            .execute_in_workspace_with_session(
+                "shell",
+                json!({ "command": command, "background": true }),
+                None,
+                Some(dir.as_path()),
+                Some("s-9"),
+            )
+            .await
+            .expect("后台启动");
+        let list = procs.list();
+        assert_eq!(list.len(), 1, "{list:?}");
+        assert_eq!(list[0].session_id.as_deref(), Some("s-9"));
+        procs.kill_all().await;
     }
 
     #[tokio::test]

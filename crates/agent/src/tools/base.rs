@@ -34,7 +34,7 @@ pub struct ToolInfo {
 pub fn category_of(name: &str) -> &'static str {
     match name {
         "read" | "write" | "edit" | "search" | "list" | "delete" | "move" => "file",
-        "shell" => "exec",
+        "shell" | "shell_output" | "shell_kill" => "exec",
         "toolchain_status" => "exec",
         "fetch" => "net",
         "now" => "time",

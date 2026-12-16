@@ -91,6 +91,14 @@ pub struct ShellProcesses {
     notify: ProcessNotify,
 }
 
+impl std::fmt::Debug for ShellProcesses {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ShellProcesses")
+            .field("log_dir", &self.log_dir)
+            .finish()
+    }
+}
+
 impl ShellProcesses {
     /// 创建进程表，日志写入 `log_dir`。
     pub fn new(log_dir: PathBuf) -> Self {
