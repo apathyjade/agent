@@ -15,6 +15,7 @@ vi.mock('../../api/tauri', () => ({
   getSessionIntentState: vi.fn(),
   getPendingClarification: vi.fn(),
   getSessionTaskState: vi.fn(),
+  createSession: vi.fn(),
   updateSessionTaskMode: vi.fn().mockResolvedValue(undefined),
   listChildSessions: vi.fn().mockResolvedValue([]),
 }));
@@ -698,6 +699,49 @@ describe('sessionSlice task mode', () => {
       updated_at: '',
     });
     await store.getState().selectSession('session-1');
+    expect(store.getState().taskState).toBeNull();
+  });
+
+  it('newChat 清空上一会话的任务清单', () => {
+    const { store } = testStore();
+    seedSession(store);
+    store.setState({
+      taskState: {
+        kind: 'todo',
+        todos: [{ id: 'a', content: '旧清单', status: 'pending' }],
+      },
+    });
+
+    store.getState().newChat();
+
+    expect(store.getState().taskState).toBeNull();
+  });
+
+  it('createSession 不把旧会话的任务清单挂到新会话', async () => {
+    apiMock.createSession.mockResolvedValue({
+      id: 'session-2',
+      title: '新会话',
+      model_id: 'model-1',
+      created_at: '',
+      updated_at: '',
+    });
+    apiMock.getSessionIntentState.mockResolvedValue({
+      domain_id: null,
+      domain_name: null,
+      mode: 'none',
+    });
+    const { store } = testStore();
+    seedSession(store);
+    store.setState({
+      taskState: {
+        kind: 'todo',
+        todos: [{ id: 'a', content: '旧清单', status: 'pending' }],
+      },
+    });
+
+    await store.getState().createSession('新会话', 'model-1');
+
+    expect(store.getState().currentSession?.id).toBe('session-2');
     expect(store.getState().taskState).toBeNull();
   });
 });

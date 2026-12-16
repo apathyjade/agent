@@ -236,13 +236,17 @@ impl HarnessTracker {
             return HarnessDecision::Closure { briefing };
         }
 
-        // 核对段之后仍有剩余项：如实以未完成收尾，不再谎报 completed。
+        // 核对段之后仍有剩余项：预算未耗尽就自动续跑，直到预算耗尽再诚实收尾。
         if !remaining.is_empty() {
-            let text = build_finish_text(&remaining, false);
-            return HarnessDecision::Finish {
-                text,
-                completed: false,
-            };
+            let briefing = build_continuation_briefing(
+                DEFAULT_CONTINUATION_TEMPLATE,
+                &self.goal,
+                summary,
+                remaining_turns,
+                self.segment_no,
+                self.budget.max_segments,
+            );
+            return HarnessDecision::Continue { briefing };
         }
 
         let text = if summary.text.trim().is_empty() {
@@ -516,7 +520,7 @@ mod tests {
     }
 
     #[test]
-    fn pending_todos_trigger_single_closure_segment() {
+    fn pending_todos_after_closure_continue_until_budget_exhausted() {
         let mut t = HarnessTracker::new("目标", HarnessBudget::default());
         let summary = SegmentSummary {
             end: SegmentEnd::Completed,
@@ -531,21 +535,32 @@ mod tests {
             HarnessDecision::Closure { .. }
         ));
         let second = SegmentSummary {
+            turns_used: 1,
             pending_todos: vec!["检查测试".into()],
             ..summary
         };
-        match t.on_segment(&second, 2) {
+        // 第 2、3 段仍未清完待办：继续自动续跑而不是停下。
+        for elapsed in [2u64, 3] {
+            match t.on_segment(&second, elapsed) {
+                HarnessDecision::Continue { briefing } => {
+                    assert!(briefing.contains("检查测试"));
+                }
+                other => panic!("expected continue, got {other:?}"),
+            }
+        }
+        // 第 4 段触及 max_segments：诚实收尾并列出未完成项。
+        match t.on_segment(&second, 4) {
             HarnessDecision::Finish { completed, text } => {
                 assert!(!completed);
                 assert!(text.contains("未完成"));
                 assert!(text.contains("检查测试"));
             }
-            _ => panic!("expected finish"),
+            other => panic!("expected finish, got {other:?}"),
         }
     }
 
     #[test]
-    fn closure_failed_tools_are_listed_and_not_completed() {
+    fn closure_failed_tools_continue_then_finish_incomplete() {
         let mut t = HarnessTracker::new("目标", HarnessBudget::default());
         let summary = SegmentSummary {
             end: SegmentEnd::Completed,
@@ -560,17 +575,26 @@ mod tests {
             HarnessDecision::Closure { .. }
         ));
         let second = SegmentSummary {
+            turns_used: 1,
             failed_tools: 1,
             last_failure: Some("shell 失败: permission denied".into()),
             ..summary
         };
-        match t.on_segment(&second, 2) {
+        assert!(matches!(
+            t.on_segment(&second, 2),
+            HarnessDecision::Continue { .. }
+        ));
+        assert!(matches!(
+            t.on_segment(&second, 3),
+            HarnessDecision::Continue { .. }
+        ));
+        match t.on_segment(&second, 4) {
             HarnessDecision::Finish { completed, text } => {
                 assert!(!completed);
                 assert!(text.contains("shell 失败: permission denied"));
                 assert!(text.contains("未完成"));
             }
-            _ => panic!("expected finish"),
+            other => panic!("expected finish, got {other:?}"),
         }
     }
 
