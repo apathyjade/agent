@@ -22,6 +22,10 @@ pub const SESSION_DELETE: &str = "session.delete_session";
 pub const SESSION_ARCHIVE: &str = "session.archive_session";
 /// 取消归档。
 pub const SESSION_UNARCHIVE: &str = "session.unarchive_session";
+/// 查询会话 worktree 的 Git 状态。
+pub const SESSION_GIT_STATUS: &str = "session.git_status";
+/// 删除会话前的风险预检。
+pub const SESSION_DELETE_PREFLIGHT: &str = "session.delete_preflight";
 /// 修改会话标题。
 pub const SESSION_UPDATE_TITLE: &str = "session.update_session_title";
 /// 修改会话模型。
@@ -153,6 +157,26 @@ pub const PROJECT_SEARCH_FILES: &str = "project.search_project_files";
 pub const PROJECT_READ_FILE: &str = "project.read_project_file";
 /// 读取项目单文件旧/新全文对。
 pub const PROJECT_FILE_PAIR: &str = "project.get_project_file_pair";
+/// 查询项目 Git 概览。
+pub const PROJECT_GIT_STATUS: &str = "project.git_status";
+/// 初始化项目 Git 仓库。
+pub const PROJECT_GIT_INIT: &str = "project.git_init";
+/// 列出项目分支。
+pub const PROJECT_GIT_BRANCHES: &str = "project.git_branches";
+/// 读取项目提交历史。
+pub const PROJECT_GIT_LOG: &str = "project.git_log";
+/// 提交项目工作区改动。
+pub const PROJECT_GIT_COMMIT: &str = "project.git_commit";
+/// 创建项目分支。
+pub const PROJECT_GIT_BRANCH_CREATE: &str = "project.git_branch_create";
+/// 切换项目分支。
+pub const PROJECT_GIT_BRANCH_SWITCH: &str = "project.git_branch_switch";
+/// 删除项目分支。
+pub const PROJECT_GIT_BRANCH_DELETE: &str = "project.git_branch_delete";
+/// 拉取项目远端更新。
+pub const PROJECT_GIT_PULL: &str = "project.git_pull";
+/// 推送项目本地提交到远端。
+pub const PROJECT_GIT_PUSH: &str = "project.git_push";
 
 /// 扫描项目运行时需求。
 pub const PROJECT_ENV_SCAN: &str = "project_env.scan_project";

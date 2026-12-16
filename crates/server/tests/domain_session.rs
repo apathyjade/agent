@@ -1,5 +1,7 @@
 //! `session.*` 会话增删改查与回合日志方法。
 
+use std::path::Path;
+use std::process::Command;
 use std::sync::{Arc, Mutex};
 
 use agent_api::state::{AppState, Paths};
@@ -44,6 +46,51 @@ fn request(method: &str, params: Value) -> Message {
     })
 }
 
+/// 执行 git CLI 命令并返回 stdout（测试夹具，失败直接 panic）。
+fn git(dir: &Path, args: &[&str]) -> String {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .output()
+        .expect("run git");
+    assert!(
+        output.status.success(),
+        "git {:?} failed: stdout={} stderr={}",
+        args,
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8_lossy(&output.stdout).trim().to_string()
+}
+
+/// 初始化带首次提交的 main 仓库（配置仓库局部身份）。
+fn init_repo(dir: &Path) {
+    std::fs::create_dir_all(dir).expect("create repo dir");
+    git(dir, &["init", "-b", "main"]);
+    git(dir, &["config", "user.name", "Test"]);
+    git(dir, &["config", "user.email", "test@example.com"]);
+    std::fs::write(dir.join("README.md"), "init\n").expect("write readme");
+    git(dir, &["add", "-A"]);
+    git(dir, &["commit", "-m", "init"]);
+}
+
+/// 创建带 Git 仓库的项目并返回项目 id。
+async fn project_with_repo(server: &Server, root: &Path, name: &str) -> String {
+    let repo = root.join(name);
+    init_repo(&repo);
+    let created = server
+        .handle(request(
+            "project.create_project",
+            json!({ "name": name, "path": repo.to_string_lossy() }),
+        ))
+        .await;
+    result_of(&created)["id"]
+        .as_str()
+        .expect("project id")
+        .to_string()
+}
+
 fn result_of(outcome: &Outcome) -> Value {
     match outcome.response.as_ref().expect("response") {
         Message::Response { result, .. } => result.clone(),
@@ -62,11 +109,12 @@ fn error_code(outcome: &Outcome) -> i64 {
 async fn session_crud_roundtrip() {
     let dir = tempfile::tempdir().unwrap();
     let server = test_server(dir.path());
+    let project_id = project_with_repo(&server, dir.path(), "proj").await;
 
     let created = server
         .handle(request(
             "session.create_session",
-            json!({ "title": "T", "model_id": "m1" }),
+            json!({ "title": "T", "model_id": "m1", "project_id": project_id }),
         ))
         .await;
     let id = result_of(&created)["id"]
@@ -104,12 +152,63 @@ async fn session_crud_roundtrip() {
     let archived = server
         .handle(request("session.archive_session", json!({ "id": id })))
         .await;
-    assert_eq!(result_of(&archived), Value::Null);
+    assert_eq!(result_of(&archived)["status"], "nothing_to_merge");
 
     let deleted = server
         .handle(request("session.delete_session", json!({ "id": id })))
         .await;
     assert_eq!(result_of(&deleted), Value::Null);
+}
+
+#[tokio::test]
+async fn create_session_without_project_id_is_invalid_params() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = test_server(dir.path());
+
+    let outcome = server
+        .handle(request(
+            "session.create_session",
+            json!({ "title": "T", "model_id": "m1" }),
+        ))
+        .await;
+    assert_eq!(error_code(&outcome), -32602);
+}
+
+#[tokio::test]
+async fn session_git_status_and_delete_preflight_roundtrip() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = test_server(dir.path());
+    let project_id = project_with_repo(&server, dir.path(), "proj").await;
+
+    let created = server
+        .handle(request(
+            "session.create_session",
+            json!({ "title": "T", "model_id": "m1", "project_id": project_id }),
+        ))
+        .await;
+    let id = result_of(&created)["id"].as_str().unwrap().to_string();
+
+    let status = server
+        .handle(request(
+            "session.git_status",
+            json!({ "session_id": id }),
+        ))
+        .await;
+    let status = result_of(&status);
+    assert!(status["branch"].as_str().is_some());
+    assert_eq!(status["base_branch"], "main");
+    assert_eq!(status["archived"], false);
+
+    let risk = server
+        .handle(request(
+            "session.delete_preflight",
+            json!({ "session_id": id }),
+        ))
+        .await;
+    let risk = result_of(&risk);
+    assert_eq!(risk["has_worktree"], true);
+    assert_eq!(risk["dirty_files"], json!([]));
+    assert_eq!(risk["unmerged_commits"], 0);
 }
 
 #[tokio::test]
@@ -127,6 +226,7 @@ async fn missing_session_id_returns_invalid_params() {
 async fn list_children_returns_only_this_parents_children() {
     let dir = tempfile::tempdir().unwrap();
     let server = test_server(dir.path());
+    let project_id = project_with_repo(&server, dir.path(), "proj").await;
 
     let parent = agent_api::session::create_session(
         server.state(),
@@ -135,7 +235,7 @@ async fn list_children_returns_only_this_parents_children() {
         "p".to_string(),
         None,
         None,
-        None,
+        Some(project_id.clone()),
     )
     .await
     .expect("parent");
@@ -146,7 +246,7 @@ async fn list_children_returns_only_this_parents_children() {
         "p".to_string(),
         None,
         None,
-        None,
+        Some(project_id),
     )
     .await
     .expect("other");

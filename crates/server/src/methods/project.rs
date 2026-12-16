@@ -121,3 +121,107 @@ pub async fn get_project_file_pair(state: &AppState, params: &Value) -> Result<V
     .map_err(internal)?;
     serde_json::to_value(pair).map_err(|error| serialization_failure(&error))
 }
+
+/// 查询项目 Git 概览。
+pub async fn project_git_status(state: &AppState, params: &Value) -> Result<Value, RpcError> {
+    let project_id = required_str(params, "project_id")?;
+    let status = agent_api::project::project_git_status(state, &project_id)
+        .await
+        .map_err(internal)?;
+    serde_json::to_value(status).map_err(|error| serialization_failure(&error))
+}
+
+/// 初始化项目 Git 仓库。
+pub async fn project_git_init(state: &AppState, params: &Value) -> Result<Value, RpcError> {
+    let project_id = required_str(params, "project_id")?;
+    let status = agent_api::project::init_project_git(state, &project_id)
+        .await
+        .map_err(internal)?;
+    serde_json::to_value(status).map_err(|error| serialization_failure(&error))
+}
+
+/// 列出项目分支。
+pub async fn project_git_branches(state: &AppState, params: &Value) -> Result<Value, RpcError> {
+    let project_id = required_str(params, "project_id")?;
+    let branches = agent_api::project::project_git_branches(state, &project_id)
+        .await
+        .map_err(internal)?;
+    serde_json::to_value(branches).map_err(|error| serialization_failure(&error))
+}
+
+/// 读取项目提交历史。
+pub async fn project_git_log(state: &AppState, params: &Value) -> Result<Value, RpcError> {
+    let project_id = required_str(params, "project_id")?;
+    let limit = optional_u32(params, "limit")?.map(|value| value as usize);
+    let commits = agent_api::project::project_git_log(state, &project_id, limit)
+        .await
+        .map_err(internal)?;
+    serde_json::to_value(commits).map_err(|error| serialization_failure(&error))
+}
+
+/// 提交项目工作区改动。
+pub async fn project_git_commit(state: &AppState, params: &Value) -> Result<Value, RpcError> {
+    let project_id = required_str(params, "project_id")?;
+    let message = required_str(params, "message")?;
+    let sha = agent_api::project::project_git_commit(state, &project_id, message)
+        .await
+        .map_err(internal)?;
+    serde_json::to_value(sha).map_err(|error| serialization_failure(&error))
+}
+
+/// 创建项目分支。
+pub async fn project_git_branch_create(
+    state: &AppState,
+    params: &Value,
+) -> Result<Value, RpcError> {
+    let project_id = required_str(params, "project_id")?;
+    let name = required_str(params, "name")?;
+    agent_api::project::project_git_create_branch(state, &project_id, name)
+        .await
+        .map_err(internal)?;
+    Ok(Value::Null)
+}
+
+/// 切换项目分支。
+pub async fn project_git_branch_switch(
+    state: &AppState,
+    params: &Value,
+) -> Result<Value, RpcError> {
+    let project_id = required_str(params, "project_id")?;
+    let name = required_str(params, "name")?;
+    agent_api::project::project_git_switch_branch(state, &project_id, name)
+        .await
+        .map_err(internal)?;
+    Ok(Value::Null)
+}
+
+/// 删除项目分支。
+pub async fn project_git_branch_delete(
+    state: &AppState,
+    params: &Value,
+) -> Result<Value, RpcError> {
+    let project_id = required_str(params, "project_id")?;
+    let name = required_str(params, "name")?;
+    agent_api::project::project_git_delete_branch(state, &project_id, name)
+        .await
+        .map_err(internal)?;
+    Ok(Value::Null)
+}
+
+/// 拉取项目远端更新。
+pub async fn project_git_pull(state: &AppState, params: &Value) -> Result<Value, RpcError> {
+    let project_id = required_str(params, "project_id")?;
+    let output = agent_api::project::project_git_pull(state, &project_id)
+        .await
+        .map_err(internal)?;
+    serde_json::to_value(output).map_err(|error| serialization_failure(&error))
+}
+
+/// 推送项目本地提交到远端。
+pub async fn project_git_push(state: &AppState, params: &Value) -> Result<Value, RpcError> {
+    let project_id = required_str(params, "project_id")?;
+    let output = agent_api::project::project_git_push(state, &project_id)
+        .await
+        .map_err(internal)?;
+    serde_json::to_value(output).map_err(|error| serialization_failure(&error))
+}

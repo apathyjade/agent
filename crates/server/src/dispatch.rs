@@ -100,6 +100,12 @@ impl Server {
             methods::SESSION_UNARCHIVE => {
                 session_methods::unarchive_session(&self.state, &request.params).await
             }
+            methods::SESSION_GIT_STATUS => {
+                session_methods::session_git_status(&self.state, &request.params).await
+            }
+            methods::SESSION_DELETE_PREFLIGHT => {
+                session_methods::session_delete_preflight(&self.state, &request.params).await
+            }
             methods::SESSION_UPDATE_TITLE => {
                 session_methods::update_session_title(&self.state, &request.params).await
             }
@@ -281,6 +287,36 @@ impl Server {
             }
             methods::PROJECT_FILE_PAIR => {
                 project_methods::get_project_file_pair(&self.state, &request.params).await
+            }
+            methods::PROJECT_GIT_STATUS => {
+                project_methods::project_git_status(&self.state, &request.params).await
+            }
+            methods::PROJECT_GIT_INIT => {
+                project_methods::project_git_init(&self.state, &request.params).await
+            }
+            methods::PROJECT_GIT_BRANCHES => {
+                project_methods::project_git_branches(&self.state, &request.params).await
+            }
+            methods::PROJECT_GIT_LOG => {
+                project_methods::project_git_log(&self.state, &request.params).await
+            }
+            methods::PROJECT_GIT_COMMIT => {
+                project_methods::project_git_commit(&self.state, &request.params).await
+            }
+            methods::PROJECT_GIT_BRANCH_CREATE => {
+                project_methods::project_git_branch_create(&self.state, &request.params).await
+            }
+            methods::PROJECT_GIT_BRANCH_SWITCH => {
+                project_methods::project_git_branch_switch(&self.state, &request.params).await
+            }
+            methods::PROJECT_GIT_BRANCH_DELETE => {
+                project_methods::project_git_branch_delete(&self.state, &request.params).await
+            }
+            methods::PROJECT_GIT_PULL => {
+                project_methods::project_git_pull(&self.state, &request.params).await
+            }
+            methods::PROJECT_GIT_PUSH => {
+                project_methods::project_git_push(&self.state, &request.params).await
             }
             methods::PROJECT_ENV_SCAN => {
                 project_env_methods::scan_project(&self.state, &request.params).await

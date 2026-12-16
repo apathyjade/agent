@@ -17,7 +17,7 @@ pub async fn create_session(state: &AppState, params: &Value) -> Result<Value, R
         optional_str(params, "provider")?.unwrap_or_default(),
         optional_str(params, "system_prompt")?,
         optional_str(params, "persona_id")?,
-        optional_str(params, "project_id")?,
+        Some(required_str(params, "project_id")?),
     )
     .await
     .map_err(internal)?;
@@ -80,18 +80,60 @@ pub async fn get_session(state: &AppState, params: &Value) -> Result<Value, RpcE
 
 /// 删除会话。
 pub async fn delete_session(state: &AppState, params: &Value) -> Result<Value, RpcError> {
-    agent_api::session::delete_session(state, required_str(params, "id")?, false)
+    let force = optional_bool(params, "force")?.unwrap_or(false);
+    agent_api::session::delete_session(state, required_str(params, "id")?, force)
         .await
         .map_err(internal)?;
     Ok(Value::Null)
 }
 
-/// 归档会话。
+/// 归档会话；返回合并结果。
 pub async fn archive_session(state: &AppState, params: &Value) -> Result<Value, RpcError> {
-    agent_api::session::archive_session(state, required_str(params, "id")?, None)
+    let id = required_str(params, "id")?;
+    let commit_message = optional_str(params, "commit_message")?;
+    // 归档实现内部跨 await 持有 git2 Repository，返回的 future 不是 Send；
+    // 在独立线程的单线程运行时上执行，避免连接任务的 Send 约束报错。
+    let outcome = std::thread::scope(|scope| {
+        scope
+            .spawn(move || -> Result<agent_api::session::ArchiveOutcome, RpcError> {
+                let runtime = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .map_err(|error| {
+                        RpcError::new(
+                            codes::INTERNAL,
+                            format!("failed to build archive runtime: {error}"),
+                        )
+                    })?;
+                runtime
+                    .block_on(agent_api::session::archive_session(state, id, commit_message))
+                    .map_err(internal)
+            })
+            .join()
+            .map_err(|_| RpcError::new(codes::INTERNAL, "archive worker panicked".to_string()))?
+    })?;
+    serde_json::to_value(outcome).map_err(|error| serialization_failure(&error))
+}
+
+/// 查询会话 worktree 的 Git 状态。
+pub async fn session_git_status(state: &AppState, params: &Value) -> Result<Value, RpcError> {
+    let session_id = required_str(params, "session_id")?;
+    let status = agent_api::project::session_git_status(state, &session_id)
         .await
         .map_err(internal)?;
-    Ok(Value::Null)
+    serde_json::to_value(status).map_err(|error| serialization_failure(&error))
+}
+
+/// 删除会话前的风险预检。
+pub async fn session_delete_preflight(
+    state: &AppState,
+    params: &Value,
+) -> Result<Value, RpcError> {
+    let session_id = required_str(params, "session_id")?;
+    let risk = agent_api::session::session_delete_risk(state, &session_id)
+        .await
+        .map_err(internal)?;
+    serde_json::to_value(risk).map_err(|error| serialization_failure(&error))
 }
 
 /// 取消归档。

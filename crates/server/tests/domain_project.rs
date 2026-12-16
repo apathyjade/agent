@@ -1,5 +1,7 @@
 //! 项目域（project / project_env）的协议方法：happy path 与参数校验。
 
+use std::path::Path;
+use std::process::Command;
 use std::sync::{Arc, Mutex};
 
 use agent_api::state::{AppState, Paths};
@@ -58,6 +60,24 @@ fn error_code(outcome: &agent_server::dispatch::Outcome) -> i64 {
     }
 }
 
+/// 执行 git CLI 命令并返回 stdout（测试夹具，失败直接 panic）。
+fn git(dir: &Path, args: &[&str]) -> String {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .output()
+        .expect("run git");
+    assert!(
+        output.status.success(),
+        "git {:?} failed: stdout={} stderr={}",
+        args,
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8_lossy(&output.stdout).trim().to_string()
+}
+
 #[tokio::test]
 async fn project_create_then_list() {
     let dir = tempfile::tempdir().unwrap();
@@ -110,4 +130,116 @@ async fn malformed_params_return_invalid_params() {
         .handle(request("project_env.scan_project", json!({ "path": 1 })))
         .await;
     assert_eq!(error_code(&bad_path), -32602);
+
+    let bad_push = server
+        .handle(request("project.git_push", json!({})))
+        .await;
+    assert_eq!(error_code(&bad_push), -32602);
+}
+
+#[tokio::test]
+async fn project_git_rpc_roundtrip() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    std::fs::write(repo.join("note.txt"), "one\n").unwrap();
+    let server = test_server(dir.path());
+
+    let created = server
+        .handle(request(
+            "project.create_project",
+            json!({ "name": "demo", "path": repo.to_string_lossy() }),
+        ))
+        .await;
+    let project_id = result_of(&created)["id"].as_str().unwrap().to_string();
+
+    let before = server
+        .handle(request(
+            "project.git_status",
+            json!({ "project_id": project_id }),
+        ))
+        .await;
+    assert_eq!(result_of(&before)["initialized"], false);
+
+    // 配置仓库局部身份，确保 git_init 的首次提交可落盘。
+    git(&repo, &["init", "-b", "main"]);
+    git(&repo, &["config", "user.name", "Test"]);
+    git(&repo, &["config", "user.email", "test@example.com"]);
+
+    let init = server
+        .handle(request(
+            "project.git_init",
+            json!({ "project_id": project_id }),
+        ))
+        .await;
+    let init_result = result_of(&init);
+    assert_eq!(init_result["initialized"], true);
+    assert_eq!(init_result["branch"], "main");
+    assert!(init_result["head"].is_string());
+    assert!(repo.join("note.txt").exists());
+
+    std::fs::write(repo.join("note.txt"), "two\n").unwrap();
+    let commit = server
+        .handle(request(
+            "project.git_commit",
+            json!({ "project_id": project_id, "message": "update note" }),
+        ))
+        .await;
+    assert!(result_of(&commit).is_string());
+
+    let after = server
+        .handle(request(
+            "project.git_status",
+            json!({ "project_id": project_id }),
+        ))
+        .await;
+    assert_eq!(result_of(&after)["dirty_count"], 0);
+
+    let log = server
+        .handle(request(
+            "project.git_log",
+            json!({ "project_id": project_id, "limit": 5 }),
+        ))
+        .await;
+    assert!(!result_of(&log).as_array().unwrap().is_empty());
+
+    let branches = server
+        .handle(request(
+            "project.git_branches",
+            json!({ "project_id": project_id }),
+        ))
+        .await;
+    assert!(!result_of(&branches).as_array().unwrap().is_empty());
+
+    let created_branch = server
+        .handle(request(
+            "project.git_branch_create",
+            json!({ "project_id": project_id, "name": "feature" }),
+        ))
+        .await;
+    assert_eq!(result_of(&created_branch), Value::Null);
+
+    let switched = server
+        .handle(request(
+            "project.git_branch_switch",
+            json!({ "project_id": project_id, "name": "feature" }),
+        ))
+        .await;
+    assert_eq!(result_of(&switched), Value::Null);
+
+    let back = server
+        .handle(request(
+            "project.git_branch_switch",
+            json!({ "project_id": project_id, "name": "main" }),
+        ))
+        .await;
+    assert_eq!(result_of(&back), Value::Null);
+
+    let deleted = server
+        .handle(request(
+            "project.git_branch_delete",
+            json!({ "project_id": project_id, "name": "feature" }),
+        ))
+        .await;
+    assert_eq!(result_of(&deleted), Value::Null);
 }

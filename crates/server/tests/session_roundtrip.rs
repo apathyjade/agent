@@ -4,10 +4,31 @@
 //! 真实模型凭据，因此那一条标 `#[ignore]`。
 
 use std::path::Path;
+use std::process::Command;
 use std::time::Duration;
 
 use agent_client::Client;
 use serde_json::{json, Value};
+
+/// 初始化带首次提交的 main 仓库（配置仓库局部身份）。
+fn init_repo(dir: &Path) {
+    std::fs::create_dir_all(dir).expect("create repo dir");
+    let run = |args: &[&str]| {
+        let output = Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(args)
+            .output()
+            .expect("run git");
+        assert!(output.status.success(), "git {:?} failed", args);
+    };
+    run(&["init", "-b", "main"]);
+    run(&["config", "user.name", "Test"]);
+    run(&["config", "user.email", "test@example.com"]);
+    std::fs::write(dir.join("README.md"), "init\n").expect("write readme");
+    run(&["add", "-A"]);
+    run(&["commit", "-m", "init"]);
+}
 
 /// 用隔离目录拉起真实 `agent-server` 二进制。
 fn spawn_server(dir: &Path) -> Client {
@@ -26,14 +47,25 @@ fn spawn_server(dir: &Path) -> Client {
 #[tokio::test]
 async fn create_session_then_list_roundtrip() {
     let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().join("repo");
+    init_repo(&repo);
     let client = spawn_server(dir.path());
     client.request("initialize", json!({})).await.unwrap();
+
+    let project: Value = client
+        .request(
+            "project.create_project",
+            json!({ "name": "demo", "path": repo.to_string_lossy() }),
+        )
+        .await
+        .unwrap();
+    let project_id = project["id"].as_str().unwrap().to_string();
 
     let created: Value = tokio::time::timeout(
         Duration::from_secs(120),
         client.request(
             "session.create_session",
-            json!({ "title": "t", "model_id": "test-model" }),
+            json!({ "title": "t", "model_id": "test-model", "project_id": project_id }),
         ),
     )
     .await
