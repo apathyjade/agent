@@ -382,12 +382,12 @@ git commit -m "test(intent): task-list turn log and eval fixtures"
 
 ## 合并前验证
 
-- [ ] `cargo make rust-check`
-- [ ] `cargo make rust-clippy`
-- [ ] `cargo make rust-test`
-- [ ] `cargo make ui-typecheck` 与 `cargo make ui-test`
-- [ ] `cargo make docs-check`
-- [ ] （需模型）`intent_decomposition_eval` 指标不回归
+- [x] `cargo make rust-check`
+- [x] `cargo make rust-clippy`
+- [x] `cargo make rust-test`
+- [x] `cargo make ui-typecheck` 与 `cargo make ui-test`
+- [x] `cargo make docs-check`
+- [ ] （需模型，未跑）`intent_decomposition_eval` 指标不回归 → 手动跑 `INTENT_ROUTING_EVAL=1 cargo make rust-test-one intent_decomposition_eval`
 
 ## Self-Review 记录
 
