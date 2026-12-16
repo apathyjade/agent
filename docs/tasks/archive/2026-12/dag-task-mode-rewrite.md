@@ -4,7 +4,7 @@ status: 已归档
 req: "[[prd/dag-task-mode-rewrite]]"
 id: dag-task-mode-rewrite#1
 change: dag-task-mode-rewrite
-verified: 06b9ad270f86daafa1a283eafb1c08901aa0423a
+verified: adeca8cb34f42bc7af799d06eabba6e7abb03a81
 completed: 2026-12-16
 ---
 # DAG 任务模式重写（TurnHarness 链路）
