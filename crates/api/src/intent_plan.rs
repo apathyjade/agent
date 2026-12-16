@@ -3,7 +3,7 @@
 //! 本模块负责确认卡所需的后端能力：
 //! - [`decompose_message`]：拆解一条消息并落一条 `pending` 计划；用户消息在拆解前落库；
 //! - [`update_plan_step`] / [`remove_plan_step`] / [`cancel_plan`]：确认卡编辑操作；
-//! - 把拆解结果组装成 [`ExecutionPlan`]（工具白名单取交集，deep 意图展开为子步骤）。
+//! - 把拆解结果组装成 [`ExecutionPlan`]（工具白名单取交集，每条任务恰一个步骤）。
 //!
 //! 「确认前不执行」是硬约束：本模块只落用户消息、写计划与步骤记录，从不执行步骤。
 
@@ -73,15 +73,15 @@ pub struct PlanAssemblyContext<'a> {
     pub tools_enabled: bool,
 }
 
-/// 把拆解结果组装成执行计划：一个意图 = 一个顺序步骤。
+/// 把拆解结果组装成执行计划：每条任务 = 一个顺序步骤（确定性物化）。
 ///
 /// - `instruction` / `model_id` / `max_iterations` / `task_appendix` 取自意图；
-/// - 工具白名单 = `session_tools ∩ intent.allowed_tools`，**不放宽**；
-/// - `path = deep` 的意图先经 planner 展开，失败时退化为单个步骤。
+/// - 工具白名单 = `session_tools ∩ intent.allowed_tools ∩ resolved.tools`，**不放宽**；
+/// - 不再对 `path = deep` 的意图二次调用 LLM 展开：单段产出已给出完整任务清单。
 pub async fn assemble_plan(
     decomposition: &Decomposition,
     ctx: &PlanAssemblyContext<'_>,
-    expander: &dyn DeepExpander,
+    _expander: &dyn DeepExpander,
 ) -> ExecutionPlan {
     let mut steps: Vec<PlanStep> = Vec::new();
 
@@ -99,46 +99,8 @@ pub async fn assemble_plan(
             None => intent_tools,
         };
 
-        if policy.intent.path == PathSelection::Deep {
-            // 意图自己没指定模型时沿用会话模型，避免展开时退回全局默认模型。
-            let model_id = policy
-                .intent
-                .config
-                .model_id
-                .as_deref()
-                .or(ctx.model_id);
-            match expander
-                .expand(
-                    &policy.instruction,
-                    ctx.session_id,
-                    model_id,
-                    allowed_tools.as_deref(),
-                    ctx.tools_enabled,
-                )
-                .await
-            {
-                Ok(sub_plan) if !sub_plan.steps.is_empty() => {
-                    steps.extend(deep_sub_steps(&policy, sub_plan, allowed_tools.clone()));
-                }
-                Ok(_) => {
-                    log::warn!(
-                        "deep intent '{}' expanded to an empty plan, falling back to a single step",
-                        policy.intent.id
-                    );
-                    steps.push(single_step(&policy, allowed_tools));
-                }
-                Err(error) => {
-                    log::warn!(
-                        "deep intent '{}' failed to expand, falling back to a single step: {}",
-                        policy.intent.id,
-                        error
-                    );
-                    steps.push(single_step(&policy, allowed_tools));
-                }
-            }
-        } else {
-            steps.push(single_step(&policy, allowed_tools));
-        }
+        // 单段产出：每条任务恰物化为一个步骤，不再对 deep 意图二次调用 LLM 展开。
+        steps.push(single_step(&policy, allowed_tools));
     }
 
     // 步骤没指定模型时统一补成会话模型：执行器会优先用步骤模型，但旧计划
@@ -196,104 +158,6 @@ pub async fn assemble_plan(
         // 意图装配保持数组顺序执行。
         edges: Vec::new(),
     }
-}
-
-/// 展开出的子步骤：保留 planner 给的执行体，但把意图的配方叠加回去。
-///
-/// 工具白名单只会更窄：子步骤声明的工具必须落在意图白名单内，否则该步骤被
-/// 丢弃（绝不放宽）。模型优先级为 intent > planner > registry default。
-fn deep_sub_steps(
-    policy: &IntentPolicy,
-    sub_plan: ExecutionPlan,
-    intent_tools: Option<Vec<String>>,
-) -> Vec<PlanStep> {
-    let mut out = Vec::new();
-
-    for (index, step) in sub_plan.steps.into_iter().enumerate() {
-        let agent_engine::orchestrator::plan_types::PlanStep {
-            label, execution, ..
-        } = step;
-
-        // 意图白名单是硬约束：越界的工具调用步骤直接丢弃。
-        if let ExecStep::ToolCall { tool, .. } = &execution {
-            if let Some(intent) = intent_tools.as_ref() {
-                if !intent.iter().any(|allowed| allowed == tool) {
-                    log::warn!(
-                        "dropping deep sub-step '{}' because tool '{}' is outside the intent whitelist",
-                        label,
-                        tool
-                    );
-                    continue;
-                }
-            }
-        }
-
-        // Pipeline 内部不受步骤白名单约束，无法安全收窄，直接丢弃。
-        if matches!(execution, ExecStep::Pipeline { .. }) {
-            log::warn!(
-                "dropping deep sub-step '{}': pipeline steps cannot be constrained",
-                label
-            );
-            continue;
-        }
-
-        let execution = match execution {
-            ExecStep::AgentTask {
-                instruction,
-                model_id,
-                max_iterations,
-                allowed_tools,
-                temperature,
-                task_appendix,
-                role,
-            } => {
-                let narrowed = match (intent_tools.as_ref(), allowed_tools.as_ref()) {
-                    (Some(intent), Some(step_tools)) => {
-                        intersect_tools(Some(intent.clone()), Some(step_tools))
-                    }
-                    (Some(intent), None) => Some(intent.clone()),
-                    (None, _) => allowed_tools,
-                };
-                let model_id = policy.intent.config.model_id.clone().or(model_id);
-                // 意图附录只是任务上下文，落到节点的 `task_appendix`，不进 system 提示。
-                let task_appendix = policy
-                    .intent
-                    .config
-                    .system_prompt_appendix
-                    .clone()
-                    .or(task_appendix);
-                ExecStep::AgentTask {
-                    instruction,
-                    model_id,
-                    max_iterations,
-                    allowed_tools: narrowed,
-                    temperature,
-                    task_appendix,
-                    role,
-                }
-            }
-            other => other,
-        };
-
-        out.push(PlanStep {
-            id: format!("{}-{}", policy.intent.id, index + 1),
-            label,
-            execution,
-            status: StepStatus::Pending,
-            result: None,
-            error: None,
-            started_at: None,
-            duration_ms: None,
-            intent_id: Some(policy.intent.id.clone()),
-            confidence: Some(policy.confidence),
-            uncertain: policy.uncertain,
-            scope: intent_tools.as_deref().map(IntentScopeV1::allow_exact),
-            prompt_appendix: policy.intent.config.system_prompt_appendix.clone(),
-            workflow: policy.intent.config.workflow.clone(),
-        });
-    }
-
-    out
 }
 
 /// 单个意图 → 单个 `AgentTask` 步骤。
@@ -1708,31 +1572,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn deep_intent_expands_into_sub_steps_with_narrowed_tools() {
+    async fn deep_intent_materializes_to_a_single_step_without_expanding() {
         let mut deep = intent("test.deep", PathSelection::Deep);
         deep.config.enabled_tools = Some(vec!["read".to_string()]);
         let decomposition =
             decomposition(vec![DecomposedIntent::new(deep, "重构模块", 0.7, false)]);
 
-        let expander = FixedExpander::ok(vec![
-            sub_step(
-                "1",
-                sub_agent(
-                    "先读文件",
-                    Some(vec!["read".to_string(), "write".to_string()]),
-                ),
-            ),
-            sub_step(
-                "2",
-                ExecStep::ToolCall {
-                    tool: "shell".to_string(),
-                    params: Default::default(),
-                    retry: None,
-                    timeout_seconds: None,
-                },
-            ),
-            sub_step("3", sub_agent("再改代码", None)),
-        ]);
+        // 即便 expander 能展开，单段产出下也不得再调它。
+        let expander = FixedExpander::ok(vec![sub_step("1", sub_agent("先读文件", None))]);
 
         let plan = assemble_plan(
             &decomposition,
@@ -1741,11 +1588,9 @@ mod tests {
         )
         .await;
 
-        assert_eq!(expander.calls(), 1);
-        // 越界的 shell 工具步骤被丢弃，剩下两个 agent 步骤。
-        assert_eq!(plan.steps.len(), 2);
+        assert_eq!(expander.calls(), 0, "单段产出下不得二次展开 deep 意图");
+        assert_eq!(plan.steps.len(), 1, "一个任务恰一个步骤");
         assert_eq!(plan.steps[0].intent_id.as_deref(), Some("test.deep"));
-        assert_eq!(plan.steps[0].id, "test.deep-1");
         match &plan.steps[0].execution {
             ExecStep::AgentTask {
                 instruction,
@@ -1754,7 +1599,7 @@ mod tests {
                 task_appendix,
                 ..
             } => {
-                assert_eq!(instruction, "先读文件");
+                assert_eq!(instruction, "重构模块");
                 assert_eq!(model_id.as_deref(), Some("model-a"), "意图模型优先");
                 assert_eq!(
                     allowed_tools.clone().unwrap_or_default(),
@@ -1764,27 +1609,21 @@ mod tests {
             }
             other => panic!("expected an agent task, got {other:?}"),
         }
-        match &plan.steps[1].execution {
-            ExecStep::AgentTask { allowed_tools, .. } => assert_eq!(
-                allowed_tools.clone().unwrap_or_default(),
-                vec!["read".to_string()]
-            ),
-            other => panic!("expected an agent task, got {other:?}"),
-        }
     }
 
     #[tokio::test]
-    async fn deep_expansion_failure_falls_back_to_a_single_step() {
+    async fn deep_intent_does_not_trigger_second_llm_expand() {
         let decomposition = decomposition(vec![DecomposedIntent::new(
             intent("test.deep", PathSelection::Deep),
             "重构模块",
             0.7,
             false,
         )]);
-        let expander = FixedExpander::failing();
+        let expander = FixedExpander::ok(Vec::new());
 
         let plan = assemble_plan(&decomposition, &ctx(None), &expander).await;
 
+        assert_eq!(expander.calls(), 0, "单段产出下不得二次展开");
         assert_eq!(plan.steps.len(), 1);
         let ExecStep::AgentTask { instruction, .. } = &plan.steps[0].execution else {
             panic!("expected an agent task");
