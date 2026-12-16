@@ -11,21 +11,6 @@ pub enum FileChangeEvent {
     Deleted(PathBuf),
 }
 
-/// 不参与监听的目录。
-const EXCLUDED_DIRS: &[&str] = &[
-    ".git",
-    "node_modules",
-    "target",
-    ".next",
-    "dist",
-    "build",
-    ".cache",
-    "__pycache__",
-    ".venv",
-    "venv",
-    ".svelte-kit",
-];
-
 /// 监视目录的文件系统变化。
 ///
 /// 使用 `notify` crate，并把阻塞线程桥接到 tokio 的异步事件通道。被排除的
@@ -136,7 +121,7 @@ impl FileWatcher {
         path.components().any(|comp| {
             if let std::path::Component::Normal(name) = comp {
                 if let Some(s) = name.to_str() {
-                    return EXCLUDED_DIRS.contains(&s);
+                    return crate::workspace::search::is_excluded_dir(s);
                 }
             }
             false

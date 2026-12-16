@@ -38,6 +38,7 @@ pub fn category_of(name: &str) -> &'static str {
         "toolchain_status" => "exec",
         "fetch" => "net",
         "now" => "time",
+        "project_overview" => "other",
         _ if name.contains("__") => "mcp",
         _ => "other",
     }

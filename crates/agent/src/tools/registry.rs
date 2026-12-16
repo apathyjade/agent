@@ -77,6 +77,8 @@ pub struct ToolRegistry {
     subagent_runner: Option<Arc<dyn crate::tools::subagent::SubagentRunner>>,
     /// 后台 shell 进程表；注入后 shell 后台运行与两个控制工具才可用。
     shell_processes: Option<Arc<crate::tools::shell_process::ShellProcesses>>,
+    /// 项目概况提供者；`None` 时工具返回未绑定错误。
+    project_overview: Option<Arc<dyn crate::overview::ProjectOverviewProvider>>,
 }
 
 impl ToolRegistry {
@@ -98,6 +100,7 @@ impl ToolRegistry {
             root: None,
             subagent_runner: None,
             shell_processes: None,
+            project_overview: None,
         };
 
         for entry in rig_tools::tool_entries() {
@@ -126,6 +129,11 @@ impl ToolRegistry {
         registry.register(
             "toolchain_status",
             into_dynamic(crate::tools::toolchain_status::ToolchainStatus),
+            true,
+        );
+        registry.register(
+            "project_overview",
+            into_dynamic(crate::tools::project_overview::ProjectOverview::unbound()),
             true,
         );
 
@@ -232,6 +240,14 @@ impl ToolRegistry {
             )),
             _ => self.gate.clone(),
         }
+    }
+
+    /// 注入项目概况提供者；注入后 `project_overview` 工具才可用。
+    pub fn set_project_overview_provider(
+        &mut self,
+        provider: Arc<dyn crate::overview::ProjectOverviewProvider>,
+    ) {
+        self.project_overview = Some(provider);
     }
 
     /// 注入子代理运行器；注入后运行期可按会话构造 `subagent` 工具。
@@ -445,6 +461,12 @@ impl ToolRegistry {
             }),
             "shell_kill" => into_dynamic(crate::tools::shell_control::ShellKill {
                 procs: self.shell_processes.clone(),
+            }),
+            "project_overview" => into_dynamic(crate::tools::project_overview::ProjectOverview {
+                provider: self.project_overview.clone(),
+                workspace_root: base.map(Path::to_path_buf),
+                session_id: session_id.map(str::to_string),
+                gate: self.session_gate(session_id),
             }),
             _ => match base {
                 Some(base) => rig_tools::workspace_entry(&name, base).unwrap_or(entry),
@@ -874,6 +896,7 @@ mod tests {
             root: None,
             subagent_runner: None,
             shell_processes: None,
+            project_overview: None,
         };
         for name in tools {
             registry.register(name, echo_entry(name), true);
@@ -921,6 +944,65 @@ mod tests {
     fn unknown_tool_names_fall_back_to_other() {
         assert_eq!(category_of("no_such_tool"), "other");
         assert_eq!(category_of("srv__foo"), "mcp");
+        assert_eq!(category_of("project_overview"), "other");
+    }
+
+    /// 记录绑定信息的假项目概况提供者。
+    struct RecordingProvider {
+        seen: std::sync::Mutex<Option<(std::path::PathBuf, Option<String>)>>,
+    }
+
+    #[async_trait::async_trait]
+    impl crate::overview::ProjectOverviewProvider for RecordingProvider {
+        async fn overview(
+            &self,
+            workspace_root: std::path::PathBuf,
+            trigger_session_id: Option<String>,
+            _gate: Option<Arc<dyn ApprovalGate>>,
+            _request: crate::overview::OverviewRequest,
+        ) -> std::result::Result<crate::overview::OverviewResponse, String> {
+            *self.seen.lock().expect("lock") = Some((workspace_root, trigger_session_id));
+            Ok(crate::overview::OverviewResponse {
+                stale: false,
+                sections: std::collections::BTreeMap::new(),
+                facts: json!({}),
+                generated_at: None,
+                generated_from_branch: None,
+                generated_from_commit: None,
+                notice: None,
+            })
+        }
+    }
+
+    #[test]
+    fn project_overview_registered_in_runtime() {
+        let registry = fake_registry(&["project_overview"]);
+        let runtime = registry.tool_runtime_in(Some(&[]), Some(Path::new("C:/workspace")));
+        assert!(runtime.meta.contains_key("project_overview"));
+    }
+
+    #[tokio::test]
+    async fn project_overview_binds_workspace_and_session() {
+        let mut registry = fake_registry(&["project_overview"]);
+        let provider = Arc::new(RecordingProvider {
+            seen: std::sync::Mutex::new(None),
+        });
+        registry.set_project_overview_provider(provider.clone());
+        let base = std::env::temp_dir();
+        registry
+            .execute_in_workspace_with_session(
+                "project_overview",
+                json!({}),
+                None,
+                Some(&base),
+                Some("sess-1"),
+            )
+            .await
+            .expect("call ok");
+        let seen = provider.seen.lock().expect("lock").clone();
+        let (root, session_id) = seen.expect("provider called");
+        assert_eq!(root, base);
+        assert_eq!(session_id.as_deref(), Some("sess-1"));
     }
 
     #[tokio::test]

@@ -7,6 +7,7 @@ pub mod agents;
 pub mod intent_management;
 pub mod mcp;
 pub mod memory;
+pub mod overview;
 pub mod persona;
 pub mod prompts;
 pub mod session;
