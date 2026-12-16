@@ -172,9 +172,6 @@ export function ToolCallCard({
     prettyArgs = args;
   }
 
-  const truncated =
-    prettyResult.length > 160 ? `${prettyResult.substring(0, 160)}...` : prettyResult;
-
   const handleCopy = useCallback(async () => {
     try {
       await navigator.clipboard.writeText(prettyResult);
@@ -215,11 +212,6 @@ export function ToolCallCard({
           {expanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
         </span>
       </button>
-      {!expanded && (
-        <div className="truncate px-3 pb-2 font-mono text-[11px] text-gray-400 dark:text-gray-500">
-          {prettyArgs || truncated || '—'}
-        </div>
-      )}
       {expanded && (
         <div className="space-y-2 border-t border-gray-200/70 px-3 py-2.5 dark:border-gray-700">
           {prettyArgs && (
