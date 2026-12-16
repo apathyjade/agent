@@ -446,8 +446,9 @@ impl Default for AppConfig {
                 "move".to_string(),
                 "fetch".to_string(),
                 "now".to_string(),
+                "project_overview".to_string(),
             ],
-            schema_version: 1,
+            schema_version: 5,
             providers: Vec::new(),
             default_model: None,
             mcp_servers: vec![],
@@ -573,6 +574,15 @@ impl AppConfig {
                     log::warn!("config: failed to persist shell control tool migration: {error}");
                 }
             }
+            if config.migrate_project_overview_tool() {
+                log::info!(
+                    "config: migrated project overview tool to schema v5: {:?}",
+                    config.enabled_tools
+                );
+                if let Err(error) = config.save() {
+                    log::warn!("config: failed to persist project overview migration: {error}");
+                }
+            }
             Ok(config)
         } else {
             let mut config = Self {
@@ -581,6 +591,7 @@ impl AppConfig {
             };
             config.migrate_config();
             config.migrate_shell_control_tools();
+            config.migrate_project_overview_tool();
             config.save()?;
             Ok(config)
         }
@@ -649,6 +660,22 @@ impl AppConfig {
             }
         }
         self.schema_version = 4;
+        true
+    }
+
+    /// v4 → v5：把项目概况工具加入启用列表；只跑一次。
+    fn migrate_project_overview_tool(&mut self) -> bool {
+        if self.schema_version >= 5 {
+            return false;
+        }
+        if !self
+            .enabled_tools
+            .iter()
+            .any(|item| item == "project_overview")
+        {
+            self.enabled_tools.push("project_overview".to_string());
+        }
+        self.schema_version = 5;
         true
     }
 
@@ -1065,6 +1092,52 @@ mod tests {
         assert!(!config.migrate_shell_control_tools());
         assert!(!config.enabled_tools.contains(&"shell_kill".to_string()));
         assert_eq!(config.schema_version, 4);
+    }
+
+    #[test]
+    fn config_migration_adds_project_overview_tool_once() {
+        // v4 旧配置缺失 project_overview：补齐并升到 5。
+        let mut config = AppConfig {
+            enabled_tools: vec!["read".to_string()],
+            ..AppConfig::default()
+        };
+        config.schema_version = 4;
+
+        assert!(config.migrate_project_overview_tool());
+        assert!(config.enabled_tools.contains(&"project_overview".to_string()));
+        assert_eq!(config.schema_version, 5);
+
+        // 幂等：v5 后再跑不再追加，用户关掉也不会被重新打开。
+        config.enabled_tools.retain(|name| name != "project_overview");
+        assert!(!config.migrate_project_overview_tool());
+        assert!(!config.enabled_tools.contains(&"project_overview".to_string()));
+        assert_eq!(config.schema_version, 5);
+    }
+
+    #[test]
+    fn config_migration_does_not_duplicate_project_overview_tool() {
+        // v4 旧配置已含 project_overview：不重复追加，仍升到 5。
+        let mut config = AppConfig {
+            enabled_tools: vec!["read".to_string(), "project_overview".to_string()],
+            ..AppConfig::default()
+        };
+        config.schema_version = 4;
+
+        assert!(config.migrate_project_overview_tool());
+        let count = config
+            .enabled_tools
+            .iter()
+            .filter(|name| name.as_str() == "project_overview")
+            .count();
+        assert_eq!(count, 1);
+        assert_eq!(config.schema_version, 5);
+    }
+
+    #[test]
+    fn default_config_enables_project_overview_at_schema_v5() {
+        let config = AppConfig::default();
+        assert!(config.enabled_tools.contains(&"project_overview".to_string()));
+        assert_eq!(config.schema_version, 5);
     }
 }
 

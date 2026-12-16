@@ -16,6 +16,7 @@ pub mod lifecycle;
 pub mod mcp;
 pub mod memory;
 pub mod model;
+pub mod overview;
 pub mod persona;
 pub mod project;
 pub mod project_env;

@@ -100,6 +100,8 @@ pub struct AppState {
     pub prompts_global_root: PathBuf,
     /// 项目覆盖层父目录（工作区根，其下 `prompts/` 是提示词覆盖目录）。
     pub prompts_project_root: PathBuf,
+    /// 项目概况服务：审批、单飞、后台刷新与合并事件。
+    pub overview: Arc<crate::overview::OverviewService>,
 }
 
 impl AppState {
@@ -175,6 +177,14 @@ impl AppState {
                 )),
             )
         };
+        let db_arc = Arc::new(Mutex::new(db));
+        // 项目概况服务必须先于工具注册表构造，供 `project_overview` 工具注入提供者。
+        let overview = crate::overview::OverviewService::new(
+            &paths.data_dir,
+            providers_arc.clone(),
+            prompts.clone(),
+            db_arc.clone(),
+        );
         // 内置工具的启用状态来自配置；MCP 工具在注册时自行决定，不受影响。
         let (tools_arc, builtin_catalog) = {
             let mut registry = ToolRegistry::new();
@@ -184,10 +194,10 @@ impl AppState {
             registry.set_approval_service(approval.clone());
             registry.set_subagent_runner(background.clone());
             registry.set_shell_processes(shell_processes.clone());
+            registry.set_project_overview_provider(overview.clone());
             let catalog = registry.catalog();
             (Arc::new(Mutex::new(registry)), catalog)
         };
-        let db_arc = Arc::new(Mutex::new(db));
 
         let embedding =
             build_embedding_service(
@@ -253,6 +263,7 @@ impl AppState {
             prompts,
             prompts_global_root,
             prompts_project_root,
+            overview,
         })
     }
 
