@@ -1,10 +1,11 @@
 import { useStore } from '../../store';
 import type { TaskMode } from '../../types';
 
-/** 两档任务模式；顺序与后端枚举一致。 */
+/** 三档任务模式；顺序与后端枚举一致。 */
 const MODES: Array<{ value: TaskMode; label: string; hint: string }> = [
-  { value: 'auto', label: '自动', hint: '由模型选择清单' },
+  { value: 'auto', label: '自动', hint: '由模型选择清单或任务图' },
   { value: 'todo', label: '清单', hint: '强制线性任务清单' },
+  { value: 'dag', label: 'DAG', hint: '按依赖图调度' },
 ];
 
 /**

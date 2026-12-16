@@ -62,14 +62,47 @@ describe('TaskModeSwitch', () => {
     expect(active?.textContent).toBe('清单');
   });
 
-  it('only offers auto and todo modes', () => {
+  it('offers auto, todo and dag modes', () => {
     render(<TaskModeSwitch />);
 
     const root = screen.getByTestId('task-mode-switch');
     expect(Array.from(root.querySelectorAll('button')).map((b) => b.textContent)).toEqual([
       '自动',
       '清单',
+      'DAG',
     ]);
+  });
+
+  it('stores pending dag mode without a session', async () => {
+    render(<TaskModeSwitch />);
+
+    await userEvent.click(screen.getByTitle('按依赖图调度'));
+
+    expect(updateSessionTaskModeMock).not.toHaveBeenCalled();
+    expect(useStore.getState().pendingTaskMode).toBe('dag');
+    expect(useStore.getState().currentSession).toBeNull();
+  });
+
+  it('switches an existing session to dag mode', async () => {
+    useStore.setState({
+      currentSession: makeSession(),
+      taskState: { kind: 'todo', todos: [{ id: 'a', content: '旧清单', status: 'pending' }] },
+    });
+    render(<TaskModeSwitch />);
+
+    await userEvent.click(screen.getByTitle('按依赖图调度'));
+
+    expect(updateSessionTaskModeMock).toHaveBeenCalledWith('session-1', 'dag');
+    expect(useStore.getState().currentSession?.task_mode).toBe('dag');
+    expect(useStore.getState().taskState).toBeNull();
+  });
+
+  it('marks dag as active when the session is in dag mode', () => {
+    useStore.setState({ currentSession: makeSession({ task_mode: 'dag' }) });
+    render(<TaskModeSwitch />);
+
+    const root = screen.getByTestId('task-mode-switch');
+    expect(root.querySelector('button.bg-purple-50')?.textContent).toBe('DAG');
   });
 
   it('defaults to auto when the session has no task mode', () => {
@@ -141,5 +174,76 @@ describe('TaskPanel', () => {
     const panel = screen.getByTestId('task-panel');
     expect(panel.textContent).toContain('任务清单');
     expect(panel.textContent).toContain('0 项');
+  });
+
+  it('renders the dag view with rationale, nodes, dependencies and summaries', () => {
+    useStore.setState({
+      taskState: {
+        kind: 'dag',
+        rationale: '先调研再实现',
+        nodes: [
+          {
+            id: 'research',
+            role: 'researcher',
+            instruction: '调研现状',
+            needs: ['dep'],
+            status: 'completed',
+            result: '调研结论',
+          },
+          {
+            id: 'build',
+            role: 'editor',
+            instruction: '实现功能',
+            needs: [],
+            status: 'failed',
+            error: '构建失败',
+          },
+        ],
+        edges: [
+          { from: 'dep', to: 'research' },
+          { from: 'dep', to: 'research' },
+        ],
+      },
+    });
+    render(<TaskPanel />);
+
+    const panel = screen.getByTestId('task-panel');
+    expect(panel.textContent).toContain('任务图');
+    expect(panel.textContent).toContain('2 个节点');
+    expect(panel.textContent).toContain('先调研再实现');
+    expect(panel.textContent).toContain('research');
+    expect(panel.textContent).toContain('researcher');
+    expect(panel.textContent).toContain('调研现状');
+    expect(panel.textContent).toContain('build');
+    expect(panel.textContent).toContain('editor');
+    expect(panel.textContent).toContain('实现功能');
+    expect(panel.textContent).toContain('依赖：dep');
+    expect(panel.textContent?.match(/dep/g)).toHaveLength(1);
+    expect(panel.textContent).toContain('调研结论');
+    expect(panel.textContent).toContain('构建失败');
+  });
+
+  it('renders every dag node status mark', () => {
+    useStore.setState({
+      taskState: {
+        kind: 'dag',
+        nodes: [
+          { id: 'n1', role: 'editor', instruction: '一', status: 'pending' },
+          { id: 'n2', role: 'editor', instruction: '二', status: 'running' },
+          { id: 'n3', role: 'editor', instruction: '三', status: 'completed' },
+          { id: 'n4', role: 'editor', instruction: '四', status: 'failed' },
+          { id: 'n5', role: 'editor', instruction: '五', status: 'skipped' },
+        ],
+      },
+    });
+    render(<TaskPanel />);
+
+    const panel = screen.getByTestId('task-panel');
+    expect(panel.textContent).toContain('5 个节点');
+    expect(panel.textContent).toContain('[ ]');
+    expect(panel.textContent).toContain('[>]');
+    expect(panel.textContent).toContain('[x]');
+    expect(panel.textContent).toContain('[!]');
+    expect(panel.textContent).toContain('[-]');
   });
 });
