@@ -1,9 +1,11 @@
 ---
 type: task
-status: 待办
+status: 已归档
 req: "[[prd/dag-task-mode-rewrite]]"
 id: dag-task-mode-rewrite#1
 change: dag-task-mode-rewrite
+verified: 06b9ad270f86daafa1a283eafb1c08901aa0423a
+completed: 2026-12-16
 ---
 # DAG 任务模式重写（TurnHarness 链路）
 
