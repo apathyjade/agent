@@ -196,22 +196,12 @@ impl HarnessTracker {
 
         let remaining = remaining_items(summary);
         // 正常完成（无剩余待办与失败工具）优先于预算边界：恰好用尽段数或回合预算
-        // 的本段若已完成目标，必须按完成收尾，不能被误报为「任务未完全验证」。
+        // 的本段若已完成目标，必须按完成收尾，不能被误报为未完成。
         let completed_cleanly =
             matches!(summary.end, SegmentEnd::Completed) && remaining.is_empty();
 
         if budget_exhausted && !completed_cleanly {
-            let remaining = if remaining.is_empty() {
-                vec!["任务未完全验证".to_string()]
-            } else {
-                remaining
-            };
-            let text = build_finish_text(
-                &self.goal,
-                &self.completed_notes,
-                &remaining,
-                "回合或时间预算已耗尽",
-            );
+            let text = build_finish_text(&remaining, true);
             return HarnessDecision::Finish {
                 text,
                 completed: false,
@@ -248,12 +238,7 @@ impl HarnessTracker {
 
         // 核对段之后仍有剩余项：如实以未完成收尾，不再谎报 completed。
         if !remaining.is_empty() {
-            let text = build_finish_text(
-                &self.goal,
-                &self.completed_notes,
-                &remaining,
-                "收尾核对后仍有未完成项",
-            );
+            let text = build_finish_text(&remaining, false);
             return HarnessDecision::Finish {
                 text,
                 completed: false,
@@ -261,7 +246,7 @@ impl HarnessTracker {
         }
 
         let text = if summary.text.trim().is_empty() {
-            build_finish_text(&self.goal, &self.completed_notes, &[], "目标已完成")
+            "任务已完成。".to_string()
         } else {
             summary.text.clone()
         };
@@ -405,24 +390,20 @@ pub fn build_continuation_briefing(
         .replace("{{max_segments}}", &max_segments.to_string())
 }
 
-/// 拼装预算耗尽/未完成时的收尾文本（含已完成与未完成清单）。
-pub fn build_finish_text(goal: &str, completed: &[String], remaining: &[String], reason: &str) -> String {
-    let render = |items: &[String]| {
-        if items.is_empty() {
-            "（无）".to_string()
-        } else {
-            items
-                .iter()
-                .map(|item| format!("- {item}"))
-                .collect::<Vec<_>>()
-                .join("\n")
-        }
+/// 拼装未完成收尾的用户提示文本（不回显内部预算字段与诊断格式）。
+pub fn build_finish_text(remaining: &[String], budget_exhausted: bool) -> String {
+    let mut text = if budget_exhausted {
+        "本次执行已达到步数上限，任务尚未完成。可回复「继续」接着处理。".to_string()
+    } else {
+        "任务尚未完成，仍有未处理事项。可回复「继续」接着处理。".to_string()
     };
-    format!(
-        "目标：{goal}\n\n已完成：\n{}\n\n未完成：\n{}\n\n原因：{reason}",
-        render(completed),
-        render(remaining)
-    )
+    if !remaining.is_empty() {
+        text.push_str("\n\n未完成事项：");
+        for item in remaining {
+            text.push_str(&format!("\n- {item}"));
+        }
+    }
+    text
 }
 
 /// 在基础消息后追加续跑简报（作为最后一条 user 消息），保留原有系统提示。
@@ -805,7 +786,39 @@ mod tests {
         match t.on_segment(&summary, 10) {
             HarnessDecision::Finish { completed, text } => {
                 assert!(!completed);
-                assert!(text.contains("任务未完全验证"));
+                assert!(!text.contains("任务未完全验证"));
+                assert!(!text.contains("回合或时间预算已耗尽"));
+                assert!(!text.contains("原因："));
+                assert!(text.contains("继续"));
+            }
+            _ => panic!("expected finish"),
+        }
+    }
+
+    #[test]
+    fn budget_exhausted_without_remaining_items_has_no_placeholder() {
+        let budget = HarnessBudget {
+            per_segment_turns: 1,
+            max_segments: 1,
+            total_turns: 1,
+            wall_time_limit_secs: 0,
+        };
+        let mut t = HarnessTracker::new("目标", budget);
+        let summary = SegmentSummary {
+            end: SegmentEnd::HitTurnLimit,
+            turns_used: 1,
+            text: "做了一半".into(),
+            failed_tools: 0,
+            pending_todos: vec![],
+            last_failure: None,
+        };
+        match t.on_segment(&summary, 5) {
+            HarnessDecision::Finish { completed, text } => {
+                assert!(!completed);
+                assert!(text.contains("继续"));
+                assert!(!text.contains("未完成事项"));
+                assert!(!text.contains("任务未完全验证"));
+                assert!(!text.contains("回合或时间预算已耗尽"));
             }
             _ => panic!("expected finish"),
         }

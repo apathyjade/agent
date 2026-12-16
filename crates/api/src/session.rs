@@ -3472,16 +3472,11 @@ async fn execute_harness_streaming(
                 emit_phase(app_handle, "thinking");
             }
             HarnessDecision::Finish { text, completed } => {
-                let final_text = if !text.trim().is_empty() {
-                    text
-                } else if !outcome.text.trim().is_empty() {
-                    outcome.text.clone()
-                } else {
-                    String::new()
-                };
-                // 预算耗尽或未完成收尾生成的文本是新的内容，需要流式补发一次。
-                if final_text != outcome.text && !final_text.is_empty() {
-                    emit_content(app_handle, final_text.clone());
+                let (final_text, tail) =
+                    compose_finish_content(&outcome.text, &text, completed);
+                // 流式已输出本段正文；未完成收尾只补发提示，避免重复正文。
+                if !tail.is_empty() {
+                    emit_content(app_handle, tail);
                 }
                 emit_done(
                     app_handle,
@@ -3542,14 +3537,10 @@ async fn execute_harness_non_streaming(state: &AppState, turn: &PreparedTurn) ->
                 let briefing = next_briefing(turn, &budget, &tracker, &summary, kind);
                 append_briefing(&mut messages, &outcome.text, &briefing);
             }
-            HarnessDecision::Finish { text, .. } => {
-                if !text.trim().is_empty() {
-                    return Ok(text);
-                }
-                if !outcome.text.trim().is_empty() {
-                    return Ok(outcome.text);
-                }
-                return Ok(String::new());
+            HarnessDecision::Finish { text, completed } => {
+                let (final_text, _) =
+                    compose_finish_content(&outcome.text, &text, completed);
+                return Ok(final_text);
             }
             HarnessDecision::Abort { error } => {
                 log::error!("turn harness aborted: {}", error);
@@ -3559,6 +3550,36 @@ async fn execute_harness_non_streaming(state: &AppState, turn: &PreparedTurn) ->
     }
 }
 
+
+/// 合并本段正文与收尾提示，返回（最终内容，需额外补发给流的尾部）。
+///
+/// 未完成收尾保留模型最后一段输出，只把提示追加在末尾；流式路径正文已发过，
+/// 尾部只返回提示部分，避免整段重复。正常完成时收尾文本就是最终回答。
+fn compose_finish_content(
+    segment_text: &str,
+    finish_text: &str,
+    completed: bool,
+) -> (String, String) {
+    let notice = finish_text.trim();
+    let body = segment_text.trim_end();
+    if notice.is_empty() {
+        return (segment_text.to_string(), String::new());
+    }
+    if completed {
+        let tail = if finish_text != segment_text {
+            finish_text.to_string()
+        } else {
+            String::new()
+        };
+        return (finish_text.to_string(), tail);
+    }
+    let final_text = if body.is_empty() {
+        finish_text.to_string()
+    } else {
+        format!("{body}\n\n{finish_text}")
+    };
+    (final_text, finish_text.to_string())
+}
 
 /// 根据工具是否失败，计算上报给前端的工具调用状态。
 ///
@@ -3866,6 +3887,25 @@ fn spawn_lifecycle_hooks(state: &AppState, session_id: &str, model_id: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn compose_finish_content_keeps_segment_text_and_only_emits_notice() {
+        let notice = "本次执行已达到步数上限，任务尚未完成。可回复「继续」接着处理。";
+        let (final_text, tail) =
+            compose_finish_content("最后一段正文", notice, false);
+        assert_eq!(final_text, format!("最后一段正文\n\n{notice}"));
+        assert_eq!(tail, notice);
+
+        let (final_text, tail) =
+            compose_finish_content("", notice, false);
+        assert_eq!(final_text, notice);
+        assert_eq!(tail, notice);
+
+        let (final_text, tail) =
+            compose_finish_content("最终回答", "最终回答", true);
+        assert_eq!(final_text, "最终回答");
+        assert!(tail.is_empty());
+    }
 
     fn db_message(role: &str, content: &str) -> DbMessage {
         DbMessage {
