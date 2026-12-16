@@ -1,8 +1,9 @@
 ---
 type: task
-status: 进行中
+status: 待验收
 req: "[[prd/shell-approval-inline-confirm]]"
 change: tool-permission-confirm-fallback
+verified: b4c3522
 ---
 # 工具权限改为无默认拒绝、未勾选走确认
 
