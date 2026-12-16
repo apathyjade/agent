@@ -343,6 +343,7 @@ pub struct ResolvedScope {
     pub tools: Vec<String>,
     pub prompts: Vec<String>,
     pub skills: Vec<String>,
+    pub mcp_servers: Vec<String>,
     pub memory_limit: Option<usize>,
     pub truncated: bool,
     pub removals: Vec<ScopeRemoval>,
@@ -533,10 +534,22 @@ pub fn resolve(catalog: &ResourceCatalog, layers: ScopeLayers<'_>) -> ResolvedSc
         tools,
         prompts: resolve_prompts(layers),
         skills: resolve_skills(catalog, layers),
+        mcp_servers: resolve_mcp_servers(layers),
         memory_limit: merged_memory_limit(layers),
         truncated,
         removals,
     }
+}
+
+/// MCP 服务器轴：各意图层声明的服务器名取并集（无目录，名称即身份）。
+fn resolve_mcp_servers(layers: ScopeLayers<'_>) -> Vec<String> {
+    let mut set: BTreeSet<String> = BTreeSet::new();
+    for scope in layers.intents {
+        for server in &scope.tools.mcp_servers {
+            set.insert(server.clone());
+        }
+    }
+    set.into_iter().collect()
 }
 
 /// 技能轴：从已安装目录出发，按意图层 allow 并集收窄、deny 并集移除；`None` 保持不变。
@@ -907,6 +920,26 @@ mod tests {
             },
         );
         assert_eq!(out.skills, vec!["b".to_string()]);
+    }
+
+    #[test]
+    fn mcp_servers_resolve_from_intent_layers() {
+        let catalog = sample_catalog();
+        let layer = IntentScopeV1 {
+            tools: ToolScope {
+                mcp_servers: vec!["linear".to_string()],
+                ..ToolScope::default()
+            },
+            ..IntentScopeV1::default()
+        };
+        let out = resolve(
+            &catalog,
+            ScopeLayers {
+                intents: &[&layer],
+                ..ScopeLayers::default()
+            },
+        );
+        assert_eq!(out.mcp_servers, vec!["linear".to_string()]);
     }
 
     #[test]

@@ -57,7 +57,55 @@ pub async fn get_skill_content(
         .await
 }
 
-/// 预览一个来源（Git URL / 本地路径）里可安装的 skills，不落盘。
+/// 把意图绑定的技能渲染为可注入系统提示的附录；未安装/读取失败只告警跳过。
+///
+/// 先按全局作用域查找，找不到再按项目作用域尝试（需要 `project_path`）。
+/// 失败的技能不阻断任务，只写一条告警。
+pub async fn render_skill_appendix(
+    state: &AppState,
+    selectors: &[String],
+    project_path: Option<&str>,
+) -> String {
+    let mut out = String::new();
+    for name in selectors {
+        let content = match state.skills.content(name, "global", project_path).await {
+            Ok(text) => Some(text),
+            Err(_) if project_path.is_some() => {
+                state.skills.content(name, "project", project_path).await.ok()
+            }
+            Err(_) => None,
+        };
+        match content {
+            Some(text) if !text.trim().is_empty() => {
+                out.push_str(&format_skill_block(name, &text));
+            }
+            _ => log::warn!(
+                "intent-bound skill '{}' is not installed or unreadable; skipping",
+                name
+            ),
+        }
+    }
+    out
+}
+
+/// 渲染单个技能块：`[skill: <id>]` 标题 + 去首尾空白的正文。
+fn format_skill_block(name: &str, content: &str) -> String {
+    format!("\n[skill: {name}]\n{}", content.trim())
+}
+
+#[cfg(test)]
+mod skill_appendix_tests {
+    use super::format_skill_block;
+
+    #[test]
+    fn skill_block_has_id_header_and_trimmed_body() {
+        let block = format_skill_block("review", "  RULES  ");
+        assert!(block.contains("[skill: review]"));
+        assert!(block.contains("RULES"));
+        assert!(!block.contains("  RULES  "));
+    }
+}
+
 pub async fn preview_skill_source(state: &AppState, source: String) -> Result<RepoSkillPreview> {
     state.skills.preview_source(&source).await
 }

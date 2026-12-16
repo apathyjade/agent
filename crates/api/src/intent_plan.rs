@@ -19,7 +19,7 @@ use agent_engine::orchestrator::plan_types::{
     exec_step_type_name, ExecStep, ExecutionPlan, PlanSource, PlanStatus, PlanStep, StepStatus,
 };
 use agent_engine::orchestrator::planner::LlmPlanner;
-use agent_llm::intent::scope::IntentScopeV1;
+use agent_llm::intent::scope::{IntentScopeV1, ResolvedScope, ScopeMode, SkillScope};
 use agent_llm::intent::router::{intersect_tools, IntentRouter};
 use agent_llm::intent::{
     DecisionEvidence, DecisionSource, DecomposedIntent, Decomposition, IntentPolicy, IntentResult,
@@ -100,7 +100,11 @@ pub async fn assemble_plan(
         };
 
         // 单段产出：每条任务恰物化为一个步骤，不再对 deep 意图二次调用 LLM 展开。
-        steps.push(single_step(&policy, allowed_tools));
+        let mut step = single_step(&policy, allowed_tools);
+        if let Some(resolved) = decomposition.resolved.as_ref() {
+            step.scope = Some(scope_snapshot(step.scope, resolved));
+        }
+        steps.push(step);
     }
 
     // 步骤没指定模型时统一补成会话模型：执行器会优先用步骤模型，但旧计划
@@ -158,6 +162,22 @@ pub async fn assemble_plan(
         // 意图装配保持数组顺序执行。
         edges: Vec::new(),
     }
+}
+
+/// 步骤作用域快照：在工具白名单之上补上解析出的 MCP 服务器与技能绑定。
+///
+/// 作用域只收窄：`base` 已按 `session ∩ intent ∩ resolved.tools` 求出工具集，
+/// 这里只追加 `resolved` 的 mcp/skills 供执行期下发，不放宽任何工具。
+fn scope_snapshot(base: Option<IntentScopeV1>, resolved: &ResolvedScope) -> IntentScopeV1 {
+    let mut scope = base.unwrap_or_default();
+    scope.tools.mcp_servers = resolved.mcp_servers.clone();
+    if !resolved.skills.is_empty() {
+        scope.skills = Some(SkillScope {
+            mode: ScopeMode::Allow,
+            selectors: resolved.skills.clone(),
+        });
+    }
+    scope
 }
 
 /// 单个意图 → 单个 `AgentTask` 步骤。
@@ -1467,6 +1487,7 @@ mod tests {
             tools: vec!["read".to_string(), "write".to_string()],
             prompts: Vec::new(),
             skills: Vec::new(),
+            mcp_servers: Vec::new(),
             memory_limit: None,
             truncated: false,
             removals: Vec::new(),
@@ -1629,6 +1650,39 @@ mod tests {
             panic!("expected an agent task");
         };
         assert_eq!(instruction, "重构模块");
+    }
+
+    #[tokio::test]
+    async fn materialized_step_scope_carries_skills_and_mcp() {
+        let mut decomp = decomposition(vec![DecomposedIntent::new(
+            intent_with_tools("test.a", &["read"]),
+            "review the code",
+            0.9,
+            false,
+        )]);
+        decomp.resolved = Some(ResolvedScope {
+            tools: vec!["read".to_string()],
+            prompts: Vec::new(),
+            skills: vec!["review".to_string()],
+            mcp_servers: vec!["linear".to_string()],
+            memory_limit: None,
+            truncated: false,
+            removals: Vec::new(),
+        });
+
+        let plan = assemble_plan(&decomp, &ctx(None), &FixedExpander::failing()).await;
+
+        let scope = plan.steps[0].scope.as_ref().expect("scope snapshot");
+        assert_eq!(
+            scope.skills.as_ref().map(|s| s.selectors.clone()),
+            Some(vec!["review".to_string()]),
+            "step.scope 必须含意图绑定的技能"
+        );
+        assert_eq!(
+            scope.tools.mcp_servers,
+            vec!["linear".to_string()],
+            "step.scope 必须含意图绑定的 MCP 服务器"
+        );
     }
 
     // ── 计划持久化与确认 ──
@@ -2061,6 +2115,7 @@ mod tests {
             tools: vec!["builtin:read".to_string(), "builtin:shell".to_string()],
             prompts: vec!["intent.dev".to_string()],
             skills: Vec::new(),
+            mcp_servers: Vec::new(),
             memory_limit: Some(5),
             truncated: true,
             removals: Vec::new(),

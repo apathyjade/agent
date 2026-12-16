@@ -416,6 +416,7 @@ impl ToolLoop {
         messages: Vec<Message>,
         tools_enabled: bool,
         allowed_tools: Option<Vec<String>>,
+        skill_appendix: Option<String>,
     ) -> Result<mpsc::Receiver<StreamEvent>> {
         let (tx, rx) = mpsc::channel(32);
 
@@ -424,6 +425,7 @@ impl ToolLoop {
             registry.get(model_id)?
         };
         let (preamble, prompt, history) = extract_chat_params(messages);
+        let preamble = merge_preamble(preamble, skill_appendix.as_deref());
         let tools = self.build_runtime(tools_enabled, allowed_tools.as_deref()).await;
         let max_turns = self.max_iterations.max(1);
         let trace = self.trace.clone();
@@ -618,6 +620,32 @@ impl ToolLoop {
 // ================================================================
 
 /// 从消息列表拆出系统提示词、最后一条用户消息与其余历史。
+/// 把已解析的技能附录拼到系统提示词末尾；空附录原样返回。
+pub(crate) fn merge_preamble(preamble: String, appendix: Option<&str>) -> String {
+    match appendix {
+        Some(text) if !text.trim().is_empty() => format!("{preamble}\n{text}"),
+        _ => preamble,
+    }
+}
+
+#[cfg(test)]
+mod preamble_injection_tests {
+    use super::merge_preamble;
+
+    #[test]
+    fn appends_skill_appendix_after_base() {
+        let merged = merge_preamble("base".to_string(), Some("\n[skill: review]\nRULES"));
+        assert!(merged.starts_with("base"));
+        assert!(merged.contains("[skill: review]"));
+    }
+
+    #[test]
+    fn empty_appendix_is_ignored() {
+        assert_eq!(merge_preamble("base".to_string(), None), "base");
+        assert_eq!(merge_preamble("base".to_string(), Some("   ")), "base");
+    }
+}
+
 fn extract_chat_params(messages: Vec<Message>) -> (String, String, Vec<Message>) {
     let preamble = messages
         .iter()

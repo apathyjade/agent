@@ -984,6 +984,8 @@ pub(crate) struct PreparedTurn {
     pub path: PathSelection,
     pub tools_enabled: bool,
     pub allowed_tools: Option<Vec<String>>,
+    /// 本轮意图绑定的技能已渲染成的提示词附录；`None` 表示无技能。
+    pub skill_appendix: Option<String>,
     /// 本轮工作区根目录（文件工具与 shell 的相对路径基准）；`None` 为进程 CWD。
     pub workspace: Option<std::path::PathBuf>,
     pub model_id: String,
@@ -1636,12 +1638,24 @@ async fn prepare_turn_with_inputs(
 
     let workspace = resolve_workspace(state, &inputs.session).await;
 
+    // 意图绑定的技能在回合准备期解析一次：未安装/读取失败只告警跳过，不阻断。
+    let skill_appendix = match decomposition.resolved.as_ref() {
+        Some(resolved) if !resolved.skills.is_empty() => {
+            let project_path = workspace.as_deref().and_then(|path| path.to_str());
+            let rendered =
+                crate::skills::render_skill_appendix(state, &resolved.skills, project_path).await;
+            (!rendered.trim().is_empty()).then_some(rendered)
+        }
+        _ => None,
+    };
+
     Ok(TurnResolution::Ready(Box::new(PreparedTurn {
         session: inputs.session,
         policy,
         path,
         tools_enabled: tools_enabled.unwrap_or(true),
         allowed_tools,
+        skill_appendix,
         workspace,
         model_id,
         fast_messages,
@@ -3344,6 +3358,7 @@ async fn execute_harness_streaming(
                 messages.clone(),
                 turn.tools_enabled,
                 turn.allowed_tools.clone(),
+                turn.skill_appendix.clone(),
             )
             .await
         {
@@ -3428,6 +3443,7 @@ async fn execute_harness_non_streaming(state: &AppState, turn: &PreparedTurn) ->
                 messages.clone(),
                 turn.tools_enabled,
                 turn.allowed_tools.clone(),
+                turn.skill_appendix.clone(),
             )
             .await
         {
