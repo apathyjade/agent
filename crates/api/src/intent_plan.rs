@@ -1602,6 +1602,7 @@ mod tests {
         decomposition.resolved = Some(agent_llm::intent::scope::ResolvedScope {
             tools: vec!["read".to_string(), "write".to_string()],
             prompts: Vec::new(),
+            skills: Vec::new(),
             memory_limit: None,
             truncated: false,
             removals: Vec::new(),
@@ -2220,6 +2221,7 @@ mod tests {
         agent_llm::intent::scope::ResolvedScope {
             tools: vec!["builtin:read".to_string(), "builtin:shell".to_string()],
             prompts: vec!["intent.dev".to_string()],
+            skills: Vec::new(),
             memory_limit: Some(5),
             truncated: true,
             removals: Vec::new(),

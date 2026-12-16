@@ -43,6 +43,17 @@ pub struct ToolScope {
     pub on_demand_mcp: bool,
 }
 
+/// 技能轴的声明：允许/拒绝的已安装 skill id 集合。
+///
+/// 与工具轴同语义：只做可见性收窄，不是权限；安全策略最后执行。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct SkillScope {
+    #[serde(default)]
+    pub mode: ScopeMode,
+    #[serde(default)]
+    pub selectors: Vec<String>,
+}
+
 /// 提示词轴的声明：有序片段 id + 变量。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct PromptScope {
@@ -89,9 +100,9 @@ pub struct IntentScopeV1 {
     pub memory: Option<MemoryScope>,
     #[serde(default)]
     pub budget: Option<ScopeBudget>,
-    /// 预留轴：skills 收窄尚未实现，本轮恒为 `None`。
+    /// 技能轴：命中已安装 skill 的 id；`None` 表示不按技能收窄。
     #[serde(default)]
-    pub skills: Option<serde_json::Value>,
+    pub skills: Option<SkillScope>,
 }
 
 impl Default for IntentScopeV1 {
@@ -194,6 +205,7 @@ pub struct CatalogPrompt {
 pub struct ResourceCatalog {
     tools: Vec<CatalogTool>,
     prompts: Vec<CatalogPrompt>,
+    skills: Vec<String>,
 }
 
 impl ResourceCatalog {
@@ -208,6 +220,7 @@ impl ResourceCatalog {
         Self {
             tools,
             prompts: Vec::new(),
+            skills: Vec::new(),
         }
     }
 
@@ -223,6 +236,23 @@ impl ResourceCatalog {
 
     pub fn prompts(&self) -> &[CatalogPrompt] {
         &self.prompts
+    }
+
+    /// 追加已安装技能目录：按 id 去重并排序，供 skills 轴解析。
+    pub fn with_skills<S: Into<String>>(mut self, skills: impl IntoIterator<Item = S>) -> Self {
+        let mut seen = BTreeSet::new();
+        let mut skills: Vec<String> = skills
+            .into_iter()
+            .map(Into::into)
+            .filter(|skill| seen.insert(skill.clone()))
+            .collect();
+        skills.sort();
+        self.skills = skills;
+        self
+    }
+
+    pub fn skills(&self) -> &[String] {
+        &self.skills
     }
 
     pub fn tools_by_source(&self, source: &str) -> Vec<&CatalogTool> {
@@ -312,6 +342,7 @@ pub struct ScopeLayers<'a> {
 pub struct ResolvedScope {
     pub tools: Vec<String>,
     pub prompts: Vec<String>,
+    pub skills: Vec<String>,
     pub memory_limit: Option<usize>,
     pub truncated: bool,
     pub removals: Vec<ScopeRemoval>,
@@ -501,10 +532,49 @@ pub fn resolve(catalog: &ResourceCatalog, layers: ScopeLayers<'_>) -> ResolvedSc
     ResolvedScope {
         tools,
         prompts: resolve_prompts(layers),
+        skills: resolve_skills(catalog, layers),
         memory_limit: merged_memory_limit(layers),
         truncated,
         removals,
     }
+}
+
+/// 技能轴：从已安装目录出发，按意图层 allow 并集收窄、deny 并集移除；`None` 保持不变。
+fn resolve_skills(catalog: &ResourceCatalog, layers: ScopeLayers<'_>) -> Vec<String> {
+    let installed = &catalog.skills;
+    let mut allowed: BTreeSet<String> = installed.iter().cloned().collect();
+    let mut allow_union: Option<BTreeSet<String>> = None;
+    let mut deny_union: BTreeSet<String> = BTreeSet::new();
+    for scope in layers.intents {
+        let Some(skill_scope) = scope.skills.as_ref() else {
+            continue;
+        };
+        match skill_scope.mode {
+            ScopeMode::Allow => {
+                let set = allow_union.get_or_insert_with(BTreeSet::new);
+                for sel in &skill_scope.selectors {
+                    if installed.iter().any(|id| id == sel) {
+                        set.insert(sel.clone());
+                    }
+                }
+            }
+            ScopeMode::Deny => {
+                for sel in &skill_scope.selectors {
+                    if installed.iter().any(|id| id == sel) {
+                        deny_union.insert(sel.clone());
+                    }
+                }
+            }
+            ScopeMode::Unrestricted => {}
+        }
+    }
+    if let Some(union) = allow_union {
+        allowed = union;
+    }
+    for id in &deny_union {
+        allowed.remove(id);
+    }
+    allowed.into_iter().collect()
 }
 
 /// 从当前集合里移除 `subject` 中的元素（`invert = true` 时移除 `subject` 之外的元素）。
@@ -785,6 +855,58 @@ mod tests {
     fn resolve_with(layers: ScopeLayers<'_>) -> ResolvedScope {
         let catalog = sample_catalog();
         resolve(&catalog, layers)
+    }
+
+    fn skill_scoped(mode: ScopeMode, selectors: &[&str]) -> IntentScopeV1 {
+        IntentScopeV1 {
+            skills: Some(SkillScope {
+                mode,
+                selectors: selectors.iter().map(|s| s.to_string()).collect(),
+            }),
+            ..IntentScopeV1::default()
+        }
+    }
+
+    #[test]
+    fn skill_scope_allow_keeps_only_selected() {
+        let catalog = sample_catalog().with_skills(["review", "plan"]);
+        let layer = skill_scoped(ScopeMode::Allow, &["review"]);
+        let out = resolve(
+            &catalog,
+            ScopeLayers {
+                intents: &[&layer],
+                ..ScopeLayers::default()
+            },
+        );
+        assert_eq!(out.skills, vec!["review".to_string()]);
+    }
+
+    #[test]
+    fn skill_scope_none_keeps_all_installed() {
+        let catalog = sample_catalog().with_skills(["a", "b"]);
+        let layer = IntentScopeV1::default();
+        let out = resolve(
+            &catalog,
+            ScopeLayers {
+                intents: &[&layer],
+                ..ScopeLayers::default()
+            },
+        );
+        assert_eq!(out.skills, vec!["a".to_string(), "b".to_string()]);
+    }
+
+    #[test]
+    fn skill_scope_deny_removes_selected() {
+        let catalog = sample_catalog().with_skills(["a", "b"]);
+        let layer = skill_scoped(ScopeMode::Deny, &["a"]);
+        let out = resolve(
+            &catalog,
+            ScopeLayers {
+                intents: &[&layer],
+                ..ScopeLayers::default()
+            },
+        );
+        assert_eq!(out.skills, vec!["b".to_string()]);
     }
 
     #[test]
