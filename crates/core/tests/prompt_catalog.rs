@@ -34,8 +34,22 @@ fn builtin_task_protocol_documents_parse() {
         .doc(prompts::ids::TASK_PROTOCOL_AUTO)
         .expect("auto protocol doc");
     assert!(auto.body.contains("todo_write"));
-    assert!(!auto.body.contains("plan_dag"));
+    assert!(auto.body.contains("plan_dag"));
+    assert!(auto.body.contains("拿不准"));
     assert_eq!(auto.source, PromptSource::Builtin);
+
+    let dag = catalog
+        .doc(prompts::ids::TASK_PROTOCOL_DAG)
+        .expect("dag protocol doc");
+    assert!(dag.body.contains("plan_dag"));
+    assert!(dag.body.contains("无环"));
+    assert_eq!(dag.source, PromptSource::Builtin);
+
+    let todo = catalog
+        .doc(prompts::ids::TASK_PROTOCOL_TODO)
+        .expect("todo protocol doc");
+    assert!(todo.body.contains("todo_write"));
+    assert!(!todo.body.contains("plan_dag"));
 
     let continuation = catalog
         .doc(prompts::ids::SESSION_CONTINUATION)

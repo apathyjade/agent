@@ -14,6 +14,7 @@ const BUILTIN_SOURCES: &[&str] = &[
     include_str!("builtin/task_protocol/common.md"),
     include_str!("builtin/task_protocol/auto.md"),
     include_str!("builtin/task_protocol/todo.md"),
+    include_str!("builtin/task_protocol/dag.md"),
     include_str!("builtin/session/default.md"),
     include_str!("builtin/session/scaffold.md"),
     include_str!("builtin/session/continuation.md"),
