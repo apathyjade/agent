@@ -51,6 +51,10 @@
 - **删除会话**：检查是否已提交 / 有无未提交改动；有未提交改动则强确认“将丢失”，用户确认后才删除。
 - 未初始化 Git 时：项目页提示 + 会话入口拦截，用户确认后才 `git init`。
 - 远端操作（拉取 / 推送）仅用户手动点击触发。
+- **归档即终态**：归档并合并后会话只读，项目会话不再支持 unarchive 还原；继续工作必须新建会话从当前基线拉新分支。
+- **所有会话必须绑定项目**（`project_id` 非空；当前存在不绑项目的会话视为 bug，需修复）；Git 门禁与 worktree 对（绑定项目的）会话生效。
+- **子代理会话**共享父会话的 worktree，不单独建分支 / worktree。
+- **旧会话**（功能上线前创建、无 worktree / branch）：保持原行为、不追溯迁移。
 
 ## 5. 详细设计
 
@@ -71,6 +75,10 @@
   不污染用户仓库、无需处理 `.gitignore`。
 - 会话内所有工具 / 文件读写 / 项目概况指纹的工作区根指向该 worktree。
 - 用户主工作区（基线分支）的未提交改动不会被带入会话（worktree 基于 `base_commit`）；多个会话各用各的 worktree。
+- **子代理会话**（`kind = subagent`、`parent_session_id`）不建自己的 worktree / 分支，直接使用父会话的 worktree
+  （避免从 `base_commit` 另起分支丢掉父会话未提交的改动）。
+- 会话必须绑定项目（`project_id` 非空）；无项目会话视为 bug，在会话创建入口修复 / 拦截。
+- 旧会话（无 `worktree_path` / `branch`）不追溯迁移，继续在项目根目录工作。
 - 存储：会话记录增加 `base_branch`、`base_commit`、`branch`、`worktree_path`、归档状态（字段形态 builder 定）。
 
 ### 5.3 归档：提交 + 合并回基线
@@ -79,11 +87,15 @@
 
 1. 在会话 worktree 检查未提交改动；有则执行 `git add -A && git commit`（提交信息在归档确认弹窗中可编辑，
    默认由会话标题 / 摘要生成）。
-2. 把 `ai/<session-id>` 合并回 `base_branch`（在基线工作区 / 主仓库执行 merge）。
-3. **冲突**：中止合并（`--abort`），保留分支与 worktree，提示冲突信息，不删任何数据；不自动解决。
-4. 成功：发出 `branch_merged { target_branch, base_commit, merge_commit, changed_paths }` 事件，
+2. **预检主工作区**：当前分支必须等于 `base_branch`，且工作区无未提交改动；不满足则拒绝合并并给出可操作提示
+   （不自动 stash、不改用户工作区）。
+3. 把 `ai/<session-id>` 合并回 `base_branch`（在基线工作区 / 主仓库执行 merge）。
+4. **冲突**：中止合并（`--abort`），保留分支与 worktree，提示冲突信息，不删任何数据；不自动解决。
+5. 成功：发出 `branch_merged { target_branch, base_commit, merge_commit, changed_paths }` 事件，
    项目概况据此把基线分支快照标 stale（或按指纹提升会话快照）。
-5. 清理：移除 worktree、删除已合并分支；会话标记已归档。无任何改动的会话：跳过提交，直接归档关闭。
+6. 清理：移除 worktree、删除已合并分支；会话标记已归档。无任何改动的会话：跳过提交，直接归档关闭。
+7. **归档即终态**：归档后的会话只读、不能继续对话；项目会话禁用 / 移除 unarchive 还原；
+   继续工作需新建会话，从当前基线拉新分支。
 
 ### 5.4 删除 / 放弃会话
 
@@ -129,3 +141,4 @@
 - IPC / RPC 方法命名、前端组件拆分与状态管理。
 - 冲突处理 UI 细节、错误语义、会话表字段与迁移。
 - 会话 worktree 根的解析点（工具、文件读取、项目概况、shell）统一方式。
+- 存量无项目会话（`project_id` 为空）与旧会话（无 worktree）的兼容 / 迁移处理细节。
