@@ -1,9 +1,10 @@
 ---
 type: task
-status: 待验收
+status: 已归档
 req: "[[prd/shell-approval-inline-confirm]]"
 change: tool-permission-confirm-fallback
 verified: b4c3522
+completed: 2026-12-16
 ---
 # 工具权限改为无默认拒绝、未勾选走确认
 
