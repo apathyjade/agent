@@ -80,7 +80,7 @@ impl Tool for Shell {
 
 /// 解释器类型。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ShellKind {
+pub(crate) enum ShellKind {
     Pwsh,
     PowerShell,
     Cmd,
@@ -89,7 +89,7 @@ enum ShellKind {
 }
 
 /// 探测一次并缓存解释器。
-fn shell_kind() -> ShellKind {
+pub(crate) fn shell_kind() -> ShellKind {
     static KIND: OnceLock<ShellKind> = OnceLock::new();
     *KIND.get_or_init(detect_shell)
 }
@@ -150,7 +150,7 @@ fn rewrite_for_legacy_pwsh(command: &str) -> String {
 }
 
 /// 构造命令；Windows 的 PowerShell 与 cmd 走不同的参数形态。
-fn build_command(shell: ShellKind, command: &str) -> tokio::process::Command {
+pub(crate) fn build_command(shell: ShellKind, command: &str) -> tokio::process::Command {
     match shell {
         ShellKind::Pwsh => {
             let script = {
