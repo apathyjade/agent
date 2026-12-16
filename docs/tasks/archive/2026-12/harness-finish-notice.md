@@ -1,6 +1,8 @@
 ---
 type: task
-status: 进行中
+status: 已归档
+completed: 2026-12-17
+verified: 90c6392
 change: harness-finish-notice
 req: "[[prd/harness-finish-notice]]"
 id: harness-finish-notice#1
