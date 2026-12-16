@@ -15,7 +15,7 @@ use agent_core::db::scope_repo::OWNER_INTENT;
 use agent_core::error::{AppError, Result};
 use agent_engine::agents_catalog::profile::AgentProfile;
 use agent_features::intent_management::json::{parse_intent_array, to_json_array, to_records};
-use agent_llm::intent::scope::{IntentScopeV1, ScopeMode, SkillScope, ToolScope};
+use agent_llm::intent::scope::{IntentScopeV1, ScopeMode, SkillScope};
 
 // ── DTO（传输对象） ──
 

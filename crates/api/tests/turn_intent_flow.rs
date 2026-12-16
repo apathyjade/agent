@@ -217,3 +217,32 @@ fn direct_do_stops_clarifying_and_keeps_the_task() {
         IntentDecision::Task { .. }
     ));
 }
+
+#[test]
+fn legacy_intent_json_reads_as_tasks() {
+    let legacy = r#"{"intents":[{"intent_id":"a","instruction":"x"}]}"#;
+    let tasks = agent_api::session::parse_turn_intents(legacy);
+    assert_eq!(tasks.len(), 1);
+    assert_eq!(tasks[0].intent_id, "a");
+    assert_eq!(tasks[0].instruction, "x");
+}
+
+#[test]
+fn new_intent_json_round_trips_tasks_and_keeps_order() {
+    let raw = serde_json::json!({"tasks":[
+        {"intent_id":"b","instruction":"second"},
+        {"intent_id":"a","instruction":"first"}
+    ]})
+    .to_string();
+    let tasks = agent_api::session::parse_turn_intents(&raw);
+    assert_eq!(
+        tasks.iter().map(|task| task.intent_id.as_str()).collect::<Vec<_>>(),
+        vec!["b", "a"]
+    );
+}
+
+#[test]
+fn unreadable_intent_json_is_empty_not_an_error() {
+    assert!(agent_api::session::parse_turn_intents("not json").is_empty());
+    assert!(agent_api::session::parse_turn_intents("{}").is_empty());
+}

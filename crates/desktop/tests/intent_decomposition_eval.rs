@@ -19,14 +19,31 @@ use agent_llm::provider::ProviderRegistry;
 fn test_db() -> Arc<Mutex<Database>> {
     Arc::new(Mutex::new(Database::new_test().expect("in-memory db")))
 }
+/// 评测标注里的一条期望任务（每条任务对应一个意图）。
+#[derive(serde::Deserialize)]
+struct ExpectedTask {
+    intent_id: String,
+}
+
 /// 拆解评测集里的一条样例。
 #[derive(serde::Deserialize)]
 struct DecomposeEvalEntry {
     message: String,
+    /// 有序任务清单：顺序即模型应产出的任务顺序。
     #[serde(default)]
-    expected_intents: Vec<String>,
+    expected_tasks: Vec<ExpectedTask>,
     #[serde(default = "default_decompose_category")]
     category: String,
+}
+
+impl DecomposeEvalEntry {
+    /// 期望的任务意图序列（保留顺序）。
+    fn expected_intent_ids(&self) -> Vec<String> {
+        self.expected_tasks
+            .iter()
+            .map(|task| task.intent_id.clone())
+            .collect()
+    }
 }
 
 fn default_decompose_category() -> String {
@@ -142,12 +159,14 @@ async fn intent_decomposition_eval() {
         latencies.push(started.elapsed().as_millis() as u64);
         llm_calls += decomposition.evidence.llm_calls;
 
-        let predicted: HashSet<String> = decomposition
+        let predicted_order: Vec<String> = decomposition
             .intents
             .iter()
             .map(|item| item.intent.id.clone())
             .collect();
-        let expected: HashSet<String> = entry.expected_intents.iter().cloned().collect();
+        let predicted: HashSet<String> = predicted_order.iter().cloned().collect();
+        let expected_order = entry.expected_intent_ids();
+        let expected: HashSet<String> = expected_order.iter().cloned().collect();
 
         predicted_total += predicted.len();
         hallucinated += predicted
@@ -184,12 +203,7 @@ async fn intent_decomposition_eval() {
             }
             "multi" => {
                 multi_total += 1;
-                // 顺序：模型返回的意图顺序必须与标注顺序一致。
-                let predicted_order: Vec<String> = decomposition
-                    .intents
-                    .iter()
-                    .map(|item| item.intent.id.clone())
-                    .collect();
+                // 顺序：模型返回的任务意图顺序必须与标注顺序一致。
                 if predicted == expected {
                     multi_correct += 1;
                 } else {
@@ -199,13 +213,13 @@ async fn intent_decomposition_eval() {
                     println!(
                         "  [multi miss] message: {}\n    expected: {:?}\n    predicted: {:?}\n    source: {:?} elapsed: {} ms",
                         entry.message,
-                        entry.expected_intents,
+                        expected_order,
                         predicted_order,
                         decomposition.source,
                         started.elapsed().as_millis()
                     );
                 }
-                if predicted_order == entry.expected_intents {
+                if predicted_order == expected_order {
                     multi_ordered_correct += 1;
                 }
             }

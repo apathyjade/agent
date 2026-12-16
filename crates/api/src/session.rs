@@ -1201,6 +1201,37 @@ fn planned_turn_content(inputs: &TurnInputs, plan: &ExecutionPlan) -> String {
 }
 
 /// 把本轮的意图产物推给前端（`emit == false` 的非流式入口不推）。
+/// `session_turn_logs.intent_json` 中的单条任务（每条任务对应一个意图）。
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TurnTaskEntry {
+    pub intent_id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub instruction: String,
+    #[serde(default)]
+    pub confidence: f32,
+    #[serde(default)]
+    pub uncertain: bool,
+}
+
+/// 解析 `intent_json`：优先新格式 `tasks`，找不到时回落到旧格式 `intents`。
+///
+/// 旧数据由两端产出过——直接写数组或写含 `intents` 键的对象；非对象/损坏
+/// 一律返回空列表，不把历史日志解析失败升级成错误。
+pub fn parse_turn_intents(raw: &str) -> Vec<TurnTaskEntry> {
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(raw) else {
+        return Vec::new();
+    };
+    let Some(key) = ["tasks", "intents"]
+        .into_iter()
+        .find(|key| value.get(*key).is_some_and(serde_json::Value::is_array))
+    else {
+        return Vec::new();
+    };
+    serde_json::from_value(value.get(key).cloned().unwrap_or_default()).unwrap_or_default()
+}
+
 fn emit_turn_intent(
     state: &AppState,
     session_id: &str,
@@ -1369,7 +1400,7 @@ async fn prepare_turn_with_inputs(
     state.turn_logs.set_intent(
         &turn_id,
         serde_json::json!({
-            "intents": decomposition.intents.iter().map(|item| serde_json::json!({
+            "tasks": decomposition.intents.iter().map(|item| serde_json::json!({
                 "intent_id": item.intent.id,
                 "name": item.intent.name,
                 "instruction": item.instruction,
