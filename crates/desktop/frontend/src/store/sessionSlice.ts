@@ -452,14 +452,16 @@ export const createSessionSlice: StateCreator<any, [], [], SessionSlice> = (set,
     try {
       await api.updateSessionTaskMode(id, mode);
       // 切模式只影响下一回合；旧模式的清单/DAG 不再适用，清空面板。
-      set((state: any) => ({
-        sessions: state.sessions.map((s: any) => (s.id === id ? { ...s, task_mode: mode } : s)),
-        currentSession:
-          state.currentSession?.id === id
+      set((state: any) => {
+        const isCurrent = state.currentSession?.id === id;
+        return {
+          sessions: state.sessions.map((s: any) => (s.id === id ? { ...s, task_mode: mode } : s)),
+          currentSession: isCurrent
             ? { ...state.currentSession, task_mode: mode }
             : state.currentSession,
-        taskState: null,
-      }));
+          ...(isCurrent ? { taskState: null } : {}),
+        };
+      });
     } catch (err) {
       console.error('Failed to update session task mode:', err);
     }

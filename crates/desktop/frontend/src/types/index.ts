@@ -105,6 +105,7 @@ export function parseTaskState(payload: string): TaskState | null {
   }
 
   if (raw.kind === 'dag') {
+    const seenNodeIds = new Set<string>();
     const nodes = Array.isArray(raw.nodes)
       ? raw.nodes.flatMap((item): DagNode[] => {
           if (!isRecord(item)) return [];
@@ -116,6 +117,8 @@ export function parseTaskState(payload: string): TaskState | null {
           ) {
             return [];
           }
+          if (seenNodeIds.has(id)) return [];
+          seenNodeIds.add(id);
           const node: DagNode = { id, role, instruction };
           if (Array.isArray(needs)) {
             node.needs = needs.filter((need): need is string => typeof need === 'string');

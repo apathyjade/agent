@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { useStore } from '../../../store';
 import { TaskModeSwitch } from '../TaskModeSwitch';
 import { TaskPanel } from '../TaskPanel';
-import type { Session } from '../../../types';
+import type { DagNodeStatus, Session } from '../../../types';
 
 vi.mock('../../../api/tauri', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../../api/tauri')>();
@@ -214,6 +214,7 @@ describe('TaskPanel', () => {
     expect(panel.textContent).toContain('research');
     expect(panel.textContent).toContain('researcher');
     expect(panel.textContent).toContain('调研现状');
+    expect(screen.getByText('调研现状').className).toContain('break-words');
     expect(panel.textContent).toContain('build');
     expect(panel.textContent).toContain('editor');
     expect(panel.textContent).toContain('实现功能');
@@ -245,5 +246,53 @@ describe('TaskPanel', () => {
     expect(panel.textContent).toContain('[x]');
     expect(panel.textContent).toContain('[!]');
     expect(panel.textContent).toContain('[-]');
+  });
+
+  it('renders a dag task with no nodes as zero nodes', () => {
+    useStore.setState({ taskState: { kind: 'dag', nodes: [], edges: [] } });
+    render(<TaskPanel />);
+
+    const panel = screen.getByTestId('task-panel');
+    expect(panel.textContent).toContain('任务图');
+    expect(panel.textContent).toContain('0 个节点');
+  });
+
+  it('merges and dedupes dependencies derived only from edges', () => {
+    useStore.setState({
+      taskState: {
+        kind: 'dag',
+        nodes: [{ id: 'build', role: 'editor', instruction: '实现' }],
+        edges: [
+          { from: 'research', to: 'build' },
+          { from: 'research', to: 'build' },
+        ],
+      },
+    });
+    render(<TaskPanel />);
+
+    const panel = screen.getByTestId('task-panel');
+    expect(panel.textContent).toContain('依赖：research');
+    expect(panel.textContent?.match(/research/g)).toHaveLength(1);
+  });
+
+  it('falls back to pending for an unknown dag node status', () => {
+    useStore.setState({
+      taskState: {
+        kind: 'dag',
+        nodes: [
+          {
+            id: 'n1',
+            role: 'editor',
+            instruction: '未知状态',
+            status: 'bogus' as DagNodeStatus,
+          },
+        ],
+      },
+    });
+    render(<TaskPanel />);
+
+    const panel = screen.getByTestId('task-panel');
+    expect(panel.textContent).toContain('[ ]');
+    expect(panel.textContent).not.toContain('undefined');
   });
 });

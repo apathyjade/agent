@@ -379,6 +379,11 @@ mod tests {
             vec![edge("a", "c"), edge("b", "d")],
         ))
         .expect("diamond");
+        validate(&args(
+            vec![node("a", &[]), node("b", &["a"])],
+            vec![edge("a", "b"), edge("a", "b")],
+        ))
+        .expect("duplicate edge");
     }
 
     #[tokio::test]

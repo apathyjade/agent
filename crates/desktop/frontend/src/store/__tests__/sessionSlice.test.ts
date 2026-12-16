@@ -547,6 +547,28 @@ describe('parseTaskState', () => {
     });
   });
 
+  it('重复节点 id 只保留首次出现', () => {
+    const payload = JSON.stringify({
+      kind: 'dag',
+      rationale: '去重',
+      nodes: [
+        { id: 'a', role: 'editor', instruction: '首次' },
+        { id: 'a', role: 'editor', instruction: '重复' },
+        { id: 'b', role: 'editor', instruction: '其它' },
+      ],
+      edges: [],
+    });
+    expect(parseTaskState(payload)).toEqual({
+      kind: 'dag',
+      rationale: '去重',
+      nodes: [
+        { id: 'a', role: 'editor', instruction: '首次' },
+        { id: 'b', role: 'editor', instruction: '其它' },
+      ],
+      edges: [],
+    });
+  });
+
   it('非法 JSON、未知 kind 与旧文本返回 null', () => {
     expect(parseTaskState('not json')).toBeNull();
     expect(parseTaskState('{"kind":"bogus"}')).toBeNull();
@@ -590,6 +612,45 @@ describe('sessionSlice task mode', () => {
     expect(store.getState().currentSession?.task_mode).toBe('dag');
     expect(store.getState().sessions[0].task_mode).toBe('dag');
     expect(store.getState().taskState).toBeNull();
+  });
+
+  it('切换非当前会话模式不清空当前任务状态', async () => {
+    const { store } = testStore();
+    store.setState({
+      currentSession: {
+        id: 'session-2',
+        title: '当前',
+        model_id: 'model-1',
+        created_at: '',
+        updated_at: '',
+        task_mode: 'auto',
+      },
+      sessions: [
+        {
+          id: 'session-1',
+          title: '其它',
+          model_id: 'model-1',
+          created_at: '',
+          updated_at: '',
+          task_mode: 'auto',
+        },
+      ],
+      taskState: {
+        kind: 'todo',
+        todos: [{ id: 'a', content: '当前清单', status: 'pending' }],
+      },
+    });
+
+    await store.getState().setTaskMode('session-1', 'dag');
+
+    expect(apiMock.updateSessionTaskMode).toHaveBeenCalledWith('session-1', 'dag');
+    expect(store.getState().sessions[0].task_mode).toBe('dag');
+    expect(store.getState().currentSession?.id).toBe('session-2');
+    expect(store.getState().currentSession?.task_mode).toBe('auto');
+    expect(store.getState().taskState).toEqual({
+      kind: 'todo',
+      todos: [{ id: 'a', content: '当前清单', status: 'pending' }],
+    });
   });
 
   it('恢复会话时解析 dag 任务状态，非法载荷不崩溃', async () => {

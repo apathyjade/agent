@@ -76,7 +76,11 @@ function DagView({ task }: { task: DagTaskState }) {
       )}
       <ul className="space-y-2">
         {nodes.map((node) => {
-          const status = node.status ?? 'pending';
+          const status: DagNodeStatus =
+            typeof node.status === 'string' &&
+            Object.prototype.hasOwnProperty.call(DAG_STATUS_MARK, node.status)
+              ? node.status
+              : 'pending';
           const deps = Array.from(
             new Set([
               ...(node.needs ?? []),
@@ -93,7 +97,9 @@ function DagView({ task }: { task: DagTaskState }) {
                 <span className="rounded bg-gray-200/70 dark:bg-gray-700 px-1 text-[10px] text-gray-600 dark:text-gray-300">
                   {node.role}
                 </span>
-                <span className={`text-[11px] ${DAG_STATUS_CLASS[status]}`}>{node.instruction}</span>
+                <span className={`text-[11px] break-words ${DAG_STATUS_CLASS[status]}`}>
+                  {node.instruction}
+                </span>
               </div>
               {deps.length > 0 && (
                 <div className="text-[11px] text-gray-500 dark:text-gray-400 break-words">

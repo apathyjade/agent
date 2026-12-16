@@ -1,7 +1,7 @@
 ---
 title: DAG 任务模式重写（基于 TurnHarness）实施计划
 date: 2026-12-16
-status: ready
+status: completed
 spec: docs/superpowers/specs/2026-12-16-dag-task-mode-rewrite-design.md
 prd: docs/prd/dag-task-mode-rewrite.md
 change: dag-task-mode-rewrite
