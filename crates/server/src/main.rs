@@ -103,6 +103,7 @@ async fn run_stdio(paths: Paths, bootstrap: bool) -> Result<ExitCode, Box<dyn st
     spawn_bootstrap(&state, bootstrap);
     // 退出前取消仍在跑的子代理任务，避免后台回合继续写库。
     let background = state.background.clone();
+    let shell_processes = state.shell_processes.clone();
     let server = Arc::new(Server::new(state, sink));
 
     log::info!("agent-server listening on stdio");
@@ -110,6 +111,7 @@ async fn run_stdio(paths: Paths, bootstrap: bool) -> Result<ExitCode, Box<dyn st
     let reader = BufReader::new(tokio::io::stdin());
     connection::serve_stream(server, reader, out).await?;
     background.cancel_all();
+    shell_processes.kill_all().await;
     log::info!("agent-server stdin closed, exiting");
     Ok(ExitCode::SUCCESS)
 }
@@ -141,11 +143,13 @@ async fn run_pipe(
     spawn_bootstrap(&state, bootstrap);
     // 退出前取消仍在跑的子代理任务，避免后台回合继续写库。
     let background = state.background.clone();
+    let shell_processes = state.shell_processes.clone();
     let server = Arc::new(Server::new(state, sink));
 
     log::info!("agent-server listening on {name}");
     listener.serve(server, hub).await?;
     background.cancel_all();
+    shell_processes.kill_all().await;
     Ok(ExitCode::SUCCESS)
 }
 

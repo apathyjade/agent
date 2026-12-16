@@ -207,6 +207,11 @@ pub const TOOL_RESET: &str = "tool.reset_tools";
 /// 回复一次工具审批请求。
 pub const TOOL_RESPOND_APPROVAL: &str = "tool.respond_tool_approval";
 
+/// 列出后台 shell 进程。
+pub const SHELL_LIST_PROCESSES: &str = "shell.list_processes";
+/// 结束一个后台 shell 进程。
+pub const SHELL_KILL_PROCESS: &str = "shell.kill_process";
+
 /// 重新探测全部运行时。
 pub const TOOLCHAIN_LIST_RUNTIMES: &str = "toolchain.list_runtimes";
 /// 读取运行时探测缓存。

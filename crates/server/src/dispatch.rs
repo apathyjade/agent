@@ -348,6 +348,12 @@ impl Server {
             methods::TOOL_RESPOND_APPROVAL => {
                 tool_methods::respond_tool_approval(&self.state, &request.params).await
             }
+            methods::SHELL_LIST_PROCESSES => {
+                tool_methods::list_shell_processes(&self.state, &request.params).await
+            }
+            methods::SHELL_KILL_PROCESS => {
+                tool_methods::kill_shell_process(&self.state, &request.params).await
+            }
             methods::TOOLCHAIN_LIST_RUNTIMES => {
                 toolchain_methods::list_runtimes(&self.state, &request.params).await
             }

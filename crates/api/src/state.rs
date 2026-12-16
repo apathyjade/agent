@@ -16,6 +16,7 @@ use tokio::sync::Mutex;
 use crate::config::AppConfig;
 use agent_core::db::repository::Database;
 use agent_engine::tools::registry::{ToolRegistry, ToolResolver};
+use agent_engine::tools::shell_process::ShellProcesses;
 use agent_features::mcp::config::on_demand_config;
 use agent_features::mcp::McpServerManager;
 use agent_features::memory::MemoryManager;
@@ -91,6 +92,8 @@ pub struct AppState {
     pub agents_global_root: PathBuf,
     /// 子代理后台任务表；也是 `subagent` 工具的运行器。
     pub background: Arc<crate::subagent_runner::BackgroundRuns>,
+    /// 后台 shell 进程表；由 shell / shell_output / shell_kill 与 RPC 共享。
+    pub shell_processes: Arc<ShellProcesses>,
     /// 当前提示词快照句柄；热加载后整表替换，读侧只 clone 一次 Arc。
     pub prompts: agent_core::prompts::PromptStore,
     /// 全局覆盖层父目录（其下 `prompts/` 是提示词覆盖目录）。
@@ -155,6 +158,23 @@ impl AppState {
             Some(&prompts_project_root),
         );
         let background = Arc::new(crate::subagent_runner::BackgroundRuns::new());
+        // 后台 shell 进程表：状态变化通过事件出口通知客户端；构造须早于工具注册表。
+        let shell_processes = {
+            let notify_events = events.clone();
+            Arc::new(
+                ShellProcesses::new(paths.data_dir.join("shell-logs")).with_notify(Arc::new(
+                    move |event| {
+                        agent_core::events::emit_serde(
+                            &*notify_events,
+                            agent_protocol::events::SHELL_PROCESS_CHANGED,
+                            None,
+                            None,
+                            &event,
+                        );
+                    },
+                )),
+            )
+        };
         // 内置工具的启用状态来自配置；MCP 工具在注册时自行决定，不受影响。
         let (tools_arc, builtin_catalog) = {
             let mut registry = ToolRegistry::new();
@@ -163,6 +183,7 @@ impl AppState {
             registry.set_gate(approval.clone());
             registry.set_approval_service(approval.clone());
             registry.set_subagent_runner(background.clone());
+            registry.set_shell_processes(shell_processes.clone());
             let catalog = registry.catalog();
             (Arc::new(Mutex::new(registry)), catalog)
         };
@@ -228,6 +249,7 @@ impl AppState {
             agents_project_root: project_agents,
             agents_global_root: global_agents,
             background,
+            shell_processes,
             prompts,
             prompts_global_root,
             prompts_project_root,

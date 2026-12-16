@@ -32,6 +32,20 @@ pub async fn reset_tools(state: &AppState, _params: &Value) -> Result<Value, Rpc
     serde_json::to_value(tools).map_err(|error| serialization_failure(&error))
 }
 
+/// 列出后台 shell 进程。
+pub async fn list_shell_processes(state: &AppState, _params: &Value) -> Result<Value, RpcError> {
+    let processes = agent_api::tool::list_shell_processes(state).map_err(internal)?;
+    serde_json::to_value(processes).map_err(|error| serialization_failure(&error))
+}
+
+/// 结束一个后台 shell 进程。
+pub async fn kill_shell_process(state: &AppState, params: &Value) -> Result<Value, RpcError> {
+    let killed = agent_api::tool::kill_shell_process(state, required_str(params, "id")?)
+        .await
+        .map_err(internal)?;
+    Ok(serde_json::json!({ "killed": killed }))
+}
+
 /// 回复一次工具审批请求。
 pub async fn respond_tool_approval(state: &AppState, params: &Value) -> Result<Value, RpcError> {
     agent_api::tool::respond_tool_approval(

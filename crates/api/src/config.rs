@@ -564,6 +564,15 @@ impl AppConfig {
                     log::warn!("config: failed to persist provider migration: {error}");
                 }
             }
+            if config.migrate_shell_control_tools() {
+                log::info!(
+                    "config: migrated shell control tools to schema v4: {:?}",
+                    config.enabled_tools
+                );
+                if let Err(error) = config.save() {
+                    log::warn!("config: failed to persist shell control tool migration: {error}");
+                }
+            }
             Ok(config)
         } else {
             let mut config = Self {
@@ -571,6 +580,7 @@ impl AppConfig {
                 ..Self::default()
             };
             config.migrate_config();
+            config.migrate_shell_control_tools();
             config.save()?;
             Ok(config)
         }
@@ -625,6 +635,20 @@ impl AppConfig {
             }
         }
         self.schema_version = 1;
+        true
+    }
+
+    /// v3 → v4：把后台进程控制工具加入老用户的启用列表；只跑一次。
+    fn migrate_shell_control_tools(&mut self) -> bool {
+        if self.schema_version >= 4 {
+            return false;
+        }
+        for name in ["shell_output", "shell_kill"] {
+            if !self.enabled_tools.iter().any(|item| item == name) {
+                self.enabled_tools.push(name.to_string());
+            }
+        }
+        self.schema_version = 4;
         true
     }
 
@@ -1021,6 +1045,26 @@ mod tests {
         config.enabled_tools.retain(|name| name != "now");
         assert!(!config.migrate_builtin_tools_v1());
         assert!(!config.enabled_tools.contains(&"now".to_string()));
+    }
+
+    #[test]
+    fn config_migration_enables_shell_control_tools() {
+        let mut config = AppConfig {
+            enabled_tools: vec!["read".to_string(), "shell".to_string()],
+            ..AppConfig::default()
+        };
+        config.schema_version = 3;
+
+        assert!(config.migrate_shell_control_tools());
+        assert!(config.enabled_tools.contains(&"shell_output".to_string()));
+        assert!(config.enabled_tools.contains(&"shell_kill".to_string()));
+        assert_eq!(config.schema_version, 4);
+
+        // 幂等：已是 v4 时再跑一次不变，用户关掉后不会重新打开。
+        config.enabled_tools.retain(|name| name != "shell_kill");
+        assert!(!config.migrate_shell_control_tools());
+        assert!(!config.enabled_tools.contains(&"shell_kill".to_string()));
+        assert_eq!(config.schema_version, 4);
     }
 }
 

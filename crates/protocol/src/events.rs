@@ -4,6 +4,9 @@
 
 use serde::{Deserialize, Serialize};
 
+/// 后台 shell 进程状态变化事件名；payload 为 `{ id, status }`。
+pub const SHELL_PROCESS_CHANGED: &str = "shell_process_changed";
+
 /// 执行日志条目（发送到前端用于调试）
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ExecutionLogEntry {

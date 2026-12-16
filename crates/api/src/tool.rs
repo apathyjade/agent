@@ -5,6 +5,7 @@
 
 use agent_core::error::{AppError, Result};
 use agent_engine::tools::base::ToolInfo;
+use agent_engine::tools::shell_process::ProcessInfo;
 
 use crate::state::AppState;
 
@@ -74,6 +75,16 @@ pub async fn reset_tools(state: &AppState) -> Result<Vec<ToolInfo>> {
     Ok(tools.catalog())
 }
 
+/// 列出全部后台 shell 进程（按启动时间倒序）。
+pub fn list_shell_processes(state: &AppState) -> Result<Vec<ProcessInfo>> {
+    Ok(state.shell_processes.list())
+}
+
+/// 结束一个后台 shell 进程；未知或已结束的 id 幂等返回 `false`。
+pub async fn kill_shell_process(state: &AppState, id: String) -> Result<bool> {
+    Ok(state.shell_processes.kill(&id).await)
+}
+
 /// 回复一次工具审批请求。
 ///
 /// 找不到对应请求（已超时或已回复）时返回 `NotFound`，前端据此收起弹窗。
@@ -109,5 +120,26 @@ mod tests {
         assert!(merged.contains(&"now".to_string()));
         let read_count = merged.iter().filter(|name| name.as_str() == "read").count();
         assert_eq!(read_count, 1, "不得出现重复条目");
+    }
+
+    /// 未知的后台进程 id 必须幂等返回 `false`，不能报错。
+    #[tokio::test]
+    async fn kill_unknown_process_returns_false() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let paths = crate::state::Paths {
+            data_dir: dir.path().join("data"),
+            config_dir: dir.path().join("config"),
+            resource_dir: dir.path().join("resource"),
+        };
+        let state = crate::state::AppState::new(
+            std::sync::Arc::new(agent_core::events::RecordingSink::default()),
+            paths,
+        )
+        .expect("AppState should build");
+
+        let killed = super::kill_shell_process(&state, "bg-nope".to_string())
+            .await
+            .expect("kill_unknown_process_returns_false");
+        assert!(!killed);
     }
 }
