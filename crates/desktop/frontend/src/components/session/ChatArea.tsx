@@ -112,6 +112,7 @@ export function ChatArea() {
   const messagesContainerRef = useRef<HTMLDivElement>(null);
   const autoScrollTimeoutRef = useRef<number | null>(null);
   const savedScrollTopRef = useRef(0);
+  const skipAutoScrollRef = useRef(false);
 
   const viewingSubagent = subagentStack[subagentStack.length - 1] ?? null;
 
@@ -131,8 +132,10 @@ export function ChatArea() {
   );
 
   const handleSubagentBack = useCallback(() => {
+    // 回到主会话这一跳要跳过自动滚底，否则会覆盖稍后恢复的滚动位置。
+    if (subagentStack.length === 1) skipAutoScrollRef.current = true;
     setSubagentStack((stack) => stack.slice(0, -1));
-  }, []);
+  }, [subagentStack.length]);
 
   // 仍在执行的调用显示在底部实时区；已落库的调用已进入时间线，不重复展示。
   const pendingToolCalls = useMemo(
@@ -157,6 +160,10 @@ export function ChatArea() {
   }, [isStreaming, messages.length]);
 
   useEffect(() => {
+    if (skipAutoScrollRef.current) {
+      skipAutoScrollRef.current = false;
+      return;
+    }
     if (!viewingSubagent && isNearBottom && (messages.length > 0 || streamingContent)) {
       if (autoScrollTimeoutRef.current) clearTimeout(autoScrollTimeoutRef.current);
       autoScrollTimeoutRef.current = window.setTimeout(() => scrollToBottom('auto'), 50);
@@ -166,15 +173,18 @@ export function ChatArea() {
     };
   }, [messages.length, streamingContent, activeToolCalls.length, isNearBottom, scrollToBottom, viewingSubagent]);
 
-  // 返回主会话时恢复打开子页面前的滚动位置。
+  // 返回主会话时恢复打开子页面前的滚动位置，恢复后清空避免跨会话误用。
   useEffect(() => {
     if (subagentStack.length === 0 && savedScrollTopRef.current > 0 && messagesContainerRef.current) {
       messagesContainerRef.current.scrollTop = savedScrollTopRef.current;
+      savedScrollTopRef.current = 0;
     }
   }, [subagentStack.length]);
 
   useEffect(() => {
     if (currentSession?.id) {
+      savedScrollTopRef.current = 0;
+      skipAutoScrollRef.current = false;
       setSubagentStack([]);
       fetchSummaries(currentSession.id);
     }

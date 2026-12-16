@@ -111,6 +111,32 @@ describe('ChatArea 子代理子页面切换', () => {
     await waitFor(() => expect(screen.getByText('主会话内容')).toBeTruthy());
     expect(screen.queryByRole('button', { name: '返回主会话' })).toBeNull();
     expect(scroller.scrollTop).toBe(120);
+
+    // 返回后不能有延迟的自动滚底把位置覆盖掉。
+    Element.prototype.scrollIntoView = vi.fn(() => {
+      scroller.scrollTop = 999;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(scroller.scrollTop).toBe(120);
+  });
+
+  it('切换会话时丢弃上次保存的滚动位置', async () => {
+    const user = userEvent.setup();
+    render(<ChatArea />);
+    const scroller = document.querySelector('.overflow-y-auto') as HTMLElement;
+    scroller.scrollTop = 120;
+
+    await user.click(screen.getByRole('button', { name: '子代理调用记录：explorer' }));
+    scroller.scrollTop = 0;
+
+    useStore.setState({
+      currentSession: makeSession({ id: 's2' }),
+      childSessions: [],
+      messages: [userMessage('另一个会话')],
+    });
+
+    await waitFor(() => expect(screen.getByText('另一个会话')).toBeTruthy());
+    expect(scroller.scrollTop).toBe(0);
   });
 
   it('嵌套子代理返回上一级而非直接回主会话', async () => {
