@@ -248,7 +248,7 @@ impl ShellProcesses {
     /// 列出全部进程，按启动时间倒序。
     pub fn list(&self) -> Vec<ProcessInfo> {
         let mut list: Vec<ProcessInfo> = self.lock_table().values().cloned().collect();
-        list.sort_by(|a, b| b.started_at_ms.cmp(&a.started_at_ms));
+        list.sort_by_key(|info| std::cmp::Reverse(info.started_at_ms));
         list
     }
 
