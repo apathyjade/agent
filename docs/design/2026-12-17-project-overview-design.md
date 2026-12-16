@@ -122,9 +122,22 @@ Profile 随 L2 一起保存 `fingerprints`（`sha256`）。指纹由三组信号
 
 ### 5.5 存储
 
-- 按 workspace root 区分，存**应用数据**（`Database` 表或应用数据目录下的 per-workspace JSON），
+- 按 `(workspace root, 分支)` 区分，存**应用数据**（`Database` 表或应用数据目录下的 per-workspace JSON），
   **不写进用户仓库**。
-- 保存内容：`schema_version`、`generated_at`、触发方式、`fingerprints`、L2 正文、L2 生成时引用的输入摘要。
+- 保存内容：`schema_version`、`generated_at`、触发方式、`generated_from_branch`、`generated_from_commit`、
+  `fingerprints`、L2 正文、L2 生成时引用的输入摘要。
+
+### 5.6 与强制 Git 工作流（`worktree`）的衔接
+
+配合 `docs/design/2026-12-17-forced-git-workflow-design.md` 的会话分支生命周期：
+
+- **拉分支（会话开始）**：记录 `base_branch` + `base_commit`；读取基线分支的概况快照作为开工上下文。
+- **会话期间**：概况指纹按会话 `worktree` 的当前树计算，不只靠合并事件——会话内改动了结构 / 清单 / docs
+  同样会判定 stale，按 5.3 的审批 + 懒刷新处理；会话内刷新写的是**会话分支自己的快照**，不覆盖基线快照；
+  并行会话读各自基线分支的快照，看不到未合并的改动。
+- **归档合并回基线**：合并事件携带 `base_commit..merge_commit` 与改动路径清单 → 基线分支快照标 stale，
+  并作为 L2 增量修订的变更信号；若会话快照的指纹与合并后的树一致，直接提升为基线快照（省一次生成）。
+- **尚未启用 Git 工作流时**：退回对当前工作区树的指纹判脏，行为与 5.2/5.3 一致。
 
 ## 6. 已定的决定（用户确认 / 本设计做出）
 
@@ -138,6 +151,8 @@ Profile 随 L2 一起保存 `fingerprints`（`sha256`）。指纹由三组信号
 - 刷新失败按 `last_failed_fingerprint` + 冷却期退避，指纹再变立即重试。
 - 无 workspace 绑定时工具返回明确错误。
 - 每次 L2 生成 / 刷新走审批确认（用户选定）。
+- 快照按 `(workspace root, 分支)` 存；会话内也按会话 worktree 判脏并写会话分支快照；合并事件让基线快照 stale，指纹一致时提升会话快照。
+- 与强制 Git 工作流（`worktree` + 会话分支）的衔接见 5.6 与 `docs/design/2026-12-17-forced-git-workflow-design.md`。
 
 ## 7. 留给 builder 决定的
 
