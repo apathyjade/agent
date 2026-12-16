@@ -34,57 +34,45 @@ function makeItem(overrides: Partial<TimelineSubagentItem> = {}): TimelineSubage
 }
 
 describe('SubagentCard', () => {
-  const fetchChildMessages = vi.fn();
   const cancelChildSession = vi.fn();
 
   beforeEach(() => {
     vi.clearAllMocks();
     useStore.setState({
       childMessagesBySession: {},
-      fetchChildMessages,
       cancelChildSession,
     });
   });
 
-  it('折叠时只展示调用记录，不暴露目标等子代理详情，运行中可停止', () => {
-    render(<SubagentCard item={makeItem()} />);
+  it('默认只展示单行执行状态，不暴露目标、回报与子会话内容', () => {
+    render(
+      <SubagentCard
+        item={makeItem({ report: '[explorer] 最终结果', status: 'completed' })}
+        onOpen={vi.fn()}
+      />,
+    );
     expect(screen.getByText('explorer')).toBeTruthy();
+    expect(screen.getByText('已完成')).toBeTruthy();
+    expect(screen.getByText('查看')).toBeTruthy();
+    expect(screen.queryByText('定位入口')).toBeNull();
+    expect(screen.queryByText('最终结果')).toBeNull();
+    expect(screen.queryByText('子会话记录')).toBeNull();
+  });
+
+  it('运行中可停止', () => {
+    render(<SubagentCard item={makeItem()} onOpen={vi.fn()} />);
     expect(screen.getByText('运行中')).toBeTruthy();
     expect(screen.getByTitle('停止任务')).toBeTruthy();
-    expect(screen.queryByText('定位入口')).toBeNull();
   });
 
-  it('点击调用记录展开详情并展示目标、回报与子会话消息', async () => {
-    useStore.setState({
-      childMessagesBySession: {
-        c1: [
-          {
-            id: 'm1',
-            session_id: 'c1',
-            role: 'assistant',
-            content: '子代理回复',
-            created_at: '2026-01-01T00:00:00Z',
-          },
-        ],
-      },
-    });
+  it('点击状态条触发 onOpen', async () => {
+    const onOpen = vi.fn();
+    const item = makeItem();
     const user = userEvent.setup();
-    render(<SubagentCard item={makeItem({ report: '[explorer] 最终结果', status: 'completed' })} />);
+    render(<SubagentCard item={item} onOpen={onOpen} />);
 
     await user.click(screen.getByRole('button', { name: '子代理调用记录：explorer' }));
 
-    expect(fetchChildMessages).not.toHaveBeenCalled();
-    expect(screen.getByText('定位入口')).toBeTruthy();
-    expect(screen.getByText('最终结果')).toBeTruthy();
-    expect(screen.getByText('子代理回复')).toBeTruthy();
-  });
-
-  it('未缓存消息时展开触发拉取', async () => {
-    const user = userEvent.setup();
-    render(<SubagentCard item={makeItem()} />);
-
-    await user.click(screen.getByRole('button', { name: '子代理调用记录：explorer' }));
-
-    expect(fetchChildMessages).toHaveBeenCalledWith('c1');
+    expect(onOpen).toHaveBeenCalledWith(item);
   });
 });
