@@ -1,6 +1,17 @@
 import { rpc } from './rpc';
 import { listen } from '@tauri-apps/api/event';
-import type { Session, SessionSummary, Message, StreamChunk, PlanDetail, TaskMode, SessionTaskRecord } from '../types';
+import type {
+  Session,
+  SessionSummary,
+  Message,
+  StreamChunk,
+  PlanDetail,
+  TaskMode,
+  SessionTaskRecord,
+  ArchiveOutcome,
+  SessionGitStatus,
+  SessionDeleteRisk,
+} from '../types';
 
 export async function createSession(
   title: string,
@@ -36,8 +47,8 @@ export async function getSession(id: string): Promise<Session | null> {
   return rpc('session.get_session', { id });
 }
 
-export async function deleteSession(id: string): Promise<void> {
-  return rpc('session.delete_session', { id });
+export async function deleteSession(id: string, force = false): Promise<void> {
+  return rpc('session.delete_session', { id, force });
 }
 
 export async function updateSessionTitle(id: string, title: string): Promise<void> {
@@ -153,12 +164,21 @@ export async function forceGenerateSummary(sessionId: string): Promise<void> {
   return rpc('lifecycle.force_generate_summary', { session_id: sessionId });
 }
 
-export async function archiveSession(id: string): Promise<void> {
-  return rpc('session.archive_session', { id });
+export async function archiveSession(
+  id: string,
+  commitMessage?: string,
+): Promise<ArchiveOutcome> {
+  return rpc('session.archive_session', { id, commit_message: commitMessage });
 }
 
-export async function unarchiveSession(id: string): Promise<void> {
-  return rpc('session.unarchive_session', { id });
+/** 查询单个会话 worktree 的分支、未提交改动与未合并提交数。 */
+export async function getSessionGitStatus(sessionId: string): Promise<SessionGitStatus> {
+  return rpc('session.git_status', { session_id: sessionId });
+}
+
+/** 删除会话前的风险预检（未提交文件与未合并提交）。 */
+export async function getSessionDeleteRisk(sessionId: string): Promise<SessionDeleteRisk> {
+  return rpc('session.delete_preflight', { session_id: sessionId });
 }
 
 // ── Execution Commands ──

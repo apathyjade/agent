@@ -16,6 +16,7 @@ import { type PersonaSlice, createPersonaSlice } from './personaSlice';
 import { type RuntimeSlice, createRuntimeSlice } from './runtimeSlice';
 import { type WorkflowSlice, createWorkflowSlice } from './workflowSlice';
 import { type LifecycleSlice, createLifecycleSlice } from './lifecycleSlice';
+import { type GitSlice, createGitSlice } from './gitSlice';
 import { type PromptSlice, createPromptSlice } from './promptSlice';
 import { type ShellProcessSlice, createShellProcessSlice } from './shellProcessSlice';
 
@@ -42,6 +43,7 @@ export type AppState = UISlice &
   RuntimeSlice &
   WorkflowSlice &
   LifecycleSlice &
+  GitSlice &
   PromptSlice &
   ShellProcessSlice &
   StreamSlice & {
@@ -68,6 +70,7 @@ export const useStore = create<AppState>()((set, get, store) => ({
   ...createRuntimeSlice(set, get, store),
   ...createWorkflowSlice(set, get, store),
   ...createLifecycleSlice(set, get, store),
+  ...createGitSlice(set, get, store),
   ...createPromptSlice(set, get, store),
   ...createShellProcessSlice(set, get, store),
 

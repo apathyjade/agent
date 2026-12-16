@@ -7,7 +7,6 @@ export interface LifecycleSlice {
   fetchLifecycleConfig: () => Promise<void>;
   updateLifecycleConfig: (config: LifecycleConfig) => Promise<void>;
   archiveSession: (id: string) => Promise<void>;
-  unarchiveSession: (id: string) => Promise<void>;
 }
 
 export const createLifecycleSlice: StateCreator<any, [], [], LifecycleSlice> = (set, get) => ({
@@ -40,31 +39,11 @@ export const createLifecycleSlice: StateCreator<any, [], [], LifecycleSlice> = (
   },
 
   archiveSession: async (id) => {
+    // 归档即终态：委托 gitSlice 执行提交 + 合并回基线流程。
     try {
-      await api.archiveSession(id);
-      const isCurrent = get().currentSession?.id === id;
-      // Update local state: mark as archived instead of removing
-      set((state: any) => ({
-        sessions: state.sessions.map((s: any) => (s.id === id ? { ...s, archived: true } : s)),
-      }));
-      if (isCurrent) {
-        // 删除/归档当前会话后切换到会话初始页
-        get().newChat();
-      }
+      await get().archiveActiveSession(undefined, id);
     } catch (err) {
       console.error('Failed to archive session:', err);
-    }
-  },
-
-  unarchiveSession: async (id) => {
-    try {
-      await api.unarchiveSession(id);
-      // Update local state: mark as not archived
-      set((state: any) => ({
-        sessions: state.sessions.map((s: any) => (s.id === id ? { ...s, archived: false } : s)),
-      }));
-    } catch (err) {
-      console.error('Failed to unarchive session:', err);
     }
   },
 });

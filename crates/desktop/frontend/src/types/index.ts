@@ -25,7 +25,79 @@
   kind?: string;
   /** 子会话当前是否有后台任务在跑（仅 session.list_children 返回） */
   running?: boolean;
+  /** 会话分支的基线分支名（旧会话为空） */
+  base_branch?: string | null;
+  /** 会话分支创建时的基线提交 sha（旧会话为空） */
+  base_commit?: string | null;
+  /** 会话绑定的工作分支名，如 ai/<session-id>（旧会话为空） */
+  branch?: string | null;
+  /** 会话 worktree 目录（旧会话为空） */
+  worktree_path?: string | null;
 }
+
+/** 项目工作区 Git 状态摘要。 */
+export interface GitStatusInfo {
+  initialized: boolean;
+  branch: string | null;
+  head: string | null;
+  dirty_count: number;
+  has_remote: boolean;
+  ahead: number;
+  behind: number;
+}
+
+/** 分支列表项。 */
+export interface BranchInfo {
+  name: string;
+  is_current: boolean;
+  is_remote: boolean;
+}
+
+/** 一条提交记录。 */
+export interface GitCommit {
+  hash: string;
+  author: string;
+  timestamp: string;
+  message: string;
+}
+
+/** 单个会话 worktree 的 Git 状态。 */
+export interface SessionGitStatus {
+  branch: string | null;
+  base_branch: string | null;
+  base_commit: string | null;
+  worktree_path: string | null;
+  dirty_files: string[];
+  unmerged_commits: number;
+  archived: boolean;
+}
+
+/** 删除会话前的风险预检结果。 */
+export interface SessionDeleteRisk {
+  dirty_files: string[];
+  unmerged_commits: number;
+  has_worktree: boolean;
+}
+
+/** 归档并合并的结果（与后端 ArchiveOutcome 的 serde tag 一致）。 */
+export type ArchiveOutcome =
+  | {
+      status: 'merged';
+      target_branch: string;
+      base_commit: string;
+      merge_commit: string;
+      changed_paths: string[];
+    }
+  | {
+      status: 'fast_forwarded';
+      target_branch: string;
+      base_commit: string;
+      merge_commit: string;
+      changed_paths: string[];
+    }
+  | { status: 'nothing_to_merge'; target_branch: string }
+  | { status: 'conflict'; paths: string[]; message: string }
+  | { status: 'legacy'; archived: boolean };
 
 /** 任务调度模式；缺失时按 auto 处理。 */
 export type TaskMode = 'auto' | 'todo' | 'dag';

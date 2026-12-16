@@ -1,0 +1,119 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const rpcMock = vi.fn();
+
+vi.mock('../../api/rpc', () => ({
+  rpc: (...args: unknown[]) => rpcMock(...args),
+}));
+
+vi.mock('@tauri-apps/api/event', () => ({
+  listen: vi.fn(async () => () => {}),
+}));
+
+import { useStore } from '../index';
+import type { Session } from '../../types';
+
+const NOW = '2026-01-01T00:00:00Z';
+
+const baseSession: Session = {
+  id: 's1',
+  title: '会话标题',
+  model_id: 'm',
+  created_at: NOW,
+  updated_at: NOW,
+  project_id: 'p1',
+  branch: 'ai/s1',
+  base_branch: 'main',
+  base_commit: 'base123',
+};
+
+const projectStatus = {
+  initialized: true,
+  branch: 'main',
+  head: 'head123',
+  dirty_count: 0,
+  has_remote: false,
+  ahead: 0,
+  behind: 0,
+};
+
+const sessionStatus = {
+  branch: 'ai/s1',
+  base_branch: 'main',
+  base_commit: 'base123',
+  worktree_path: '/w',
+  dirty_files: [],
+  unmerged_commits: 0,
+  archived: true,
+};
+
+function mockRpc(overrides: Record<string, unknown> = {}) {
+  rpcMock.mockImplementation(async (method: string) => {
+    if (Object.prototype.hasOwnProperty.call(overrides, method)) {
+      return overrides[method];
+    }
+    switch (method) {
+      case 'project.git_status':
+        return projectStatus;
+      case 'session.git_status':
+        return sessionStatus;
+      case 'session.archive_session':
+        return { status: 'nothing_to_merge', target_branch: 'main' };
+      case 'session.list_sessions':
+        return [baseSession];
+      default:
+        return null;
+    }
+  });
+}
+
+describe('gitSlice', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    useStore.setState({
+      activeProjectId: 'p1',
+      currentSession: baseSession,
+      sessions: [baseSession],
+      projectGitStatus: null,
+      sessionGitStatus: null,
+      gitBusy: false,
+      gitError: null,
+      archiveConflict: null,
+      loading: false,
+    });
+  });
+
+  it('archiveActiveSession 携带 commit_message 并移除活跃会话', async () => {
+    mockRpc();
+
+    await useStore.getState().archiveActiveSession('feat: my change');
+
+    expect(rpcMock).toHaveBeenCalledWith('session.archive_session', {
+      id: 's1',
+      commit_message: 'feat: my change',
+    });
+    expect(useStore.getState().currentSession).toBeNull();
+    expect(useStore.getState().sessions[0].archived).toBe(true);
+  });
+
+  it('deleteSession 透传 force 参数', async () => {
+    mockRpc();
+
+    await useStore.getState().deleteSession('s1', true);
+
+    expect(rpcMock).toHaveBeenCalledWith('session.delete_session', { id: 's1', force: true });
+  });
+
+  it('pushProjectGit 仅在显式调用时触发', async () => {
+    mockRpc({ 'project.git_push': 'Everything up-to-date' });
+
+    await useStore.getState().refreshGit();
+    await useStore.getState().refreshProjectGitStatus('p1');
+
+    expect(rpcMock.mock.calls.some(([method]) => method === 'project.git_push')).toBe(false);
+
+    await useStore.getState().pushProjectGit();
+
+    expect(rpcMock).toHaveBeenCalledWith('project.git_push', { project_id: 'p1' });
+  });
+});

@@ -119,7 +119,7 @@ export interface SessionSlice {
     provider?: string,
   ) => Promise<void>;
   selectSession: (id: string) => Promise<void>;
-  deleteSession: (id: string) => Promise<void>;
+  deleteSession: (id: string, force?: boolean) => Promise<void>;
   updateSessionTitle: (id: string, title: string) => Promise<void>;
   updateSessionModel: (id: string, modelId: string, provider?: string) => Promise<void>;
   clearSession: () => Promise<void>;
@@ -307,10 +307,10 @@ export const createSessionSlice: StateCreator<any, [], [], SessionSlice> = (set,
     }
   },
 
-  deleteSession: async (id) => {
+  deleteSession: async (id, force = false) => {
     get().setLoading(true);
     try {
-      await api.deleteSession(id);
+      await api.deleteSession(id, force);
       const isCurrent = get().currentSession?.id === id;
       set((state: any) => ({
         sessions: state.sessions.filter((c: Session) => c.id !== id),

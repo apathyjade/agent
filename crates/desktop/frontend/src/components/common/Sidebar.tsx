@@ -4,7 +4,8 @@ import { Popconfirm, Dropdown } from 'antd';
 import { Col } from '@jelper/component';
 import { useStore } from '../../store';
 import * as mgmt from '../../api/management';
-import type { Project, Session } from '../../types';
+import { getSessionDeleteRisk } from '../../api/session';
+import type { Project, Session, SessionDeleteRisk } from '../../types';
 
 export function Sidebar() {
   const {
@@ -27,6 +28,33 @@ export function Sidebar() {
 
   // Archive filter
   const [showArchived, setShowArchived] = useState(false);
+
+  // 删除归档会话前的风险预检
+  const [deleteTargetId, setDeleteTargetId] = useState<string | null>(null);
+  const [deleteRisk, setDeleteRisk] = useState<SessionDeleteRisk | null>(null);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+
+  // ── Session risk-aware delete ──
+  const handleOpenDelete = async (id: string) => {
+    let risk: SessionDeleteRisk | null = null;
+    try {
+      risk = await getSessionDeleteRisk(id);
+    } catch {
+      risk = null;
+    }
+    setDeleteTargetId(id);
+    setDeleteRisk(risk);
+    setDeleteOpen(true);
+  };
+
+  const handleConfirmDelete = async (id: string) => {
+    const hasRisk =
+      !!deleteRisk && (deleteRisk.dirty_files.length > 0 || deleteRisk.unmerged_commits > 0);
+    await deleteSession(id, hasRisk);
+    setDeleteOpen(false);
+    setDeleteTargetId(null);
+    setDeleteRisk(null);
+  };
 
   // ── Load projects ──
   // Load projects on mount
@@ -195,19 +223,66 @@ export function Sidebar() {
         <span className="title">{sess.title}</span>
       )}
       <div className="actions" onClick={(e) => e.stopPropagation()}>
-        <Popconfirm
-          title={showArchived ? '确认删除此会话？' : '确认归档此会话？'}
-          onConfirm={() => (showArchived ? deleteSession(sess.id) : archiveSession(sess.id))}
-          okText="确认"
-          cancelText="取消"
-          placement="right"
-          okButtonProps={{ danger: true, size: 'small' }}
-          cancelButtonProps={{ size: 'small' }}
-        >
-          <button title="删除">
-            <X size={14} />
-          </button>
-        </Popconfirm>
+        {showArchived ? (
+          <Popconfirm
+            open={deleteOpen && deleteTargetId === sess.id}
+            onOpenChange={(open) => {
+              if (!open) {
+                setDeleteOpen(false);
+                setDeleteTargetId(null);
+                setDeleteRisk(null);
+              }
+            }}
+            title="确认删除此会话？"
+            description={
+              deleteRisk &&
+              (deleteRisk.dirty_files.length > 0 || deleteRisk.unmerged_commits > 0) ? (
+                <div className="space-y-1 text-xs">
+                  {deleteRisk.dirty_files.length > 0 && (
+                    <ul className="max-h-24 overflow-y-auto list-disc pl-4">
+                      {deleteRisk.dirty_files.map((file) => (
+                        <li key={file}>{file}</li>
+                      ))}
+                    </ul>
+                  )}
+                  {deleteRisk.unmerged_commits > 0 && (
+                    <div>将丢失 {deleteRisk.unmerged_commits} 个未合并提交。</div>
+                  )}
+                </div>
+              ) : undefined
+            }
+            onConfirm={() => handleConfirmDelete(sess.id)}
+            okText={
+              deleteRisk &&
+              (deleteRisk.dirty_files.length > 0 || deleteRisk.unmerged_commits > 0)
+                ? '仍要放弃'
+                : '确认删除'
+            }
+            cancelText="取消"
+            placement="right"
+            okButtonProps={{ danger: true, size: 'small' }}
+            cancelButtonProps={{ size: 'small' }}
+          >
+            <button title="删除" onClick={() => void handleOpenDelete(sess.id)}>
+              <X size={14} />
+            </button>
+          </Popconfirm>
+        ) : (
+          <Popconfirm
+            title="归档并合并此会话？"
+            description="会提交会话改动并合并回基线分支。"
+            onConfirm={() => archiveSession(sess.id)}
+            okText="确认"
+            cancelText="取消"
+            placement="right"
+            okButtonProps={{ danger: true, size: 'small' }}
+            cancelButtonProps={{ size: 'small' }}
+          >
+            <button title="删除">
+              <X size={14} />
+            </button>
+          </Popconfirm>
+        )}
       </div>
     </div>
   );

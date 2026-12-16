@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { useStore } from '../../store';
 import { ProjectChangesSection } from './ProjectChangesSection';
+import { ProjectGitBar } from './ProjectGitBar';
 import { ProjectFileTree } from './ProjectFileTree';
 import { ProjectTodoSection } from './ProjectTodoSection';
 import { ProjectSessionInfo } from './ProjectSessionInfo';
@@ -80,6 +81,13 @@ export function ProjectDetailPanel() {
     void fetchSessionLogs();
   }, [currentSessionId, fetchSessionLogs]);
 
+  // Git 状态条「变更 / Diff」按钮通过全局事件请求切换到改动标签。
+  useEffect(() => {
+    const openChanges = () => setTab('changes');
+    window.addEventListener('project-git-open-changes', openChanges);
+    return () => window.removeEventListener('project-git-open-changes', openChanges);
+  }, []);
+
   return (
     <div
       className={`h-full flex-shrink-0 border-l border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 transition-all ${
@@ -120,6 +128,8 @@ export function ProjectDetailPanel() {
               <ChevronRight size={14} />
             </button>
           </div>
+
+          <ProjectGitBar />
 
           <nav
             role="tablist"

@@ -28,6 +28,9 @@ import type {
   DiskUsageItem,
   VersionManager,
   MemoryInfo,
+  GitStatusInfo,
+  BranchInfo,
+  GitCommit,
   CreateMemoryParams,
   UpdateMemoryParams,
   PersonaInfo,
@@ -588,4 +591,49 @@ export async function readProjectFile(
   path: string,
 ): Promise<ProjectFileContent> {
   return rpc('project.read_project_file', { project_id: projectId, path });
+}
+
+// ── Project Git Commands ──
+
+export async function getProjectGitStatus(projectId: string): Promise<GitStatusInfo> {
+  return rpc('project.git_status', { project_id: projectId });
+}
+
+export async function initProjectGit(projectId: string): Promise<GitStatusInfo> {
+  return rpc('project.git_init', { project_id: projectId });
+}
+
+export async function getProjectGitBranches(projectId: string): Promise<BranchInfo[]> {
+  return rpc('project.git_branches', { project_id: projectId });
+}
+
+export async function getProjectGitLog(projectId: string, limit?: number): Promise<GitCommit[]> {
+  return rpc('project.git_log', { project_id: projectId, limit: limit ?? null });
+}
+
+export async function commitProjectGit(
+  projectId: string,
+  message: string,
+): Promise<string | null> {
+  return rpc('project.git_commit', { project_id: projectId, message });
+}
+
+export async function createProjectGitBranch(projectId: string, name: string): Promise<void> {
+  return rpc('project.git_branch_create', { project_id: projectId, name });
+}
+
+export async function switchProjectGitBranch(projectId: string, name: string): Promise<void> {
+  return rpc('project.git_branch_switch', { project_id: projectId, name });
+}
+
+export async function deleteProjectGitBranch(projectId: string, name: string): Promise<void> {
+  return rpc('project.git_branch_delete', { project_id: projectId, name });
+}
+
+export async function pullProjectGit(projectId: string): Promise<string> {
+  return rpc('project.git_pull', { project_id: projectId });
+}
+
+export async function pushProjectGit(projectId: string): Promise<string> {
+  return rpc('project.git_push', { project_id: projectId });
 }
