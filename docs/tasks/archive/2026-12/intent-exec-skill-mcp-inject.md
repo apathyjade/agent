@@ -1,6 +1,6 @@
 ---
 type: task
-status: 已完成
+status: 已归档
 req: "[[prd/intent-task-binding-refactor]]"
 id: intent-exec-skill-mcp-inject#1
 dep: [intent-skill-scope-axis#1, intent-deterministic-materialize#1]
