@@ -1,10 +1,11 @@
 ---
 type: task
-status: 进行中
+status: 待验收
 req: "[[prd/project-overview]]"
 id: project-overview#1
 change: project-overview
-progress: 0/9
+progress: 9/9
+verified: 0b903d5
 ---
 # 项目概况（内置工具 + 指纹懒刷新）
 

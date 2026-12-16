@@ -1,10 +1,11 @@
 ---
 type: task
-status: 进行中
+status: 待验收
 req: "[[prd/forced-git-workflow]]"
 id: forced-git-workflow#1
 change: forced-git-workflow
-progress: 0/12
+progress: 12/12
+verified: 0b903d5
 ---
 # 强制 Git 版本管理与会话分支工作流
 
