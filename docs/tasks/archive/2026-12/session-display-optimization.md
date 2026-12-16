@@ -4,7 +4,7 @@ status: 已归档
 req: "[[prd/thinking-chain-and-multi-agent]]"
 id: session-display-optimization#1
 change: session-display-optimization
-verified: f550d6a
+verified: cb669f5
 completed: 2026-12-17
 ---
 # 优化会话内容展示
