@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Button, Empty, Popconfirm, Tag } from 'antd';
 import {
   ArrowLeft,
@@ -9,6 +9,8 @@ import {
   XCircle,
 } from 'lucide-react';
 import { useStore } from '../../store';
+import * as api from '../../api/tauri';
+import type { Session } from '../../types';
 import { MessageBubble, ToolCallCard } from './MessageBubble';
 import { SubagentCard } from './SubagentCard';
 import { buildSessionTimeline, type TimelineSubagentItem } from './sessionTimeline';
@@ -56,6 +58,8 @@ export function SubagentDetailView({
   );
   const fetchChildMessages = useStore((s) => s.fetchChildMessages);
   const cancelChildSession = useStore((s) => s.cancelChildSession);
+  // 嵌套子代理的子会话列表（含运行状态）需按当前子会话单独查询，store 只缓存当前主会话的子列表。
+  const [nestedChildSessions, setNestedChildSessions] = useState<Session[]>([]);
 
   const running = item.status === 'running' || item.status === 'calling';
 
@@ -65,9 +69,27 @@ export function SubagentDetailView({
     void Promise.resolve(fetchChildMessages(childSessionId)).catch(() => {});
   }, [childSessionId, childMessages, fetchChildMessages]);
 
+  useEffect(() => {
+    if (!childSessionId) {
+      setNestedChildSessions([]);
+      return;
+    }
+    let cancelled = false;
+    // 列表失败不影响子会话内容展示。
+    api
+      .listChildSessions(childSessionId)
+      .then((list) => {
+        if (!cancelled) setNestedChildSessions(list);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [childSessionId]);
+
   const timeline = useMemo(
-    () => buildSessionTimeline(childMessages ?? []),
-    [childMessages],
+    () => buildSessionTimeline(childMessages ?? [], nestedChildSessions),
+    [childMessages, nestedChildSessions],
   );
 
   return (

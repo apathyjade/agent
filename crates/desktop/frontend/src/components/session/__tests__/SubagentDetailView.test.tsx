@@ -4,7 +4,13 @@ import userEvent from '@testing-library/user-event';
 import { SubagentDetailView } from '../SubagentDetailView';
 import { useStore } from '../../../store';
 import type { TimelineSubagentItem } from '../sessionTimeline';
-import type { Message } from '../../../types';
+import type { Message, Session } from '../../../types';
+
+const { listChildSessionsMock } = vi.hoisted(() => ({ listChildSessionsMock: vi.fn() }));
+vi.mock('../../../api/tauri', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../api/tauri')>();
+  return { ...actual, listChildSessions: listChildSessionsMock };
+});
 
 function makeItem(overrides: Partial<TimelineSubagentItem> = {}): TimelineSubagentItem {
   return {
@@ -55,6 +61,7 @@ describe('SubagentDetailView', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    listChildSessionsMock.mockResolvedValue([]);
     fetchChildMessages.mockResolvedValue(undefined);
     useStore.setState({
       childMessagesBySession: {},
@@ -152,6 +159,33 @@ describe('SubagentDetailView', () => {
     await user.click(screen.getByRole('button', { name: '子代理调用记录：fixer' }));
     expect(onOpenSubagent).toHaveBeenCalledTimes(1);
     expect(onOpenSubagent.mock.calls[0][0].agent).toBe('fixer');
+  });
+
+  it('嵌套子代理结合子会话列表展示运行态与停止按钮', async () => {
+    const nested: Session = {
+      id: 'c2',
+      title: '子会话 c2',
+      model_id: 'm',
+      created_at: '2026-01-01T00:00:00Z',
+      updated_at: '2026-01-01T00:00:00Z',
+      parent_session_id: 'c1',
+      kind: 'subagent',
+      running: true,
+    };
+    listChildSessionsMock.mockResolvedValue([nested]);
+    useStore.setState({ childMessagesBySession: { c1: [subagentMessage()] } });
+    render(
+      <SubagentDetailView
+        item={makeItem()}
+        backLabel="返回主会话"
+        onBack={vi.fn()}
+        onOpenSubagent={vi.fn()}
+      />,
+    );
+
+    await waitFor(() => expect(listChildSessionsMock).toHaveBeenCalledWith('c1'));
+    await waitFor(() => expect(screen.getByText('运行中')).toBeTruthy());
+    expect(screen.getByTitle('停止任务')).toBeTruthy();
   });
 
   it('拉取失败时不崩溃且仍可返回', async () => {

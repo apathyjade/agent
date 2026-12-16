@@ -139,6 +139,42 @@ describe('ChatArea 子代理子页面切换', () => {
     expect(scroller.scrollTop).toBe(0);
   });
 
+  it('子代理子页面随主时间线刷新状态与回报', async () => {
+    useStore.setState({
+      messages: [userMessage('主会话内容'), subagentToolMessage('explorer', 'c1')],
+      childSessions: [
+        makeSession({ id: 'c1', kind: 'subagent', parent_session_id: 's1', running: true }),
+      ],
+    });
+    const user = userEvent.setup();
+    render(<ChatArea />);
+
+    await user.click(screen.getByRole('button', { name: '子代理调用记录：explorer' }));
+    expect(screen.getByText('运行中')).toBeTruthy();
+
+    useStore.setState({
+      messages: [
+        userMessage('主会话内容'),
+        subagentToolMessage('explorer', 'c1'),
+        {
+          id: 'm-report',
+          session_id: 's1',
+          role: 'assistant',
+          tool_name: 'subagent_report',
+          tool_call_id: 'c1',
+          content: '[explorer] 完成回报',
+          created_at: NOW,
+        },
+      ],
+      childSessions: [
+        makeSession({ id: 'c1', kind: 'subagent', parent_session_id: 's1', running: false }),
+      ],
+    });
+
+    await waitFor(() => expect(screen.getByText('已完成')).toBeTruthy());
+    expect(screen.getByText('完成回报')).toBeTruthy();
+  });
+
   it('嵌套子代理返回上一级而非直接回主会话', async () => {
     useStore.setState({
       childMessagesBySession: {
@@ -171,5 +207,53 @@ describe('ChatArea 子代理子页面切换', () => {
 
     await user.click(screen.getByRole('button', { name: '返回上一级' }));
     expect(screen.getByRole('button', { name: '返回主会话' })).toBeTruthy();
+  });
+
+  it('嵌套子代理页面随父会话消息刷新回报', async () => {
+    const c1Subagent: Message = {
+      id: 'c1-sub',
+      session_id: 'c1',
+      role: 'tool',
+      tool_call_id: 'call-c2',
+      content: JSON.stringify({
+        name: 'subagent',
+        args: { agent: 'fixer', prompt: '修改代码' },
+        result: JSON.stringify({ session_id: 'c2' }),
+        status: 'completed',
+      }),
+      created_at: NOW,
+    };
+    useStore.setState({
+      childMessagesBySession: {
+        c1: [c1Subagent],
+        c2: [{ id: 'c2-m1', session_id: 'c2', role: 'assistant', content: '深层回复', created_at: NOW }],
+      },
+    });
+    const user = userEvent.setup();
+    render(<ChatArea />);
+
+    await user.click(screen.getByRole('button', { name: '子代理调用记录：explorer' }));
+    await user.click(screen.getByRole('button', { name: '子代理调用记录：fixer' }));
+    expect(screen.queryByText('修复完成')).toBeNull();
+
+    useStore.setState({
+      childMessagesBySession: {
+        c1: [
+          c1Subagent,
+          {
+            id: 'c1-report',
+            session_id: 'c1',
+            role: 'assistant',
+            tool_name: 'subagent_report',
+            tool_call_id: 'c2',
+            content: '[fixer] 修复完成',
+            created_at: NOW,
+          },
+        ],
+        c2: [{ id: 'c2-m1', session_id: 'c2', role: 'assistant', content: '深层回复', created_at: NOW }],
+      },
+    });
+
+    await waitFor(() => expect(screen.getByText('修复完成')).toBeTruthy());
   });
 });

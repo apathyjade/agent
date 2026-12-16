@@ -24,6 +24,12 @@ import { ToolApprovalBar } from './ToolApprovalBar';
 import { SessionLogPanel } from './SessionLogPanel';
 import { ClarifyPrompt } from './ClarifyPrompt';
 
+interface SubagentStackEntry {
+  item: TimelineSubagentItem;
+  /** 该项位于哪个会话的消息流：null 表示主时间线，否则为父级子会话 id。 */
+  parentSessionId: string | null;
+}
+
 const StreamingMessage = memo(function StreamingMessage({ content }: { content: string }) {
   return (
     <div className="flex gap-3">
@@ -103,10 +109,11 @@ export function ChatArea() {
   const replanPlan = useStore((s) => s.replanPlan);
   const removePlanIntent = useStore((s) => s.removePlanIntent);
   const updatePlanIntent = useStore((s) => s.updatePlanIntent);
+  const childMessagesBySession = useStore((s) => s.childMessagesBySession);
 
   const [isNearBottom, setIsNearBottom] = useState(true);
   const [showScrollButton, setShowScrollButton] = useState(false);
-  const [subagentStack, setSubagentStack] = useState<TimelineSubagentItem[]>([]);
+  const [subagentStack, setSubagentStack] = useState<SubagentStackEntry[]>([]);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const messagesContainerRef = useRef<HTMLDivElement>(null);
@@ -114,19 +121,39 @@ export function ChatArea() {
   const savedScrollTopRef = useRef(0);
   const skipAutoScrollRef = useRef(false);
 
-  const viewingSubagent = subagentStack[subagentStack.length - 1] ?? null;
-
   const timeline = useMemo(
     () => buildSessionTimeline(messages, childSessions, summaries),
     [messages, childSessions, summaries],
   );
 
+  // 子页面优先取所属时间线中的最新项刷新状态与回报，避免停留在打开时的旧快照。
+  const viewingSubagent = useMemo(() => {
+    const top = subagentStack[subagentStack.length - 1];
+    if (!top) return null;
+    const { item, parentSessionId } = top;
+    if (parentSessionId === null) {
+      return (
+        timeline.find(
+          (entry): entry is TimelineSubagentItem => entry.kind === 'subagent' && entry.id === item.id,
+        ) ?? item
+      );
+    }
+    const parentMessages = childMessagesBySession[parentSessionId];
+    if (!parentMessages) return item;
+    const childSessionsForParent = item.childSession ? [item.childSession] : [];
+    return (
+      buildSessionTimeline(parentMessages, childSessionsForParent).find(
+        (entry): entry is TimelineSubagentItem => entry.kind === 'subagent' && entry.id === item.id,
+      ) ?? item
+    );
+  }, [subagentStack, timeline, childMessagesBySession]);
+
   const openSubagent = useCallback(
-    (item: TimelineSubagentItem) => {
+    (item: TimelineSubagentItem, parentSessionId: string | null = null) => {
       if (subagentStack.length === 0 && messagesContainerRef.current) {
         savedScrollTopRef.current = messagesContainerRef.current.scrollTop;
       }
-      setSubagentStack((stack) => [...stack, item]);
+      setSubagentStack((stack) => [...stack, { item, parentSessionId }]);
     },
     [subagentStack.length],
   );
@@ -285,7 +312,7 @@ export function ChatArea() {
               item={viewingSubagent}
               backLabel={subagentStack.length > 1 ? '返回上一级' : '返回主会话'}
               onBack={handleSubagentBack}
-              onOpenSubagent={openSubagent}
+              onOpenSubagent={(item) => openSubagent(item, viewingSubagent.childSessionId)}
             />
           ) : messages.length === 0 && !isStreaming && !loading && !error ? (
             <div className="flex flex-col items-center justify-center py-24 text-center select-none">
@@ -321,7 +348,7 @@ export function ChatArea() {
                     />
                   );
                 }
-                return <SubagentCard key={item.id} item={item} onOpen={openSubagent} />;
+                return <SubagentCard key={item.id} item={item} onOpen={(it) => openSubagent(it, null)} />;
               })}
 
               {/* Phase indicator */}
