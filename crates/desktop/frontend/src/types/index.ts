@@ -114,6 +114,8 @@ export interface DagNode {
   status?: DagNodeStatus;
   result?: string;
   error?: string;
+  /** 模型打标的意图 id（当前会话领域下已启用的意图）。 */
+  intent_id?: string;
 }
 
 /** DAG 依赖边：`from` 完成后才执行 `to`。 */
@@ -127,6 +129,8 @@ export interface TodoItem {
   id: string;
   content: string;
   status: 'pending' | 'in_progress' | 'completed';
+  /** 模型打标的意图 id（当前会话领域下已启用的意图）。 */
+  intent_id?: string;
 }
 
 /** 会话当前任务状态；来自 `task_state_updated` 事件或会话恢复。 */
@@ -161,7 +165,7 @@ export function parseTaskState(payload: string): TaskState | null {
     const todos = Array.isArray(raw.todos)
       ? raw.todos.flatMap((item): TodoItem[] => {
           if (!isRecord(item)) return [];
-          const { id, content, status } = item;
+          const { id, content, status, intent_id } = item;
           if (
             typeof id !== 'string' ||
             typeof content !== 'string' ||
@@ -170,7 +174,9 @@ export function parseTaskState(payload: string): TaskState | null {
           ) {
             return [];
           }
-          return [{ id, content, status: status as TodoItem['status'] }];
+          const todo: TodoItem = { id, content, status: status as TodoItem['status'] };
+          if (typeof intent_id === 'string') todo.intent_id = intent_id;
+          return [todo];
         })
       : undefined;
     return todos === undefined ? { kind: 'todo' } : { kind: 'todo', todos };
@@ -181,7 +187,7 @@ export function parseTaskState(payload: string): TaskState | null {
     const nodes = Array.isArray(raw.nodes)
       ? raw.nodes.flatMap((item): DagNode[] => {
           if (!isRecord(item)) return [];
-          const { id, role, instruction, needs, status, result, error } = item;
+          const { id, role, instruction, needs, status, result, error, intent_id } = item;
           if (
             typeof id !== 'string' ||
             typeof role !== 'string' ||
@@ -203,6 +209,7 @@ export function parseTaskState(payload: string): TaskState | null {
           }
           if (typeof result === 'string') node.result = result;
           if (typeof error === 'string') node.error = error;
+          if (typeof intent_id === 'string') node.intent_id = intent_id;
           return [node];
         })
       : undefined;

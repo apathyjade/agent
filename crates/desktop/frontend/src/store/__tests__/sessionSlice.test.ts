@@ -570,6 +570,32 @@ describe('parseTaskState', () => {
     });
   });
 
+  it('保留 todo 与 dag 节点上的 intent_id 标签', () => {
+    const todoPayload = JSON.stringify({
+      kind: 'todo',
+      todos: [{ id: 'a', content: '实现功能', status: 'pending', intent_id: 'dev.implement' }],
+    });
+    expect(parseTaskState(todoPayload)).toEqual({
+      kind: 'todo',
+      todos: [{ id: 'a', content: '实现功能', status: 'pending', intent_id: 'dev.implement' }],
+    });
+
+    const dagPayload = JSON.stringify({
+      kind: 'dag',
+      nodes: [
+        { id: 'n1', role: 'editor', instruction: '实现功能', intent_id: 'dev.implement' },
+        { id: 'n2', role: 'editor', instruction: '补充测试' },
+      ],
+    });
+    expect(parseTaskState(dagPayload)).toEqual({
+      kind: 'dag',
+      nodes: [
+        { id: 'n1', role: 'editor', instruction: '实现功能', intent_id: 'dev.implement' },
+        { id: 'n2', role: 'editor', instruction: '补充测试' },
+      ],
+    });
+  });
+
   it('非法 JSON、未知 kind 与旧文本返回 null', () => {
     expect(parseTaskState('not json')).toBeNull();
     expect(parseTaskState('{"kind":"bogus"}')).toBeNull();

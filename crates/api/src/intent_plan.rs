@@ -11,7 +11,6 @@ use serde::Serialize;
 
 use crate::session::{emit_intent_resolved, session_enabled_tools, zero_decomposition};
 use crate::state::AppState;
-use crate::turn_intent::TurnIntentOutcome;
 use agent_core::db::models::{ExecutionPlanRecord, PlanStepRecord};
 use agent_core::db::repository::Database;
 use agent_core::error::{AppError, Result};
@@ -435,23 +434,6 @@ pub(crate) async fn persist_preview_plan(
     }
 
     Ok(plan)
-}
-
-/// 把本轮任务意图投影成前端可直接分发的回合产物。
-pub(crate) fn task_outcome(
-    decomposition: &Decomposition,
-    plan_id: &str,
-    session_tools: Option<&[String]>,
-) -> TurnIntentOutcome {
-    TurnIntentOutcome::Task {
-        plan_id: plan_id.to_string(),
-        intents: decomposition
-            .intents
-            .iter()
-            .map(|item| intent_payload(session_tools, item))
-            .collect(),
-        scope: scope_payload(decomposition),
-    }
 }
 
 /// 读回一个仍处于 `pending`（未确认）的计划；其它状态一律拒绝执行。
@@ -1843,16 +1825,6 @@ mod tests {
             "预览不能提前绑定 active_plan_id"
         );
 
-        match task_outcome(&decomposition, &plan.id, None) {
-            TurnIntentOutcome::Task {
-                plan_id, intents, ..
-            } => {
-                assert_eq!(plan_id, plan.id);
-                assert_eq!(intents.len(), 1);
-                assert_eq!(intents[0].intent_id, "test.one");
-            }
-            other => panic!("expected a task outcome, got {other:?}"),
-        }
     }
 
     #[tokio::test]

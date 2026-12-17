@@ -17,11 +17,9 @@ use tokio::sync::Mutex;
 use uuid::Uuid;
 
 use agent_engine::fast_loop::{SegmentEnd, StreamEvent, ToolLoop};
-use agent_engine::agents_catalog::agent_def::{AgentCatalog, AgentDef, AgentExecutionSpec};
+use agent_engine::agents_catalog::agent_def::{AgentCatalog, AgentDef};
 use agent_engine::tools::subagent::SubagentBrief;
-use agent_engine::agents_catalog::profile::{effective_tools_for_role, AgentProfile};
 use agent_engine::orchestrator::plan_types::{ExecStep, ExecutionLogEntry, ExecutionPlan, StepStatus};
-use agent_engine::orchestrator::planner::LlmPlanner;
 /// 会话领域绑定模式：无领域。
 pub const MODE_NONE: &str = "none";
 /// 会话领域绑定模式：固定到某领域。
@@ -32,7 +30,7 @@ use crate::turn_harness::{
     HarnessTracker, SegmentSummary,
 };
 use crate::ui::Ui;
-use agent_core::db::models::{Message as DbMessage, Session as DbSession};
+use agent_core::db::models::{IntentDomainRecord, IntentRecord, Message as DbMessage, Session as DbSession};
 use agent_core::db::repository::Database;
 use agent_core::error::{AppError, Result};
 use agent_core::ipc::{StreamChunk, ToolCallEvent};
@@ -40,11 +38,8 @@ use agent_core::llm_trace::TraceCtx;
 use agent_core::task_mode::TaskMode;
 use agent_features::persona::{PersonaInfo, PersonaResolution};
 use agent_features::workspace::git::{GitIntegration, MergeOutcome};
-use agent_llm::prompt::Fragment;
 use agent_llm::intent::{
-    count_file_like_tokens, select_path, DecisionEvidence, DecisionSource, DecomposedIntent,
-    Decomposition, ExecutionPolicy, IntentCandidate, IntentConfig, IntentResult, PathSelection,
-    RouteContext, ScopeStatus, TaskShape,
+    DecisionEvidence, DecisionSource, Decomposition, IntentCandidate, PathSelection, RouteContext,
 };
 use rig::completion::Message;
 
@@ -263,9 +258,6 @@ pub(crate) fn assistant_row(session_id: &str, content: String) -> DbMessage {
 const MEMORY_PROMPT_LIMIT: i64 = 5;
 /// 路由只看最近 6 条历史，更早的对话不参与分类。
 const ROUTE_HISTORY_LIMIT: usize = 6;
-
-/// 意图上下文片段的裁剪优先级。
-const PRIORITY_INTENT: i32 = 30;
 
 /// 新建会话。
 ///
@@ -951,8 +943,8 @@ pub async fn send_message(
     )
     .await;
     // 路由/落库失败也要收尾，否则残留回合会让会话永久 busy。
-    let resolution = match prepared {
-        Ok(resolution) => resolution,
+    let turn = match prepared {
+        Ok(turn) => turn,
         Err(error) => {
             if let Some(turn_id) = state.turn_logs.turn_for_session(&session_id) {
                 state
@@ -961,56 +953,6 @@ pub async fn send_message(
                     .await;
             }
             return Err(error);
-        }
-    };
-    let turn = match resolution {
-        TurnResolution::Ready(turn) => turn,
-        TurnResolution::Clarify(clarify) => {
-            let row = assistant_row(&clarify.session_id, clarify.question.clone());
-            {
-                let db = state.db.lock().await;
-                db.insert_message(&row)?;
-            }
-            log_turn(
-                state,
-                Some(&clarify.turn_id),
-                "answer",
-                "info",
-                "输出追问",
-                format!("第 {}/{} 轮", clarify.round, clarify.max_rounds),
-                Some(serde_json::json!({
-                    "clarification_id": clarify.clarification_id,
-                    "round": clarify.round,
-                })),
-            );
-            state
-                .turn_logs
-                .finish(&state.db, &clarify.turn_id, "completed", "clarify")
-                .await;
-            spawn_lifecycle_hooks(state, &clarify.session_id, &clarify.model_id);
-            return Ok(row);
-        }
-        TurnResolution::Preview(preview) => {
-            // 预览只写一条说明，计划本身由前端确认后走 `execute_plan`。
-            let row = assistant_row(&preview.session_id, preview.summary.clone());
-            {
-                let db = state.db.lock().await;
-                db.insert_message(&row)?;
-            }
-            log_turn(
-                state,
-                Some(&preview.turn_id),
-                "answer",
-                "info",
-                "输出计划预览",
-                preview.summary.clone(),
-                Some(serde_json::json!({ "plan_id": preview.plan_id })),
-            );
-            state
-                .turn_logs
-                .finish(&state.db, &preview.turn_id, "completed", "planned")
-                .await;
-            return Ok(row);
         }
     };
 
@@ -1185,7 +1127,7 @@ async fn run_stream_turn(
 
     // 两个入口共用同一个解析器：流式与非流式的路由、配方、模型与上下文
     // 不可能出现差异。
-    let turn = match prepare_turn(
+    let turn = prepare_turn(
         state,
         &session_id,
         &content,
@@ -1195,59 +1137,7 @@ async fn run_stream_turn(
         Some(turn_id),
         true,
     )
-    .await?
-    {
-        TurnResolution::Ready(turn) => turn,
-        TurnResolution::Clarify(clarify) => {
-            // 追问回合不调用模型：问题本身就是本轮的输出。
-            emit_content(app_handle, &clarify.session_id, clarify.question.clone());
-            let row = assistant_row(&clarify.session_id, clarify.question.clone());
-            {
-                let db = state.db.lock().await;
-                db.insert_message(&row)?;
-            }
-            emit_done(app_handle, &clarify.session_id, clarify.question.clone(), "completed");
-            log_turn(
-                state,
-                Some(turn_id),
-                "answer",
-                "info",
-                "输出追问",
-                format!("第 {}/{} 轮", clarify.round, clarify.max_rounds),
-                Some(serde_json::json!({
-                    "clarification_id": clarify.clarification_id,
-                    "round": clarify.round,
-                })),
-            );
-            spawn_lifecycle_hooks(state, &clarify.session_id, &clarify.model_id);
-            return Ok((clarify.question, "clarify".to_string()));
-        }
-        TurnResolution::Preview(preview) => {
-            // 预览回合不调用模型：本轮输出就是一句说明 + `turn_intent` 事件。
-            let summary = preview.summary.clone();
-            emit_content(app_handle, &preview.session_id, summary.clone());
-            let row = assistant_row(&preview.session_id, summary.clone());
-            {
-                let db = state.db.lock().await;
-                db.insert_message(&row)?;
-            }
-            emit_done(app_handle, &preview.session_id, summary.clone(), "completed");
-            log_turn(
-                state,
-                Some(&preview.turn_id),
-                "answer",
-                "info",
-                "输出计划预览",
-                summary.clone(),
-                Some(serde_json::json!({ "plan_id": preview.plan_id })),
-            );
-            state
-                .turn_logs
-                .finish(&state.db, &preview.turn_id, "completed", "planned")
-                .await;
-            return Ok((summary, "planned".to_string()));
-        }
-    };
+    .await?;
 
     // 调试视图：把组装好的请求存一份（fast 路径形状；deep 路径通过 planner
     // 消费同一份会话/系统配置）。
@@ -1374,45 +1264,13 @@ pub async fn get_request_context(state: &AppState, session_id: String) -> Result
 
 // ── 共享的回合准备 ────────────────────────────────────────────────────────
 
-/// `prepare_turn` 的产物：要么是可以执行的回合，要么是一个待回答的追问，
-/// 要么是一份等待用户确认的计划预览。
-pub(crate) enum TurnResolution {
-    /// 意图已明确（或按普通聊天处理），可以进入模型执行。
-    Ready(Box<PreparedTurn>),
-    /// 信息不足，本轮只产出追问，不调用模型。
-    Clarify(ClarificationTurn),
-    /// 命中了任务意图：计划已落成 `pending`，本轮只产出预览，**不执行**。
-    Preview(PlanPreview),
-}
-
-/// 一次计划预览回合：没有模型输出，用户确认后才由 `execute_plan` 接手。
-pub(crate) struct PlanPreview {
-    pub turn_id: String,
-    pub session_id: String,
-    pub plan_id: String,
-    /// 落进消息时间线的简短说明。
-    pub summary: String,
-}
-
-/// 一次追问回合：只落一条 assistant 消息，并把澄清会话推进一轮。
-pub(crate) struct ClarificationTurn {
-    pub turn_id: String,
-    pub session_id: String,
-    pub model_id: String,
-    pub clarification_id: String,
-    pub question: String,
-    pub round: u32,
-    pub max_rounds: u32,
-}
-
 /// 流式与非流式两个入口运行一个回合所需的全部输入。
 ///
-/// 只构造一次，才能保证路由、意图配方、模型解析与提示词组装在两条路径上
-/// 完全一致。
+/// 只构造一次，才能保证模型解析与提示词组装在两条路径上完全一致。
 pub(crate) struct PreparedTurn {
     pub session: DbSession,
-    /// 由拆解结果投影出的多意图执行策略（承载本轮全部意图）。
-    pub policy: ExecutionPolicy,
+    /// 本回合可标注意图 id 白名单（会话绑定领域下已启用的意图）。
+    pub intent_ids: Vec<String>,
     pub path: PathSelection,
     pub tools_enabled: bool,
     pub allowed_tools: Option<Vec<String>>,
@@ -1432,67 +1290,91 @@ pub(crate) struct PreparedTurn {
 }
 
 
-/// 把多意图策略拆成片段：每个意图一个片段，后插入的先被裁掉。
-///
-/// 首个片段带 `[已选意图]` 表头；片段之间用单换行，保持原有排版。
-fn intent_fragments(policy: &ExecutionPolicy) -> Vec<Fragment> {
-    policy
-        .intents
-        .iter()
-        .enumerate()
-        .map(|(index, item)| {
-            let mut text = String::new();
-            if index == 0 {
-                text.push_str("[已选意图]\n");
-            }
-            let description = item.intent.description.trim();
-            if description.is_empty() {
-                text.push_str(&format!("- {} ({})", item.intent.name, item.intent.id));
-            } else {
-                text.push_str(&format!(
-                    "- {} ({}): {}",
-                    item.intent.name, item.intent.id, description
-                ));
-            }
-            if let Some(appendix) = item
-                .intent
-                .config
-                .system_prompt_appendix
-                .as_deref()
-                .map(str::trim)
-                .filter(|appendix| !appendix.is_empty())
-            {
-                text.push_str("\n  ");
-                text.push_str(appendix);
-            }
-
-            let fragment =
-                Fragment::new(format!("intent.{}", item.intent.id), PRIORITY_INTENT, text);
-            if index == 0 {
-                fragment
-            } else {
-                fragment.with_separator("\n")
-            }
-        })
-        .collect()
+/// 会话绑定的意图领域上下文：注入系统提示词的块 + 可标注意图 id 白名单。
+pub(crate) struct TurnIntentContext {
+    pub block: Option<String>,
+    pub intent_ids: Vec<String>,
 }
 
-/// 把多意图策略渲染成注入 system prompt 的上下文块。
+impl TurnIntentContext {
+    /// 空上下文：未绑定领域或子代理回合。
+    pub(crate) fn empty() -> Self {
+        Self {
+            block: None,
+            intent_ids: Vec::new(),
+        }
+    }
+}
+
+/// 读取会话绑定的意图领域及其已启用意图，组装成提示词上下文。
+async fn load_turn_intent_context(
+    state: &AppState,
+    session: &DbSession,
+) -> Result<TurnIntentContext> {
+    let Some(domain_id) = session.intent_domain_id.as_deref() else {
+        return Ok(TurnIntentContext::empty());
+    };
+    let db = state.db.lock().await;
+    let domain = db.get_intent_domain(domain_id)?;
+    let intents = db.list_enabled_intents(domain_id)?;
+    Ok(build_turn_intent_context(domain.as_ref(), &intents))
+}
+
+/// 把意图领域与已启用意图渲染成系统提示词块，并返回可标注意图 id 列表。
 ///
-/// 零意图返回 `None`：普通聊天不需要任何意图说明。
-pub(crate) fn intent_context_block(policy: &ExecutionPolicy) -> Option<String> {
-    let fragments = intent_fragments(policy);
-    if fragments.is_empty() {
-        return None;
+/// 模型据此在 `plan_dag` 节点 / `todo_write` 条目上填 `intent_id`；
+/// 未绑定领域且没有意图时返回空上下文（普通聊天不注入）。
+pub(crate) fn build_turn_intent_context(
+    domain: Option<&IntentDomainRecord>,
+    intents: &[IntentRecord],
+) -> TurnIntentContext {
+    let intent_ids: Vec<String> = intents.iter().map(|intent| intent.id.clone()).collect();
+    if domain.is_none() && intents.is_empty() {
+        return TurnIntentContext {
+            block: None,
+            intent_ids,
+        };
     }
 
-    Some(
-        fragments
-            .into_iter()
-            .map(|fragment| fragment.text)
-            .collect::<Vec<_>>()
-            .join("\n"),
-    )
+    let mut block = String::new();
+    if let Some(domain) = domain {
+        let name = if domain.name.trim().is_empty() {
+            domain.id.as_str()
+        } else {
+            domain.name.trim()
+        };
+        block.push_str(&format!("[当前意图领域] {name} ({})", domain.id));
+        let description = domain.description.trim();
+        if !description.is_empty() {
+            block.push('\n');
+            block.push_str(description);
+        }
+    }
+    if intents.is_empty() {
+        block.push_str("\n[可用意图] 当前领域没有已启用的意图，拆解任务时无需标注 intent_id。");
+    } else {
+        block.push_str(
+            "\n[可用意图] 拆解任务时，为每个 plan_dag 节点 / todo_write 条目填写 intent_id 标注所属意图，只能从以下 id 中选择：",
+        );
+        for intent in intents {
+            block.push_str(&format!("\n- {}：{}", intent.id, intent.name.trim()));
+            let description = intent.description.trim();
+            if !description.is_empty() {
+                block.push_str(" — ");
+                block.push_str(description);
+            }
+            let appendix = intent.task_appendix().trim();
+            if !appendix.is_empty() {
+                block.push_str("\n  ");
+                block.push_str(appendix);
+            }
+        }
+    }
+
+    TurnIntentContext {
+        block: Some(block),
+        intent_ids,
+    }
 }
 
 /// 记录一条回合日志；`turn_id` 缺失时静默跳过。
@@ -1532,10 +1414,9 @@ fn clip_text(text: &str, limit: usize) -> String {
     out
 }
 
-/// 解析一个普通回合：把用户消息落库、生成本轮拆解结果、套用意图配方并组装提示词。
+/// 解析一个普通回合：把用户消息落库、注入会话绑定的意图领域并组装提示词。
 ///
-/// `plan_id` 为 `Some` 时，用户已确认该计划：本轮不发起拆解调用，意图上下文
-/// 直接来自该计划。`None` 时每条消息都重新拆解一次。
+/// 意图分析完全交给模型：这里只提供领域与可用意图清单，不做程序侧路由。
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn prepare_turn(
     state: &AppState,
@@ -1546,7 +1427,7 @@ pub(crate) async fn prepare_turn(
     plan_id: Option<&str>,
     turn_id: Option<&str>,
     emit_log: bool,
-) -> Result<TurnResolution> {
+) -> Result<PreparedTurn> {
     // 拆解阶段可能已经落库本条用户消息；发送时复用，不再重复插入。
     let existing_user_message = turn_id.and_then(|id| state.turn_logs.user_message_for_turn(id));
     let inputs =
@@ -1577,7 +1458,7 @@ pub(crate) async fn prepare_planned_turn(
     };
     let inputs = load_session_inputs(state, session_id).await?;
     let content = planned_turn_content(&inputs, &plan);
-    let resolution = prepare_turn_with_inputs(
+    prepare_turn_with_inputs(
         state,
         inputs,
         &content,
@@ -1587,19 +1468,7 @@ pub(crate) async fn prepare_planned_turn(
         turn_id,
         true,
     )
-    .await?;
-    match resolution {
-        TurnResolution::Ready(turn) => Ok(*turn),
-        // 计划回合不会重新组装计划。
-        TurnResolution::Preview(preview) => Err(AppError::InvalidInput(format!(
-            "已确认的计划不能再生成预览: {}",
-            preview.plan_id
-        ))),
-        // `plan_id` 存在时不会进入澄清判定，这里只是把不可能的分支显式化。
-        TurnResolution::Clarify(_) => Err(AppError::InvalidInput(
-            "已确认的计划不能进入澄清回合".to_string(),
-        )),
-    }
+    .await
 }
 
 /// 计划回合没有新的用户输入：用最近一条用户消息作原始目标，并附上已确认步骤。
@@ -1664,125 +1533,6 @@ pub fn parse_turn_intents(raw: &str) -> Vec<TurnTaskEntry> {
     serde_json::from_value(value.get(key).cloned().unwrap_or_default()).unwrap_or_default()
 }
 
-fn emit_turn_intent(
-    state: &AppState,
-    session_id: &str,
-    turn_id: Option<&str>,
-    outcome: &crate::turn_intent::TurnIntentOutcome,
-    emit: bool,
-) {
-    use crate::turn_intent::TurnIntentOutcome;
-
-    // trace：每条消息都能看出被路由成了哪一种产物。
-    let (kind, clarification_id, round, plan_id) = match outcome {
-        TurnIntentOutcome::Chat => ("chat", None, None, None),
-        TurnIntentOutcome::Clarify {
-            clarification_id,
-            round,
-            ..
-        } => (
-            "clarify",
-            Some(clarification_id.clone()),
-            Some(*round),
-            None,
-        ),
-        TurnIntentOutcome::Task { plan_id, .. } => ("task", None, None, Some(plan_id.clone())),
-        TurnIntentOutcome::Unavailable => ("unavailable", None, None, None),
-    };
-    log_turn(
-        state,
-        turn_id,
-        "route",
-        "info",
-        "回合意图产物",
-        kind.to_string(),
-        Some(serde_json::json!({
-            "outcome": kind,
-            "clarification_id": clarification_id,
-            "round": round,
-            "plan_id": plan_id,
-        })),
-    );
-
-    if !emit {
-        return;
-    }
-    Ui::from_state(state).emit(
-        "turn_intent",
-        serde_json::json!({
-            "session_id": session_id,
-            "outcome": outcome,
-        }),
-    );
-}
-
-/// 不需要预览时的产物：只有不可用需要单独提示，其余一律按闲聊处理。
-fn fallback_outcome(decomposition: &Decomposition) -> crate::turn_intent::TurnIntentOutcome {
-    use crate::turn_intent::{classify_outcome, IntentDecision, TurnIntentOutcome};
-
-    match classify_outcome(decomposition) {
-        IntentDecision::Unavailable => TurnIntentOutcome::Unavailable,
-        _ => TurnIntentOutcome::Chat,
-    }
-}
-
-/// 命中任务意图时组装 pending 计划并生成预览；其它判定返回 `None`。
-///
-/// 计划只落 `pending`，**不写 `active_plan_id`**：执行绑定要等用户确认。
-async fn build_plan_preview(
-    state: &AppState,
-    session_id: &str,
-    inputs: &TurnInputs,
-    decomposition: &Decomposition,
-    turn_id: &str,
-    emit_log: bool,
-) -> Result<Option<PlanPreview>> {
-    use crate::turn_intent::{classify_outcome, IntentDecision};
-
-    if !matches!(classify_outcome(decomposition), IntentDecision::Task { .. }) {
-        return Ok(None);
-    }
-
-    let session_tools = session_enabled_tools(&inputs.session);
-    let planner = LlmPlanner::new(state.providers.clone(), state.tools.clone())
-        .with_prompts(state.prompts.clone());
-    let plan = crate::intent_plan::persist_preview_plan(
-        &state.db,
-        session_id,
-        Some(inputs.session.model_id.as_str()),
-        decomposition,
-        session_tools.clone(),
-        &planner,
-    )
-    .await?;
-    let outcome = crate::intent_plan::task_outcome(decomposition, &plan.id, session_tools.as_deref());
-
-    state.turn_logs.bind_plan(turn_id, &plan.id);
-    log_turn(
-        state,
-        Some(turn_id),
-        "plan",
-        "info",
-        "生成执行计划",
-        format!("{} 步，等待确认", plan.steps.len()),
-        Some(serde_json::json!({
-            "plan_id": plan.id,
-            "steps": plan.steps.iter().map(|step| serde_json::json!({
-                "label": step.label,
-                "intent": step.intent_id,
-            })).collect::<Vec<_>>(),
-        })),
-    );
-    emit_turn_intent(state, session_id, Some(turn_id), &outcome, emit_log);
-
-    Ok(Some(PlanPreview {
-        turn_id: turn_id.to_string(),
-        session_id: session_id.to_string(),
-        plan_id: plan.id.clone(),
-        summary: format!("已生成 {} 步执行计划，确认后开始执行。", plan.steps.len()),
-    }))
-}
-
 /// [`prepare_turn`] 的主体：输入已就位，是否落过用户消息由调用方决定。
 #[allow(clippy::too_many_arguments)]
 async fn prepare_turn_with_inputs(
@@ -1794,7 +1544,7 @@ async fn prepare_turn_with_inputs(
     plan_id: Option<&str>,
     turn_id: Option<&str>,
     emit_log: bool,
-) -> Result<TurnResolution> {
+) -> Result<PreparedTurn> {
     let session_id = inputs.session.id.clone();
     let session_id = session_id.as_str();
     // 回合开始即建缓冲；已有同 id 缓冲（decompose_message 建过）时直接复用。
@@ -1802,208 +1552,77 @@ async fn prepare_turn_with_inputs(
         .turn_logs
         .begin(session_id, turn_id, content, emit_log);
 
-    // 灰度开关：关闭时不产出澄清与计划预览，回到「直接回答」的旧行为。
-    let (per_turn_routing, orchestrate_enabled, clarify_max_rounds) = {
-        let config = state.config.lock().await;
-        (
-            config.intent.per_turn_routing,
-            config.intent.orchestrate,
-            config.intent.clarify_max_rounds.max(1),
-        )
-    };
-
-    // 子代理回合由 agent 定义与意图简报直接合成单意图，不进入意图路由；
-    // 主会话仍按每条消息重新拆解。
     let is_subagent = inputs.session.kind == "subagent";
-    let (decomposition, origin, brief_source) = if is_subagent {
-        let synthesized = synthesize_subagent_decomposition(state, &inputs.session, content).await?;
-        (
-            synthesized.decomposition,
-            IntentOrigin::Subagent,
-            Some(synthesized.brief_source),
-        )
-    } else {
-        let (decomposition, origin) =
-            resolve_turn_intents(state, session_id, &inputs, content, plan_id, &turn_id).await?;
-        (decomposition, origin, None)
-    };
-
-    // 意图只解释当次问题：按 turn_id 落到 turn log，不写会话字段。
-    state.turn_logs.set_intent(
-        &turn_id,
-        serde_json::json!({
-            "tasks": decomposition.intents.iter().map(|item| serde_json::json!({
-                "intent_id": item.intent.id,
-                "name": item.intent.name,
-                "instruction": item.instruction,
-                "confidence": item.confidence,
-                "uncertain": item.uncertain,
-            })).collect::<Vec<_>>(),
-            "source": if is_subagent {
-                serde_json::json!("subagent")
-            } else {
-                serde_json::json!(decomposition.source)
-            },
-            "decision_source": decomposition.source,
-            "agent_id": inputs.session.agent_id.clone(),
-            "brief_source": brief_source,
-            "confidence": decomposition.confidence,
-            "at": Utc::now().to_rfc3339(),
-        })
-        .to_string(),
-    );
-
-    // 已确认的计划不参与澄清判定：用户已经点过「确认」；子代理也永不澄清。
-    if !is_subagent && plan_id.is_none() && per_turn_routing {
-        if let Some(clarify) = resolve_clarification_turn(
-            state,
-            session_id,
-            &inputs,
-            content,
-            &decomposition,
-            &turn_id,
-            clarify_max_rounds,
-        )
-        .await?
-        {
-            emit_turn_intent(
-                state,
-                session_id,
-                Some(&turn_id),
-                &crate::turn_intent::TurnIntentOutcome::Clarify {
-                    clarification_id: clarify.clarification_id.clone(),
-                    question: clarify.question.clone(),
-                    round: clarify.round,
-                    max_rounds: clarify.max_rounds,
-                },
-                emit_log,
-            );
-            return Ok(TurnResolution::Clarify(clarify));
-        }
-    }
-
-    let policy = ExecutionPolicy::from_decomposition(&decomposition);
-
-    // 子代理没有路由过程，不写 understand 拆解条目。
-    if !is_subagent {
-    let intent_names: Vec<String> = decomposition
-        .intents
-        .iter()
-        .map(|item| format!("{} {:.0}%", item.intent.name, item.confidence * 100.0))
-        .collect();
-    if decomposition.intents.is_empty() {
-        if decomposition.source == DecisionSource::Unavailable {
-            log_turn(
-                state,
-                Some(&turn_id),
-                "understand",
-                "warn",
-                "理解与拆解",
-                "意图拆解不可用，按普通对话处理",
-                Some(serde_json::json!({
-                    "llm_calls": decomposition.evidence.llm_calls,
-                    "probe": decomposition.evidence.probe_used,
-                })),
-            );
-        } else {
-            log_turn(
-                state,
-                Some(&turn_id),
-                "understand",
-                "info",
-                "理解与拆解",
-                "未识别到明确意图，按普通对话处理",
-                Some(serde_json::json!({
-                    "candidates": decomposition
-                        .candidates
-                        .iter()
-                        .map(|candidate| serde_json::json!({
-                            "intent_id": candidate.intent_id,
-                            "score": candidate.score,
-                        }))
-                        .collect::<Vec<_>>(),
-                })),
-            );
-        }
-    } else {
-        log_turn(
-            state,
-            Some(&turn_id),
-            "understand",
-            "info",
-            "理解与拆解",
-            format!(
-                "识别到 {} 个意图（{}）· {}ms",
-                decomposition.intents.len(),
-                intent_names.join("、"),
-                decomposition.evidence.elapsed_ms
-            ),
-            Some(serde_json::json!({
-                "domain": decomposition.intents.first().map(|item| item.intent.domain_id.clone()),
-                "intents": decomposition.intents.iter().map(|item| serde_json::json!({
-                    "id": item.intent.id,
-                    "name": item.intent.name,
-                    "confidence": item.confidence,
-                    "uncertain": item.uncertain,
-                })).collect::<Vec<_>>(),
-                "confidence": decomposition.confidence,
-                "uncertain": decomposition.uncertain,
-                "llm_calls": decomposition.evidence.llm_calls,
-                "probe": decomposition.evidence.probe_used,
-                "elapsed_ms": decomposition.evidence.elapsed_ms,
-                "scope": decomposition.scope_status.label(),
-            })),
-        );
-    }
-    }
-
-    // 任务意图：只产出待确认计划，本轮不执行（PRD §5.1）；子代理不产出计划。
-    if !is_subagent && plan_id.is_none() && per_turn_routing {
-        match build_plan_preview(
-            state,
-            session_id,
-            &inputs,
-            &decomposition,
-            &turn_id,
-            emit_log,
-        )
-        .await?
-        {
-            Some(preview) => return Ok(TurnResolution::Preview(preview)),
-            // 非任务：把 chat / unavailable 也明确告诉前端，避免它靠副作用猜测。
-            None => emit_turn_intent(
-                state,
-                session_id,
-                Some(&turn_id),
-                &fallback_outcome(&decomposition),
-                emit_log,
-            ),
-        }
-    }
-
     let prompt_catalog = state.prompt_catalog();
     // 偏好角色与工具上限都优先在运行时 agent 目录里解析（Markdown 定义）。
     let agent_catalog = state.agents.read().ok().map(|guard| Arc::clone(&guard));
     let session_system_prompt =
         resolve_system_prompt(agent_catalog.as_deref(), &prompt_catalog, &inputs.session);
+
+    // 子代理回合按 agent 定义解析模型与简报来源；未知 agent 直接失败关闭。
+    let subagent_setup = if is_subagent {
+        Some(resolve_subagent_setup(agent_catalog.as_deref(), &inputs.session)?)
+    } else {
+        None
+    };
+    let subagent_model = subagent_setup
+        .as_ref()
+        .and_then(|setup| setup.model_id.as_deref());
+    let brief_source = subagent_setup.as_ref().map(|setup| setup.brief_source);
+
+    // 意图预处理已移除：领域绑定与已启用子意图直接注入提示词，由模型自行拆解打标。
+    let intent_ctx = if is_subagent {
+        TurnIntentContext::empty()
+    } else {
+        load_turn_intent_context(state, &inputs.session).await?
+    };
+
+    // 按 turn_id 落到 turn log，不写会话字段。
+    state.turn_logs.set_intent(
+        &turn_id,
+        serde_json::json!({
+            "tasks": [],
+            "source": if is_subagent { "subagent" } else { "binding" },
+            "domain_id": inputs.session.intent_domain_id.clone(),
+            "available_intents": intent_ctx.intent_ids.clone(),
+            "agent_id": inputs.session.agent_id.clone(),
+            "brief_source": brief_source,
+            "at": Utc::now().to_rfc3339(),
+        })
+        .to_string(),
+    );
+
+    // 子代理没有领域绑定，不写 understand 条目。
+    if !is_subagent {
+        let summary = match inputs.session.intent_domain_id.as_deref() {
+            Some(domain_id) => format!(
+                "已绑定意图领域 {}（{} 个可用意图）",
+                domain_id,
+                intent_ctx.intent_ids.len()
+            ),
+            None => "未绑定意图领域".to_string(),
+        };
+        log_turn(
+            state,
+            Some(&turn_id),
+            "understand",
+            "info",
+            "意图领域绑定",
+            summary,
+            Some(serde_json::json!({
+                "domain_id": inputs.session.intent_domain_id.clone(),
+                "available_intents": intent_ctx.intent_ids.clone(),
+            })),
+        );
+    }
+
     // 子代理不解析人设：提示词只来自 agent 定义与任务协议。
     let (persona_block, persona_model, persona_name) = if is_subagent {
         (None, None, None)
     } else {
         resolve_persona_context(state, &inputs.session, content, active_persona_id).await
     };
-    // 已确认的计划统一走 harness；其余消息按任务形状与本轮拆解出的意图记录路由标签。
-    let shape = TaskShape {
-        subgoals: policy.intents.len(),
-        files: count_file_like_tokens(content),
-        roles: distinct_role_count(&policy),
-    };
-    // 子代理不参与路径选择，固定走 fast。
-    let path = if is_subagent {
-        PathSelection::Fast
-    } else {
-        turn_path(&policy, origin, plan_id.is_some(), shape, orchestrate_enabled)
-    };
+    let path = PathSelection::Fast;
     state.turn_logs.set_path(&turn_id, path_label(path));
     let route_summary = if is_subagent {
         format!(
@@ -2012,15 +1631,8 @@ async fn prepare_turn_with_inputs(
         )
     } else if plan_id.is_some() {
         "执行已确认计划".to_string()
-    } else if path == PathSelection::Orchestrate {
-        format!(
-            "编排路由（{} 个意图 / {} 个文件 / {} 类角色）",
-            shape.subgoals, shape.files, shape.roles
-        )
-    } else if policy.intents.len() > 1 {
-        format!("深度执行（{} 个意图）", policy.intents.len())
     } else {
-        "快速回答".to_string()
+        "直接回答".to_string()
     };
     log_turn(
         state,
@@ -2032,27 +1644,19 @@ async fn prepare_turn_with_inputs(
         Some(serde_json::json!({
             "path": path_label(path),
             "plan_id": plan_id,
-            "intents": policy
-                .intents
-                .iter()
-                .map(|item| item.intent.id.clone())
-                .collect::<Vec<_>>(),
-            "zero_intent": policy.is_empty(),
-            "source": if is_subagent { "subagent" } else { "routing" },
+            "domain_id": inputs.session.intent_domain_id.clone(),
+            "available_intents": intent_ctx.intent_ids.clone(),
+            "source": if is_subagent { "subagent" } else { "binding" },
             "agent_id": inputs.session.agent_id.clone(),
             "brief_source": brief_source,
+            "max_iterations": subagent_setup.as_ref().and_then(|setup| setup.max_iterations),
         })),
     );
     let (model_id, skipped_models) =
-        resolve_turn_model(state, &inputs.session, &policy, persona_model.as_deref()).await;
+        resolve_turn_model(state, &inputs.session, subagent_model, persona_model.as_deref()).await;
     report_skipped_models(state, &skipped_models);
 
-    let allowed_tools = resolve_allowed_tools(
-        state,
-        &inputs.session,
-        &policy,
-        agent_catalog.as_deref(),
-    );
+    let allowed_tools = resolve_allowed_tools(&inputs.session, agent_catalog.as_deref());
     state
         .turn_logs
         .set_meta(&turn_id, Some(&model_id), persona_name.as_deref());
@@ -2078,7 +1682,7 @@ async fn prepare_turn_with_inputs(
             "history_count": inputs.messages.len(),
             "tools_enabled": tools_enabled.unwrap_or(true),
             "allowed_tools": allowed_tools,
-            "zero_intent": policy.is_empty(),
+            "available_intents": intent_ctx.intent_ids.clone(),
         })),
     );
     let task_mode = TaskMode::parse(&inputs.session.task_mode).unwrap_or_default();
@@ -2086,11 +1690,11 @@ async fn prepare_turn_with_inputs(
         .unwrap_or(true)
         .then(|| crate::task_protocol::task_protocol_text(&prompt_catalog, task_mode));
     let memory_prompt = load_memory_prompt(state, content).await;
-    let scaffold = fast_reasoning_scaffold(&prompt_catalog, &policy, content);
+    let scaffold = fast_reasoning_scaffold(&prompt_catalog, content);
     let fast_messages = assemble_fast_messages(
         &session_system_prompt,
         persona_block.as_deref(),
-        &policy,
+        intent_ctx.block.as_deref(),
         task_protocol.as_deref(),
         scaffold.as_deref(),
         memory_prompt.as_deref(),
@@ -2101,214 +1705,26 @@ async fn prepare_turn_with_inputs(
 
     let workspace = resolve_workspace(state, &inputs.session).await;
 
-    // 意图绑定的技能在回合准备期解析一次：未安装/读取失败只告警跳过，不阻断。
-    let skill_appendix = match decomposition.resolved.as_ref() {
-        Some(resolved) if !resolved.skills.is_empty() => {
-            let project_path = workspace.as_deref().and_then(|path| path.to_str());
-            let rendered =
-                crate::skills::render_skill_appendix(state, &resolved.skills, project_path).await;
-            (!rendered.trim().is_empty()).then_some(rendered)
-        }
-        _ => None,
-    };
-
-    Ok(TurnResolution::Ready(Box::new(PreparedTurn {
+    Ok(PreparedTurn {
         session: inputs.session,
-        policy,
+        intent_ids: intent_ctx.intent_ids,
         path,
         tools_enabled: tools_enabled.unwrap_or(true),
         allowed_tools,
-        skill_appendix,
+        skill_appendix: None,
         workspace,
         model_id,
         fast_messages,
         user_content: content.to_string(),
         turn_id,
         prompt_catalog,
-    })))
-}
-
-/// 按分类结果决定「继续追问」还是「结束澄清」，并在需要时把追问落库。
-///
-/// 返回 `Some` 表示本轮只产出追问；`None` 表示可以继续按普通回合执行。
-async fn resolve_clarification_turn(
-    state: &AppState,
-    session_id: &str,
-    inputs: &TurnInputs,
-    content: &str,
-    decomposition: &Decomposition,
-    turn_id: &str,
-    max_rounds: u32,
-) -> Result<Option<ClarificationTurn>> {
-    let decision = crate::turn_intent::classify_outcome(decomposition);
-    let db = state.db.lock().await;
-    db.cancel_stale_clarifications(24)?;
-    let pending = db.latest_pending_clarification(session_id)?;
-    let prev_round = pending.as_ref().map(|session| session.round).unwrap_or(0);
-
-    let outcome = crate::clarification::decide_round_with_limit(
-        &decision,
-        pending.is_some(),
-        prev_round,
-        max_rounds,
-        content,
-    );
-    match outcome {
-        crate::clarification::RoundOutcome::Proceed => Ok(None),
-        crate::clarification::RoundOutcome::CancelStale => {
-            if let Some(pending) = pending.as_ref() {
-                let phase = if matches!(decision, crate::turn_intent::IntentDecision::Task { .. }) {
-                    agent_core::db::clarification_repo::PHASE_RESOLVED
-                } else {
-                    agent_core::db::clarification_repo::PHASE_CANCELLED
-                };
-                db.finish_clarification(&pending.id, phase, None)?;
-            }
-            Ok(None)
-        }
-        crate::clarification::RoundOutcome::StopAsking => {
-            if let Some(pending) = pending.as_ref() {
-                db.finish_clarification(
-                    &pending.id,
-                    agent_core::db::clarification_repo::PHASE_CANCELLED,
-                    None,
-                )?;
-            }
-            Ok(None)
-        }
-        crate::clarification::RoundOutcome::Ask(round) => {
-            if let Some(pending) = pending.as_ref() {
-                db.record_clarification_answer(&pending.id, content)?;
-            }
-            // 追问由模型生成：先把库锁让出来，别让一次网络调用卡住整个会话。
-            let answered = match pending.as_ref() {
-                Some(pending) => db.get_clarification(&pending.id)?,
-                None => None,
-            };
-            drop(db);
-            let question = next_clarification_question(state, answered.as_ref(), round).await;
-            let db = state.db.lock().await;
-            ask_clarification(
-                state,
-                &db,
-                session_id,
-                inputs,
-                content,
-                turn_id,
-                &pending,
-                &question,
-                max_rounds,
-            )
-            .map(Some)
-        }
-    }
-}
-
-/// 追问优先让模型生成；没有上下文或模型这一步失败时回落到固定模板。
-async fn next_clarification_question(
-    state: &AppState,
-    pending: Option<&agent_core::db::clarification_repo::ClarificationSession>,
-    round: u32,
-) -> String {
-    let Some(pending) = pending else {
-        return crate::clarification::template_question(round);
-    };
-    state
-        .intent_router
-        .clarify_question(&clarify_context_from(pending))
-        .await
-        .unwrap_or_else(|| crate::clarification::template_question(round))
-}
-
-/// 把一条澄清记录转成路由与追问 prompt 使用的上下文。
-fn clarify_context_from(
-    pending: &agent_core::db::clarification_repo::ClarificationSession,
-) -> agent_llm::intent::ClarifyContext {
-    let rounds = serde_json::from_str::<Vec<serde_json::Value>>(&pending.answers_json)
-        .unwrap_or_default()
-        .into_iter()
-        .map(|entry| agent_llm::intent::ClarifyRound {
-            question: entry
-                .get("question")
-                .and_then(|value| value.as_str())
-                .unwrap_or_default()
-                .to_string(),
-            answer: entry
-                .get("answer")
-                .and_then(|value| value.as_str())
-                .unwrap_or_default()
-                .to_string(),
-        })
-        .collect();
-    agent_llm::intent::ClarifyContext {
-        original_content: pending.original_content.clone(),
-        rounds,
-        round: pending.round,
-    }
-}
-
-/// 把这一轮问题写进澄清会话（必要时新建），并组装成一次追问回合。
-#[allow(clippy::too_many_arguments)]
-fn ask_clarification(
-    state: &AppState,
-    db: &Database,
-    session_id: &str,
-    inputs: &TurnInputs,
-    content: &str,
-    turn_id: &str,
-    pending: &Option<agent_core::db::clarification_repo::ClarificationSession>,
-    question: &str,
-    max_rounds: u32,
-) -> Result<ClarificationTurn> {
-    let record = match pending {
-        Some(pending) => db.push_clarification_round(&pending.id, question, None)?,
-        None => {
-            let created = db.create_clarification(
-                agent_core::db::clarification_repo::NewClarification {
-                    session_id,
-                    turn_id,
-                    original_content: content,
-                    max_rounds,
-                    candidates_json: "[]",
-                },
-            )?;
-            db.push_clarification_round(&created.id, question, None)?
-        }
-    };
-
-    log_turn(
-        state,
-        Some(turn_id),
-        "route",
-        "info",
-        "意图澄清",
-        format!("第 {}/{} 轮追问", record.round, record.max_rounds),
-        Some(serde_json::json!({
-            "clarification_id": record.id,
-            "round": record.round,
-            "max_rounds": record.max_rounds,
-        })),
-    );
-
-    Ok(ClarificationTurn {
-        turn_id: turn_id.to_string(),
-        session_id: session_id.to_string(),
-        model_id: inputs.session.model_id.clone(),
-        clarification_id: record.id,
-        question: question.to_string(),
-        round: record.round,
-        max_rounds: record.max_rounds,
     })
 }
 
-/// 一个回合的原始输入：会话、历史消息、以及本轮用户消息 id。
-///
-/// `user_message_id` 为 `None` 表示这一回合没有新的用户输入（执行已确认的
-/// 计划），历史裁剪退化为取末尾若干条。
+/// 一个回合的原始输入：会话与历史消息。
 pub(crate) struct TurnInputs {
     pub session: DbSession,
     pub messages: Vec<DbMessage>,
-    pub user_message_id: Option<String>,
 }
 
 /// 读出会话与完整消息列表，并把本轮用户消息先落库。
@@ -2350,22 +1766,14 @@ async fn load_turn_inputs(
             .ok()
             .and_then(|messages| messages.into_iter().find(|message| message.id == id))
     });
-    let user_msg = match existing {
-        Some(message) => message,
-        None => {
-            let row = user_row(session_id, content);
-            db.insert_message(&row)?;
-            row
-        }
-    };
+    if existing.is_none() {
+        let row = user_row(session_id, content);
+        db.insert_message(&row)?;
+    }
 
     let messages = db.get_messages(session_id)?;
 
-    Ok(TurnInputs {
-        session,
-        messages,
-        user_message_id: Some(user_msg.id),
-    })
+    Ok(TurnInputs { session, messages })
 }
 
 /// 读出会话与完整消息列表，**不写任何消息**。
@@ -2385,88 +1793,7 @@ async fn load_session_inputs(state: &AppState, session_id: &str) -> Result<TurnI
     }
     let messages = db.get_messages(session_id)?;
 
-    Ok(TurnInputs {
-        session,
-        messages,
-        user_message_id: None,
-    })
-}
-
-/// 解析本轮沿用的拆解结果。
-///
-/// 优先级：
-/// 1. `plan_id`（用户已确认的计划）→ 只读该计划，不发起拆解调用；
-/// 2. 其余情况一律发起一次新的拆解（意图按消息判定，不跨回合缓存）。
-async fn resolve_turn_intents(
-    state: &AppState,
-    session_id: &str,
-    inputs: &TurnInputs,
-    content: &str,
-    plan_id: Option<&str>,
-    turn_id: &str,
-) -> Result<(Decomposition, IntentOrigin)> {
-    // 路由超时不能卡住发送：超时一律按不可用处理，后续消息可以重试。
-    let route_timeout_ms = {
-        let config = state.config.lock().await;
-        config.intent.route_timeout_ms.max(1)
-    };
-    // 意图路由的原文留痕：与回合共用出口，stage=route。
-    let trace = TraceCtx {
-        sink: state.llm_traces.clone(),
-        turn_id: turn_id.to_string(),
-        session_id: session_id.to_string(),
-        stage: "route".to_string(),
-    };
-    let routing = resolve_decomposition_traced(
-        state.intent_router.as_ref(),
-        &state.db,
-        session_id,
-        &inputs.session,
-        &inputs.messages,
-        inputs.user_message_id.as_deref(),
-        content,
-        plan_id,
-        Some(&trace),
-    );
-    let resolved = match within_budget(route_timeout_ms, routing).await {
-        Some(result) => result?,
-        None => {
-            log_turn(
-                state,
-                None,
-                "route",
-                "warn",
-                "意图路由超时",
-                format!("超过 {route_timeout_ms}ms，按不可用处理"),
-                Some(serde_json::json!({ "route_timeout_ms": route_timeout_ms })),
-            );
-            ResolvedIntent {
-                decomposition: unavailable_decomposition(),
-                origin: IntentOrigin::Fresh,
-            }
-        }
-    };
-    emit_intent_resolved(state, session_id, &resolved.decomposition);
-    Ok((resolved.decomposition, resolved.origin))
-}
-
-/// 给路由 future 套一层硬超时；超时返回 `None`，由调用方降级处理。
-async fn within_budget<F, T>(timeout_ms: u64, fut: F) -> Option<T>
-where
-    F: std::future::Future<Output = T>,
-{
-    tokio::time::timeout(std::time::Duration::from_millis(timeout_ms.max(1)), fut)
-        .await
-        .ok()
-}
-
-/// 路由超时 / 调用失败时的产物：零意图 + `Unavailable`，不落任何计划。
-fn unavailable_decomposition() -> Decomposition {
-    Decomposition::zero_intent(
-        DecisionSource::Unavailable,
-        Vec::new(),
-        DecisionEvidence::default(),
-    )
+    Ok(TurnInputs { session, messages })
 }
 
 /// 本轮意图上下文的来源。
@@ -2476,39 +1803,14 @@ pub(crate) enum IntentOrigin {
     Plan,
     /// 本轮按消息重新拆解。
     Fresh,
-    /// 子代理回合：由 agent 定义与简报合成，不经过路由。
-    Subagent,
 }
 
 /// 解析结果及其来源。
 pub(crate) struct ResolvedIntent {
     pub decomposition: Decomposition,
+    /// 来源标记；普通回合已不再使用，保留给计划/拆解 RPC 的留痕与单测。
+    #[cfg_attr(not(test), allow(dead_code))]
     pub origin: IntentOrigin,
-}
-
-/// 本轮走哪条执行路径。
-///
-/// 已确认的计划一律走普通对话（计划由编排链路执行）；其余消息按本轮拆解出的
-/// 意图决定，因为意图现在每条消息都会重新判定。
-pub(crate) fn turn_path(
-    policy: &ExecutionPolicy,
-    _origin: IntentOrigin,
-    has_plan: bool,
-    shape: TaskShape,
-    orchestrate_enabled: bool,
-) -> PathSelection {
-    select_path(policy.path, shape, orchestrate_enabled, has_plan)
-}
-
-/// 统计本轮各意图声明偏好角色的去重数量，作为编排判据的「角色数」输入。
-fn distinct_role_count(policy: &ExecutionPolicy) -> usize {
-    let mut roles = std::collections::HashSet::new();
-    for item in &policy.intents {
-        for role in &item.intent.config.preferred_roles {
-            roles.insert(role.as_str());
-        }
-    }
-    roles.len()
 }
 
 /// 解析本轮要沿用的拆解结果（不依赖 `AppState`，便于单测）。
@@ -2641,6 +1943,33 @@ pub(crate) async fn decompose_with_session_traced(
         .await
 }
 
+/// 把一条澄清记录转成路由与追问 prompt 使用的上下文。
+fn clarify_context_from(
+    pending: &agent_core::db::clarification_repo::ClarificationSession,
+) -> agent_llm::intent::ClarifyContext {
+    let rounds = serde_json::from_str::<Vec<serde_json::Value>>(&pending.answers_json)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|entry| agent_llm::intent::ClarifyRound {
+            question: entry
+                .get("question")
+                .and_then(|value| value.as_str())
+                .unwrap_or_default()
+                .to_string(),
+            answer: entry
+                .get("answer")
+                .and_then(|value| value.as_str())
+                .unwrap_or_default()
+                .to_string(),
+        })
+        .collect();
+    agent_llm::intent::ClarifyContext {
+        original_content: pending.original_content.clone(),
+        rounds,
+        round: pending.round,
+    }
+}
+
 /// 读出仍在进行中的澄清会话，转成路由 prompt 使用的上下文。
 ///
 /// 读不到（无待答问题、JSON 损坏）时返回 `None`：澄清只是辅助信息，缺了它
@@ -2665,183 +1994,6 @@ pub(crate) fn zero_decomposition() -> Decomposition {
         Vec::<IntentCandidate>::new(),
         DecisionEvidence::default(),
     )
-}
-
-/// 子代理回合的合成结果：单意图拆解与简报来源标记。
-struct SynthesizedSubagent {
-    decomposition: Decomposition,
-    /// `brief`（会话保存了简报）或 `prompt_fallback`（回退为当轮内容）。
-    brief_source: &'static str,
-}
-
-/// 子代理回合的合成拆解：按 agent 定义与意图简报构造单意图，不调用意图路由器。
-///
-/// 失败关闭：会话没有 `agent_id`、或目录里查不到该 agent 时直接报错，
-/// 不静默退回路由——子代理本就不该参与意图路由。
-async fn synthesize_subagent_decomposition(
-    state: &AppState,
-    session: &DbSession,
-    content: &str,
-) -> Result<SynthesizedSubagent> {
-    let catalog = state
-        .agents
-        .read()
-        .map_err(|_| AppError::Execution("agent catalog is unavailable".to_string()))?;
-    build_subagent_decomposition(&catalog, session, content)
-}
-
-/// 合成子代理回合的单意图拆解；目录由调用方传入，便于测试注入。
-fn build_subagent_decomposition(
-    catalog: &AgentCatalog,
-    session: &DbSession,
-    content: &str,
-) -> Result<SynthesizedSubagent> {
-    let agent_id = session
-        .agent_id
-        .as_deref()
-        .map(str::trim)
-        .filter(|id| !id.is_empty())
-        .ok_or_else(|| AppError::Execution("subagent session has no agent_id".to_string()))?;
-    let def: AgentDef = catalog
-        .get(agent_id)
-        .map(|agent| agent.def.clone())
-        .ok_or_else(|| AppError::Execution(format!("unknown subagent '{agent_id}'")))?;
-
-    // 简报缺失或损坏时回退为当轮内容，不阻断执行。
-    let brief = session
-        .subagent_brief
-        .as_deref()
-        .and_then(|raw| match serde_json::from_str::<SubagentBrief>(raw) {
-            Ok(brief) => Some(brief),
-            Err(error) => {
-                log::warn!(
-                    "subagent brief of session '{}' is unreadable: {error}",
-                    session.id
-                );
-                None
-            }
-        });
-
-    let spec = def.execution.clone().unwrap_or_default();
-    let intent_id = spec
-        .intent_id
-        .as_deref()
-        .map(str::trim)
-        .filter(|id| !id.is_empty())
-        .map(str::to_string)
-        .unwrap_or_else(|| format!("subagent.{agent_id}"));
-    let name = spec
-        .name
-        .as_deref()
-        .map(str::trim)
-        .filter(|name| !name.is_empty())
-        .map(str::to_string)
-        .unwrap_or_else(|| agent_id.to_string());
-    // 工具只收不放：agent 硬边界与执行策略声明取交集。
-    let enabled_tools = match (def.tools.clone(), spec.tools.clone()) {
-        (Some(def_tools), Some(spec_tools)) => intersect_ceiling(Some(def_tools), &spec_tools),
-        (Some(def_tools), None) => Some(def_tools),
-        (None, spec_tools) => spec_tools,
-    };
-    let rounds = spec.max_iterations.or(def.steps);
-    let config = IntentConfig {
-        system_prompt_appendix: None,
-        enabled_tools,
-        model_id: def.model.as_ref().map(|model| model.model.clone()),
-        max_iterations: None,
-        auto_escalate: false,
-        workflow: None,
-        // 子代理不再二次选角色，也不能再派生子代理。
-        preferred_roles: Vec::new(),
-        allowed_subagents: Vec::new(),
-        budget_cap: rounds,
-    };
-    let brief_source = match brief.as_ref().map(|brief| brief.goal.trim()) {
-        Some(goal) if !goal.is_empty() => "brief",
-        _ => "prompt_fallback",
-    };
-    let decomposition = Decomposition {
-        intents: vec![DecomposedIntent {
-            intent: IntentResult {
-                id: intent_id,
-                name,
-                description: def.description.clone(),
-                domain_id: session.intent_domain_id.clone().unwrap_or_default(),
-                domain_name: String::new(),
-                config,
-                path: PathSelection::Fast,
-                confidence: 1.0,
-            },
-            instruction: compose_subagent_instruction(&spec, &def, brief.as_ref(), content),
-            confidence: 1.0,
-            uncertain: false,
-            probe_evidence: None,
-        }],
-        confidence: 1.0,
-        uncertain: false,
-        // 复用 Fallback：新增枚举值会影响事件与序列化兼容。
-        source: DecisionSource::Fallback,
-        candidates: Vec::new(),
-        evidence: DecisionEvidence::default(),
-        scope: None,
-        scope_status: ScopeStatus::NotRequested,
-        resolved: None,
-    };
-    Ok(SynthesizedSubagent {
-        decomposition,
-        brief_source,
-    })
-}
-
-/// 把简报与 agent 执行声明拼成注入意图上下文的可读指令。
-fn compose_subagent_instruction(
-    spec: &AgentExecutionSpec,
-    def: &AgentDef,
-    brief: Option<&SubagentBrief>,
-    content: &str,
-) -> String {
-    let mut text = String::new();
-    let goal = brief
-        .map(|brief| brief.goal.trim())
-        .filter(|goal| !goal.is_empty())
-        .unwrap_or_else(|| content.trim());
-    text.push_str("目标：");
-    text.push_str(goal);
-    if let Some(brief) = brief {
-        let constraints: Vec<&str> = brief
-            .constraints
-            .iter()
-            .map(|constraint| constraint.trim())
-            .filter(|constraint| !constraint.is_empty())
-            .collect();
-        if !constraints.is_empty() {
-            text.push_str("\n约束：");
-            for constraint in constraints {
-                text.push_str("\n- ");
-                text.push_str(constraint);
-            }
-        }
-        if let Some(deliverable) = brief
-            .deliverable
-            .as_deref()
-            .map(str::trim)
-            .filter(|item| !item.is_empty())
-        {
-            text.push_str("\n期望产出：");
-            text.push_str(deliverable);
-        }
-    }
-    let directive = spec
-        .instruction
-        .as_deref()
-        .map(str::trim)
-        .filter(|item| !item.is_empty())
-        .unwrap_or_else(|| def.description.trim());
-    if !directive.is_empty() {
-        text.push_str("\n执行要求：");
-        text.push_str(directive);
-    }
-    text
 }
 
 /// 路由只需要最近几条历史，且要排除本轮用户输入（它单独作为 `content`）。
@@ -2917,16 +2069,68 @@ async fn resolve_persona_context(
     )
 }
 
-/// 模型优先级：意图 > 人设 > 会话，跳过未注册的候选。
-///
-/// 多意图时取第一个意图的模型：它们是同一份计划里的步骤，模型在计划组装时
-/// 已经落到每一步上。
+/// 子代理回合按 agent 定义解析的执行参数。
+struct SubagentSetup {
+    /// agent 定义声明的模型；缺失时回落到会话/人设。
+    model_id: Option<String>,
+    /// agent 定义与执行声明的回合上限。
+    max_iterations: Option<usize>,
+    /// `brief`（会话保存了简报）或 `prompt_fallback`（回退为当轮内容）。
+    brief_source: &'static str,
+}
+
+/// 解析子代理回合的 agent 定义与简报；未知 agent 直接失败关闭。
+fn resolve_subagent_setup(
+    catalog: Option<&AgentCatalog>,
+    session: &DbSession,
+) -> Result<SubagentSetup> {
+    let catalog =
+        catalog.ok_or_else(|| AppError::Execution("agent catalog is unavailable".to_string()))?;
+    let agent_id = session
+        .agent_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .ok_or_else(|| AppError::Execution("subagent session has no agent_id".to_string()))?;
+    let def: AgentDef = catalog
+        .get(agent_id)
+        .map(|agent| agent.def.clone())
+        .ok_or_else(|| AppError::Execution(format!("unknown subagent '{agent_id}'")))?;
+
+    // 简报缺失或损坏时回退为当轮内容，不阻断执行。
+    let brief = session
+        .subagent_brief
+        .as_deref()
+        .and_then(|raw| match serde_json::from_str::<SubagentBrief>(raw) {
+            Ok(brief) => Some(brief),
+            Err(error) => {
+                log::warn!(
+                    "subagent brief of session '{}' is unreadable: {error}",
+                    session.id
+                );
+                None
+            }
+        });
+    let brief_source = match brief.as_ref().map(|brief| brief.goal.trim()) {
+        Some(goal) if !goal.is_empty() => "brief",
+        _ => "prompt_fallback",
+    };
+    let spec = def.execution.clone().unwrap_or_default();
+    let max_iterations = spec.max_iterations.or(def.steps);
+    Ok(SubagentSetup {
+        model_id: def.model.as_ref().map(|model| model.model.clone()),
+        max_iterations,
+        brief_source,
+    })
+}
+
+/// 模型优先级：子代理定义 > 人设 > 会话，跳过未注册的候选。
 ///
 /// 返回最终模型 id 与被跳过的候选列表（由调用方记日志）。
 async fn resolve_turn_model(
     state: &AppState,
     session: &DbSession,
-    policy: &ExecutionPolicy,
+    model_override: Option<&str>,
     persona_model: Option<&str>,
 ) -> (String, Vec<String>) {
     let config = state.config.lock().await;
@@ -2961,17 +2165,14 @@ async fn resolve_turn_model(
             .cloned()
     };
 
-    let intent_model = policy
-        .first()
-        .and_then(|item| item.intent.config.model_id.as_deref());
-    let intent_ref = infer(intent_model, &session.provider);
+    let override_ref = infer(model_override, &session.provider);
     let persona_ref = infer(persona_model, &session.provider);
     let session_ref = infer(Some(session.model_id.as_str()), &session.provider);
     let default_ref = config.default_model.clone();
 
     let mut skipped: Vec<String> = Vec::new();
     for raw in [
-        intent_model,
+        model_override,
         persona_model,
         Some(session.model_id.as_str()),
     ]
@@ -2988,7 +2189,7 @@ async fn resolve_turn_model(
         skipped.push(raw.to_string());
     }
     let selected = resolve_model_ref(
-        intent_ref.as_ref(),
+        override_ref.as_ref(),
         persona_ref.as_ref(),
         session_ref.as_ref(),
         None,
@@ -3105,21 +2306,7 @@ pub(crate) fn session_enabled_tools(session: &DbSession) -> Option<Vec<String>> 
     })
 }
 
-/// 偏好角色 → 运行时 agent 目录里的定义；未知时告警并回退到内置 profile。
-fn role_from_catalog<'a>(
-    catalog: Option<&'a AgentCatalog>,
-    role: &str,
-) -> Option<&'a agent_engine::agents_catalog::agent_def::ResolvedAgent> {
-    let found = catalog.and_then(|catalog| catalog.get(role));
-    if found.is_none() {
-        log::warn!(
-            "agent role '{role}' is missing from the agent catalog; falling back to builtin profiles"
-        );
-    }
-    found
-}
-
-/// 把角色工具集与已有上限取交集；上限为 `None` 时角色集合就是新上限。
+/// 把工具上限与允许集取交集；上限为 `None` 时允许集就是新上限。
 fn intersect_ceiling(ceiling: Option<Vec<String>>, allowed: &[String]) -> Option<Vec<String>> {
     match ceiling {
         Some(list) => {
@@ -3137,33 +2324,13 @@ fn intersect_ceiling(ceiling: Option<Vec<String>>, allowed: &[String]) -> Option
     }
 }
 
-/// 工具勾选列表：`会话勾选 ∩ 意图勾选 ∩ 偏好角色勾选`，仅决定哪些工具免确认；
-/// 未勾选的工具仍可用，执行前需用户确认。
+/// 工具勾选列表：`会话勾选`，子会话再与 agent 定义收窄取交集；
+/// 仅决定哪些工具免确认，未勾选的工具仍可用，执行前需用户确认。
 ///
-/// 前两层沿用并集取交集，不允许借「多意图」放宽任何一项；角色层只在新配置
-/// 显式给出 `preferred_roles` 时生效——旧意图的 `default_agent` 是 worker
-/// 类型而非角色，映射过去会让单 agent 路径丢掉它需要的能力（如 shell）。
-///
-/// 角色先查运行时 agent 目录（Markdown 定义可覆盖内置角色），未命中再回退
-/// 内置静态 profile 并告警。
-fn resolve_allowed_tools(
-    state: &AppState,
-    session: &DbSession,
-    policy: &ExecutionPolicy,
-    catalog: Option<&AgentCatalog>,
-) -> Option<Vec<String>> {
-    let session_allowed_tools = session_enabled_tools(session);
-    let intent_tools: Vec<Option<Vec<String>>> = policy
-        .intents
-        .iter()
-        .map(|item| item.intent.config.enabled_tools.clone())
-        .collect();
-    let ceiling = state
-        .intent_router
-        .resolve_union_tools(session_allowed_tools, &intent_tools);
+/// 子会话的 `agent.tools` 与 `execution.tools` 是硬边界，只能收紧不能放宽。
+fn resolve_allowed_tools(session: &DbSession, catalog: Option<&AgentCatalog>) -> Option<Vec<String>> {
+    let ceiling = session_enabled_tools(session);
 
-    // 子会话按自身 agent 定义收窄：agent 声明的 `tools` 是硬边界，
-    // 执行策略的 `execution.tools` 只能在此基础上进一步收紧，不能放宽。
     if session.kind == "subagent" {
         if let Some(agent) = session
             .agent_id
@@ -3188,24 +2355,7 @@ fn resolve_allowed_tools(
         }
     }
 
-    let role = policy
-        .intents
-        .iter()
-        .find_map(|item| item.intent.config.preferred_roles.first().cloned());
-
-    match role {
-        Some(role) => {
-            if let Some(agent) = role_from_catalog(catalog, &role) {
-                return match agent.def.tools.clone() {
-                    Some(tools) => intersect_ceiling(ceiling, &tools),
-                    // 目录定义未声明工具集：沿用意图上限，不额外收窄。
-                    None => ceiling,
-                };
-            }
-            effective_tools_for_role(&role, ceiling.as_deref(), None)
-        }
-        None => ceiling,
-    }
+    ceiling
 }
 
 /// 子代理工具循环上限：harness 单段预算与 agent 声明取较小值。
@@ -3214,37 +2364,24 @@ fn resolve_allowed_tools(
 /// 避免工具循环立刻空转结束。
 fn subagent_turn_budget(
     per_segment_turns: usize,
-    policy: &ExecutionPolicy,
+    session: &DbSession,
     catalog: Option<&AgentCatalog>,
 ) -> usize {
-    match resolve_max_iterations(policy, catalog) {
+    let cap = session
+        .agent_id
+        .as_deref()
+        .and_then(|id| catalog.and_then(|catalog| catalog.get(id)))
+        .and_then(|agent| {
+            agent
+                .def
+                .execution
+                .as_ref()
+                .and_then(|spec| spec.max_iterations)
+                .or(agent.def.steps)
+        });
+    match cap {
         Some(cap) => per_segment_turns.min(cap.max(1)),
         None => per_segment_turns,
-    }
-}
-
-/// 本轮迭代上限：意图预算与偏好角色的轮数上限取较小值。
-///
-/// 角色只有在新配置显式给出 `preferred_roles` 时参与，旧意图保持原预算；
-/// 两侧都没有则沿用全局默认。角色的轮数同样先查 agent 目录的 `steps`。
-fn resolve_max_iterations(policy: &ExecutionPolicy, catalog: Option<&AgentCatalog>) -> Option<usize> {
-    let budget = policy
-        .first()
-        .and_then(|item| item.intent.config.budget_cap);
-    let role_rounds = policy
-        .intents
-        .iter()
-        .find_map(|item| item.intent.config.preferred_roles.first().cloned())
-        .and_then(|role| match role_from_catalog(catalog, &role) {
-            Some(agent) => agent.def.steps,
-            None => AgentProfile::by_name(&role).map(|profile| profile.max_rounds as usize),
-        });
-
-    match (budget, role_rounds) {
-        (Some(budget), Some(rounds)) => Some(budget.min(rounds)),
-        (Some(budget), None) => Some(budget),
-        (None, Some(rounds)) => Some(rounds),
-        (None, None) => None,
     }
 }
 
@@ -3261,22 +2398,15 @@ async fn load_memory_prompt(state: &AppState, content: &str) -> Option<String> {
 /// 长消息阈值：超过该字符数的用户输入被视为「复杂」，注入推理脚手架。
 const FAST_SCAFFOLD_MIN_CHARS: usize = 800;
 
-/// 轻量推理脚手架：低置信或长消息时给 fast 路径补一句内部梳理提示。
+/// 轻量推理脚手架：长消息时给 fast 路径补一句内部梳理提示。
 ///
-/// 只在 `policy` 有低置信意图或用户输入偏长时注入；零意图的普通聊天不注入，
-/// 避免给闲聊加负担。脚手架要求内部推理、不输出，尽量减少额外 token。
+/// 只在用户输入偏长时注入，避免给短消闲聊加负担。脚手架要求内部推理、
+/// 不输出，尽量减少额外 token。
 fn fast_reasoning_scaffold(
     catalog: &agent_core::prompts::PromptCatalog,
-    policy: &ExecutionPolicy,
     content: &str,
 ) -> Option<String> {
-    // 零意图是普通闲聊，不注入脚手架。
-    if policy.is_empty() {
-        return None;
-    }
-    let low_confidence = policy.intents.iter().any(|item| item.uncertain);
-    let long_message = content.chars().count() >= FAST_SCAFFOLD_MIN_CHARS;
-    if !low_confidence && !long_message {
+    if content.chars().count() < FAST_SCAFFOLD_MIN_CHARS {
         return None;
     }
     Some(catalog.get(agent_core::prompts::ids::SESSION_SCAFFOLD).to_string())
@@ -3286,7 +2416,7 @@ fn fast_reasoning_scaffold(
 fn assemble_fast_messages(
     system_prompt: &str,
     persona: Option<&str>,
-    policy: &ExecutionPolicy,
+    intent_context: Option<&str>,
     task_protocol: Option<&str>,
     scaffold: Option<&str>,
     memory: Option<&str>,
@@ -3297,8 +2427,8 @@ fn assemble_fast_messages(
     if let Some(persona) = persona {
         fast_messages.push(Message::system(persona.to_string()));
     }
-    if let Some(intent) = intent_context_block(policy) {
-        fast_messages.push(Message::system(intent));
+    if let Some(intent) = intent_context {
+        fast_messages.push(Message::system(intent.to_string()));
     }
     if let Some(protocol) = task_protocol {
         fast_messages.push(Message::system(protocol.to_string()));
@@ -3346,14 +2476,14 @@ async fn compress_context_if_needed(
 
 // ── 模型解析 ──────────────────────────────────────────────────────────────
 
-/// 纯函数：按 `intent > persona > session > default` 取第一个非空候选。
+/// 纯函数：按 `override > persona > session > default` 取第一个非空候选。
 pub(crate) fn resolve_model_ref(
-    intent: Option<&crate::config::ModelRef>,
+    model_override: Option<&crate::config::ModelRef>,
     persona: Option<&crate::config::ModelRef>,
     session: Option<&crate::config::ModelRef>,
     default: Option<&crate::config::ModelRef>,
 ) -> Option<crate::config::ModelRef> {
-    intent.or(persona).or(session).or(default).cloned()
+    model_override.or(persona).or(session).or(default).cloned()
 }
 
 /// 用 provider 凭证 + 模型名构造瞬态 [`ModelConfig`]，供注册表惰性构建。
@@ -3389,8 +2519,8 @@ fn build_model_config(
 
 /// 本回合可启动的子代理与运行级权限。
 ///
-/// 子会话不再向下派生子代理，避免无界递归；主会话只暴露按 mode 过滤后的
-/// 可见项（意图白名单在 `intent_plan` 层进一步收窄）。
+/// 子会话不再向下派生子代理，避免无界递归；主会话暴露按 mode 过滤后的
+/// 可见项。
 fn subagent_run_config(
     state: &AppState,
     turn: &PreparedTurn,
@@ -3410,24 +2540,9 @@ fn subagent_run_config(
     let agents = if session.kind == "subagent" {
         None
     } else {
-        // 意图白名单：非空时只保留被点名的 agent；空表示不额外限制。
-        let whitelist: Vec<&str> = turn
-            .policy
-            .intents
-            .iter()
-            .flat_map(|policy| {
-                policy
-                    .intent
-                    .config
-                    .allowed_subagents
-                    .iter()
-                    .map(String::as_str)
-            })
-            .collect();
         let mut visible: Vec<(String, String)> = catalog
             .visible_subagents()
             .into_iter()
-            .filter(|(id, _)| whitelist.is_empty() || whitelist.contains(id))
             .map(|(id, description)| (id.to_string(), description.to_string()))
             .collect();
         visible.sort();
@@ -3441,16 +2556,19 @@ fn build_task_tool_entries(
     mode: TaskMode,
     turn_state: Arc<agent_engine::tools::task::TaskTurn>,
     runner: Option<Arc<dyn agent_engine::tools::plan_dag::DagRunner>>,
+    allowed_intents: &[String],
 ) -> Option<Vec<agent_engine::tools::convert::ToolEntry>> {
     let extras: Vec<_> = crate::task_protocol::allowed_task_tools(mode)
         .iter()
         .filter_map(|name| match *name {
             "todo_write" => Some(agent_engine::tools::convert::into_dynamic(
-                agent_engine::tools::todo_write::TodoWrite::new(turn_state.clone()),
+                agent_engine::tools::todo_write::TodoWrite::new(turn_state.clone())
+                    .with_allowed_intents(allowed_intents.to_vec()),
             )),
             "plan_dag" => runner.as_ref().map(|runner| {
                 agent_engine::tools::convert::into_dynamic(
-                    agent_engine::tools::plan_dag::PlanDag::new(turn_state.clone(), runner.clone()),
+                    agent_engine::tools::plan_dag::PlanDag::new(turn_state.clone(), runner.clone())
+                        .with_allowed_intents(allowed_intents.to_vec()),
                 )
             }),
             _ => None,
@@ -3505,7 +2623,7 @@ fn task_tool_entries(
             let runner = crate::dag_runner::HarnessDagRunner::new(store, context, executor);
             Arc::new(runner) as Arc<dyn agent_engine::tools::plan_dag::DagRunner>
         });
-    build_task_tool_entries(mode, turn_state, runner)
+    build_task_tool_entries(mode, turn_state, runner, &turn.intent_ids)
 }
 
 /// 读取会话当前待办载荷中未完成的事项；读取或解析失败时返回空列表。
@@ -3530,7 +2648,7 @@ fn build_tool_loop(
     // 子代理还要受 agent 声明（execution.max_iterations / steps）约束；主会话不变。
     let per_segment_turns = if turn.session.kind == "subagent" {
         let catalog = state.agents.read().ok().map(|guard| Arc::clone(&guard));
-        subagent_turn_budget(per_segment_turns, &turn.policy, catalog.as_deref())
+        subagent_turn_budget(per_segment_turns, &turn.session, catalog.as_deref())
     } else {
         per_segment_turns
     };
@@ -4399,28 +3517,6 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn routing_timeout_degrades_to_unavailable() {
-        // 超时一律降级为不可用：不落计划，也不让慢模型卡住发送路径。
-        let slow = within_budget(10, async {
-            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
-            zero_decomposition()
-        })
-        .await;
-
-        let decomposition = slow.unwrap_or_else(unavailable_decomposition);
-
-        assert!(decomposition.intents.is_empty());
-        assert!(matches!(decomposition.source, DecisionSource::Unavailable));
-    }
-
-    #[tokio::test]
-    async fn routing_within_budget_keeps_result() {
-        let fast = within_budget(1000, async { zero_decomposition() }).await;
-
-        assert!(fast.is_some(), "预算内完成的路由结果不能被丢弃");
-    }
-
     #[test]
     fn resolution_priority_then_default_then_none() {
         let intent = model_ref("a", "1");
@@ -4523,65 +3619,6 @@ mod tests {
         }
     }
 
-    fn policy_with(budget: Option<usize>, roles: &[&str]) -> ExecutionPolicy {
-        let mut intent = intent_result("a", PathSelection::Fast);
-        intent.config.budget_cap = budget;
-        intent.config.preferred_roles = roles.iter().map(|role| (*role).to_string()).collect();
-        ExecutionPolicy {
-            intents: vec![IntentPolicy {
-                intent,
-                instruction: "do it".to_string(),
-                confidence: 0.9,
-                uncertain: false,
-            }],
-            path: PathSelection::Fast,
-        }
-    }
-
-    #[test]
-    fn max_iterations_takes_min_of_budget_and_role_rounds() {
-        // editor.max_rounds = 2，预算更大时按角色收窄。
-        assert_eq!(resolve_max_iterations(&policy_with(Some(8), &["editor"]), None), Some(2));
-        // 预算更小时按预算收窄。
-        assert_eq!(resolve_max_iterations(&policy_with(Some(1), &["editor"]), None), Some(1));
-        // 没有偏好角色时只受预算约束。
-        assert_eq!(resolve_max_iterations(&policy_with(Some(5), &[]), None), Some(5));
-        // 没有预算时按角色轮数上限。
-        assert_eq!(resolve_max_iterations(&policy_with(None, &["planner"]), None), Some(2));
-        // 两者都没有则沿用全局默认。
-        assert_eq!(resolve_max_iterations(&policy_with(None, &[]), None), None);
-        // 歧义或未知角色不参与收窄，预算仍然生效。
-        assert_eq!(resolve_max_iterations(&policy_with(Some(5), &["thinker"]), None), Some(5));
-        assert_eq!(resolve_max_iterations(&policy_with(Some(5), &["nope"]), None), Some(5));
-    }
-
-    #[test]
-    fn role_limits_come_from_the_agent_catalog_first() {
-        use agent_engine::agents_catalog::agent_def::{AgentDef, AgentMode, AgentSource};
-        // 目录里的同 id 定义覆盖内置 profile 的轮数（editor 静态为 2）。
-        let catalog = AgentCatalog::from_defs(vec![AgentDef {
-            id: "editor".to_string(),
-            description: "自定义编辑角色".to_string(),
-            mode: AgentMode::All,
-            model: None,
-            system: String::new(),
-            tools: Some(vec!["read".to_string(), "write".to_string()]),
-            permissions: Vec::new(),
-            steps: Some(7),
-            hidden: false,
-            color: None,
-            source: AgentSource::Project(std::path::PathBuf::from("agents/editor.md")),
-            disabled: false,
-            execution: None,
-        }]);
-
-        let policy = policy_with(None, &["editor"]);
-        assert_eq!(resolve_max_iterations(&policy, Some(&catalog)), Some(7));
-        // 目录未命中时回退内置 profile。
-        let empty = AgentCatalog::default();
-        assert_eq!(resolve_max_iterations(&policy, Some(&empty)), Some(2));
-    }
-
     #[test]
     fn intersect_ceiling_keeps_only_role_tools() {
         let ceiling = Some(vec!["read".to_string(), "shell".to_string()]);
@@ -4597,20 +3634,9 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn subagent_session_tools_narrow_to_its_agent_definition() {
+    #[test]
+    fn subagent_session_tools_narrow_to_its_agent_definition() {
         use agent_engine::agents_catalog::agent_def::{AgentDef, AgentMode, AgentSource};
-
-        let dir = tempfile::tempdir().expect("tempdir");
-        let state = crate::state::AppState::new_shared(
-            std::sync::Arc::new(agent_core::events::RecordingSink::default()),
-            crate::state::Paths {
-                data_dir: dir.path().join("data"),
-                config_dir: dir.path().join("config"),
-                resource_dir: dir.path().join("resource"),
-            },
-        )
-        .expect("AppState");
 
         let mut session = test_session();
         session.kind = "subagent".to_string();
@@ -4631,9 +3657,8 @@ mod tests {
             execution: None,
         }]);
 
-        let policy = policy_with(None, &[]);
         assert_eq!(
-            resolve_allowed_tools(&state, &session, &policy, Some(&catalog)),
+            resolve_allowed_tools(&session, Some(&catalog)),
             Some(vec!["read".to_string()]),
             "子会话只能使用 agent 定义里声明的工具"
         );
@@ -4674,7 +3699,7 @@ mod tests {
     }
 
     #[test]
-    fn subagent_turn_synthesizes_single_intent_from_brief_and_definition() {
+    fn subagent_setup_resolves_definition_model_and_cap() {
         let catalog = AgentCatalog::from_defs(vec![reviewer_def(
             Some(agent_engine::agents_catalog::agent_def::ModelSpec {
                 provider: "test".to_string(),
@@ -4682,11 +3707,8 @@ mod tests {
                 variant: None,
             }),
             Some(AgentExecutionSpec {
-                intent_id: Some("subagent.review".to_string()),
-                name: Some("代码审阅".to_string()),
-                instruction: Some("只看 diff".to_string()),
-                tools: Some(vec!["read".to_string(), "grep".to_string()]),
                 max_iterations: Some(6),
+                ..Default::default()
             }),
             "你是审阅者",
             Some(vec![
@@ -4704,81 +3726,41 @@ mod tests {
         .expect("brief json");
         let session = subagent_session_with_brief("reviewer", Some(&brief));
 
-        let synthesized = build_subagent_decomposition(&catalog, &session, "顺手看看")
-            .expect("synthesis");
+        let setup = resolve_subagent_setup(Some(&catalog), &session).expect("setup");
 
-        assert_eq!(synthesized.brief_source, "brief");
-        let decomposition = synthesized.decomposition;
-        assert_eq!(decomposition.intents.len(), 1, "子代理只有一个合成意图");
-        assert_eq!(decomposition.source, DecisionSource::Fallback);
-        let item = &decomposition.intents[0];
-        assert_eq!(item.intent.id, "subagent.review");
-        assert_eq!(item.intent.name, "代码审阅");
-        assert_eq!(item.intent.domain_id, "test.domain");
-        assert_eq!(item.intent.path, PathSelection::Fast);
-        assert_eq!(
-            item.intent.config.model_id.as_deref(),
-            Some("reviewer-model")
-        );
-        assert_eq!(item.intent.config.budget_cap, Some(6));
-        assert_eq!(
-            item.intent.config.enabled_tools,
-            Some(vec!["read".to_string(), "grep".to_string()]),
-            "执行声明的工具只能收窄 agent 定义的工具边界"
-        );
-        assert!(item.intent.config.preferred_roles.is_empty(), "子代理不再选角色");
-        assert!(
-            item.intent.config.allowed_subagents.is_empty(),
-            "子代理不能再派生子代理"
-        );
-        for needle in ["审阅 session.rs", "只看错误处理", "按文件列出问题", "只看 diff"] {
-            assert!(
-                item.instruction.contains(needle),
-                "instruction 缺少「{needle}」: {}",
-                item.instruction
-            );
-        }
+        assert_eq!(setup.brief_source, "brief");
+        assert_eq!(setup.model_id.as_deref(), Some("reviewer-model"));
+        assert_eq!(setup.max_iterations, Some(6));
     }
 
     #[test]
-    fn subagent_turn_without_brief_falls_back_to_turn_content() {
+    fn subagent_setup_without_brief_falls_back_to_prompt() {
         let catalog = AgentCatalog::from_defs(vec![reviewer_def(None, None, "", None)]);
         let session = subagent_session_with_brief("reviewer", None);
 
-        let synthesized =
-            build_subagent_decomposition(&catalog, &session, "解释这段栈").expect("synthesis");
+        let setup = resolve_subagent_setup(Some(&catalog), &session).expect("setup");
 
-        assert_eq!(synthesized.brief_source, "prompt_fallback");
-        let item = &synthesized.decomposition.intents[0];
-        assert_eq!(item.intent.id, "subagent.reviewer", "缺省意图 id 用 agent id");
-        assert!(item.instruction.contains("解释这段栈"));
+        assert_eq!(setup.brief_source, "prompt_fallback");
+        assert_eq!(setup.model_id, None);
+        assert_eq!(setup.max_iterations, None);
     }
 
     #[test]
-    fn subagent_turn_fails_closed_without_known_agent() {
+    fn subagent_setup_fails_closed_without_known_agent() {
         let catalog = AgentCatalog::from_defs(Vec::new());
         let session = subagent_session_with_brief("ghost", None);
 
-        assert!(build_subagent_decomposition(&catalog, &session, "x").is_err());
+        assert!(resolve_subagent_setup(Some(&catalog), &session).is_err());
         let missing_agent = subagent_session_with_brief("", None);
         assert!(
-            build_subagent_decomposition(&catalog, &missing_agent, "x").is_err(),
+            resolve_subagent_setup(Some(&catalog), &missing_agent).is_err(),
             "没有 agent_id 的子会话不能退回意图路由"
         );
+        assert!(resolve_subagent_setup(None, &session).is_err());
     }
 
     #[test]
     fn subagent_tools_intersect_execution_spec() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let state = crate::state::AppState::new_shared(
-            std::sync::Arc::new(agent_core::events::RecordingSink::default()),
-            crate::state::Paths {
-                data_dir: dir.path().join("data"),
-                config_dir: dir.path().join("config"),
-                resource_dir: dir.path().join("resource"),
-            },
-        )
-        .expect("AppState");
         let catalog = AgentCatalog::from_defs(vec![reviewer_def(
             None,
             Some(AgentExecutionSpec {
@@ -4795,12 +3777,7 @@ mod tests {
         let session = subagent_session_with_brief("reviewer", None);
 
         assert_eq!(
-            resolve_allowed_tools(
-                &state,
-                &session,
-                &policy_with(None, &[]),
-                Some(&catalog)
-            ),
+            resolve_allowed_tools(&session, Some(&catalog)),
             Some(vec!["read".to_string()]),
             "execution.tools 只在 agent 声明边界内收窄"
         );
@@ -4808,11 +3785,20 @@ mod tests {
 
     #[test]
     fn subagent_turn_budget_takes_min_of_harness_and_agent_cap() {
-        assert_eq!(subagent_turn_budget(10, &policy_with(Some(3), &[]), None), 3);
-        assert_eq!(subagent_turn_budget(2, &policy_with(Some(9), &[]), None), 2);
-        assert_eq!(subagent_turn_budget(10, &policy_with(None, &[]), None), 10);
+        let session = subagent_session_with_brief("reviewer", None);
+        let with_cap = |cap: Option<usize>| {
+            let execution = cap.map(|cap| AgentExecutionSpec {
+                max_iterations: Some(cap),
+                ..Default::default()
+            });
+            AgentCatalog::from_defs(vec![reviewer_def(None, execution, "", None)])
+        };
+
+        assert_eq!(subagent_turn_budget(10, &session, Some(&with_cap(None))), 10);
+        assert_eq!(subagent_turn_budget(10, &session, Some(&with_cap(Some(3)))), 3);
+        assert_eq!(subagent_turn_budget(2, &session, Some(&with_cap(Some(9)))), 2);
         assert_eq!(
-            subagent_turn_budget(10, &policy_with(Some(0), &[]), None),
+            subagent_turn_budget(10, &session, Some(&with_cap(Some(0)))),
             1,
             "预算 0 按 1 处理，避免工具循环空转"
         );
@@ -5004,33 +3990,76 @@ mod tests {
         assert!(value.get("widened").is_none());
     }
 
+    fn intent_record(
+        id: &str,
+        name: &str,
+        description: &str,
+        appendix: &str,
+        enabled: bool,
+    ) -> IntentRecord {
+        IntentRecord {
+            id: id.to_string(),
+            domain_id: "test.domain".to_string(),
+            name: name.to_string(),
+            description: description.to_string(),
+            examples: Vec::new(),
+            workflow: String::new(),
+            allowed_tools: Vec::new(),
+            default_agent: String::new(),
+            scope: "global".to_string(),
+            enabled,
+            version: 1,
+            confidence_threshold: 0.5,
+            fallback_intent: String::new(),
+            path: "fast".to_string(),
+            auto_escalate: false,
+            system_prompt_appendix: appendix.to_string(),
+            model_id: String::new(),
+            max_iterations: None,
+            role_config: Default::default(),
+            sort_order: 0,
+            created_at: "2026-11-09T00:00:00Z".to_string(),
+            updated_at: "2026-11-09T00:00:00Z".to_string(),
+        }
+    }
+
     #[test]
-    fn intent_context_block_injects_names_descriptions_and_appendices() {
-        let mut first = intent_result("test.intent", PathSelection::Fast);
-        first.description = "实现一个功能".to_string();
-        let mut second = intent_result("test.other", PathSelection::Fast);
-        second.description = String::new();
-        second.config.system_prompt_appendix = None;
+    fn turn_intent_context_injects_domain_intents_and_tagging_rule() {
+        let domain = IntentDomainRecord {
+            id: "test.domain".to_string(),
+            name: "程序开发".to_string(),
+            description: "写代码相关任务".to_string(),
+            is_active: false,
+            source: "user".to_string(),
+            version: 1,
+            created_at: "2026-11-09T00:00:00Z".to_string(),
+            updated_at: "2026-11-09T00:00:00Z".to_string(),
+        };
+        let first = intent_record("test.intent", "实现功能", "实现一个功能", "be strict", true);
+        let second = intent_record("test.other", "重构", "", "", true);
 
-        let policy = ExecutionPolicy::from_decomposition(&decomposition_of(vec![
-            DecomposedIntent::new(first, "do it", 0.9, false),
-            DecomposedIntent::new(second, "do more", 0.9, false),
-        ]));
+        let context = build_turn_intent_context(Some(&domain), &[first, second]);
 
-        let block = intent_context_block(&policy).expect("non-empty policy has a context block");
-
+        assert_eq!(
+            context.intent_ids,
+            vec!["test.intent".to_string(), "test.other".to_string()]
+        );
+        let block = context.block.expect("domain and intents produce a block");
+        assert!(block.contains("[当前意图领域]"));
+        assert!(block.contains("程序开发"));
+        assert!(block.contains("写代码相关任务"));
+        assert!(block.contains("[可用意图]"));
+        assert!(block.contains("intent_id"));
         assert!(block.contains("实现一个功能"));
-        assert!(block.contains("test.intent"));
         assert!(block.contains("be strict"));
         assert!(block.contains("test.other"));
     }
 
     #[test]
-    fn zero_intent_policy_has_no_context_block() {
-        let policy = ExecutionPolicy::from_decomposition(&zero_decomposition());
-        assert!(intent_context_block(&policy).is_none());
-        assert!(policy.is_empty());
-        assert_eq!(policy.path, PathSelection::Fast);
+    fn turn_intent_context_without_domain_or_intents_is_empty() {
+        let context = build_turn_intent_context(None, &[]);
+        assert!(context.block.is_none());
+        assert!(context.intent_ids.is_empty());
     }
     // ── task 6：transcript 落库与历史还原 ────────────────────────────────
 
@@ -5135,9 +4164,10 @@ mod tests {
     // ── 拆解缓存与计划执行结果 ────────────────────────────────────────────
 
     use agent_core::db::models::{IntentDomainRecord, IntentRecord};
+    use agent_engine::agents_catalog::agent_def::AgentExecutionSpec;
     use agent_llm::intent::classifier::{DecomposeOutcome, IntentDecomposer};
     use agent_llm::intent::router::IntentRouter;
-    use agent_llm::intent::{DecomposedIntent, IntentPolicy, IntentResult, RouterConfig};
+    use agent_llm::intent::{DecomposedIntent, ExecutionPolicy, IntentResult, RouterConfig};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     struct CountingDecomposer {
@@ -5484,73 +4514,11 @@ mod tests {
     }
 
     #[test]
-    fn fast_scaffold_injected_for_low_confidence_or_long_message() {
-        let low = ExecutionPolicy {
-            intents: vec![agent_llm::intent::IntentPolicy {
-                intent: intent_result("test.low", PathSelection::Fast),
-                instruction: "do it".to_string(),
-                confidence: 0.3,
-                uncertain: true,
-            }],
-            path: PathSelection::Fast,
-        };
+    fn fast_scaffold_injected_only_for_long_message() {
         let catalog = agent_core::prompts::builtin_catalog();
-        assert!(fast_reasoning_scaffold(&catalog, &low, "短消息").is_some());
-
-        let high = ExecutionPolicy {
-            intents: vec![agent_llm::intent::IntentPolicy {
-                intent: intent_result("test.high", PathSelection::Fast),
-                instruction: "do it".to_string(),
-                confidence: 0.95,
-                uncertain: false,
-            }],
-            path: PathSelection::Fast,
-        };
-        assert!(fast_reasoning_scaffold(&catalog, &high, "短消息").is_none());
+        assert!(fast_reasoning_scaffold(&catalog, "短消息").is_none());
         assert!(
-            fast_reasoning_scaffold(&catalog, &high, &"a".repeat(FAST_SCAFFOLD_MIN_CHARS))
-                .is_some()
-        );
-
-        // 零意图普通聊天即使很长也不注入。
-        let empty = ExecutionPolicy {
-            intents: Vec::new(),
-            path: PathSelection::Fast,
-        };
-        assert!(fast_reasoning_scaffold(&catalog, &empty, "短消息").is_none());
-    }
-
-    #[test]
-    fn turn_path_follows_the_current_turn_intents_unless_a_plan_is_confirmed() {
-        let mut deep = intent_result("test.deep", PathSelection::Deep);
-        deep.path = PathSelection::Deep;
-        let policy =
-            ExecutionPolicy::from_decomposition(&decomposition_of(vec![DecomposedIntent::new(
-                deep, "do it", 0.9, false,
-            )]));
-        let shape = TaskShape {
-            subgoals: 1,
-            files: 0,
-            roles: 0,
-        };
-
-        assert_eq!(
-            turn_path(&policy, IntentOrigin::Fresh, false, shape, false),
-            PathSelection::Deep
-        );
-        assert_eq!(
-            turn_path(&policy, IntentOrigin::Plan, true, shape, false),
-            PathSelection::Fast
-        );
-        // 开关开启且任务形状达标时升级为编排。
-        let big = TaskShape {
-            subgoals: 2,
-            files: 0,
-            roles: 0,
-        };
-        assert_eq!(
-            turn_path(&policy, IntentOrigin::Fresh, false, big, true),
-            PathSelection::Orchestrate
+            fast_reasoning_scaffold(&catalog, &"a".repeat(FAST_SCAFFOLD_MIN_CHARS)).is_some()
         );
     }
 
@@ -5736,10 +4704,7 @@ mod tests {
         session.task_mode = task_mode.to_string();
         PreparedTurn {
             session,
-            policy: ExecutionPolicy {
-                intents: Vec::new(),
-                path: PathSelection::Fast,
-            },
+            intent_ids: Vec::new(),
             path: PathSelection::Fast,
             tools_enabled: true,
             allowed_tools: None,
@@ -5869,7 +4834,7 @@ mod tests {
         let turn_state =
             Arc::new(agent_engine::tools::task::TaskTurn::new("session-1", store.clone()));
         let runner: Arc<dyn agent_engine::tools::plan_dag::DagRunner> = Arc::new(NeverDagRunner);
-        let entries = build_task_tool_entries(TaskMode::Auto, turn_state, Some(runner))
+        let entries = build_task_tool_entries(TaskMode::Auto, turn_state, Some(runner), &[])
             .expect("应注入任务工具");
         let todo = entries
             .iter()

@@ -38,6 +38,9 @@ pub struct DagNode {
     /// 需要先完成的节点 id；与 `edges` 表达同一依赖时可只填一处。
     #[serde(default)]
     pub needs: Vec<String>,
+    /// 所属意图 id（必须是当前会话领域下已启用的意图）；可选，用于任务打标分组。
+    #[serde(default)]
+    pub intent_id: Option<String>,
 }
 
 /// DAG 依赖边。
@@ -73,30 +76,47 @@ pub trait DagRunner: Send + Sync {
 pub struct PlanDag {
     turn: Arc<TaskTurn>,
     runner: Arc<dyn DagRunner>,
+    /// 当前会话可标注意图 id 白名单；空表示未注入意图上下文，不校验。
+    allowed_intents: Vec<String>,
 }
 
 impl PlanDag {
     /// 用回合状态与执行器构造。
     pub fn new(turn: Arc<TaskTurn>, runner: Arc<dyn DagRunner>) -> Self {
-        Self { turn, runner }
+        Self {
+            turn,
+            runner,
+            allowed_intents: Vec::new(),
+        }
+    }
+
+    /// 设置可标注意图 id 白名单；非空时节点的 `intent_id` 必须命中。
+    pub fn with_allowed_intents(mut self, allowed_intents: Vec<String>) -> Self {
+        self.allowed_intents = allowed_intents;
+        self
     }
 
     /// 校验、锁定、持久化并执行图。
     pub async fn apply(&self, args: PlanDagArgs) -> Result<String, String> {
         validate(&args)?;
+        validate_intent_ids(&args, &self.allowed_intents)?;
         self.turn.claim(TaskMode::Dag).await?;
 
         let nodes: Vec<serde_json::Value> = args
             .nodes
             .iter()
             .map(|node| {
-                serde_json::json!({
+                let mut value = serde_json::json!({
                     "id": node.id,
                     "role": node.role,
                     "instruction": node.instruction,
                     "needs": node.needs,
                     "status": "pending",
-                })
+                });
+                if let Some(intent_id) = node.intent_id.as_deref() {
+                    value["intent_id"] = serde_json::json!(intent_id);
+                }
+                value
             })
             .collect();
         let payload = serde_json::to_string(&serde_json::json!({
@@ -171,6 +191,24 @@ fn validate(args: &PlanDagArgs) -> Result<(), String> {
     detect_cycle(args)
 }
 
+/// 校验节点 `intent_id`：非空时必须是白名单里的意图 id。
+fn validate_intent_ids(args: &PlanDagArgs, allowed: &[String]) -> Result<(), String> {
+    if allowed.is_empty() {
+        return Ok(());
+    }
+    for node in &args.nodes {
+        if let Some(intent_id) = node.intent_id.as_deref() {
+            if !allowed.iter().any(|id| id == intent_id) {
+                return Err(format!(
+                    "节点 '{}' 的 intent_id '{}' 不在当前可用意图列表内",
+                    node.id, intent_id
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Kahn 拓扑排序判环；存在依赖环返回错误。
 fn detect_cycle(args: &PlanDagArgs) -> Result<(), String> {
     let mut indegree: HashMap<&str, usize> = args
@@ -237,6 +275,7 @@ impl Tool for PlanDag {
         "在动手前把目标拆解成依赖图并执行。\n\
          边与 needs 只表达真实的数据/顺序依赖；循环会被拒绝。\n\
          只读节点可以并行，写入节点串行执行。\n\
+         如果提示词给出了可用意图清单，为每个节点填 intent_id 标注所属意图。\n\
          只在节点失败后才重新规划，而不是每轮都重建图。"
             .to_string()
     }
@@ -306,6 +345,7 @@ mod tests {
             role: "explorer".to_string(),
             instruction: format!("do {id}"),
             needs: needs.iter().map(|value| value.to_string()).collect(),
+            intent_id: None,
         }
     }
 
@@ -433,6 +473,37 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn plan_dag_persists_and_validates_intent_tags() {
+        let store = Arc::new(MockStore::default());
+        let runner = Arc::new(MockRunner::default());
+        let turn = Arc::new(TaskTurn::new("s1", store.clone()));
+        let tool = PlanDag::new(turn.clone(), runner.clone())
+            .with_allowed_intents(vec!["test.intent".to_string()]);
+
+        let mut tagged = node("a", &[]);
+        tagged.intent_id = Some("test.intent".to_string());
+        tool.apply(args(vec![tagged], vec![]))
+            .await
+            .expect("allowed intent");
+        let calls = store.calls.lock().expect("lock");
+        let payload: serde_json::Value = serde_json::from_str(&calls[0].2).expect("json");
+        assert_eq!(payload["nodes"][0]["intent_id"], "test.intent");
+        drop(calls);
+
+        let turn2 = Arc::new(TaskTurn::new("s2", store.clone()));
+        let tool2 = PlanDag::new(turn2.clone(), runner)
+            .with_allowed_intents(vec!["test.intent".to_string()]);
+        let mut unknown = node("a", &[]);
+        unknown.intent_id = Some("ghost".to_string());
+        let error = tool2
+            .apply(args(vec![unknown], vec![]))
+            .await
+            .expect_err("unknown intent rejected");
+        assert!(error.contains("不在当前可用意图列表内"));
+        assert_eq!(turn2.current().await, None);
+    }
+
+    #[tokio::test]
     async fn plan_dag_and_todo_write_share_lock_both_directions() {
         let store = Arc::new(MockStore::default());
         let runner = Arc::new(MockRunner::default());
@@ -461,6 +532,7 @@ mod tests {
                     id: "t".to_string(),
                     content: "task".to_string(),
                     status: "pending".to_string(),
+                    intent_id: None,
                 }],
             })
             .await

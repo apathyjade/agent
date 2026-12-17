@@ -59,6 +59,9 @@ struct DagNodeState {
     instruction: String,
     #[serde(default)]
     needs: Vec<String>,
+    /// 所属意图 id；模型拆图时标注，用于任务分组展示。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    intent_id: Option<String>,
     status: NodeStatus,
     #[serde(skip_serializing_if = "Option::is_none")]
     result: Option<String>,
@@ -486,6 +489,7 @@ async fn run_dag(
                 role: node.role.clone(),
                 instruction: node.instruction.clone(),
                 needs: node.needs.clone(),
+                intent_id: node.intent_id.clone(),
                 status: NodeStatus::Pending,
                 result: None,
                 error: None,
@@ -870,6 +874,7 @@ mod tests {
             role: role.to_string(),
             instruction: format!("task-{id}"),
             needs: needs.iter().map(|item| (*item).to_string()).collect(),
+            intent_id: None,
         }
     }
 
@@ -1260,6 +1265,7 @@ mod tests {
                 role: "editor".to_string(),
                 instruction: "指令".to_string(),
                 needs: Vec::new(),
+                intent_id: None,
                 status: NodeStatus::Failed,
                 result: None,
                 error: Some("错误".repeat(20)),

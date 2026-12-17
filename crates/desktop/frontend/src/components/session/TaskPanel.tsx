@@ -39,6 +39,11 @@ function TodoList({ todos }: { todos: TodoItem[] }) {
             {STATUS_MARK[item.status]}
           </span>
           <span className={`text-xs ${STATUS_CLASS[item.status]}`}>{item.content}</span>
+          {item.intent_id && (
+            <span className="rounded bg-purple-100 dark:bg-purple-900/40 px-1 text-[10px] text-purple-700 dark:text-purple-300 flex-shrink-0">
+              {item.intent_id}
+            </span>
+          )}
         </li>
       ))}
     </ul>
@@ -97,6 +102,11 @@ function DagView({ task }: { task: DagTaskState }) {
                 <span className="rounded bg-gray-200/70 dark:bg-gray-700 px-1 text-[10px] text-gray-600 dark:text-gray-300">
                   {node.role}
                 </span>
+                {node.intent_id && (
+                  <span className="rounded bg-purple-100 dark:bg-purple-900/40 px-1 text-[10px] text-purple-700 dark:text-purple-300">
+                    {node.intent_id}
+                  </span>
+                )}
                 <span className={`text-[11px] break-words ${DAG_STATUS_CLASS[status]}`}>
                   {node.instruction}
                 </span>

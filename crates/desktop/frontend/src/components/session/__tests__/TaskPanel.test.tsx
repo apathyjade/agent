@@ -167,6 +167,33 @@ describe('TaskPanel', () => {
     expect(panel.textContent).toContain('[ ]');
   });
 
+  it('renders intent tags on todos and dag nodes', () => {
+    useStore.setState({
+      taskState: {
+        kind: 'todo',
+        todos: [
+          { id: 'a', content: '实现功能', status: 'pending', intent_id: 'dev.implement' },
+          { id: 'b', content: '无标签', status: 'pending' },
+        ],
+      },
+    });
+    const { unmount } = render(<TaskPanel />);
+    expect(screen.getByText('dev.implement')).toBeTruthy();
+    unmount();
+
+    useStore.setState({
+      taskState: {
+        kind: 'dag',
+        nodes: [
+          { id: 'n1', role: 'editor', instruction: '实现功能', intent_id: 'dev.implement' },
+          { id: 'n2', role: 'editor', instruction: '无标签' },
+        ],
+      },
+    });
+    render(<TaskPanel />);
+    expect(screen.getByText('dev.implement')).toBeTruthy();
+  });
+
   it('renders an empty todo list for a task without todos', () => {
     useStore.setState({ taskState: { kind: 'todo' } });
     render(<TaskPanel />);
