@@ -539,26 +539,6 @@ fn now() -> String {
     chrono::Utc::now().to_rfc3339()
 }
 
-/// 写入后重建进程内意图索引，并全量失效拆解缓存。旧快照会继续服务，直到
-/// `warm_up` 原子替换它。
-///
-/// 意图的任何增删改（含启停、导入、删域）都会改到执行配方；缓存的拆解结果
-/// 引用的是旧配方，必须清空所有会话的 `active_plan_id`。计划历史记录保留。
-fn refresh_intent_index(state: &AppState) {
-    let router = state.intent_router.clone();
-    let db = state.db.clone();
-    tokio::spawn(async move {
-        {
-            let db = db.lock().await;
-            if let Err(error) = db.clear_all_active_plans() {
-                log::error!("failed to invalidate the decomposition cache: {error}");
-            }
-        }
-        router.mark_dirty().await;
-        router.warm_up().await;
-    });
-}
-
 fn not_found_domain(id: &str) -> AppError {
     AppError::NotFound(format!("领域不存在: {id}"))
 }
@@ -805,9 +785,6 @@ pub async fn delete_intent_domain(state: &AppState, id: String) -> Result<()> {
             None => Err(not_found_domain(&id)),
         }
     };
-    if result.is_ok() {
-        refresh_intent_index(state);
-    }
     result
 }
 
@@ -874,8 +851,6 @@ pub async fn set_session_intent_domain(
     )?;
 
     db.set_session_intent_domain(&session_id, decision.domain_id, decision.mode.as_str())?;
-    // 切换领域后候选集合变了：该会话的拆解结果必须失效（计划历史保留）。
-    db.clear_session_active_plan(&session_id)?;
     let domain_name = domain_name_for(&db, decision.domain_id)?;
     Ok(session_intent_state_from(
         decision.domain_id,
@@ -885,28 +860,6 @@ pub async fn set_session_intent_domain(
 }
 
 // ── 意图 ──
-
-/// 最近的意图路由轨迹（内存环形缓冲），用于排查「为什么走了这条路径」。
-pub async fn get_recent_route_traces(
-    state: &AppState,
-) -> Result<Vec<agent_llm::intent::RouteTrace>> {
-    Ok(state.intent_router.recent_traces().await)
-}
-
-/// 最近轨迹的收窄指标聚合（只读）。空样本时全部为 0，不报错。
-pub async fn get_scope_metrics(
-    state: &AppState,
-) -> Result<agent_llm::intent::metrics::ScopeMetrics> {
-    let traces = state.intent_router.recent_traces().await;
-    Ok(agent_llm::intent::metrics::ScopeMetrics::from_traces(
-        &traces,
-    ))
-}
-
-/// 资源使用反馈聚合：每个工具被纳入/实际使用的次数，以及收缩建议。
-pub async fn get_scope_usage(state: &AppState) -> Result<Vec<agent_llm::intent::usage::ToolUsage>> {
-    Ok(state.intent_router.usage_summary().await)
-}
 
 /// 列出某个领域下的全部意图（含已禁用的），按 `sort_order` 排序。
 pub async fn list_intents(state: &AppState, domain_id: String) -> Result<Vec<IntentInfo>> {
@@ -1039,7 +992,6 @@ pub async fn create_intent(
     )?;
     let info = info_with_bindings(&db, record);
     drop(db);
-    refresh_intent_index(state);
     Ok(info)
 }
 
@@ -1088,7 +1040,6 @@ pub async fn update_intent(
     let updated = db.get_intent(&id)?.ok_or_else(|| not_found_intent(&id))?;
     let info = info_with_bindings(&db, updated);
     drop(db);
-    refresh_intent_index(state);
     Ok(info)
 }
 
@@ -1098,9 +1049,6 @@ pub async fn delete_intent(state: &AppState, id: String) -> Result<()> {
         let db = state.db.lock().await;
         db.delete_intent(&id)
     };
-    if result.is_ok() {
-        refresh_intent_index(state);
-    }
     result
 }
 
@@ -1110,9 +1058,6 @@ pub async fn set_intent_enabled(state: &AppState, id: String, enabled: bool) -> 
     let db = state.db.lock().await;
     let result = db.set_intent_enabled(&id, enabled, &timestamp);
     drop(db);
-    if result.is_ok() {
-        refresh_intent_index(state);
-    }
     result
 }
 
@@ -1163,7 +1108,6 @@ pub async fn import_intent_domain(
     };
     db.insert_intent_domain_atomic(&domain, &intents)?;
     drop(db);
-    refresh_intent_index(state);
     Ok(domain.into())
 }
 

@@ -61,7 +61,6 @@ pub async fn send_message_stream(state: &AppState, params: &Value) -> Result<Val
         required_str(params, "content")?,
         optional_bool(params, "tools_enabled")?,
         optional_str(params, "active_persona_id")?,
-        optional_str(params, "plan_id")?,
         optional_str(params, "turn_id")?,
     )
     .await

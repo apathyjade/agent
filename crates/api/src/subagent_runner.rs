@@ -256,7 +256,6 @@ impl SubagentRunner for BackgroundRuns {
                 Some(true),
                 None,
                 None,
-                None,
             )
             .await;
 

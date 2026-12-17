@@ -6,12 +6,10 @@
 
 pub mod agents;
 pub mod bootstrap;
-pub mod clarification;
 pub mod config;
 pub mod dag_runner;
 pub mod execution;
 pub mod intent;
-pub mod intent_plan;
 pub mod lifecycle;
 pub mod mcp;
 pub mod memory;
@@ -35,6 +33,5 @@ pub mod subagent_runner;
 pub mod tool;
 pub mod toolchain;
 pub mod turn_harness;
-pub mod turn_intent;
 pub mod ui;
 pub mod workflow;

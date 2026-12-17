@@ -324,12 +324,6 @@ pub const INTENT_SET_ACTIVE_DOMAIN: &str = "intent.set_active_intent_domain";
 pub const INTENT_GET_SESSION_STATE: &str = "intent.get_session_intent_state";
 /// 设置会话的领域绑定。
 pub const INTENT_SET_SESSION_DOMAIN: &str = "intent.set_session_intent_domain";
-/// 最近的意图路由轨迹。
-pub const INTENT_RECENT_ROUTE_TRACES: &str = "intent.get_recent_route_traces";
-/// 收窄指标聚合。
-pub const INTENT_SCOPE_METRICS: &str = "intent.get_scope_metrics";
-/// 资源使用反馈聚合。
-pub const INTENT_SCOPE_USAGE: &str = "intent.get_scope_usage";
 /// 列出领域下的意图。
 pub const INTENT_LIST: &str = "intent.list_intents";
 /// 按 id 读取意图。

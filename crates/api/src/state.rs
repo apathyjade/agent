@@ -24,10 +24,6 @@ use agent_features::persona::PersonaManager;
 use agent_features::session::lifecycle::LifecycleManager;
 use agent_features::skills::SkillsService;
 use agent_llm::embedding::EmbeddingService;
-use agent_llm::intent::classifier::LlmReranker;
-use agent_llm::intent::router::IntentRouter;
-use agent_llm::intent::scope::{CatalogTool, ResourceCatalog};
-use agent_llm::intent::RouterConfig;
 use agent_llm::model::ModelConfig;
 use agent_llm::provider::ProviderRegistry;
 use agent_runtime::toolchain::RuntimeServices;
@@ -76,8 +72,6 @@ pub struct AppState {
     pub toolchain: RuntimeServices,
     /// 会话生命周期（摘要、归档、标题）。
     pub lifecycle: LifecycleManager,
-    /// 意图路由器，持有内存索引。
-    pub intent_router: Arc<IntentRouter>,
     /// 人工确认通道，供 `respond_tool_approval` 命令使用。
     pub approval: Arc<agent_engine::tools::approval::ToolApprovalService>,
     /// 回合日志收集器：回合进行中只存内存，回合结束才落库。
@@ -186,7 +180,7 @@ impl AppState {
             db_arc.clone(),
         );
         // 内置工具的启用状态来自配置；MCP 工具在注册时自行决定，不受影响。
-        let (tools_arc, builtin_catalog) = {
+        let tools_arc = {
             let mut registry = ToolRegistry::new();
             registry.apply_builtin_enabled(&config.enabled_tools);
             registry.set_root(Some(workspace_root));
@@ -195,8 +189,7 @@ impl AppState {
             registry.set_subagent_runner(background.clone());
             registry.set_shell_processes(shell_processes.clone());
             registry.set_project_overview_provider(overview.clone());
-            let catalog = registry.catalog();
-            (Arc::new(Mutex::new(registry)), catalog)
+            Arc::new(Mutex::new(registry))
         };
 
         let embedding =
@@ -209,15 +202,6 @@ impl AppState {
                     .map(|reference| reference.model_id.as_str()),
             );
         let memory = MemoryManager::new(db_arc.clone(), Some(embedding.clone()));
-
-        let intent_router = build_intent_router(
-            &config.intent,
-            db_arc.clone(),
-            providers_arc.clone(),
-            embedding,
-            builtin_catalog,
-            prompts.clone(),
-        );
 
         let persona = PersonaManager::new(db_arc.clone());
         let lifecycle = LifecycleManager::new(db_arc.clone(), providers_arc.clone());
@@ -251,7 +235,6 @@ impl AppState {
             tool_resolver,
             toolchain,
             lifecycle,
-            intent_router,
             approval,
             turn_logs,
             llm_traces,
@@ -481,8 +464,6 @@ struct TurnLogBuffer {
     path: String,
     model_id: Option<String>,
     persona_name: Option<String>,
-    /// 该回合关联的待确认计划（用于 `cancel_plan` 定位回合）。
-    plan_id: Option<String>,
     /// 本回合意图路由结果（`{ intents, source, confidence, at }`）。
     intent_json: Option<String>,
     /// 本回合已落库的用户消息 id；拆解先落库后，发送入口据此跳过重复插入。
@@ -563,7 +544,6 @@ impl TurnLogBook {
                 path: "unknown".to_string(),
                 model_id: None,
                 persona_name: None,
-                plan_id: None,
                 intent_json: None,
                 user_message_id: None,
                 started_at: Utc::now(),
@@ -705,16 +685,6 @@ impl TurnLogBook {
             .and_then(|buffer| buffer.user_message_id.clone())
     }
 
-    /// 把待确认计划绑定到回合，`cancel_plan` 据此找到要关闭的回合。
-    pub fn bind_plan(&self, turn_id: &str, plan_id: &str) {        let mut buffers = self
-            .buffers
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if let Some(buffer) = buffers.get_mut(turn_id) {
-            buffer.plan_id = Some(plan_id.to_string());
-        }
-    }
-
     /// 按会话查找进行中的回合（同一会话同时只应有一个）。
     pub fn turn_for_session(&self, session_id: &str) -> Option<String> {
         let buffers = self
@@ -767,18 +737,6 @@ impl TurnLogBook {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .is_empty()
-    }
-
-    /// 按计划查找关联回合。
-    pub fn turn_for_plan(&self, plan_id: &str) -> Option<String> {
-        let buffers = self
-            .buffers
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        buffers
-            .iter()
-            .find(|(_, buffer)| buffer.plan_id.as_deref() == Some(plan_id))
-            .map(|(id, _)| id.clone())
     }
 
     /// 结束回合：截断超限内容、写库、推 `session_log_done`、移除缓冲。
@@ -987,33 +945,6 @@ impl ToolResolver for McpOnDemandResolver {
     }
 }
 
-/// 在后台执行一个 future，不依赖调用方是否处于 tokio 运行时内。
-///
-/// `desktop` 的 `setup()` 在主线程同步执行，此时没有当前运行时；`agent-server`
-/// 则在 `#[tokio::main]` 里。两条路径都要能用，因此没有当前运行时就临时起一个
-/// 单线程运行时。
-fn spawn_detached<F>(future: F)
-where
-    F: std::future::Future<Output = ()> + Send + 'static,
-{
-    match tokio::runtime::Handle::try_current() {
-        Ok(handle) => {
-            handle.spawn(future);
-        }
-        Err(_) => {
-            std::thread::spawn(move || {
-                match tokio::runtime::Builder::new_current_thread()
-                    .enable_all()
-                    .build()
-                {
-                    Ok(runtime) => runtime.block_on(future),
-                    Err(error) => log::warn!("failed to start background runtime: {error}"),
-                }
-            });
-        }
-    }
-}
-
 /// 选取 embedding 使用的 OpenAI key；没有带 key 的 OpenAI 模型时返回 `None`。
 ///
 /// 不要求模型处于启用状态：`enabled` 只决定它能否用于聊天，key 本身仍可用于
@@ -1036,59 +967,6 @@ fn build_embedding_service(
 ) -> Arc<EmbeddingService> {
     let openai_key = embedding_api_key(models).or_else(|| std::env::var("OPENAI_API_KEY").ok());
     Arc::new(EmbeddingService::new(openai_key, model_id))
-}
-
-/// 构造意图路由器，并异步预热内存索引。
-fn build_intent_router(
-    intent: &crate::config::IntentAppConfig,
-    db: Arc<Mutex<Database>>,
-    providers: Arc<Mutex<ProviderRegistry>>,
-    embedding: Arc<EmbeddingService>,
-    builtin_tools: Vec<agent_engine::tools::base::ToolInfo>,
-    prompts: agent_core::prompts::PromptStore,
-) -> Arc<IntentRouter> {
-    let router_config = RouterConfig {
-        enabled: intent.enabled,
-        llm_rerank_enabled: intent.llm_rerank_enabled,
-        llm_timeout_ms: intent.llm_timeout_ms,
-        probe_enabled: intent.probe_enabled,
-        probe_timeout_ms: intent.probe_timeout_ms,
-        routing_budget_ms: intent.routing_budget_ms,
-    };
-    let reranker = Arc::new(
-        LlmReranker::new(
-            providers,
-            intent
-                .classifier_model_id
-                .as_ref()
-                .map(|reference| reference.model_id.clone()),
-        )
-        .with_prompts(prompts),
-    );
-    let router = Arc::new(IntentRouter::new(
-        db,
-        Some(embedding),
-        reranker,
-        router_config,
-    ));
-
-    // 启动时先用内置工具装配资源目录；MCP 连接/断开后由 manager 再刷新。
-    router.set_catalog(ResourceCatalog::from_tools(builtin_tools.into_iter().map(
-        |info| {
-            CatalogTool::new(info.name, info.source)
-                .with_enabled(info.enabled)
-                .with_cost(agent_llm::prompt::composer::estimate_tokens(
-                    &info.description,
-                ))
-        },
-    )));
-
-    let warm_router = router.clone();
-    spawn_detached(async move {
-        warm_router.warm_up().await;
-    });
-
-    router
 }
 
 #[cfg(test)]

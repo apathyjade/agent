@@ -13,13 +13,12 @@ use std::sync::Arc;
 
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
-use tokio::sync::Mutex;
 use uuid::Uuid;
 
 use agent_engine::fast_loop::{SegmentEnd, StreamEvent, ToolLoop};
 use agent_engine::agents_catalog::agent_def::{AgentCatalog, AgentDef};
 use agent_engine::tools::subagent::SubagentBrief;
-use agent_engine::orchestrator::plan_types::{ExecStep, ExecutionLogEntry, ExecutionPlan, StepStatus};
+use agent_engine::orchestrator::plan_types::ExecutionLogEntry;
 /// 会话领域绑定模式：无领域。
 pub const MODE_NONE: &str = "none";
 /// 会话领域绑定模式：固定到某领域。
@@ -31,16 +30,13 @@ use crate::turn_harness::{
 };
 use crate::ui::Ui;
 use agent_core::db::models::{IntentDomainRecord, IntentRecord, Message as DbMessage, Session as DbSession};
-use agent_core::db::repository::Database;
 use agent_core::error::{AppError, Result};
 use agent_core::ipc::{StreamChunk, ToolCallEvent};
 use agent_core::llm_trace::TraceCtx;
 use agent_core::task_mode::TaskMode;
 use agent_features::persona::{PersonaInfo, PersonaResolution};
 use agent_features::workspace::git::{GitIntegration, MergeOutcome};
-use agent_llm::intent::{
-    DecisionEvidence, DecisionSource, Decomposition, IntentCandidate, PathSelection, RouteContext,
-};
+use agent_llm::intent::PathSelection;
 use rig::completion::Message;
 
 /// 解析持久化的工具调用 JSON（`[{id, name, arguments}]` 或 Rig 的 ToolCall 形态）。
@@ -256,8 +252,6 @@ pub(crate) fn assistant_row(session_id: &str, content: String) -> DbMessage {
 
 /// 写入提示词的记忆条数（与 fast 路径保持一致）。
 const MEMORY_PROMPT_LIMIT: i64 = 5;
-/// 路由只看最近 6 条历史，更早的对话不参与分类。
-const ROUTE_HISTORY_LIMIT: usize = 6;
 
 /// 新建会话。
 ///
@@ -937,7 +931,6 @@ pub async fn send_message(
         tools_enabled,
         active_persona_id,
         None,
-        None,
         // 非流式入口（脚本）只落库，不推实时日志事件。
         false,
     )
@@ -1007,23 +1000,6 @@ pub async fn send_message(
     Ok(assistant_msg)
 }
 
-/// 计划执行只属于主会话：子代理会话拒绝计划，失败关闭而不是静默降级。
-pub(crate) async fn ensure_plan_target_allows_execution(
-    state: &AppState,
-    session_id: &str,
-) -> Result<()> {
-    let kind = {
-        let db = state.db.lock().await;
-        db.get_session(session_id)?.map(|session| session.kind)
-    };
-    if kind.as_deref() == Some("subagent") {
-        return Err(AppError::InvalidInput(
-            "subagent sessions cannot execute plans".to_string(),
-        ));
-    }
-    Ok(())
-}
-
 /// 发送一条消息，把回复与执行过程通过 `stream_chunk` / `execution_log` /
 /// `plan_progress` / `intent_resolved` 事件增量推给前端。
 ///
@@ -1036,15 +1012,8 @@ pub async fn send_message_stream(
     content: String,
     tools_enabled: Option<bool>,
     active_persona_id: Option<String>,
-    plan_id: Option<String>,
     turn_id: Option<String>,
 ) -> Result<String> {
-    // 已确认的计划走独立入口：它不是一次新的用户输入，不能落第二条用户消息。
-    if let Some(plan_id) = plan_id {
-        // 子代理会话不产生、也不接受计划：失败关闭，不静默降级。
-        ensure_plan_target_allows_execution(state, &session_id).await?;
-        return crate::intent_plan::execute_plan(state, &session_id, &plan_id).await;
-    }
     // 拆解（decompose_message）与随后的普通聊天是同一逻辑回合，前端复用
     // 同一个 `turn_id`；只有确实不同的回合才视为并发发送。
     if let Some(active) = state.turn_logs.turn_for_session(&session_id) {
@@ -1072,7 +1041,6 @@ pub async fn send_message_stream(
         content,
         tools_enabled,
         active_persona_id,
-        plan_id,
         &turn_id,
     )
     .await;
@@ -1113,17 +1081,10 @@ async fn run_stream_turn(
     content: String,
     tools_enabled: Option<bool>,
     active_persona_id: Option<String>,
-    plan_id: Option<String>,
     turn_id: &str,
 ) -> Result<(String, String)> {
     // 路由真正完成时才 emit `intent_resolved`；不要在工作开始前就先播报
     // 一个「分类中」的阶段。
-
-    // 先校验计划再落用户消息：不可执行的计划不应留下孤儿用户消息。
-    if let Some(plan_id) = plan_id.as_deref() {
-        let db = state.db.lock().await;
-        crate::intent_plan::load_confirmable_plan(&db, &session_id, plan_id)?;
-    }
 
     // 两个入口共用同一个解析器：流式与非流式的路由、配方、模型与上下文
     // 不可能出现差异。
@@ -1133,7 +1094,6 @@ async fn run_stream_turn(
         &content,
         tools_enabled,
         active_persona_id,
-        plan_id.as_deref(),
         Some(turn_id),
         true,
     )
@@ -1151,17 +1111,7 @@ async fn run_stream_turn(
         let _ = db.set_setting(&format!("request_ctx:{}", session_id), &messages_json);
     }
 
-    let full_content = if let Some(plan_id) = plan_id.as_deref() {
-        emit_execution_log(
-            app_handle,
-            "info",
-            "planner",
-            format!("执行已确认的计划: {plan_id}"),
-        );
-        execute_planned_turn(state, app_handle, &turn, plan_id).await?
-    } else {
-        execute_harness_streaming(state, app_handle, &turn).await?
-    };
+    let full_content = execute_harness_streaming(state, app_handle, &turn).await?;
 
     let db = state.db.lock().await;
     let assistant_msg = DbMessage {
@@ -1181,11 +1131,7 @@ async fn run_stream_turn(
 
     spawn_lifecycle_hooks(state, &session_id, &turn.session.model_id);
 
-    let path = if plan_id.is_some() {
-        "planned".to_string()
-    } else {
-        path_label(turn.path).to_string()
-    };
+    let path = path_label(turn.path).to_string();
     log_turn(
         state,
         Some(turn_id),
@@ -1424,7 +1370,6 @@ pub(crate) async fn prepare_turn(
     content: &str,
     tools_enabled: Option<bool>,
     active_persona_id: Option<String>,
-    plan_id: Option<&str>,
     turn_id: Option<&str>,
     emit_log: bool,
 ) -> Result<PreparedTurn> {
@@ -1438,67 +1383,10 @@ pub(crate) async fn prepare_turn(
         content,
         tools_enabled,
         active_persona_id,
-        plan_id,
         turn_id,
         emit_log,
     )
     .await
-}
-
-/// 组装「执行已确认计划」这一回合：没有新的用户输入，因此不写用户消息。
-pub(crate) async fn prepare_planned_turn(
-    state: &AppState,
-    session_id: &str,
-    plan_id: &str,
-    turn_id: Option<&str>,
-) -> Result<PreparedTurn> {
-    let plan = {
-        let db = state.db.lock().await;
-        crate::intent_plan::load_confirmable_plan(&db, session_id, plan_id)?
-    };
-    let inputs = load_session_inputs(state, session_id).await?;
-    let content = planned_turn_content(&inputs, &plan);
-    prepare_turn_with_inputs(
-        state,
-        inputs,
-        &content,
-        None,
-        None,
-        Some(plan_id),
-        turn_id,
-        true,
-    )
-    .await
-}
-
-/// 计划回合没有新的用户输入：用最近一条用户消息作原始目标，并附上已确认步骤。
-///
-/// 它只影响模型提示、记忆检索、persona 匹配与回合日志标题，不参与意图判定。
-fn planned_turn_content(inputs: &TurnInputs, plan: &ExecutionPlan) -> String {
-    let goal = inputs
-        .messages
-        .iter()
-        .rev()
-        .find(|message| message.role == "user")
-        .map(|message| message.content.clone())
-        .unwrap_or_else(|| "执行已确认的计划".to_string());
-    let mut content = goal;
-    content.push_str("\n\n已确认的执行计划：");
-    // 已完成或已跳过的步骤不再交给模型，续跑不会重复做已经做完的工作。
-    let remaining = plan.steps.iter().filter(|step| {
-        matches!(step.status, StepStatus::Pending | StepStatus::Failed) || step.status == StepStatus::Running
-    });
-    for (index, step) in remaining.enumerate() {
-        let detail = match &step.execution {
-            ExecStep::AgentTask { instruction, .. } => instruction.as_str(),
-            ExecStep::LlmCall { prompt, .. } => prompt.as_str(),
-            ExecStep::ToolCall { tool, .. } => tool.as_str(),
-            ExecStep::Condition { expression, .. } => expression.as_str(),
-            ExecStep::Pipeline { name, .. } => name.as_str(),
-        };
-        content.push_str(&format!("\n{}. {}：{}", index + 1, step.label, detail));
-    }
-    content
 }
 
 /// 把本轮的意图产物推给前端（`emit == false` 的非流式入口不推）。
@@ -1541,13 +1429,12 @@ async fn prepare_turn_with_inputs(
     content: &str,
     tools_enabled: Option<bool>,
     active_persona_id: Option<String>,
-    plan_id: Option<&str>,
     turn_id: Option<&str>,
     emit_log: bool,
 ) -> Result<PreparedTurn> {
     let session_id = inputs.session.id.clone();
     let session_id = session_id.as_str();
-    // 回合开始即建缓冲；已有同 id 缓冲（decompose_message 建过）时直接复用。
+    // 回合开始即建缓冲；已有同 id 缓冲时直接复用。
     let turn_id = state
         .turn_logs
         .begin(session_id, turn_id, content, emit_log);
@@ -1629,8 +1516,6 @@ async fn prepare_turn_with_inputs(
             "子代理执行（{}）",
             inputs.session.agent_id.as_deref().unwrap_or("unknown")
         )
-    } else if plan_id.is_some() {
-        "执行已确认计划".to_string()
     } else {
         "直接回答".to_string()
     };
@@ -1643,7 +1528,6 @@ async fn prepare_turn_with_inputs(
         route_summary,
         Some(serde_json::json!({
             "path": path_label(path),
-            "plan_id": plan_id,
             "domain_id": inputs.session.intent_domain_id.clone(),
             "available_intents": intent_ctx.intent_ids.clone(),
             "source": if is_subagent { "subagent" } else { "binding" },
@@ -1774,245 +1658,6 @@ async fn load_turn_inputs(
     let messages = db.get_messages(session_id)?;
 
     Ok(TurnInputs { session, messages })
-}
-
-/// 读出会话与完整消息列表，**不写任何消息**。
-///
-/// 执行已确认的计划用这个入口：用户消息在拆解那一轮就已经落库，确认不是
-/// 一次新的输入。
-async fn load_session_inputs(state: &AppState, session_id: &str) -> Result<TurnInputs> {
-    let db = state.db.lock().await;
-
-    let session = db
-        .get_session(session_id)?
-        .ok_or_else(|| AppError::NotFound("Session not found".to_string()))?;
-    if session.archived {
-        return Err(AppError::InvalidInput(
-            "session is archived and read-only".to_string(),
-        ));
-    }
-    let messages = db.get_messages(session_id)?;
-
-    Ok(TurnInputs { session, messages })
-}
-
-/// 本轮意图上下文的来源。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum IntentOrigin {
-    /// 用户确认的计划（本轮执行计划，不走普通聊天）。
-    Plan,
-    /// 本轮按消息重新拆解。
-    Fresh,
-}
-
-/// 解析结果及其来源。
-pub(crate) struct ResolvedIntent {
-    pub decomposition: Decomposition,
-    /// 来源标记；普通回合已不再使用，保留给计划/拆解 RPC 的留痕与单测。
-    #[cfg_attr(not(test), allow(dead_code))]
-    pub origin: IntentOrigin,
-}
-
-/// 解析本轮要沿用的拆解结果（不依赖 `AppState`，便于单测）。
-///
-/// 优先级：
-/// 1. `plan_id`（用户已确认的计划）→ 只读该计划，不发起拆解调用；读不到时
-///    直接报错，绝不静默退化为零意图（那会掩盖掉计划数据损坏）；
-/// 2. 其余情况一律发起新的拆解：意图是按消息判定的，不跨回合缓存。
-#[allow(clippy::too_many_arguments)]
-pub(crate) async fn resolve_decomposition(
-    router: &agent_llm::intent::router::IntentRouter,
-    db: &Arc<Mutex<Database>>,
-    session_id: &str,
-    session: &DbSession,
-    messages: &[DbMessage],
-    user_message_id: Option<&str>,
-    content: &str,
-    plan_id: Option<&str>,
-) -> Result<ResolvedIntent> {
-    resolve_decomposition_traced(
-        router,
-        db,
-        session_id,
-        session,
-        messages,
-        user_message_id,
-        content,
-        plan_id,
-        None,
-    )
-    .await
-}
-
-/// 同 [`resolve_decomposition`]，但把路由调用的请求/响应原文投递给留痕出口。
-#[allow(clippy::too_many_arguments)]
-pub(crate) async fn resolve_decomposition_traced(
-    router: &agent_llm::intent::router::IntentRouter,
-    db: &Arc<Mutex<Database>>,
-    session_id: &str,
-    session: &DbSession,
-    messages: &[DbMessage],
-    user_message_id: Option<&str>,
-    content: &str,
-    plan_id: Option<&str>,
-    trace: Option<&TraceCtx>,
-) -> Result<ResolvedIntent> {
-    if let Some(plan_id) = plan_id {
-        let decomposition = {
-            let db = db.lock().await;
-            crate::intent_plan::decomposition_from_plan(&db, session_id, plan_id)
-        };
-        let Some(decomposition) = decomposition else {
-            return Err(AppError::NotFound(format!(
-                "confirmed plan '{plan_id}' is not readable for session '{session_id}'"
-            )));
-        };
-        return Ok(ResolvedIntent {
-            decomposition,
-            origin: IntentOrigin::Plan,
-        });
-    }
-
-    let decomposition = decompose_with_session_traced(
-        router,
-        db,
-        session_id,
-        session,
-        messages,
-        user_message_id,
-        content,
-        trace,
-    )
-    .await;
-    Ok(ResolvedIntent {
-        decomposition,
-        origin: IntentOrigin::Fresh,
-    })
-}
-
-/// 用会话绑定的领域拆解一条消息。领域是硬过滤：无绑定时候选为空，直接走
-/// 普通聊天兜底。
-#[allow(clippy::too_many_arguments)]
-pub(crate) async fn decompose_with_session_traced(
-    router: &agent_llm::intent::router::IntentRouter,
-    db: &Arc<Mutex<Database>>,
-    session_id: &str,
-    session: &DbSession,
-    messages: &[DbMessage],
-    user_message_id: Option<&str>,
-    content: &str,
-    trace: Option<&TraceCtx>,
-) -> Decomposition {
-    let pinned = session.intent_domain_mode == MODE_PINNED && session.intent_domain_id.is_some();
-    let project_root: Option<std::path::PathBuf> = match session
-        .worktree_path
-        .as_deref()
-        .map(std::path::PathBuf::from)
-        .filter(|path| path.is_dir())
-    {
-        Some(worktree) => Some(worktree),
-        None => {
-            let db = db.lock().await;
-            session
-                .project_id
-                .as_deref()
-                .and_then(|id| db.get_project(id).ok().flatten())
-                .map(|project| std::path::PathBuf::from(project.path))
-        }
-    };
-    let recent_messages: Vec<DbMessage> = match user_message_id {
-        Some(id) => recent_history(messages, id),
-        None => tail_history(messages),
-    };
-    let session_tools = session_enabled_tools(session);
-    let clarify = load_clarify_context(db, session_id).await;
-    router
-        .decompose_traced(
-            RouteContext {
-                session_id,
-                content,
-                recent_messages: &recent_messages,
-                prior_domain: session.intent_domain_id.as_deref(),
-                pinned,
-                project_root: project_root.as_deref(),
-                session_tools: session_tools.as_deref(),
-                clarify: clarify.as_ref(),
-            },
-            trace.cloned(),
-        )
-        .await
-}
-
-/// 把一条澄清记录转成路由与追问 prompt 使用的上下文。
-fn clarify_context_from(
-    pending: &agent_core::db::clarification_repo::ClarificationSession,
-) -> agent_llm::intent::ClarifyContext {
-    let rounds = serde_json::from_str::<Vec<serde_json::Value>>(&pending.answers_json)
-        .unwrap_or_default()
-        .into_iter()
-        .map(|entry| agent_llm::intent::ClarifyRound {
-            question: entry
-                .get("question")
-                .and_then(|value| value.as_str())
-                .unwrap_or_default()
-                .to_string(),
-            answer: entry
-                .get("answer")
-                .and_then(|value| value.as_str())
-                .unwrap_or_default()
-                .to_string(),
-        })
-        .collect();
-    agent_llm::intent::ClarifyContext {
-        original_content: pending.original_content.clone(),
-        rounds,
-        round: pending.round,
-    }
-}
-
-/// 读出仍在进行中的澄清会话，转成路由 prompt 使用的上下文。
-///
-/// 读不到（无待答问题、JSON 损坏）时返回 `None`：澄清只是辅助信息，缺了它
-/// 路由照常按当前消息判定。
-async fn load_clarify_context(
-    db: &Arc<Mutex<Database>>,
-    session_id: &str,
-) -> Option<agent_llm::intent::ClarifyContext> {
-    let pending = db
-        .lock()
-        .await
-        .latest_pending_clarification(session_id)
-        .ok()
-        .flatten()?;
-    Some(clarify_context_from(&pending))
-}
-
-/// 零意图拆解结果：普通聊天兜底，不执行任何领域意图。
-pub(crate) fn zero_decomposition() -> Decomposition {
-    Decomposition::zero_intent(
-        DecisionSource::Fallback,
-        Vec::<IntentCandidate>::new(),
-        DecisionEvidence::default(),
-    )
-}
-
-/// 路由只需要最近几条历史，且要排除本轮用户输入（它单独作为 `content`）。
-fn recent_history(messages: &[DbMessage], user_message_id: &str) -> Vec<DbMessage> {
-    let recent: Vec<DbMessage> = messages
-        .iter()
-        .filter(|message| message.id != user_message_id)
-        .cloned()
-        .collect();
-    tail_history(&recent)
-}
-
-/// 只保留最后 [`ROUTE_HISTORY_LIMIT`] 条历史。
-fn tail_history(messages: &[DbMessage]) -> Vec<DbMessage> {
-    let mut recent = messages.to_vec();
-    if recent.len() > ROUTE_HISTORY_LIMIT {
-        recent = recent.split_off(recent.len() - ROUTE_HISTORY_LIMIT);
-    }
-    recent
 }
 
 /// 会话系统提示词；子代理优先用 agent 定义，其余回退会话配置与内置默认值。
@@ -3398,40 +3043,6 @@ fn emit_done(app_handle: &Ui, session_id: &str, content: String, phase: &str) {
 }
 
 
-/// 以统一回合执行器顺序执行一个已确认的会话计划。
-///
-/// 计划在确认前已落库为 `pending`；这里只接受 `pending` 计划（`cancelled`
-/// 或已在执行的计划会被拒绝），因此「确认前无副作用」由状态机保证。
-pub(crate) async fn execute_planned_turn(
-    state: &AppState,
-    app_handle: &Ui,
-    turn: &PreparedTurn,
-    plan_id: &str,
-) -> Result<String> {
-    let total_steps = {
-        let db = state.db.lock().await;
-        crate::intent_plan::load_confirmable_plan(&db, &turn.session.id, plan_id)?
-            .steps
-            .len()
-    };
-    log_turn(
-        state,
-        Some(&turn.turn_id),
-        "confirm",
-        "info",
-        "确认计划",
-        format!("用户确认，开始执行 {total_steps} 步"),
-        Some(serde_json::json!({ "plan_id": plan_id })),
-    );
-    emit_execution_log(
-        app_handle,
-        "info",
-        "planner",
-        format!("计划已确认，开始执行: {total_steps} 步"),
-    );
-    execute_harness_streaming(state, app_handle, turn).await
-}
-
 // ── 零散共享辅助 ──────────────────────────────────────────────────────────
 
 /// 从人设解析结果中取出人设本体；未命中时返回 `None`。
@@ -3467,78 +3078,6 @@ fn emit_execution_log(app_handle: &Ui, level: &str, step: &str, message: String)
     app_handle.emit("execution_log", entry);
 }
 
-#[derive(Serialize, Clone)]
-struct IntentResolvedItem {
-    intent_id: String,
-    intent_name: String,
-    instruction: String,
-    confidence: f32,
-    uncertain: bool,
-}
-
-#[derive(Serialize, Clone)]
-struct IntentResolvedEvent {
-    session_id: String,
-    domain_id: String,
-    domain_name: String,
-    /// 本次拆解得到的意图列表；空 = 零意图。
-    intents: Vec<IntentResolvedItem>,
-    confidence: f32,
-    uncertain: bool,
-    source: DecisionSource,
-    candidates: Vec<IntentCandidate>,
-    elapsed_ms: u64,
-    llm_calls: usize,
-    probe_used: bool,
-}
-
-/// 把本回合的拆解结果 emit 给前端（用于意图徽标）。
-pub(crate) fn emit_intent_resolved(
-    state: &AppState,
-    session_id: &str,
-    decomposition: &Decomposition,
-) {
-    let event = build_intent_resolved_event(session_id, decomposition);
-    Ui::from_state(state).emit("intent_resolved", event);
-}
-
-/// 构造 `intent_resolved` 的事件 payload（与 emit 分离以便单测）。
-fn build_intent_resolved_event(
-    session_id: &str,
-    decomposition: &Decomposition,
-) -> IntentResolvedEvent {
-    let intents: Vec<IntentResolvedItem> = decomposition
-        .intents
-        .iter()
-        .map(|item| IntentResolvedItem {
-            intent_id: item.intent.id.clone(),
-            intent_name: item.intent.name.clone(),
-            instruction: item.instruction.clone(),
-            confidence: item.confidence,
-            uncertain: item.uncertain,
-        })
-        .collect();
-    let first = decomposition.intents.first();
-
-    IntentResolvedEvent {
-        session_id: session_id.to_string(),
-        domain_id: first
-            .map(|item| item.intent.domain_id.clone())
-            .unwrap_or_default(),
-        domain_name: first
-            .map(|item| item.intent.domain_name.clone())
-            .unwrap_or_default(),
-        intents,
-        confidence: decomposition.confidence,
-        uncertain: decomposition.uncertain,
-        source: decomposition.source,
-        candidates: decomposition.candidates.clone(),
-        elapsed_ms: decomposition.evidence.elapsed_ms,
-        llm_calls: decomposition.evidence.llm_calls,
-        probe_used: decomposition.evidence.probe_used,
-    }
-}
-
 /// 异步触发回合后的生命周期钩子：自动标题与自动摘要。
 ///
 /// 两者都是尽力而为：失败只丢弃结果，不影响已经返回给用户的回复。
@@ -3569,6 +3108,8 @@ fn spawn_lifecycle_hooks(state: &AppState, session_id: &str, model_id: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use agent_core::db::models::{IntentDomainRecord, IntentRecord};
+    use agent_engine::agents_catalog::agent_def::AgentExecutionSpec;
 
     #[test]
     fn compose_finish_content_keeps_segment_text_and_only_emits_notice() {
@@ -3630,10 +3171,6 @@ mod tests {
 
     #[test]
     fn initial_binding_does_not_pin_the_active_domain() {
-        let db = Database::new_test().expect("in-memory db");
-        agent_features::intent_management::seeds::seed_builtin_intents(&db)
-            .expect("seed builtin domain");
-
         // 新会话不再自动绑定全局 active 领域：领域必须在首条消息前由用户选定。
         let (domain_id, mode) = initial_intent_binding();
 
@@ -3688,29 +3225,6 @@ mod tests {
         assert_eq!(emitted[3].3["done"], true);
     }
 
-
-    fn intent_result(id: &str, path: PathSelection) -> IntentResult {
-        IntentResult {
-            id: id.to_string(),
-            name: "实现功能".to_string(),
-            description: "实现一个功能并补齐验证".to_string(),
-            domain_id: "test.domain".to_string(),
-            domain_name: "程序开发".to_string(),
-            config: agent_llm::intent::IntentConfig {
-                system_prompt_appendix: Some("be strict".to_string()),
-                enabled_tools: Some(vec!["file_system".to_string()]),
-                model_id: Some("model-a".to_string()),
-                max_iterations: Some(7),
-                auto_escalate: false,
-                workflow: None,
-                preferred_roles: Vec::new(),
-                allowed_subagents: Vec::new(),
-                budget_cap: None,
-            },
-            path,
-            confidence: 0.4,
-        }
-    }
 
     #[test]
     fn intersect_ceiling_keeps_only_role_tools() {
@@ -3926,163 +3440,6 @@ mod tests {
         );
     }
 
-    /// 子代理不产生也不接受计划：计划执行必须失败关闭。
-    #[tokio::test]
-    async fn subagent_session_cannot_execute_plans() {
-        use crate::state::{AppState, Paths};
-
-        let dir = tempfile::tempdir().expect("tempdir");
-        let state = AppState::new(
-            std::sync::Arc::new(agent_core::events::RecordingSink::default()),
-            Paths {
-                data_dir: dir.path().join("data"),
-                config_dir: dir.path().join("config"),
-                resource_dir: dir.path().join("resource"),
-            },
-        )
-        .expect("state");
-        let project_id = git_project_id(&state, &dir.path().join("repo")).await;
-        let parent = create_session(
-            &state,
-            "t".into(),
-            "test-model".into(),
-            String::new(),
-            None,
-            None,
-            Some(project_id),
-        )
-        .await
-        .expect("parent session");
-        let child = {
-            let db = state.db.lock().await;
-            db.create_subagent_session(&parent.id, "reviewer", "sub", "test-model", "test", None)
-                .expect("child session")
-        };
-
-        assert!(ensure_plan_target_allows_execution(&state, &parent.id)
-            .await
-            .is_ok());
-        let error = ensure_plan_target_allows_execution(&state, &child.id)
-            .await
-            .expect_err("子会话必须拒绝计划");
-        assert!(matches!(error, AppError::InvalidInput(_)));
-    }
-
-    fn decomposition_of(intents: Vec<DecomposedIntent>) -> Decomposition {
-        Decomposition::from_intents(
-            intents,
-            DecisionSource::Llm,
-            vec![IntentCandidate {
-                intent_id: "test.intent".to_string(),
-                name: "实现功能".to_string(),
-                domain_id: "test.domain".to_string(),
-                score: 0.4,
-                signal: DecisionSource::Llm,
-            }],
-            DecisionEvidence {
-                llm_calls: 1,
-                elapsed_ms: 12,
-                ..Default::default()
-            },
-        )
-    }
-
-    #[test]
-    fn execution_policy_carries_every_intent_and_its_recipe() {
-        let decomposition = decomposition_of(vec![
-            DecomposedIntent::new(
-                intent_result("test.intent", PathSelection::Deep),
-                "do it",
-                0.4,
-                false,
-            ),
-            DecomposedIntent::new(
-                intent_result("test.other", PathSelection::Fast),
-                "do more",
-                0.9,
-                false,
-            ),
-        ]);
-
-        let policy = ExecutionPolicy::from_decomposition(&decomposition);
-
-        assert_eq!(policy.intents.len(), 2);
-        assert_eq!(policy.path, PathSelection::Deep);
-        assert_eq!(policy.intents[0].instruction, "do it");
-        assert_eq!(
-            policy.intents[0].intent.config.model_id.as_deref(),
-            Some("model-a")
-        );
-        assert_eq!(policy.intents[0].intent.config.max_iterations, Some(7));
-        assert_eq!(
-            policy.intents[0]
-                .intent
-                .config
-                .system_prompt_appendix
-                .as_deref(),
-            Some("be strict")
-        );
-    }
-
-    #[test]
-    fn uncertainty_does_not_change_the_intent_recipe() {
-        let certain =
-            ExecutionPolicy::from_decomposition(&decomposition_of(vec![DecomposedIntent::new(
-                intent_result("test.intent", PathSelection::Fast),
-                "do it",
-                0.9,
-                false,
-            )]));
-        let uncertain =
-            ExecutionPolicy::from_decomposition(&decomposition_of(vec![DecomposedIntent::new(
-                intent_result("test.intent", PathSelection::Fast),
-                "do it",
-                0.1,
-                true,
-            )]));
-
-        assert_eq!(
-            certain.intents[0].intent.config.enabled_tools,
-            uncertain.intents[0].intent.config.enabled_tools
-        );
-        assert_eq!(
-            certain.intents[0].intent.config.model_id,
-            uncertain.intents[0].intent.config.model_id
-        );
-    }
-
-    #[test]
-    fn intent_resolved_event_exposes_the_intent_list_and_drops_widened() {
-        let decomposition = decomposition_of(vec![
-            DecomposedIntent::new(
-                intent_result("test.intent", PathSelection::Fast),
-                "do it",
-                0.4,
-                true,
-            ),
-            DecomposedIntent::new(
-                intent_result("test.other", PathSelection::Fast),
-                "do more",
-                0.9,
-                false,
-            ),
-        ]);
-
-        let value = serde_json::to_value(build_intent_resolved_event("session", &decomposition))
-            .expect("event serializes");
-
-        assert_eq!(value["intents"].as_array().map(Vec::len), Some(2));
-        assert_eq!(value["intents"][0]["intent_id"], "test.intent");
-        assert_eq!(value["intents"][0]["instruction"], "do it");
-        assert_eq!(value["intents"][0]["uncertain"], true);
-        let confidence = value["intents"][1]["confidence"]
-            .as_f64()
-            .expect("confidence");
-        assert!((confidence as f32 - 0.9).abs() < 1e-6);
-        assert_eq!(value["uncertain"], true);
-        assert!(value.get("widened").is_none());
-    }
-
     fn intent_record(
         id: &str,
         name: &str,
@@ -4255,44 +3612,6 @@ mod tests {
         assert!(history_messages(&[orphan]).is_empty());
     }
 
-    // ── 拆解缓存与计划执行结果 ────────────────────────────────────────────
-
-    use agent_core::db::models::{IntentDomainRecord, IntentRecord};
-    use agent_engine::agents_catalog::agent_def::AgentExecutionSpec;
-    use agent_llm::intent::classifier::{DecomposeOutcome, IntentDecomposer};
-    use agent_llm::intent::router::IntentRouter;
-    use agent_llm::intent::{DecomposedIntent, ExecutionPolicy, IntentResult, RouterConfig};
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
-    struct CountingDecomposer {
-        calls: AtomicUsize,
-    }
-
-    impl CountingDecomposer {
-        fn new() -> Self {
-            Self {
-                calls: AtomicUsize::new(0),
-            }
-        }
-
-        fn calls(&self) -> usize {
-            self.calls.load(Ordering::SeqCst)
-        }
-    }
-
-    #[async_trait::async_trait]
-    impl IntentDecomposer for CountingDecomposer {
-        async fn decompose(
-            &self,
-            _message: &str,
-            _recent_messages: &[agent_core::db::models::Message],
-            _candidates: &[IntentRecord],
-        ) -> DecomposeOutcome {
-            self.calls.fetch_add(1, Ordering::SeqCst);
-            DecomposeOutcome::Unavailable
-        }
-    }
-
     fn test_session() -> DbSession {
         DbSession {
             id: "session-1".to_string(),
@@ -4324,382 +3643,12 @@ mod tests {
         }
     }
 
-    fn seed_domain(db: &Database) {
-        db.insert_intent_domain(&IntentDomainRecord {
-            id: "test.domain".to_string(),
-            name: "test.domain".to_string(),
-            description: String::new(),
-            is_active: false,
-            source: "user".to_string(),
-            version: 1,
-            created_at: "2026-11-09T00:00:00Z".to_string(),
-            updated_at: "2026-11-09T00:00:00Z".to_string(),
-        })
-        .expect("insert domain");
-        db.insert_intent(&IntentRecord {
-            id: "test.intent".to_string(),
-            domain_id: "test.domain".to_string(),
-            name: "实现功能".to_string(),
-            description: "实现一个功能".to_string(),
-            examples: vec!["实现".to_string()],
-            workflow: String::new(),
-            allowed_tools: vec!["read".to_string()],
-            default_agent: String::new(),
-            scope: "global".to_string(),
-            enabled: true,
-            version: 1,
-            confidence_threshold: 0.5,
-            fallback_intent: String::new(),
-            path: "fast".to_string(),
-            auto_escalate: false,
-            system_prompt_appendix: String::new(),
-            model_id: String::new(),
-            max_iterations: None,
-            role_config: Default::default(),
-            sort_order: 0,
-            created_at: "2026-11-09T00:00:00Z".to_string(),
-            updated_at: "2026-11-09T00:00:00Z".to_string(),
-        })
-        .expect("insert intent");
-    }
-
-    fn plan_with_intent(
-        session_id: &str,
-        intent_id: &str,
-    ) -> agent_engine::orchestrator::plan_types::ExecutionPlan {
-        use agent_engine::orchestrator::plan_types::{
-            ExecStep, ExecutionPlan, PlanSource, PlanStatus, PlanStep, StepStatus,
-        };
-
-        ExecutionPlan {
-            id: "plan-1".to_string(),
-            session_id: session_id.to_string(),
-            source: PlanSource::Dynamic {
-                goal: "继续任务".to_string(),
-                generated_by: "test".to_string(),
-            },
-            steps: vec![PlanStep {
-                id: "step-1".to_string(),
-                label: "实现功能".to_string(),
-                execution: ExecStep::AgentTask {
-                    instruction: "继续实现".to_string(),
-                    model_id: Some("model-a".to_string()),
-                    max_iterations: Some(5),
-                    allowed_tools: Some(vec!["read".to_string()]),
-                    temperature: None,
-                    task_appendix: Some("be strict".to_string()),
-                    role: None,
-                },
-                status: StepStatus::Pending,
-                result: None,
-                error: None,
-                started_at: None,
-                duration_ms: None,
-                intent_id: Some(intent_id.to_string()),
-                confidence: Some(0.9),
-                uncertain: false,
-                scope: None,
-                prompt_appendix: None,
-                workflow: None,
-            }],
-            status: PlanStatus::Pending,
-            created_at: "2026-11-09T00:00:00Z".to_string(),
-            finished_at: None,
-            rationale: None,
-            edges: Vec::new(),
-        }
-    }
-
-    #[tokio::test]
-    async fn every_turn_reroutes_even_when_active_plan_exists() {
-        let db = Arc::new(Mutex::new(Database::new_test().expect("in-memory db")));
-        let decomposer = Arc::new(CountingDecomposer::new());
-        let router = IntentRouter::new(
-            db.clone(),
-            None,
-            decomposer.clone(),
-            RouterConfig::default(),
-        );
-
-        let mut session = test_session();
-        let plan = plan_with_intent("session-1", "test.intent");
-        {
-            let guard = db.lock().await;
-            seed_domain(&guard);
-            crate::intent_plan::persist_pending_plan(&guard, &plan).expect("persist plan");
-            guard
-                .set_session_active_plan("session-1", Some(&plan.id))
-                .expect("mount plan");
-        }
-        session.active_plan_id = Some(plan.id.clone());
-
-        let resolved =
-            resolve_decomposition(&router, &db, "session-1", &session, &[], None, "继续", None)
-                .await
-                .expect("resolve fresh decomposition");
-
-        assert_eq!(
-            resolved.origin,
-            IntentOrigin::Fresh,
-            "挂载中的旧计划不再充当意图缓存"
-        );
-        assert_eq!(decomposer.calls(), 1, "每条新消息都必须重新路由");
-    }
-
-    #[tokio::test]
-    async fn without_a_cache_the_first_message_decomposes_once() {
-        let db = Arc::new(Mutex::new(Database::new_test().expect("in-memory db")));
-        let decomposer = Arc::new(CountingDecomposer::new());
-        let router = IntentRouter::new(
-            db.clone(),
-            None,
-            decomposer.clone(),
-            RouterConfig::default(),
-        );
-        {
-            let guard = db.lock().await;
-            seed_domain(&guard);
-        }
-
-        let session = test_session();
-        let resolved =
-            resolve_decomposition(&router, &db, "session-1", &session, &[], None, "你好", None)
-                .await
-                .expect("resolve fresh decomposition");
-
-        assert_eq!(resolved.origin, IntentOrigin::Fresh);
-        assert!(resolved.decomposition.is_empty());
-        assert_eq!(decomposer.calls(), 1);
-    }
-
-    /// 零意图不是会话级状态：后续每条消息仍然各自路由一次。
-    #[tokio::test]
-    async fn zero_intent_turns_reroute_each_message() {
-        let db = Arc::new(Mutex::new(Database::new_test().expect("in-memory db")));
-        let decomposer = Arc::new(CountingDecomposer::new());
-        let router = IntentRouter::new(
-            db.clone(),
-            None,
-            decomposer.clone(),
-            RouterConfig::default(),
-        );
-        {
-            let guard = db.lock().await;
-            seed_domain(&guard);
-        }
-
-        let session = test_session();
-        for round in 1..=2 {
-            let resolved =
-                resolve_decomposition(&router, &db, "session-1", &session, &[], None, "继续", None)
-                    .await
-                    .expect("resolve per-turn decomposition");
-            assert_eq!(resolved.origin, IntentOrigin::Fresh, "第 {round} 条消息");
-            assert!(resolved.decomposition.is_empty());
-        }
-
-        assert_eq!(decomposer.calls(), 2, "每条消息都必须重新路由");
-    }
-
-    #[tokio::test]
-    async fn missing_cached_plan_falls_back_to_a_fresh_decomposition() {
-        let db = Arc::new(Mutex::new(Database::new_test().expect("in-memory db")));
-        let decomposer = Arc::new(CountingDecomposer::new());
-        let router = IntentRouter::new(
-            db.clone(),
-            None,
-            decomposer.clone(),
-            RouterConfig::default(),
-        );
-        {
-            let guard = db.lock().await;
-            seed_domain(&guard);
-        }
-
-        let mut session = test_session();
-        // 指向一个不存在的计划：必须视为缓存不可用，而不是零意图。
-        session.active_plan_id = Some("missing-plan".to_string());
-
-        let resolved =
-            resolve_decomposition(&router, &db, "session-1", &session, &[], None, "继续", None)
-                .await
-                .expect("resolve with missing cache");
-
-        assert_eq!(resolved.origin, IntentOrigin::Fresh);
-        assert_eq!(decomposer.calls(), 1, "计划不可用时必须重新拆解");
-    }
-
-    #[tokio::test]
-    async fn unparseable_cached_plan_falls_back_to_a_fresh_decomposition() {
-        use agent_core::db::models::ExecutionPlanRecord;
-
-        let db = Arc::new(Mutex::new(Database::new_test().expect("in-memory db")));
-        let decomposer = Arc::new(CountingDecomposer::new());
-        let router = IntentRouter::new(
-            db.clone(),
-            None,
-            decomposer.clone(),
-            RouterConfig::default(),
-        );
-        {
-            let guard = db.lock().await;
-            seed_domain(&guard);
-            guard
-                .insert_execution_plan(&ExecutionPlanRecord {
-                    id: "plan-broken".to_string(),
-                    session_id: "session-1".to_string(),
-                    source: "dynamic".to_string(),
-                    goal: Some("损坏的计划".to_string()),
-                    plan_json: "{not json".to_string(),
-                    status: "pending".to_string(),
-                    created_at: "2026-11-09T00:00:00Z".to_string(),
-                    finished_at: None,
-                })
-                .expect("insert broken plan");
-        }
-
-        let mut session = test_session();
-        session.active_plan_id = Some("plan-broken".to_string());
-
-        let resolved =
-            resolve_decomposition(&router, &db, "session-1", &session, &[], None, "继续", None)
-                .await
-                .expect("resolve with broken cache");
-
-        assert_eq!(resolved.origin, IntentOrigin::Fresh);
-        assert_eq!(decomposer.calls(), 1, "计划不可解析时也必须重新拆解");
-    }
-
-    #[tokio::test]
-    async fn a_confirmed_plan_replaces_routing_without_decomposing() {
-        let db = Arc::new(Mutex::new(Database::new_test().expect("in-memory db")));
-        let decomposer = Arc::new(CountingDecomposer::new());
-        let router = IntentRouter::new(
-            db.clone(),
-            None,
-            decomposer.clone(),
-            RouterConfig::default(),
-        );
-
-        let session = test_session();
-        let plan = plan_with_intent("session-1", "test.intent");
-        {
-            let guard = db.lock().await;
-            seed_domain(&guard);
-            crate::intent_plan::persist_pending_plan(&guard, &plan).expect("persist plan");
-        }
-
-        let resolved = resolve_decomposition(
-            &router,
-            &db,
-            "session-1",
-            &session,
-            &[],
-            None,
-            "执行计划",
-            Some(&plan.id),
-        )
-        .await
-        .expect("resolve confirmed plan");
-
-        assert_eq!(resolved.origin, IntentOrigin::Plan);
-        assert_eq!(resolved.decomposition.intents.len(), 1);
-        assert_eq!(decomposer.calls(), 0);
-    }
-
     #[test]
     fn fast_scaffold_injected_only_for_long_message() {
         let catalog = agent_core::prompts::builtin_catalog();
         assert!(fast_reasoning_scaffold(&catalog, "短消息").is_none());
         assert!(
             fast_reasoning_scaffold(&catalog, &"a".repeat(FAST_SCAFFOLD_MIN_CHARS)).is_some()
-        );
-    }
-
-    /// 确认计划不是一次新的用户输入：准备这一回合不得再落一条用户消息。
-    ///
-    /// 只断言准备阶段（不跑 `runtime.run`），因此不触发任何模型调用。
-    #[tokio::test]
-    async fn planned_turn_preparation_does_not_insert_a_user_message() {
-        use crate::state::{AppState, Paths};
-        use agent_engine::orchestrator::plan_types::{
-            ExecStep, ExecutionPlan, PlanSource, PlanStatus, PlanStep, StepStatus,
-        };
-
-        let dir = tempfile::tempdir().expect("tempdir");
-        let state = AppState::new(
-            Arc::new(agent_core::events::RecordingSink::default()),
-            Paths {
-                data_dir: dir.path().join("data"),
-                config_dir: dir.path().join("config"),
-                resource_dir: dir.path().join("resource"),
-            },
-        )
-        .expect("state");
-        let project_id = git_project_id(&state, &dir.path().join("repo")).await;
-        let session = create_session(
-            &state,
-            "t".into(),
-            "test-model".into(),
-            String::new(),
-            None,
-            None,
-            Some(project_id),
-        )
-        .await
-        .expect("session");
-        let plan = ExecutionPlan {
-            id: "plan-planned-turn".to_string(),
-            session_id: session.id.clone(),
-            source: PlanSource::Dynamic {
-                goal: "验证确认不重复落消息".to_string(),
-                generated_by: "test".to_string(),
-            },
-            steps: vec![PlanStep {
-                id: "step-1".to_string(),
-                label: "实现功能".to_string(),
-                execution: ExecStep::AgentTask {
-                    instruction: "确认计划不重复落用户消息".to_string(),
-                    model_id: None,
-                    max_iterations: Some(1),
-                    allowed_tools: Some(Vec::new()),
-                    temperature: None,
-                    task_appendix: None,
-                    role: None,
-                },
-                status: StepStatus::Pending,
-                result: None,
-                error: None,
-                started_at: None,
-                duration_ms: None,
-                intent_id: Some("intent.test".to_string()),
-                confidence: Some(0.9),
-                uncertain: false,
-                scope: None,
-                prompt_appendix: None,
-                workflow: None,
-            }],
-            status: PlanStatus::Pending,
-            created_at: "2026-12-04T00:00:00Z".to_string(),
-            finished_at: None,
-            rationale: None,
-            edges: Vec::new(),
-        };
-        {
-            let db = state.db.lock().await;
-            crate::intent_plan::persist_pending_plan(&db, &plan).expect("persist");
-        }
-
-        let turn = prepare_planned_turn(&state, &session.id, &plan.id, None)
-            .await
-            .expect("prepare planned turn");
-
-        assert_eq!(turn.session.id, session.id);
-        let db = state.db.lock().await;
-        let messages = db.get_messages(&session.id).expect("messages");
-        assert!(
-            messages.iter().all(|message| message.role != "user"),
-            "确认计划不得追加用户消息"
         );
     }
 

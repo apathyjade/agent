@@ -211,11 +211,6 @@ export async function setSessionIntentDomain(
   return rpc('intent.set_session_intent_domain', { session_id: sessionId, domain_id: domainId });
 }
 
-/** Read the most recent routing decisions (debug panel only). */
-export async function getRecentRouteTraces(): Promise<RouteTrace[]> {
-  return rpc('intent.get_recent_route_traces');
-}
-
 /** 最近轨迹的收窄汇总；空样本时全部为 0。 */
 export interface ScopeMetrics {
   samples: number;
@@ -237,22 +232,12 @@ export interface ScopeMetrics {
   token_saving_rate: number;
 }
 
-/** Read the aggregated scope metrics of the recent traces (debug panel only). */
-export async function getScopeMetrics(): Promise<ScopeMetrics> {
-  return rpc('intent.get_scope_metrics');
-}
-
 /** 单个工具的资源使用情况与收缩建议。 */
 export interface ToolUsage {
   tool: string;
   scoped_times: number;
   used_times: number;
   suggested_removal: boolean;
-}
-
-/** Read the aggregated tool usage feedback (debug panel only). */
-export async function getScopeUsage(): Promise<ToolUsage[]> {
-  return rpc('intent.get_scope_usage');
 }
 
 // ── 路由配置 / 待答澄清 ──

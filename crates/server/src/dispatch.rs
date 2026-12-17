@@ -519,15 +519,6 @@ impl Server {
             methods::INTENT_SET_SESSION_DOMAIN => {
                 intent_methods::set_session_intent_domain(&self.state, &request.params).await
             }
-            methods::INTENT_RECENT_ROUTE_TRACES => {
-                intent_methods::get_recent_route_traces(&self.state, &request.params).await
-            }
-            methods::INTENT_SCOPE_METRICS => {
-                intent_methods::get_scope_metrics(&self.state, &request.params).await
-            }
-            methods::INTENT_SCOPE_USAGE => {
-                intent_methods::get_scope_usage(&self.state, &request.params).await
-            }
             methods::INTENT_LIST => {
                 intent_methods::list_intents(&self.state, &request.params).await
             }

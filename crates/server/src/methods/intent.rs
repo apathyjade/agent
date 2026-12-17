@@ -103,30 +103,6 @@ pub async fn set_session_intent_domain(
     serde_json::to_value(value).map_err(|error| serialization_failure(&error))
 }
 
-/// 最近的意图路由轨迹。
-pub async fn get_recent_route_traces(state: &AppState, _params: &Value) -> Result<Value, RpcError> {
-    let traces = agent_api::intent::get_recent_route_traces(state)
-        .await
-        .map_err(internal)?;
-    serde_json::to_value(traces).map_err(|error| serialization_failure(&error))
-}
-
-/// 收窄指标聚合。
-pub async fn get_scope_metrics(state: &AppState, _params: &Value) -> Result<Value, RpcError> {
-    let metrics = agent_api::intent::get_scope_metrics(state)
-        .await
-        .map_err(internal)?;
-    serde_json::to_value(metrics).map_err(|error| serialization_failure(&error))
-}
-
-/// 资源使用反馈聚合。
-pub async fn get_scope_usage(state: &AppState, _params: &Value) -> Result<Value, RpcError> {
-    let usage = agent_api::intent::get_scope_usage(state)
-        .await
-        .map_err(internal)?;
-    serde_json::to_value(usage).map_err(|error| serialization_failure(&error))
-}
-
 /// 列出领域下的意图。
 pub async fn list_intents(state: &AppState, params: &Value) -> Result<Value, RpcError> {
     let intents = agent_api::intent::list_intents(state, required_str(params, "domain_id")?)
