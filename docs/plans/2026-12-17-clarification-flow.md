@@ -195,7 +195,7 @@ impl ClarificationBroker {
     pub async fn ask(&self, prompt: ClarificationPrompt) -> ClarificationOutcome;
     pub fn ask_with(&self, prompt: ClarificationPrompt, callback: ClarificationCallback) -> String;
     pub fn respond(&self, id: &str, outcome: ClarificationOutcome) -> bool;
-    pub fn cancel_session(&self, session_id: &str) -> usize;
+    pub fn cancel_turn(&self, session_id: &str) -> usize;
 }
 ```
 
