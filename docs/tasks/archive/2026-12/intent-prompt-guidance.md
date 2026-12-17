@@ -1,6 +1,6 @@
 ---
 type: task
-status: 已完成
+status: 已归档
 req: "[[prd/model-side-intent-tagging]]"
 id: intent-prompt-guidance#1
 verified: d0c330d
