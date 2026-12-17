@@ -15,7 +15,7 @@
 - **永久等待，不设任何超时。** 出口只有三个：用户提交、用户跳过、回合被用户中止（`Cancelled`）。
 - 兜底自由输入与选中选项**可叠加**，一起返回给模型。
 - 跨会话的澄清请求**照常显示**（badge 标注），不得静默丢弃。
-- `ask_user` **不触发工具审批**；单回合最多 3 次；一次调用 1-6 题、每题 2-8 个选项；自由输入 ≤ 2000 字符。
+- `ask_user` **不触发工具审批**；单回合最多 3 次；一次调用 1-6 题、每题 0-8 个选项（0 仅当 allow_freeform=true）；自由输入 ≤ 2000 字符。
 - **DAG 节点回合不暴露 `ask_user`**（节点回合隔离、静默）。
 - 事件 topic：`clarification_request`；RPC 方法：`clarification.respond`。
 - 注释/文档用简体中文；`clippy.toml` 禁止 `unwrap`/`expect`；前端禁止 `as any` / `@ts-ignore` / `@ts-expect-error`。
