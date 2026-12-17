@@ -13,7 +13,12 @@ import * as api from '../../api/tauri';
 import type { Session } from '../../types';
 import { MessageBubble, ToolCallCard } from './MessageBubble';
 import { SubagentCard } from './SubagentCard';
-import { buildSessionTimeline, type TimelineSubagentItem } from './sessionTimeline';
+import { ToolGroupCard } from './ToolGroupCard';
+import {
+  buildSessionTimeline,
+  groupConsecutiveTools,
+  type TimelineSubagentItem,
+} from './sessionTimeline';
 
 export interface SubagentDetailViewProps {
   item: TimelineSubagentItem;
@@ -69,6 +74,15 @@ export function SubagentDetailView({
     void Promise.resolve(fetchChildMessages(childSessionId)).catch(() => {});
   }, [childSessionId, childMessages, fetchChildMessages]);
 
+  // 运行中的子会话每 2 秒轮询一次消息，卸载或结束后停止。
+  useEffect(() => {
+    if (!running || !childSessionId) return;
+    const timer = window.setInterval(() => {
+      void Promise.resolve(fetchChildMessages(childSessionId)).catch(() => {});
+    }, 2000);
+    return () => window.clearInterval(timer);
+  }, [running, childSessionId, fetchChildMessages]);
+
   useEffect(() => {
     if (!childSessionId) {
       setNestedChildSessions([]);
@@ -88,7 +102,8 @@ export function SubagentDetailView({
   }, [childSessionId]);
 
   const timeline = useMemo(
-    () => buildSessionTimeline(childMessages ?? [], nestedChildSessions),
+    () =>
+      groupConsecutiveTools(buildSessionTimeline(childMessages ?? [], nestedChildSessions)),
     [childMessages, nestedChildSessions],
   );
 
@@ -193,6 +208,16 @@ export function SubagentDetailView({
               {timeline.map((entry) => {
                 if (entry.kind === 'message') {
                   return <MessageBubble key={entry.message.id} message={entry.message} />;
+                }
+                if (entry.kind === 'tool-group') {
+                  return (
+                    <ToolGroupCard
+                      key={entry.id}
+                      calls={entry.calls}
+                      counts={entry.counts}
+                      status={entry.status}
+                    />
+                  );
                 }
                 if (entry.kind === 'tool') {
                   return (

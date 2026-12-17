@@ -15,6 +15,8 @@ export function applyStreamChunk(
   chunk: StreamChunk,
   currentSession: Pick<Session, 'id'>,
 ): void {
+  // 异会话分片（如子代理流）整体忽略，避免污染当前会话状态。
+  if (chunk.session_id && currentSession.id && chunk.session_id !== currentSession.id) return;
   if (chunk.content) {
     set((state) => ({
       streamingContent: state.streamingContent + chunk.content,

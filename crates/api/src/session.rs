@@ -1200,13 +1200,13 @@ async fn run_stream_turn(
         TurnResolution::Ready(turn) => turn,
         TurnResolution::Clarify(clarify) => {
             // 追问回合不调用模型：问题本身就是本轮的输出。
-            emit_content(app_handle, clarify.question.clone());
+            emit_content(app_handle, &clarify.session_id, clarify.question.clone());
             let row = assistant_row(&clarify.session_id, clarify.question.clone());
             {
                 let db = state.db.lock().await;
                 db.insert_message(&row)?;
             }
-            emit_done(app_handle, clarify.question.clone(), "completed");
+            emit_done(app_handle, &clarify.session_id, clarify.question.clone(), "completed");
             log_turn(
                 state,
                 Some(turn_id),
@@ -1225,13 +1225,13 @@ async fn run_stream_turn(
         TurnResolution::Preview(preview) => {
             // 预览回合不调用模型：本轮输出就是一句说明 + `turn_intent` 事件。
             let summary = preview.summary.clone();
-            emit_content(app_handle, summary.clone());
+            emit_content(app_handle, &preview.session_id, summary.clone());
             let row = assistant_row(&preview.session_id, summary.clone());
             {
                 let db = state.db.lock().await;
                 db.insert_message(&row)?;
             }
-            emit_done(app_handle, summary.clone(), "completed");
+            emit_done(app_handle, &preview.session_id, summary.clone(), "completed");
             log_turn(
                 state,
                 Some(&preview.turn_id),
@@ -3644,7 +3644,7 @@ async fn consume_segment_stream(
     let model_started = std::time::Instant::now();
 
     if let Some(ui) = app_handle {
-        emit_phase(ui, "thinking");
+        emit_phase(ui, &sess_id, "thinking");
     }
 
     while let Some(chunk) = stream.recv().await {
@@ -3652,7 +3652,7 @@ async fn consume_segment_stream(
             StreamEvent::Content(text) => {
                 full_content.push_str(&text);
                 if let Some(ui) = app_handle {
-                    emit_content(ui, text);
+                    emit_content(ui, &sess_id, text);
                 }
             }
             StreamEvent::ToolCall(tool_call) => {
@@ -3670,6 +3670,7 @@ async fn consume_segment_stream(
                 if let Some(ui) = app_handle {
                     emit_tool_status(
                         ui,
+                        &sess_id,
                         ToolCallEvent {
                             id: tool_call.id,
                             name: tool_call.name,
@@ -3731,6 +3732,7 @@ async fn consume_segment_stream(
                 if let Some(ui) = app_handle {
                     emit_tool_status(
                         ui,
+                        &sess_id,
                         ToolCallEvent {
                             id: tool_result.call_id,
                             name: tool_result.name,
@@ -3742,7 +3744,7 @@ async fn consume_segment_stream(
                         None,
                     );
                     // 工具结果返回后模型会继续思考 —— 重新上报 thinking 阶段。
-                    emit_phase(ui, "thinking");
+                    emit_phase(ui, &sess_id, "thinking");
                 }
             }
             StreamEvent::Error(message) => {
@@ -3928,17 +3930,18 @@ async fn execute_harness_streaming(
                     ),
                 );
                 append_briefing(&mut messages, &outcome.text, &briefing);
-                emit_phase(app_handle, "thinking");
+                emit_phase(app_handle, &turn.session.id, "thinking");
             }
             HarnessDecision::Finish { text, completed } => {
                 let (final_text, tail) =
                     compose_finish_content(&outcome.text, &text, completed);
                 // 流式已输出本段正文；未完成收尾只补发提示，避免重复正文。
                 if !tail.is_empty() {
-                    emit_content(app_handle, tail);
+                    emit_content(app_handle, &turn.session.id, tail);
                 }
                 emit_done(
                     app_handle,
+                    &turn.session.id,
                     final_text.clone(),
                     if completed { "completed" } else { "incomplete" },
                 );
@@ -3946,7 +3949,7 @@ async fn execute_harness_streaming(
             }
             HarnessDecision::Abort { error } => {
                 log::error!("turn harness aborted: {}", error);
-                emit_done(app_handle, String::new(), "failed");
+                emit_done(app_handle, &turn.session.id, String::new(), "failed");
                 return Err(AppError::Provider(error));
             }
         }
@@ -4123,7 +4126,7 @@ async fn persist_tool_result(
 }
 
 /// 发送一个只携带阶段名的空 chunk（文本与工具调用字段都为空）。
-fn emit_phase(app_handle: &Ui, phase: &str) {
+fn emit_phase(app_handle: &Ui, session_id: &str, phase: &str) {
     app_handle.emit(
         "stream_chunk",
         StreamChunk {
@@ -4131,12 +4134,13 @@ fn emit_phase(app_handle: &Ui, phase: &str) {
             done: false,
             tool_calls: None,
             phase: Some(phase.to_string()),
+            session_id: Some(session_id.to_string()),
         },
     );
 }
 
 /// 发送一个增量文本 chunk，不改变当前阶段。
-fn emit_content(app_handle: &Ui, text: String) {
+fn emit_content(app_handle: &Ui, session_id: &str, text: String) {
     app_handle.emit(
         "stream_chunk",
         StreamChunk {
@@ -4144,12 +4148,18 @@ fn emit_content(app_handle: &Ui, text: String) {
             done: false,
             tool_calls: None,
             phase: None,
+            session_id: Some(session_id.to_string()),
         },
     );
 }
 
 /// 发送一次工具调用状态变化，`phase` 为 `None` 时保持前端当前阶段。
-fn emit_tool_status(app_handle: &Ui, tool_call: ToolCallEvent, phase: Option<&str>) {
+fn emit_tool_status(
+    app_handle: &Ui,
+    session_id: &str,
+    tool_call: ToolCallEvent,
+    phase: Option<&str>,
+) {
     app_handle.emit(
         "stream_chunk",
         StreamChunk {
@@ -4157,12 +4167,13 @@ fn emit_tool_status(app_handle: &Ui, tool_call: ToolCallEvent, phase: Option<&st
             done: false,
             tool_calls: Some(vec![tool_call]),
             phase: phase.map(str::to_string),
+            session_id: Some(session_id.to_string()),
         },
     );
 }
 
 /// 发送结束 chunk；`phase` 取 `completed` 或 `failed`。
-fn emit_done(app_handle: &Ui, content: String, phase: &str) {
+fn emit_done(app_handle: &Ui, session_id: &str, content: String, phase: &str) {
     app_handle.emit(
         "stream_chunk",
         StreamChunk {
@@ -4170,6 +4181,7 @@ fn emit_done(app_handle: &Ui, content: String, phase: &str) {
             done: true,
             tool_calls: None,
             phase: Some(phase.to_string()),
+            session_id: Some(session_id.to_string()),
         },
     );
 }
@@ -4448,6 +4460,43 @@ mod tests {
     #[test]
     fn tool_status_is_completed_when_tool_succeeds() {
         assert_eq!(tool_status(false), "completed");
+    }
+
+    #[test]
+    fn emit_helpers_carry_session_id() {
+        use agent_core::events::{EventSink, RecordingSink};
+
+        let sink = Arc::new(RecordingSink::default());
+        let events: Arc<dyn EventSink> = sink.clone();
+        let ui = Ui {
+            events,
+            resource_dir: std::path::PathBuf::from("."),
+        };
+
+        emit_phase(&ui, "sess-emit", "thinking");
+        emit_content(&ui, "sess-emit", "hello".to_string());
+        emit_tool_status(
+            &ui,
+            "sess-emit",
+            ToolCallEvent {
+                id: "call-1".to_string(),
+                name: "read".to_string(),
+                status: "calling".to_string(),
+                result: None,
+                is_error: false,
+                arguments: None,
+            },
+            Some("executing_tool"),
+        );
+        emit_done(&ui, "sess-emit", "done".to_string(), "completed");
+
+        let emitted = sink.events();
+        assert_eq!(emitted.len(), 4);
+        for (topic, _, _, payload) in &emitted {
+            assert_eq!(topic, "stream_chunk");
+            assert_eq!(payload["session_id"], "sess-emit");
+        }
+        assert_eq!(emitted[3].3["done"], true);
     }
 
 

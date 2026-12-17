@@ -1,17 +1,15 @@
-import { useState, useRef, useEffect, useCallback, useMemo, memo } from 'react';
-import {
-  Loader2,
-  Sparkles,
-  ArrowDown,
-  FileText,
-  History,
-  XCircle,
-} from 'lucide-react';
+import { useState, useRef, useEffect, useCallback, useMemo, memo, Fragment } from 'react';
+import { Loader2, Sparkles, ArrowDown, History, XCircle } from 'lucide-react';
 import { useStore } from '../../store';
-import { MessageBubble, ToolCallCard } from './MessageBubble';
-import { SubagentCard } from './SubagentCard';
+import { MessageBubble } from './MessageBubble';
 import { SubagentDetailView } from './SubagentDetailView';
-import { buildSessionTimeline, type TimelineSubagentItem } from './sessionTimeline';
+import { TurnActivity } from './TurnActivity';
+import {
+  buildSessionTimeline,
+  buildTurnBlocks,
+  type TimelineSubagentItem,
+  type TimelineToolItem,
+} from './sessionTimeline';
 import { ChatInput } from './ChatInput';
 import { ExecutionStatusBar } from '../management/ExecutionStatusBar';
 import { PlanTimeline } from './PlanTimeline';
@@ -47,35 +45,6 @@ const StreamingMessage = memo(function StreamingMessage({ content }: { content: 
           <span className="tui-cursor" />
         </div>
       </div>
-    </div>
-  );
-});
-
-const SummaryDivider = memo(function SummaryDivider({
-  summary,
-  messageCount,
-}: {
-  summary: string;
-  messageCount: number;
-}) {
-  const [expanded, setExpanded] = useState(false);
-  return (
-    <div className="rounded-xl border border-amber-200/70 bg-amber-50/60 dark:border-amber-800/50 dark:bg-amber-900/10">
-      <button
-        type="button"
-        className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs select-none"
-        onClick={() => setExpanded((v) => !v)}
-      >
-        <FileText size={12} className="text-amber-500" />
-        <span className="font-medium text-amber-600 dark:text-amber-400">摘要</span>
-        <span className="text-gray-400">{messageCount} messages compressed</span>
-        <span className="ml-auto text-gray-400">{expanded ? '收起' : '展开'}</span>
-      </button>
-      {expanded && (
-        <div className="border-t border-amber-200/60 px-3 py-2 text-xs leading-relaxed text-gray-600 dark:border-amber-800/40 dark:text-gray-300">
-          {summary}
-        </div>
-      )}
     </div>
   );
 });
@@ -173,10 +142,27 @@ export function ChatArea() {
     setSubagentStack((stack) => stack.slice(0, -1));
   }, [subagentStack.length]);
 
-  // 仍在执行的调用显示在底部实时区；已落库的调用已进入时间线，不重复展示。
-  const pendingToolCalls = useMemo(
-    () => activeToolCalls.filter((tc) => tc.status === 'calling'),
+  // 仍在执行的调用转为实时时间线项，与已落库时间线合并后按轮次展示。
+  const liveToolItems = useMemo<TimelineToolItem[]>(
+    () =>
+      activeToolCalls
+        .filter((tc) => tc.status === 'calling')
+        .map((tc) => ({
+          kind: 'tool',
+          id: `live-${tc.id}`,
+          callId: tc.id,
+          name: tc.name.replace(/_/g, ' '),
+          args: tc.arguments ? JSON.stringify(tc.arguments) : '',
+          result: tc.result || '',
+          status: tc.status,
+          createdAt: '',
+        })),
     [activeToolCalls],
+  );
+
+  const turnBlocks = useMemo(
+    () => buildTurnBlocks([...timeline, ...liveToolItems]),
+    [timeline, liveToolItems],
   );
 
   const scrollToBottom = useCallback((behavior: ScrollBehavior = 'smooth') => {
@@ -333,55 +319,33 @@ export function ChatArea() {
           ) : (
             /* 单一时间线容器：历史消息、工具、子代理、摘要与流式实时内容统一排布，避免脱离时间线。 */
             <div className="space-y-3">
-              {timeline.map((item) => {
-                if (item.kind === 'message') {
-                  return <MessageBubble key={item.message.id} message={item.message} />;
-                }
-                if (item.kind === 'tool') {
-                  return (
-                    <ToolCallCard
-                      key={item.id}
-                      name={item.name}
-                      args={item.args}
-                      result={item.result}
-                      status={item.status}
-                      createdAt={item.createdAt}
-                    />
-                  );
-                }
-                if (item.kind === 'summary') {
-                  return (
-                    <SummaryDivider
-                      key={item.id}
-                      summary={item.summary}
-                      messageCount={item.messageCount}
-                    />
-                  );
-                }
-                return <SubagentCard key={item.id} item={item} onOpen={(it) => openSubagent(it, null)} />;
+              {turnBlocks.map((block, index) => {
+                const isLastBlock = index === turnBlocks.length - 1;
+                const showActivity = block.activity.length > 0 || (isLastBlock && isStreaming);
+                return (
+                  <Fragment key={block.id}>
+                    {block.user && (
+                      <MessageBubble key={block.user.message.id} message={block.user.message} />
+                    )}
+                    {showActivity && (
+                      <TurnActivity
+                        items={block.activity}
+                        active={isLastBlock && isStreaming}
+                        activeLabel={
+                          currentPhase ? phaseLabel(currentPhase) : '思考中…'
+                        }
+                        onOpenSubagent={(it) => openSubagent(it, null)}
+                      />
+                    )}
+                    {block.finalAssistant && (
+                      <MessageBubble
+                        key={block.finalAssistant.message.id}
+                        message={block.finalAssistant.message}
+                      />
+                    )}
+                  </Fragment>
+                );
               })}
-
-              {/* Phase indicator */}
-              {isStreaming && currentPhase && activeToolCalls.length === 0 && !streamingContent && (
-                <div className="flex items-center gap-2 px-1 py-2">
-                  <Loader2 size={12} className="animate-spin text-purple-500" />
-                  <span className="text-xs text-purple-500 dark:text-purple-400">
-                    {phaseLabel(currentPhase)}
-                  </span>
-                </div>
-              )}
-
-              {/* 正在执行的工具调用 */}
-              {isStreaming &&
-                pendingToolCalls.map((tc) => (
-                  <ToolCallCard
-                    key={tc.id}
-                    name={tc.name.replace(/_/g, ' ')}
-                    args={tc.arguments ? JSON.stringify(tc.arguments) : ''}
-                    result={tc.result || ''}
-                    status={tc.status}
-                  />
-                ))}
 
               {/* Streaming content */}
               {isStreaming && streamingContent && (

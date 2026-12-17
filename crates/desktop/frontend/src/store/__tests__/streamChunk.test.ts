@@ -80,3 +80,41 @@ describe('applyStreamChunk 正文与工具顺序', () => {
     expect(store.getState().messages?.[2].content).toBe('正文B');
   });
 });
+
+describe('applyStreamChunk 会话过滤', () => {
+  it('异会话分片完全不改变 state', () => {
+    const { store, apply } = setup();
+
+    apply({
+      content: '别的会话',
+      done: true,
+      phase: 'thinking',
+      session_id: 'other',
+      tool_calls: [{ id: 't1', name: 'read', status: 'completed', result: 'x' }],
+    });
+
+    const state = store.getState();
+    expect(state.streamingContent).toBe('');
+    expect(state.activeToolCalls).toEqual([]);
+    expect(state.messages).toEqual([]);
+    expect(state.currentPhase).toBeNull();
+    expect(state.isStreaming).toBe(true);
+  });
+
+  it('匹配 session_id 的分片正常处理', () => {
+    const { store, apply } = setup();
+
+    apply({ content: '正文', done: false, session_id: session.id });
+
+    expect(store.getState().streamingContent).toBe('正文');
+  });
+
+  it('缺 session_id 的分片仍正常处理', () => {
+    const { store, apply } = setup();
+
+    apply({ content: '正文', done: false, phase: 'tool' });
+
+    expect(store.getState().streamingContent).toBe('正文');
+    expect(store.getState().currentPhase).toBe('tool');
+  });
+});

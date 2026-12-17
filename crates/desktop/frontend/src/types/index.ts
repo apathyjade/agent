@@ -336,6 +336,8 @@ export interface ToolApprovalRequest {
 export interface StreamChunk {
   content: string;
   done: boolean;
+  /** 分片所属会话；缺省视为当前会话，异会话分片应被忽略。 */
+  session_id?: string;
   tool_calls?: Array<{
     id: string;
     name: string;

@@ -378,9 +378,9 @@ pub struct HarnessAppConfig {
 impl Default for HarnessAppConfig {
     fn default() -> Self {
         Self {
-            per_segment_turns: 12,
-            max_segments: 4,
-            total_turns: 40,
+            per_segment_turns: 40,
+            max_segments: 5,
+            total_turns: 200,
             wall_time_limit_secs: 0,
         }
     }
@@ -1031,14 +1031,14 @@ mod tests {
         // 旧配置没有 harness 段，必须按默认预算加载。
         let json = r#"{ "models": [], "enabled_tools": [], "intent": {} }"#;
         let config: AppConfig = serde_json::from_str(json).expect("旧配置必须能加载");
-        assert_eq!(config.harness.per_segment_turns, 12);
-        assert_eq!(config.harness.max_segments, 4);
-        assert_eq!(config.harness.total_turns, 40);
+        assert_eq!(config.harness.per_segment_turns, 40);
+        assert_eq!(config.harness.max_segments, 5);
+        assert_eq!(config.harness.total_turns, 200);
         assert_eq!(config.harness.wall_time_limit_secs, 0);
         let budget = config.harness.to_budget();
-        assert_eq!(budget.per_segment_turns, 12);
-        assert_eq!(budget.max_segments, 4);
-        assert_eq!(budget.total_turns, 40);
+        assert_eq!(budget.per_segment_turns, 40);
+        assert_eq!(budget.max_segments, 5);
+        assert_eq!(budget.total_turns, 200);
         assert_eq!(budget.wall_time_limit_secs, 0);
     }
 

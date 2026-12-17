@@ -48,6 +48,36 @@ export type TimelineItem =
   | TimelineSubagentItem
   | TimelineSummaryItem;
 
+/** 工具组内某工具名的调用次数。 */
+export interface ToolCount {
+  name: string;
+  count: number;
+}
+
+/** 连续工具调用合并后的展示项。 */
+export interface TimelineToolGroupItem {
+  kind: 'tool-group';
+  id: string;
+  calls: TimelineToolItem[];
+  counts: ToolCount[];
+  status: 'calling' | 'failed' | 'completed';
+}
+
+export type TurnActivityItem =
+  | TimelineMessageItem
+  | TimelineToolItem
+  | TimelineToolGroupItem
+  | TimelineSubagentItem
+  | TimelineSummaryItem;
+
+/** 以一条用户消息开头的轮次块。 */
+export interface TurnBlock {
+  id: string;
+  user: TimelineMessageItem | null;
+  activity: TurnActivityItem[];
+  finalAssistant: TimelineMessageItem | null;
+}
+
 interface CallInfo {
   name: string;
   args: string;
@@ -303,4 +333,99 @@ export function buildSessionTimeline(
   }
 
   return items;
+}
+
+/** 把连续的工具项合并为一个工具组，非工具项原样通过。 */
+export function groupConsecutiveTools(items: TimelineItem[]): TurnActivityItem[] {
+  const result: TurnActivityItem[] = [];
+  let i = 0;
+  while (i < items.length) {
+    const item = items[i];
+    if (item.kind !== 'tool') {
+      result.push(item);
+      i += 1;
+      continue;
+    }
+    const calls: TimelineToolItem[] = [];
+    while (i < items.length && items[i].kind === 'tool') {
+      calls.push(items[i] as TimelineToolItem);
+      i += 1;
+    }
+    const counts: ToolCount[] = [];
+    const countIndex = new Map<string, number>();
+    for (const call of calls) {
+      const existing = countIndex.get(call.name);
+      if (existing !== undefined) {
+        counts[existing].count += 1;
+      } else {
+        countIndex.set(call.name, counts.length);
+        counts.push({ name: call.name, count: 1 });
+      }
+    }
+    let status: TimelineToolGroupItem['status'] = 'completed';
+    if (calls.some((call) => call.status === 'calling')) {
+      status = 'calling';
+    } else if (
+      calls.some(
+        (call) =>
+          call.status === 'failed' ||
+          call.status === 'rejected' ||
+          call.status === 'policy_denied',
+      )
+    ) {
+      status = 'failed';
+    }
+    result.push({
+      kind: 'tool-group',
+      id: `tool-group-${calls[0].id}`,
+      calls,
+      counts,
+      status,
+    });
+  }
+  return result;
+}
+
+/** 按用户消息把时间线切分为轮次块，并提取每轮最后一条助手消息为最终回复。 */
+export function buildTurnBlocks(items: TimelineItem[]): TurnBlock[] {
+  const blocks: TurnBlock[] = [];
+  let user: TimelineMessageItem | null = null;
+  let pending: TimelineItem[] = [];
+
+  const flush = () => {
+    // 既无用户消息也无内容的空块不产出。
+    if (user === null && pending.length === 0) return;
+    let finalAssistant: TimelineMessageItem | null = null;
+    // 尾部可能紧跟摘要项：最后一条非摘要项若为助手正文，仍应作为本轮最终回复直接可见。
+    let lastNonSummary = pending.length - 1;
+    while (lastNonSummary >= 0 && pending[lastNonSummary].kind === 'summary') {
+      lastNonSummary -= 1;
+    }
+    const last = lastNonSummary >= 0 ? pending[lastNonSummary] : undefined;
+    if (last && last.kind === 'message' && last.message.role === 'assistant') {
+      finalAssistant = last;
+      pending = [...pending.slice(0, lastNonSummary), ...pending.slice(lastNonSummary + 1)];
+    }
+    const id = `turn-${user?.message.id ?? 'live'}-${blocks.length}`;
+    blocks.push({
+      id,
+      user,
+      activity: groupConsecutiveTools(pending),
+      finalAssistant,
+    });
+    user = null;
+    pending = [];
+  };
+
+  for (const item of items) {
+    if (item.kind === 'message' && item.message.role === 'user') {
+      flush();
+      user = item;
+      continue;
+    }
+    pending.push(item);
+  }
+  flush();
+
+  return blocks;
 }

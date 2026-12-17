@@ -20,6 +20,9 @@ pub struct StreamChunk {
     /// 当前阶段标识（如 `thinking` / `executing_tool` / `completed`），无阶段变化时为 `None`。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub phase: Option<String>,
+    /// 所属会话标识；用于前端按会话归集流式片段，未知时为 `None`。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
 }
 
 /// 一次工具调用的状态事件。
@@ -45,4 +48,34 @@ pub struct ToolCallEvent {
     /// 模型给出的参数；仅 `calling` 事件携带。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub arguments: Option<Value>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 构造一个只带会话标识的测试用 chunk。
+    fn chunk_with_session(session_id: Option<&str>) -> StreamChunk {
+        StreamChunk {
+            content: String::new(),
+            done: false,
+            tool_calls: None,
+            phase: None,
+            session_id: session_id.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn stream_chunk_serializes_session_id_when_present() {
+        let value = serde_json::to_value(chunk_with_session(Some("sess-1")))
+            .expect("StreamChunk 必须可序列化");
+        assert_eq!(value["session_id"], "sess-1");
+    }
+
+    #[test]
+    fn stream_chunk_omits_session_id_when_absent() {
+        let value = serde_json::to_value(chunk_with_session(None))
+            .expect("StreamChunk 必须可序列化");
+        assert!(value.get("session_id").is_none());
+    }
 }

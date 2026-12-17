@@ -1,6 +1,23 @@
 import { describe, expect, it } from 'vitest';
-import { buildSessionTimeline } from '../sessionTimeline';
+import {
+  buildSessionTimeline,
+  buildTurnBlocks,
+  groupConsecutiveTools,
+} from '../sessionTimeline';
+import type { TimelineItem, TimelineToolItem, TurnActivityItem } from '../sessionTimeline';
 import type { Message, Session } from '../../../types';
+
+function toolItem(id: string, name: string, status = 'completed'): TimelineToolItem {
+  return {
+    kind: 'tool',
+    id,
+    name,
+    args: '',
+    result: '',
+    status,
+    createdAt: '2026-01-01T00:00:00Z',
+  };
+}
 
 function msg(overrides: Partial<Message>): Message {
   return {
@@ -187,5 +204,112 @@ describe('buildSessionTimeline', () => {
     expect(subagents).toHaveLength(1);
     expect(subagents[0].kind === 'subagent' && subagents[0].report).toBe('旧回报内容');
     expect(timeline.some((item) => item.kind === 'message')).toBe(false);
+  });
+});
+
+describe('groupConsecutiveTools', () => {
+  it('合并连续工具项并按首次出现顺序计数与判定状态', () => {
+    const items: TimelineItem[] = [
+      toolItem('t1', 'read', 'completed'),
+      toolItem('t2', 'grep', 'calling'),
+      toolItem('t3', 'read', 'failed'),
+      { kind: 'message', message: msg({ id: 'a1', role: 'assistant', content: '中间' }) },
+      toolItem('t4', 'exec', 'policy_denied'),
+      toolItem('t5', 'exec', 'rejected'),
+    ];
+
+    const result = groupConsecutiveTools(items);
+
+    expect(result.map((item) => item.kind)).toEqual(['tool-group', 'message', 'tool-group']);
+    const first = result[0];
+    expect(first.kind === 'tool-group' && first.id).toBe('tool-group-t1');
+    if (first.kind === 'tool-group') {
+      expect(first.counts).toEqual([
+        { name: 'read', count: 2 },
+        { name: 'grep', count: 1 },
+      ]);
+      expect(first.status).toBe('calling');
+      // 合并后展开的单项顺序保持原顺序
+      expect(first.calls.map((call) => call.id)).toEqual(['t1', 't2', 't3']);
+    }
+    const second = result[2];
+    expect(second.kind === 'tool-group' && second.status).toBe('failed');
+  });
+
+  it('全部完成时状态为 completed', () => {
+    const result = groupConsecutiveTools([
+      toolItem('t1', 'read', 'completed'),
+      toolItem('t2', 'read', 'completed'),
+    ]);
+    expect(result).toHaveLength(1);
+    expect(result[0].kind === 'tool-group' && result[0].status).toBe('completed');
+  });
+});
+
+describe('buildTurnBlocks', () => {
+  it('按用户消息切轮并提取最后一条 assistant 为 finalAssistant', () => {
+    const items: TimelineItem[] = [
+      { kind: 'message', message: msg({ id: 'u1', role: 'user', content: '第一问' }) },
+      toolItem('t1', 'read'),
+      toolItem('t2', 'read'),
+      { kind: 'message', message: msg({ id: 'a1', role: 'assistant', content: '中间说明' }) },
+      { kind: 'summary', id: 'summary-s1', summary: '摘要', messageCount: 3, createdAt: '' },
+      { kind: 'subagent', id: 'subagent-c1', agent: 'explorer', goal: 'g', prompt: 'p', status: 'completed', childSessionId: null, childSession: null, report: null, createdAt: '' },
+      { kind: 'message', message: msg({ id: 'a2', role: 'assistant', content: '最终回答' }) },
+      { kind: 'message', message: msg({ id: 'u2', role: 'user', content: '第二问' }) },
+    ];
+
+    const blocks = buildTurnBlocks(items);
+
+    expect(blocks).toHaveLength(2);
+    const first = blocks[0];
+    expect(first.id).toBe('turn-u1-0');
+    expect(first.user?.message.id).toBe('u1');
+    expect(first.finalAssistant?.message.id).toBe('a2');
+    expect(first.activity.map((item) => item.kind)).toEqual([
+      'tool-group',
+      'message',
+      'summary',
+      'subagent',
+    ]);
+    const group = first.activity[0] as Extract<TurnActivityItem, { kind: 'tool-group' }>;
+    expect(group.counts).toEqual([{ name: 'read', count: 2 }]);
+
+    const second = blocks[1];
+    expect(second.id).toBe('turn-u2-1');
+    expect(second.user?.message.id).toBe('u2');
+    expect(second.finalAssistant).toBeNull();
+    expect(second.activity).toEqual([]);
+  });
+
+  it('最终助手回复后跟摘要项时仍提取为 finalAssistant', () => {
+    const blocks = buildTurnBlocks([
+      { kind: 'message', message: msg({ id: 'u1', role: 'user', content: '问' }) },
+      { kind: 'message', message: msg({ id: 'a1', role: 'assistant', content: '最终回答' }) },
+      { kind: 'summary', id: 'summary-s1', summary: '摘要', messageCount: 3, createdAt: '' },
+    ]);
+
+    expect(blocks).toHaveLength(1);
+    expect(blocks[0].finalAssistant?.message.id).toBe('a1');
+    expect(blocks[0].activity.map((item) => item.kind)).toEqual(['summary']);
+  });
+
+  it('首个用户消息之前的项归入 user 为 null 的块，空块不产出', () => {
+    const blocks = buildTurnBlocks([
+      toolItem('t1', 'read'),
+      { kind: 'message', message: msg({ id: 'u1', role: 'user', content: '问' }) },
+    ]);
+
+    expect(blocks).toHaveLength(2);
+    expect(blocks[0].id).toBe('turn-live-0');
+    expect(blocks[0].user).toBeNull();
+    expect(blocks[0].activity.map((item) => item.kind)).toEqual(['tool-group']);
+    expect(blocks[1].id).toBe('turn-u1-1');
+
+    // 首个项就是用户消息时不产出空的 live 块
+    const noLive = buildTurnBlocks([
+      { kind: 'message', message: msg({ id: 'u1', role: 'user', content: '问' }) },
+    ]);
+    expect(noLive.map((block) => block.id)).toEqual(['turn-u1-0']);
   });
 });

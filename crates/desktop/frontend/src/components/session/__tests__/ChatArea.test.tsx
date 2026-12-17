@@ -98,6 +98,7 @@ describe('ChatArea 子代理子页面切换', () => {
     const scroller = document.querySelector('.overflow-y-auto') as HTMLElement;
     scroller.scrollTop = 120;
 
+    await user.click(screen.getByRole('button', { name: /本轮活动/ }));
     await user.click(screen.getByRole('button', { name: '子代理调用记录：explorer' }));
 
     expect(screen.getByRole('button', { name: '返回主会话' })).toBeTruthy();
@@ -126,6 +127,7 @@ describe('ChatArea 子代理子页面切换', () => {
     const scroller = document.querySelector('.overflow-y-auto') as HTMLElement;
     scroller.scrollTop = 120;
 
+    await user.click(screen.getByRole('button', { name: /本轮活动/ }));
     await user.click(screen.getByRole('button', { name: '子代理调用记录：explorer' }));
     scroller.scrollTop = 0;
 
@@ -149,6 +151,7 @@ describe('ChatArea 子代理子页面切换', () => {
     const user = userEvent.setup();
     render(<ChatArea />);
 
+    await user.click(screen.getByRole('button', { name: /本轮活动/ }));
     await user.click(screen.getByRole('button', { name: '子代理调用记录：explorer' }));
     expect(screen.getByText('运行中')).toBeTruthy();
 
@@ -199,6 +202,7 @@ describe('ChatArea 子代理子页面切换', () => {
     const user = userEvent.setup();
     render(<ChatArea />);
 
+    await user.click(screen.getByRole('button', { name: /本轮活动/ }));
     await user.click(screen.getByRole('button', { name: '子代理调用记录：explorer' }));
     await user.click(screen.getByRole('button', { name: '子代理调用记录：fixer' }));
 
@@ -232,6 +236,7 @@ describe('ChatArea 子代理子页面切换', () => {
     const user = userEvent.setup();
     render(<ChatArea />);
 
+    await user.click(screen.getByRole('button', { name: /本轮活动/ }));
     await user.click(screen.getByRole('button', { name: '子代理调用记录：explorer' }));
     await user.click(screen.getByRole('button', { name: '子代理调用记录：fixer' }));
     expect(screen.queryByText('修复完成')).toBeNull();
@@ -255,5 +260,60 @@ describe('ChatArea 子代理子页面切换', () => {
     });
 
     await waitFor(() => expect(screen.getByText('修复完成')).toBeTruthy());
+  });
+
+  it('一轮内展示活动摘要并默认隐藏工具细节', async () => {
+    useStore.setState({
+      messages: [
+        userMessage('开始任务'),
+        {
+          id: 'tool-s1',
+          session_id: 's1',
+          role: 'tool',
+          tool_call_id: 'call-s1',
+          content: JSON.stringify({
+            name: 'shell',
+            args: { cmd: 'echo a.txt' },
+            result: '秘密结果',
+            status: 'completed',
+          }),
+          created_at: NOW,
+        },
+        {
+          id: 'tool-s2',
+          session_id: 's1',
+          role: 'tool',
+          tool_call_id: 'call-s2',
+          content: JSON.stringify({
+            name: 'shell',
+            args: { cmd: 'ls a.txt' },
+            result: '秘密结果2',
+            status: 'completed',
+          }),
+          created_at: NOW,
+        },
+        {
+          id: 'a-final',
+          session_id: 's1',
+          role: 'assistant',
+          content: '最终回复',
+          created_at: NOW,
+        },
+      ],
+      childSessions: [],
+    });
+    const user = userEvent.setup();
+    render(<ChatArea />);
+
+    expect(screen.getByText('最终回复')).toBeTruthy();
+    expect(screen.queryByText(/a\.txt/)).toBeNull();
+    expect(screen.queryByText(/秘密结果/)).toBeNull();
+    const header = screen.getByRole('button', { name: /本轮活动/ });
+    expect(header.textContent).toContain('2 个步骤');
+    expect(header.textContent).toContain('shell ×2');
+
+    await user.click(header);
+    expect(screen.getByText('工具调用 2 步')).toBeTruthy();
+    expect(screen.queryByText(/秘密结果/)).toBeNull();
   });
 });

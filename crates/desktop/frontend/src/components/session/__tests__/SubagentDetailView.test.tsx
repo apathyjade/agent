@@ -106,6 +106,11 @@ describe('SubagentDetailView', () => {
     expect(screen.getByText('定位入口')).toBeTruthy();
     expect(screen.getByText('最终结果')).toBeTruthy();
     expect(screen.getByText('子代理回复')).toBeTruthy();
+    expect(screen.getByText('工具调用 1 步')).toBeTruthy();
+    expect(screen.queryByText('read_file')).toBeNull();
+    expect(screen.queryByText('秘密结果')).toBeNull();
+
+    await user.click(screen.getByRole('button', { name: /工具调用 1 步/ }));
     expect(screen.getByText('read_file')).toBeTruthy();
     expect(screen.queryByText('秘密结果')).toBeNull();
 
@@ -204,5 +209,48 @@ describe('SubagentDetailView', () => {
     await waitFor(() => expect(fetchChildMessages).toHaveBeenCalledWith('c1'));
     await user.click(screen.getByRole('button', { name: '返回主会话' }));
     expect(onBack).toHaveBeenCalled();
+  });
+
+  it('运行中每 2000ms 轮询子会话消息', async () => {
+    vi.useFakeTimers();
+    try {
+      useStore.setState({
+        childMessagesBySession: { c1: [assistantMessage('子代理回复')] },
+      });
+      render(
+        <SubagentDetailView
+          item={makeItem({ status: 'running' })}
+          backLabel="返回主会话"
+          onBack={vi.fn()}
+          onOpenSubagent={vi.fn()}
+        />,
+      );
+      expect(fetchChildMessages).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(fetchChildMessages).toHaveBeenCalledWith('c1');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('已完成时不轮询子会话消息', async () => {
+    vi.useFakeTimers();
+    try {
+      useStore.setState({
+        childMessagesBySession: { c1: [assistantMessage('子代理回复')] },
+      });
+      render(
+        <SubagentDetailView
+          item={makeItem({ status: 'completed' })}
+          backLabel="返回主会话"
+          onBack={vi.fn()}
+          onOpenSubagent={vi.fn()}
+        />,
+      );
+      await vi.advanceTimersByTimeAsync(4000);
+      expect(fetchChildMessages).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

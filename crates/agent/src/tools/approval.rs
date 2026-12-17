@@ -204,6 +204,7 @@ fn emit_phase(events: &dyn EventSink, phase: &str) {
             done: false,
             tool_calls: None,
             phase: Some(phase.to_string()),
+            session_id: None,
         },
     );
 }

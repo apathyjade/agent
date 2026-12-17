@@ -43,9 +43,9 @@ pub struct HarnessBudget {
 impl Default for HarnessBudget {
     fn default() -> Self {
         Self {
-            per_segment_turns: 12,
-            max_segments: 4,
-            total_turns: 40,
+            per_segment_turns: 40,
+            max_segments: 5,
+            total_turns: 200,
             wall_time_limit_secs: 0,
         }
     }
@@ -539,8 +539,8 @@ mod tests {
             pending_todos: vec!["检查测试".into()],
             ..summary
         };
-        // 第 2、3 段仍未清完待办：继续自动续跑而不是停下。
-        for elapsed in [2u64, 3] {
+        // 第 2、3、4 段仍未清完待办：继续自动续跑而不是停下。
+        for elapsed in [2u64, 3, 4] {
             match t.on_segment(&second, elapsed) {
                 HarnessDecision::Continue { briefing } => {
                     assert!(briefing.contains("检查测试"));
@@ -548,8 +548,8 @@ mod tests {
                 other => panic!("expected continue, got {other:?}"),
             }
         }
-        // 第 4 段触及 max_segments：诚实收尾并列出未完成项。
-        match t.on_segment(&second, 4) {
+        // 第 5 段触及 max_segments：诚实收尾并列出未完成项。
+        match t.on_segment(&second, 5) {
             HarnessDecision::Finish { completed, text } => {
                 assert!(!completed);
                 assert!(text.contains("未完成"));
@@ -588,7 +588,11 @@ mod tests {
             t.on_segment(&second, 3),
             HarnessDecision::Continue { .. }
         ));
-        match t.on_segment(&second, 4) {
+        assert!(matches!(
+            t.on_segment(&second, 4),
+            HarnessDecision::Continue { .. }
+        ));
+        match t.on_segment(&second, 5) {
             HarnessDecision::Finish { completed, text } => {
                 assert!(!completed);
                 assert!(text.contains("shell 失败: permission denied"));
@@ -772,7 +776,17 @@ mod tests {
 
     #[test]
     fn next_segment_turns_is_clamped_to_remaining_total_budget() {
-        let mut t = HarnessTracker::new("目标", HarnessBudget::default());
+        let t = HarnessTracker::new("目标", HarnessBudget::default());
+        assert_eq!(t.next_segment_turns(), 40);
+
+        // 剩余总回合不足一个单段预算时按剩余量收紧。
+        let budget = HarnessBudget {
+            per_segment_turns: 12,
+            max_segments: 4,
+            total_turns: 40,
+            wall_time_limit_secs: 0,
+        };
+        let mut t = HarnessTracker::new("目标", budget);
         assert_eq!(t.next_segment_turns(), 12);
 
         let limit = SegmentSummary {
@@ -788,6 +802,17 @@ mod tests {
         t.on_segment(&limit, 3);
         assert_eq!(t.turns_used(), 36);
         assert_eq!(t.next_segment_turns(), 4);
+    }
+
+    #[test]
+    fn harness_budget_defaults_are_raised() {
+        let budget = HarnessBudget::default();
+        assert_eq!(budget.per_segment_turns, 40);
+        assert_eq!(budget.max_segments, 5);
+        assert_eq!(budget.total_turns, 200);
+        assert_eq!(budget.wall_time_limit_secs, 0);
+        let tracker = HarnessTracker::new("目标", budget);
+        assert_eq!(tracker.next_segment_turns(), 40);
     }
 
     #[test]
