@@ -55,7 +55,10 @@ export function ExecutionStatusBar() {
   // Get current step label
   const currentStepLabel = planProgress?.step_label ?? null;
   const totalSteps = activePlan.steps.length;
-  const completedSteps = planProgress?.completed_steps ?? 0;
+  // 无进度事件时按计划步骤的真实状态推导，避免永远显示 0/N。
+  const completedSteps =
+    planProgress?.completed_steps ??
+    activePlan.steps.filter((step) => step.status === 'completed').length;
 
   return (
     <div className={`flex items-center gap-2 px-3 py-1.5 border-b text-sm ${info.bg}`}>

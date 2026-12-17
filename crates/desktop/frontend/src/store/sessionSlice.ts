@@ -780,7 +780,44 @@ export const createSessionSlice: StateCreator<any, [], [], SessionSlice> = (set,
         isStreaming: false,
         executionStatus: { type: 'failed', step_index: 0, error: String(err) },
       });
+      return;
     }
+
+    // 执行流正常结束：后端已落计划终态，前端必须同步收尾，否则状态栏会一直停在「执行中」。
+    // （`plan_progress` 事件在统一回合入口重构后已不再发出。）
+    let plan = get().activePlan;
+    try {
+      plan = (await api.getPlanDetail(planId))?.plan ?? plan;
+    } catch (err) {
+      console.error('Failed to refresh plan after execution:', err);
+    }
+    // 会话已切换：迟到的收尾不能写到新会话界面。
+    if (get().currentSession?.id !== currentSession.id) return;
+    if (plan?.status === 'cancelled') {
+      set({ activePlan: null, executionStatus: { type: 'idle' }, planProgress: null });
+      return;
+    }
+    if (plan?.status === 'failed') {
+      const failedIndex = plan.steps.findIndex(
+        (step: ExecutionPlan['steps'][number]) => step.status === 'failed',
+      );
+      set({
+        activePlan: plan,
+        executionStatus: {
+          type: 'failed',
+          step_index: Math.max(failedIndex, 0),
+          error: plan.steps[failedIndex]?.error ?? '计划执行失败',
+        },
+      });
+      return;
+    }
+    set({
+      activePlan: plan,
+      executionStatus: {
+        type: 'completed',
+        finished_at: plan?.finished_at ?? new Date().toISOString(),
+      },
+    });
   },
 
   cancelPlanConfirmation: async () => {

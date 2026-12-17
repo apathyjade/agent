@@ -424,6 +424,59 @@ describe('sessionSlice plan confirmation', () => {
     expect(store.getState().executionStatus.type).toBe('failed');
   });
 
+  it('计划执行流正常结束后退出运行态并同步计划终态', async () => {
+    apiMock.decomposeMessage.mockResolvedValue({
+      plan_id: 'plan-1',
+      intents: [
+        {
+          intent_id: 'test.a',
+          intent_name: '排查修复',
+          instruction: '排查登录失败',
+          confidence: 0.9,
+          uncertain: false,
+          allowed_tools: [],
+          model_id: null,
+          max_iterations: null,
+          path: 'fast',
+          probe_evidence: null,
+        },
+      ],
+      confidence: 0.9,
+      uncertain: false,
+      unavailable: false,
+    });
+    apiMock.getPlanDetail
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({
+        plan: {
+          id: 'plan-1',
+          session_id: 'session-1',
+          source: { type: 'dynamic', goal: '排查登录失败', generated_by: 'decomposer' },
+          steps: [
+            {
+              id: 'step-1',
+              label: '排查修复',
+              execution: { type: 'agent_task', instruction: '排查登录失败' },
+              status: 'completed',
+            },
+          ],
+          status: 'completed',
+          created_at: '2026-12-17T00:00:00Z',
+          finished_at: '2026-12-17T00:01:00Z',
+        },
+        step_records: [],
+      });
+    apiMock.executePlanStream.mockResolvedValue('done');
+
+    const { store } = testStore();
+    seedSession(store);
+    await store.getState().requestPlan('排查登录失败');
+    await store.getState().confirmPlan();
+
+    expect(store.getState().executionStatus.type).toBe('completed');
+    expect(store.getState().activePlan?.steps[0].status).toBe('completed');
+  });
+
   it('切换会话时回填待答澄清提示', async () => {
     apiMock.getSession.mockResolvedValue({
       id: 'session-1',
