@@ -1,9 +1,10 @@
 ---
 type: task
-status: 进行中
+status: 待验收
 req: "[[prd/execution-turn-budget-batching]]"
 id: execution-turn-budget-batching#1
 change: execution-turn-budget-batching
+verified: 09e3937
 ---
 # 共享 DAG 回合预算并按批输出工具调用
 
