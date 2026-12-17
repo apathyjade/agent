@@ -17,6 +17,13 @@ use agent_features::mcp::config::McpServerConfig;
 use agent_llm::catalog::{ClientKind, ProviderSpec};
 use agent_llm::model::ModelConfig;
 
+/// 该 base URL 是否指向 OpenCode 网关（Zen / Go）。
+fn is_opencode_url(url: &str) -> bool {
+    url.trim()
+        .to_ascii_lowercase()
+        .contains("opencode.ai")
+}
+
 /// 系统默认模型 / 功能模型的引用：provider id + 发给 provider 的模型名。
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ModelRef {
@@ -63,10 +70,20 @@ pub struct ProviderConfig {
 
 impl ProviderConfig {
     /// 实际生效的客户端协议：配置覆盖 → 预设 → OpenAI 兼容兜底。
+    ///
+    /// 旧配置可能把 OpenCode Go 存成 `openai-compatible` + opencode.ai 地址；
+    /// 这里按 base URL 识别为 [`ClientKind::OpenCodeGo`]，否则请求缺少
+    /// `x-opencode-session` 会被网关以 400 拒绝。
     pub fn resolved_client(&self) -> ClientKind {
-        self.client
+        let client = self
+            .client
             .or_else(|| ProviderSpec::find(&self.id).map(|spec| spec.client))
-            .unwrap_or(ClientKind::OpenAiCompatible)
+            .unwrap_or(ClientKind::OpenAiCompatible);
+        if client == ClientKind::OpenAiCompatible && is_opencode_url(&self.base_url) {
+            ClientKind::OpenCodeGo
+        } else {
+            client
+        }
     }
 
     /// 展示名：自定义名 → 预设 label → id。
@@ -859,7 +876,8 @@ impl AppConfig {
 
 #[cfg(test)]
 mod tests {
-    use super::{AppConfig, IntentAppConfig};
+    use super::{AppConfig, IntentAppConfig, ProviderConfig};
+    use agent_llm::catalog::ClientKind;
 
     #[test]
     fn intent_config_defaults_are_conservative() {
@@ -869,6 +887,28 @@ mod tests {
         assert!(!cfg.per_turn_routing);
         assert_eq!(cfg.clarify_max_rounds, 3);
         assert_eq!(cfg.route_timeout_ms, 3000);
+    }
+
+    #[test]
+    fn opencode_go_url_resolves_to_native_client() {
+        // 旧配置把它存成了 openai-compatible + opencode.ai 地址；必须按地址
+        // 识别为原生 OpenCode Go，否则请求缺少 x-opencode-session 被 400 拒绝。
+        let mut provider = ProviderConfig {
+            id: "opencode-go".to_string(),
+            name: String::new(),
+            client: Some(ClientKind::OpenAiCompatible),
+            api_key: String::new(),
+            base_url: "https://opencode.ai/inference/go/openai/v1/chat/completions".to_string(),
+            headers: Default::default(),
+            enabled: true,
+            models: Vec::new(),
+            models_fetched_at: None,
+        };
+        assert_eq!(provider.resolved_client(), ClientKind::OpenCodeGo);
+
+        // 其它地址保持原协议不变。
+        provider.base_url = "https://api.deepseek.com/v1/chat/completions".to_string();
+        assert_eq!(provider.resolved_client(), ClientKind::OpenAiCompatible);
     }
 
     #[test]
