@@ -17,7 +17,6 @@ import * as api from '../../api/intent';
 import type { IntentDomainInfo, IntentInfo, IntentInput, RoutingConfig } from '../../api/intent';
 import { listInstalledSkills, listMcpConnections } from '../../api/management';
 import { ManagerPageLayout } from '../common/ManagerPageLayout';
-import { RouteTracePanel } from './RouteTracePanel';
 
 // ── Constants ──
 
