@@ -1,6 +1,6 @@
 ---
 type: task
-status: 已完成
+status: 已归档
 req: "[[prd/execution-turn-budget-batching]]"
 id: execution-turn-budget-batching#1
 change: execution-turn-budget-batching
