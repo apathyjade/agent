@@ -1,9 +1,11 @@
 ---
 type: task
-status: 进行中
+status: 已归档
 req: "[[prd/task-executor-split]]"
 id: task-executor-split#1
 change: task-executor-split
+verified: bfb1d8a
+completed: 2026-12-17
 ---
 # 任务执行器拆分（todo / dag）
 
