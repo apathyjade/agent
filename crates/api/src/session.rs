@@ -1354,7 +1354,7 @@ pub(crate) fn build_turn_intent_context(
         block.push_str("\n[可用意图] 当前领域没有已启用的意图，拆解任务时无需标注 intent_id。");
     } else {
         block.push_str(
-            "\n[可用意图] 拆解任务时，为每个 plan_dag 节点 / todo_write 条目填写 intent_id 标注所属意图，只能从以下 id 中选择：",
+            "\n[可用意图] 拆解任务时，为每个 plan_dag 节点 / todo_write 条目按任务内容匹配一个意图并填写 intent_id；能匹配就填，没有任何匹配的意图就留空，不要编造 id。只能从以下 id 中选择：",
         );
         for intent in intents {
             block.push_str(&format!("\n- {}：{}", intent.id, intent.name.trim()));
@@ -4126,6 +4126,7 @@ mod tests {
         assert!(block.contains("写代码相关任务"));
         assert!(block.contains("[可用意图]"));
         assert!(block.contains("intent_id"));
+        assert!(block.contains("留空"));
         assert!(block.contains("实现一个功能"));
         assert!(block.contains("be strict"));
         assert!(block.contains("test.other"));
