@@ -1,9 +1,12 @@
 ---
 type: task
-status: 进行中
+status: 已归档
 req: "[[prd/thinking-chain-and-multi-agent]]"
 id: turn-activity-display#1
 change: turn-activity-display
+progress: 13/13
+verified: 8f49d14
+completed: 2026-12-17
 ---
 # 聚合会话轮次展示并隔离子代理事件
 
