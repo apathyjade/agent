@@ -4,6 +4,7 @@
 //! 都在这里完成，`dispatch` 只负责按方法名路由。
 
 pub mod agents;
+pub mod clarification;
 pub mod execution;
 pub mod intent;
 pub mod lifecycle;

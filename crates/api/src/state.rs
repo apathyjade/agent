@@ -74,6 +74,8 @@ pub struct AppState {
     pub lifecycle: LifecycleManager,
     /// 人工确认通道，供 `respond_tool_approval` 命令使用。
     pub approval: Arc<agent_engine::tools::approval::ToolApprovalService>,
+    /// 澄清通道，供 `clarification.respond` 与 `ask_user` 工具共享。
+    pub clarification: Arc<agent_engine::clarify::ClarificationBroker>,
     /// 回合日志收集器：回合进行中只存内存，回合结束才落库。
     pub turn_logs: Arc<TurnLogBook>,
     /// LLM 原文留痕收集器：与 `turn_logs` 同生命周期，供各调用点投递。
@@ -124,6 +126,10 @@ impl AppState {
         let approval = Arc::new(agent_engine::tools::approval::ToolApprovalService::new(
             events.clone(),
             agent_llm::provider::ToolPolicy::default(),
+        ));
+        // 澄清通道：工具（`ask_user`）与 RPC 回复入口共享同一个 broker。
+        let clarification = Arc::new(agent_engine::clarify::ClarificationBroker::new(
+            events.clone(),
         ));
         let mut providers = ProviderRegistry::new_with_approval(&models, Some(approval.clone()));
         // 兜底模型只认系统设置；未配置时保持为空，不再猜「第一个可用模型」。
@@ -236,6 +242,7 @@ impl AppState {
             toolchain,
             lifecycle,
             approval,
+            clarification,
             turn_logs,
             llm_traces,
             agents,

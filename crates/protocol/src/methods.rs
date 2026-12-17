@@ -230,6 +230,8 @@ pub const TOOL_TOGGLE: &str = "tool.toggle_tool";
 pub const TOOL_RESET: &str = "tool.reset_tools";
 /// 回复一次工具审批请求。
 pub const TOOL_RESPOND_APPROVAL: &str = "tool.respond_tool_approval";
+/// 回复一次澄清请求。
+pub const CLARIFICATION_RESPOND: &str = "clarification.respond";
 
 /// 列出后台 shell 进程。
 pub const SHELL_LIST_PROCESSES: &str = "shell.list_processes";

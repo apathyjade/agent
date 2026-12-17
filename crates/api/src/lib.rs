@@ -6,6 +6,7 @@
 
 pub mod agents;
 pub mod bootstrap;
+pub mod clarification;
 pub mod config;
 pub mod dag_runner;
 pub mod intent;

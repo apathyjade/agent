@@ -15,7 +15,8 @@ use agent_protocol::methods;
 
 use crate::methods::session as session_methods;
 use crate::methods::{
-    agents as agents_methods, intent as intent_methods, lifecycle as lifecycle_methods,
+    agents as agents_methods, clarification as clarification_methods, intent as intent_methods,
+    lifecycle as lifecycle_methods,
     mcp as mcp_methods,
     memory as memory_methods, model as model_methods, persona as persona_methods,
     project as project_methods, project_env as project_env_methods,
@@ -383,6 +384,9 @@ impl Server {
             methods::TOOL_RESET => tool_methods::reset_tools(&self.state, &request.params).await,
             methods::TOOL_RESPOND_APPROVAL => {
                 tool_methods::respond_tool_approval(&self.state, &request.params).await
+            }
+            methods::CLARIFICATION_RESPOND => {
+                clarification_methods::respond(&self.state, &request.params).await
             }
             methods::SHELL_LIST_PROCESSES => {
                 tool_methods::list_shell_processes(&self.state, &request.params).await
