@@ -1,10 +1,12 @@
 ---
 type: task
-status: 待办
+status: 已归档
 req: "[[prd/intent-per-turn-clarification]]"
 id: clarification-flow#1
 change: clarification-flow
-progress: 0/8
+progress: 8/8
+verified: 2519f25
+completed: 2026-12-18
 ---
 # 可复用澄清流程（ask_user）
 
