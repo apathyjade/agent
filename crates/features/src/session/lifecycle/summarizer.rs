@@ -97,7 +97,7 @@ pub async fn maybe_generate_summary(
 
     let provider = lifecycle.providers.lock().await;
     let p = provider.get(&actual_model)?;
-    let summary_text = p.prompt("", &prompt).await?;
+    let summary_text = p.prompt("", &prompt, Some(session_id)).await?;
     let summary_text = summary_text.trim().to_string();
     let summary_tokens = agent_engine::fast_loop::estimate_tokens(&summary_text) as i32;
 

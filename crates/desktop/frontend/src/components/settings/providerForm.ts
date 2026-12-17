@@ -11,6 +11,7 @@ export type HeaderRow = { key: string; value: string };
 /** 协议下拉选项（与后端 ClientKind 序列化名一致）。 */
 export const CLIENT_KIND_OPTIONS: Array<{ value: string; label: string }> = [
   { value: 'openai-compatible', label: 'OpenAI 兼容' },
+  { value: 'opencode-go', label: 'OpenCode Go' },
   { value: 'openai', label: 'OpenAI' },
   { value: 'anthropic', label: 'Anthropic' },
   { value: 'gemini', label: 'Gemini' },

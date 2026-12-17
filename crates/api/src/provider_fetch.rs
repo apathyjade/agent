@@ -44,13 +44,14 @@ pub fn normalize_models(client: ClientKind, body: &Value) -> Vec<CachedModel> {
             .and_then(Value::as_array)
             .map(|arr| pick(arr, "name", None))
             .unwrap_or_default(),
-        // OpenAI / Anthropic / Groq / DeepSeek / Moonshot / OpenAiCompatible 都用 `data[].id`。
+        // OpenAI / Anthropic / Groq / DeepSeek / Moonshot / OpenAiCompatible / OpenCodeGo 都用 `data[].id`。
         ClientKind::OpenAi
         | ClientKind::Anthropic
         | ClientKind::Groq
         | ClientKind::DeepSeek
         | ClientKind::Moonshot
-        | ClientKind::OpenAiCompatible => body
+        | ClientKind::OpenAiCompatible
+        | ClientKind::OpenCodeGo => body
             .get("data")
             .and_then(Value::as_array)
             .map(|arr| pick(arr, "id", None))
@@ -128,7 +129,8 @@ pub async fn fetch_models(
         | ClientKind::Groq
         | ClientKind::DeepSeek
         | ClientKind::Moonshot
-        | ClientKind::OpenAiCompatible => {
+        | ClientKind::OpenAiCompatible
+        | ClientKind::OpenCodeGo => {
             let url = format!("{}/models", openai_models_base(effective));
             client.get(url).bearer_auth(api_key)
         }

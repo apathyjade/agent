@@ -40,7 +40,7 @@ use serde_json::Value;
 
 use rig::agent::{AgentBuilder, MultiTurnStreamItem, StreamingResult};
 use rig::completion::message::{ToolChoice, ToolName};
-use rig::completion::{CompletionRequest, Message, ToolDefinition};
+use rig::completion::{CompletionRequest, GenerationOptions, Message, ToolDefinition};
 use rig::driver::DynModel;
 use rig::operation::Completion;
 use rig::streaming::{Item, StreamEvent};
@@ -120,11 +120,12 @@ impl ProviderBox for RigProvider {
         &self.model_id
     }
 
-    async fn prompt(&self, preamble: &str, prompt: &str) -> Result<String> {
+    async fn prompt(&self, preamble: &str, prompt: &str, session_id: Option<&str>) -> Result<String> {
         let agent = self.agent(preamble).build();
 
         agent
             .prompt(Message::user(prompt))
+            .options(generation_options(session_id))
             .await
             .map(|response| response.output())
             .map_err(|e| AppError::Provider(format!("Rig prompt error: {}", e)))
@@ -137,6 +138,7 @@ impl ProviderBox for RigProvider {
         tool_name: &str,
         parameters: Value,
         force: bool,
+        session_id: Option<&str>,
     ) -> Result<Value> {
         let name = ToolName::new(tool_name)
             .map_err(|_| AppError::Provider("tool name cannot be empty".to_string()))?;
@@ -154,7 +156,8 @@ impl ProviderBox for RigProvider {
                 "把用户消息绑定到零个或多个候选意图。",
                 parameters,
             ))
-            .tool_choice(tool_choice);
+            .tool_choice(tool_choice)
+            .options(generation_options(session_id));
 
         let response = self
             .model
@@ -180,14 +183,20 @@ impl ProviderBox for RigProvider {
         preamble: &str,
         prompt: &str,
         history: &mut Vec<Message>,
+        session_id: Option<&str>,
     ) -> Result<String> {
         let agent = self.agent(preamble).build();
 
-        agent
-            .chat(Message::user(prompt), history)
+        // 用 runner 形式（而非 `Agent::chat`）才能携带生成选项；语义与
+        // `Agent::chat` 相同：历史只读输入，跑完把提交的消息追加回历史。
+        let response = agent
+            .prompt(Message::user(prompt))
+            .history(history.iter().cloned())
+            .options(generation_options(session_id))
             .await
-            .map(|response| response.output())
-            .map_err(|e| AppError::Provider(format!("Rig chat error: {}", e)))
+            .map_err(|e| AppError::Provider(format!("Rig chat error: {}", e)))?;
+        history.extend(response.messages.iter().cloned());
+        Ok(response.output())
     }
 
     async fn prompt_with_tools(
@@ -196,6 +205,7 @@ impl ProviderBox for RigProvider {
         prompt: &str,
         tools: ToolRuntime,
         max_turns: usize,
+        session_id: Option<&str>,
     ) -> Result<TurnOutcome> {
         let state = shared_state();
         let agent = self
@@ -210,6 +220,7 @@ impl ProviderBox for RigProvider {
             .tool_concurrency(TOOL_CONCURRENCY)
             .max_invalid_tool_call_retries(INVALID_CALL_RETRIES)
             .max_consecutive_malformed_tool_calls(MALFORMED_CALL_LIMIT)
+            .options(generation_options(session_id))
             .run()
             .await
             .map_err(|e| AppError::Provider(format!("Rig agent error: {}", e)))?;
@@ -224,6 +235,7 @@ impl ProviderBox for RigProvider {
         history: &[Message],
         tools: ToolRuntime,
         max_turns: usize,
+        session_id: Option<&str>,
     ) -> Result<TurnOutcome> {
         let state = shared_state();
         let agent = self
@@ -237,6 +249,7 @@ impl ProviderBox for RigProvider {
             .max_invalid_tool_call_retries(INVALID_CALL_RETRIES)
             .max_consecutive_malformed_tool_calls(MALFORMED_CALL_LIMIT)
             .history(history.to_vec())
+            .options(generation_options(session_id))
             .run()
             .await
             .map_err(|e| AppError::Provider(format!("Rig agent error: {}", e)))?;
@@ -248,9 +261,15 @@ impl ProviderBox for RigProvider {
         &self,
         preamble: &str,
         prompt: &str,
+        session_id: Option<&str>,
     ) -> Result<BoxStream<'static, Result<String>>> {
         let agent = self.agent(preamble).build();
-        Ok(box_stream(agent.prompt(Message::user(prompt)).stream()))
+        Ok(box_stream(
+            agent
+                .prompt(Message::user(prompt))
+                .options(generation_options(session_id))
+                .stream(),
+        ))
     }
 
     async fn stream_with_tools(
@@ -260,6 +279,7 @@ impl ProviderBox for RigProvider {
         history: &[Message],
         tools: ToolRuntime,
         max_turns: usize,
+        session_id: Option<&str>,
     ) -> Result<StreamingResult> {
         let state = shared_state();
         let agent = self.agent_with_tools(preamble, tools, state).build();
@@ -269,8 +289,19 @@ impl ProviderBox for RigProvider {
             .tool_concurrency(TOOL_CONCURRENCY)
             .max_invalid_tool_call_retries(INVALID_CALL_RETRIES)
             .max_consecutive_malformed_tool_calls(MALFORMED_CALL_LIMIT)
-            .history(history.to_vec());
+            .history(history.to_vec())
+            .options(generation_options(session_id));
         Ok(runner.stream())
+    }
+}
+
+/// 把会话 ID 映射为 Rig 生成选项：同一对话的请求按同一 key 路由并复用提示缓存。
+///
+/// `None` 时返回默认选项，由 Rig 在需要时自行生成会话 ID。
+fn generation_options(session_id: Option<&str>) -> GenerationOptions {
+    match session_id {
+        Some(id) => GenerationOptions::new().cache_key(id),
+        None => GenerationOptions::default(),
     }
 }
 
@@ -427,6 +458,17 @@ pub fn create_rig_provider_with_approval(
             )))
         }
 
+        // OpenCode Go：Rig 原生模板会随请求发送 `x-opencode-session` 会话头，
+        // 缺该头时网关返回 400 MissingSessionID。`.completion` 按模型目录选 wire。
+        ClientKind::OpenCodeGo => {
+            let client = rig::providers::opencode::go_new(model.api_key.clone());
+            Ok(Box::new(RigProvider::new_with_approval(
+                client.completion(model_id.clone()),
+                model.name.clone(),
+                approval.clone(),
+            )))
+        }
+
         // OpenAI 兼容供应商：Zhipu、SiliconFlow、LMStudio、Custom
         //
         // 这些用 Rig 的 OpenAI **Chat Completions** client（端点
@@ -537,6 +579,37 @@ mod tests {
             outcome.decisions.get("call_2"),
             Some(&ToolCallStatus::Failed)
         );
+    }
+
+    #[test]
+    fn generation_options_maps_session_id_to_cache_key() {
+        assert_eq!(
+            generation_options(Some("s-1")).cache_key.as_deref(),
+            Some("s-1")
+        );
+        assert!(generation_options(None).cache_key.is_none());
+        assert_eq!(generation_options(None), GenerationOptions::default());
+    }
+
+    #[test]
+    fn opencode_go_provider_builds_from_native_client() {
+        let model = ModelConfig {
+            id: "opencode-go-default".into(),
+            name: "deepseek-v4.1-flash".into(),
+            display_name: "OpenCode Go".into(),
+            provider: "opencode-go".into(),
+            client: ClientKind::OpenCodeGo,
+            headers: Default::default(),
+            api_key: "test-key".into(),
+            base_url: None,
+            is_default: true,
+            enabled: true,
+            context_window: None,
+            max_tokens: None,
+        };
+
+        let provider = create_rig_provider(&model).expect("opencode-go provider 应能构建");
+        assert_eq!(provider.model_id(), "deepseek-v4.1-flash");
     }
 
     #[test]

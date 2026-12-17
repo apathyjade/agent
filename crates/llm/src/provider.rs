@@ -239,7 +239,15 @@ pub trait ProviderBox: Send + Sync {
     fn model_id(&self) -> &str;
 
     /// 单轮 prompt —— 系统前言 + 用户文本 → 助手文本。
-    async fn prompt(&self, preamble: &str, prompt: &str) -> Result<String>;
+    ///
+    /// `session_id` 用于提示缓存路由：供应商支持时映射为 Rig 的
+    /// `GenerationOptions::cache_key`；无会话上下文传 `None`（以下各方法同）。
+    async fn prompt(
+        &self,
+        preamble: &str,
+        prompt: &str,
+        session_id: Option<&str>,
+    ) -> Result<String>;
 
     /// 单轮工具调用通道：只取模型返回的工具参数，不执行工具本身。
     ///
@@ -253,6 +261,7 @@ pub trait ProviderBox: Send + Sync {
         tool_name: &str,
         parameters: Value,
         force: bool,
+        session_id: Option<&str>,
     ) -> Result<Value>;
 
     /// 带对话历史的多轮 chat。
@@ -261,6 +270,7 @@ pub trait ProviderBox: Send + Sync {
         preamble: &str,
         prompt: &str,
         history: &mut Vec<Message>,
+        session_id: Option<&str>,
     ) -> Result<String>;
 
     /// 支持工具的单轮 prompt。
@@ -271,6 +281,7 @@ pub trait ProviderBox: Send + Sync {
         prompt: &str,
         tools: ToolRuntime,
         max_turns: usize,
+        session_id: Option<&str>,
     ) -> Result<TurnOutcome>;
 
     /// 支持工具的多轮 chat。
@@ -285,6 +296,7 @@ pub trait ProviderBox: Send + Sync {
         history: &[Message],
         tools: ToolRuntime,
         max_turns: usize,
+        session_id: Option<&str>,
     ) -> Result<TurnOutcome>;
 
     /// 流式单轮 prompt（不带工具）。
@@ -292,6 +304,7 @@ pub trait ProviderBox: Send + Sync {
         &self,
         preamble: &str,
         prompt: &str,
+        session_id: Option<&str>,
     ) -> Result<BoxStream<'static, Result<String>>>;
 
     /// 支持工具的流式 prompt。产出原始 agent 流元素（文本增量、工具调用、工具
@@ -303,6 +316,7 @@ pub trait ProviderBox: Send + Sync {
         history: &[Message],
         tools: ToolRuntime,
         max_turns: usize,
+        session_id: Option<&str>,
     ) -> Result<StreamingResult>;
 }
 

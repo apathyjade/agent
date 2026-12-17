@@ -68,7 +68,7 @@ schemars = "1.2"    # JSON Schema derive（匹配 Rig 内部版本）
 
 ### Provider 映射
 
-11 个 provider 全部经 Rig 驱动：`openai` / `anthropic` / `groq` / `deepseek` / `ollama` / `moonshot` 用同名客户端；`google` → `rig::providers::gemini`；`zhipu` / `siliconflow` / `lmstudio` / `custom` 复用 `openai` 客户端并切换 base_url（后两者本地、无需 key）。
+12 个 provider 全部经 Rig 驱动：`openai` / `anthropic` / `groq` / `deepseek` / `ollama` / `moonshot` 用同名客户端；`google` → `rig::providers::gemini`；`opencode-go` → `rig::providers::opencode`（`go_new`，请求自带 `x-opencode-session` 会话头）；`zhipu` / `siliconflow` / `lmstudio` / `custom` 复用 `openai` 客户端并切换 base_url（后两者本地、无需 key）。
 
 ### 核心能力
 

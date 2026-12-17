@@ -333,6 +333,7 @@ export function SettingsPage() {
       ollama: 'bg-gray-100 text-gray-700 dark:bg-gray-700/60 dark:text-gray-300',
       lmstudio: 'bg-pink-100 text-pink-700 dark:bg-pink-900/30 dark:text-pink-400',
       llamacpp: 'bg-teal-100 text-teal-700 dark:bg-teal-900/30 dark:text-teal-400',
+      'opencode-go': 'bg-sky-100 text-sky-700 dark:bg-sky-900/30 dark:text-sky-400',
     };
     return colors[providerId] || 'bg-gray-100 text-gray-700 dark:bg-gray-700/60 dark:text-gray-300';
   };
@@ -347,6 +348,10 @@ export function SettingsPage() {
     zhipu: { hint: '智谱开放平台 API Key，如使用自定义网关请修改 Base URL' },
     moonshot: { hint: '月之暗面开放平台 API Key' },
     siliconflow: { hint: '硅基流动 API Key，支持多种开源模型' },
+    'opencode-go': {
+      hint: 'OpenCode Go 订阅（opencode.ai），Base URL 默认 https://opencode.ai/inference/go',
+      docs: 'https://opencode.ai',
+    },
     ollama: { hint: '本地 Ollama 服务，无需 API Key', docs: 'http://localhost:11434' },
     lmstudio: { hint: '本地 LM Studio 服务，无需 API Key', docs: 'http://localhost:1234' },
     llamacpp: {

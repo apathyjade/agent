@@ -64,7 +64,8 @@ impl OverviewModel for DefaultOverviewModel {
         };
         let result = tokio::time::timeout(
             Duration::from_secs(DEFAULT_MODEL_TIMEOUT_SECS),
-            provider.prompt(&system_prompt, &user_prompt),
+            // 概览生成没有会话上下文，不设缓存路由键。
+            provider.prompt(&system_prompt, &user_prompt, None),
         )
         .await
         .map_err(|_| "Overview model call timed out".to_string())?;

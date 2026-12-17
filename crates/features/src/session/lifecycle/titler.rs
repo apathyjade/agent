@@ -63,7 +63,7 @@ pub async fn maybe_generate_title(
 
     let provider = lifecycle.providers.lock().await;
     let p = provider.get(&actual_model)?;
-    let title = p.prompt("", &prompt).await?;
+    let title = p.prompt("", &prompt, Some(session_id)).await?;
     let title = title.trim().trim_matches('"').to_string();
     if !title.is_empty() {
         let db = lifecycle.db.lock().await;

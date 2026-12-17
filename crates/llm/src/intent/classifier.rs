@@ -56,6 +56,9 @@ pub enum DecomposeOutcome {
 }
 
 /// 上下文感知的拆解器边界，可在测试中注入替身。
+///
+/// `session_id` 用于提示缓存路由（最终映射为供应商请求的 `cache_key`）；
+/// 无会话上下文传 `None`。
 #[async_trait::async_trait]
 pub trait IntentDecomposer: Send + Sync {
     async fn decompose(
@@ -63,12 +66,18 @@ pub trait IntentDecomposer: Send + Sync {
         message: &str,
         recent_messages: &[Message],
         candidates: &[IntentRecord],
+        session_id: Option<&str>,
     ) -> DecomposeOutcome;
 
     /// 第二级路由：在候选资源里挑出本回合要用的子集。
     ///
     /// 默认实现不参与收窄，因此既有测试替身无需改动；只有真实 LLM 实现覆盖它。
-    async fn narrow_scope(&self, _message: &str, _resources: &[CatalogTool]) -> Option<ScopeDraft> {
+    async fn narrow_scope(
+        &self,
+        _message: &str,
+        _resources: &[CatalogTool],
+        _session_id: Option<&str>,
+    ) -> Option<ScopeDraft> {
         None
     }
 
@@ -83,16 +92,22 @@ pub trait IntentDecomposer: Send + Sync {
         recent_messages: &[Message],
         candidates: &[IntentRecord],
         clarify: Option<&ClarifyContext>,
+        session_id: Option<&str>,
     ) -> DecomposeOutcome {
         let _ = clarify;
-        self.decompose(message, recent_messages, candidates).await
+        self.decompose(message, recent_messages, candidates, session_id)
+            .await
     }
 
     /// 生成下一轮追问。
     ///
     /// 默认实现不提供，调用方回落到固定模板；追问必须总能被问出来，不能因为
     /// 模型这一步失败就卡住澄清流程。
-    async fn clarify_question(&self, _clarify: &ClarifyContext) -> Option<String> {
+    async fn clarify_question(
+        &self,
+        _clarify: &ClarifyContext,
+        _session_id: Option<&str>,
+    ) -> Option<String> {
         None
     }
 
@@ -104,9 +119,10 @@ pub trait IntentDecomposer: Send + Sync {
         candidates: &[IntentRecord],
         clarify: Option<&ClarifyContext>,
         trace: Option<&TraceCtx>,
+        session_id: Option<&str>,
     ) -> DecomposeOutcome {
         let _ = trace;
-        self.decompose_with_clarify(message, recent_messages, candidates, clarify)
+        self.decompose_with_clarify(message, recent_messages, candidates, clarify, session_id)
             .await
     }
 
@@ -116,9 +132,10 @@ pub trait IntentDecomposer: Send + Sync {
         message: &str,
         resources: &[CatalogTool],
         trace: Option<&TraceCtx>,
+        session_id: Option<&str>,
     ) -> Option<ScopeDraft> {
         let _ = trace;
-        self.narrow_scope(message, resources).await
+        self.narrow_scope(message, resources, session_id).await
     }
 }
 
@@ -130,6 +147,7 @@ pub trait IntentReranker: Send + Sync {
         message: &str,
         recent_messages: &[Message],
         candidates: &[IntentRecord],
+        session_id: Option<&str>,
     ) -> RerankOutcome;
 }
 
@@ -164,6 +182,7 @@ impl LlmReranker {
         message: &str,
         recent_messages: &[Message],
         candidates: &[IntentRecord],
+        session_id: Option<&str>,
     ) -> RerankOutcome {
         if candidates.is_empty() {
             return RerankOutcome::Unavailable;
@@ -180,7 +199,7 @@ impl LlmReranker {
 
         let preamble = build_rerank_prompt(candidates, &snapshot(&self.prompts));
         let prompt = build_rerank_input(message, recent_messages);
-        match provider.prompt(&preamble, &prompt).await {
+        match provider.prompt(&preamble, &prompt, session_id).await {
             Ok(reply) => parse_rerank_reply(&reply, candidates),
             Err(_) => RerankOutcome::Unavailable,
         }
@@ -194,8 +213,9 @@ impl IntentReranker for LlmReranker {
         message: &str,
         recent_messages: &[Message],
         candidates: &[IntentRecord],
+        session_id: Option<&str>,
     ) -> RerankOutcome {
-        LlmReranker::rerank(self, message, recent_messages, candidates).await
+        LlmReranker::rerank(self, message, recent_messages, candidates, session_id).await
     }
 }
 
@@ -209,8 +229,9 @@ impl LlmReranker {
         message: &str,
         recent_messages: &[Message],
         candidates: &[IntentRecord],
+        session_id: Option<&str>,
     ) -> DecomposeOutcome {
-        self.decompose_with_clarify(message, recent_messages, candidates, None)
+        self.decompose_with_clarify(message, recent_messages, candidates, None, session_id)
             .await
     }
 
@@ -221,9 +242,17 @@ impl LlmReranker {
         recent_messages: &[Message],
         candidates: &[IntentRecord],
         clarify: Option<&ClarifyContext>,
+        session_id: Option<&str>,
     ) -> DecomposeOutcome {
-        self.decompose_with_clarify_traced(message, recent_messages, candidates, clarify, None)
-            .await
+        self.decompose_with_clarify_traced(
+            message,
+            recent_messages,
+            candidates,
+            clarify,
+            None,
+            session_id,
+        )
+        .await
     }
 
     /// 同 [`Self::decompose_with_clarify`]，并把请求/响应原文投递给留痕出口。
@@ -234,6 +263,7 @@ impl LlmReranker {
         candidates: &[IntentRecord],
         clarify: Option<&ClarifyContext>,
         trace: Option<&TraceCtx>,
+        session_id: Option<&str>,
     ) -> DecomposeOutcome {
         if candidates.is_empty() {
             return DecomposeOutcome::Unavailable;
@@ -265,13 +295,27 @@ impl LlmReranker {
         // 强制工具调用优先；后端拒绝强制 `tool_choice` 时降级为 Auto 重试一次。
         // 两次都没拿到工具调用则回退旧的自由 JSON 解析，保证会话不被阻塞。
         let args = match provider
-            .call_tool(&preamble, &prompt, BIND_TURN_INTENT_TOOL, schema.clone(), true)
+            .call_tool(
+                &preamble,
+                &prompt,
+                BIND_TURN_INTENT_TOOL,
+                schema.clone(),
+                true,
+                session_id,
+            )
             .await
         {
             Ok(args) => Ok(args),
             Err(_) => {
                 provider
-                    .call_tool(&preamble, &prompt, BIND_TURN_INTENT_TOOL, schema, false)
+                    .call_tool(
+                        &preamble,
+                        &prompt,
+                        BIND_TURN_INTENT_TOOL,
+                        schema,
+                        false,
+                        session_id,
+                    )
                     .await
             }
         };
@@ -293,7 +337,7 @@ impl LlmReranker {
                 }
                 DecomposeOutcome::Parsed(parse_bind_turn_intent_args(&args, candidates))
             }
-            Err(tool_error) => match provider.prompt(&preamble, &prompt).await {
+            Err(tool_error) => match provider.prompt(&preamble, &prompt, session_id).await {
                 Ok(reply) => {
                     if let Some(ctx) = trace {
                         ctx.record_ok(
@@ -330,7 +374,11 @@ impl LlmReranker {
     ///
     /// 失败、超时（由调用方控制）或回复为空都返回 `None`，调用方回落到固定
     /// 模板。
-    pub async fn clarify_question(&self, clarify: &ClarifyContext) -> Option<String> {
+    pub async fn clarify_question(
+        &self,
+        clarify: &ClarifyContext,
+        session_id: Option<&str>,
+    ) -> Option<String> {
         let Ok(provider) = self
             .providers
             .lock()
@@ -341,7 +389,10 @@ impl LlmReranker {
         };
         let input = build_clarify_question_input(clarify);
         let prompts = snapshot(&self.prompts);
-        match provider.prompt(prompts.get(ids::ROUTING_CLARIFY), &input).await {
+        match provider
+            .prompt(prompts.get(ids::ROUTING_CLARIFY), &input, session_id)
+            .await
+        {
             Ok(reply) => parse_clarify_question_reply(&reply),
             Err(_) => None,
         }
@@ -355,8 +406,10 @@ impl LlmReranker {
         &self,
         message: &str,
         resources: &[CatalogTool],
+        session_id: Option<&str>,
     ) -> Option<ScopeDraft> {
-        self.narrow_scope_traced(message, resources, None).await
+        self.narrow_scope_traced(message, resources, None, session_id)
+            .await
     }
 
     /// 同 [`Self::narrow_scope`]，并把请求/响应原文投递给留痕出口。
@@ -365,6 +418,7 @@ impl LlmReranker {
         message: &str,
         resources: &[CatalogTool],
         trace: Option<&TraceCtx>,
+        session_id: Option<&str>,
     ) -> Option<ScopeDraft> {
         if resources.is_empty() {
             return None;
@@ -388,7 +442,7 @@ impl LlmReranker {
         let started_at = Utc::now();
         let clock = Instant::now();
 
-        match provider.prompt(&preamble, message).await {
+        match provider.prompt(&preamble, message, session_id).await {
             Ok(reply) => {
                 let draft = parse_scope_reply(&reply, resources);
                 if let Some(ctx) = trace {
@@ -429,12 +483,18 @@ impl IntentDecomposer for LlmReranker {
         message: &str,
         recent_messages: &[Message],
         candidates: &[IntentRecord],
+        session_id: Option<&str>,
     ) -> DecomposeOutcome {
-        LlmReranker::decompose(self, message, recent_messages, candidates).await
+        LlmReranker::decompose(self, message, recent_messages, candidates, session_id).await
     }
 
-    async fn narrow_scope(&self, message: &str, resources: &[CatalogTool]) -> Option<ScopeDraft> {
-        LlmReranker::narrow_scope(self, message, resources).await
+    async fn narrow_scope(
+        &self,
+        message: &str,
+        resources: &[CatalogTool],
+        session_id: Option<&str>,
+    ) -> Option<ScopeDraft> {
+        LlmReranker::narrow_scope(self, message, resources, session_id).await
     }
 
     async fn decompose_with_clarify(
@@ -443,13 +503,25 @@ impl IntentDecomposer for LlmReranker {
         recent_messages: &[Message],
         candidates: &[IntentRecord],
         clarify: Option<&ClarifyContext>,
+        session_id: Option<&str>,
     ) -> DecomposeOutcome {
-        LlmReranker::decompose_with_clarify(self, message, recent_messages, candidates, clarify)
-            .await
+        LlmReranker::decompose_with_clarify(
+            self,
+            message,
+            recent_messages,
+            candidates,
+            clarify,
+            session_id,
+        )
+        .await
     }
 
-    async fn clarify_question(&self, clarify: &ClarifyContext) -> Option<String> {
-        LlmReranker::clarify_question(self, clarify).await
+    async fn clarify_question(
+        &self,
+        clarify: &ClarifyContext,
+        session_id: Option<&str>,
+    ) -> Option<String> {
+        LlmReranker::clarify_question(self, clarify, session_id).await
     }
 
     async fn decompose_traced(
@@ -459,6 +531,7 @@ impl IntentDecomposer for LlmReranker {
         candidates: &[IntentRecord],
         clarify: Option<&ClarifyContext>,
         trace: Option<&TraceCtx>,
+        session_id: Option<&str>,
     ) -> DecomposeOutcome {
         LlmReranker::decompose_with_clarify_traced(
             self,
@@ -467,6 +540,7 @@ impl IntentDecomposer for LlmReranker {
             candidates,
             clarify,
             trace,
+            session_id,
         )
         .await
     }
@@ -476,8 +550,9 @@ impl IntentDecomposer for LlmReranker {
         message: &str,
         resources: &[CatalogTool],
         trace: Option<&TraceCtx>,
+        session_id: Option<&str>,
     ) -> Option<ScopeDraft> {
-        LlmReranker::narrow_scope_traced(self, message, resources, trace).await
+        LlmReranker::narrow_scope_traced(self, message, resources, trace, session_id).await
     }
 }
 

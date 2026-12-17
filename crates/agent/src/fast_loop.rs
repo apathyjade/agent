@@ -350,11 +350,24 @@ impl ToolLoop {
 
         let outcome = if history.is_empty() {
             provider
-                .prompt_with_tools(&preamble, &prompt, tools, max_turns)
+                .prompt_with_tools(
+                    &preamble,
+                    &prompt,
+                    tools,
+                    max_turns,
+                    self.session_id.as_deref(),
+                )
                 .await
         } else {
             provider
-                .chat_with_tools(&preamble, &prompt, &history, tools, max_turns)
+                .chat_with_tools(
+                    &preamble,
+                    &prompt,
+                    &history,
+                    tools,
+                    max_turns,
+                    self.session_id.as_deref(),
+                )
                 .await
         };
 
@@ -429,12 +442,20 @@ impl ToolLoop {
         let tools = self.build_runtime(tools_enabled, allowed_tools.as_deref()).await;
         let max_turns = self.max_iterations.max(1);
         let trace = self.trace.clone();
-        // 后台任务要求 `'static`：模型 id 先转成自有字符串。
+        // 后台任务要求 `'static`：模型 id 与会话 id 先转成自有字符串。
         let model_id = model_id.to_string();
+        let session_id = self.session_id.clone();
 
         tokio::spawn(async move {
             let mut stream = match provider
-                .stream_with_tools(&preamble, &prompt, &history, tools, max_turns)
+                .stream_with_tools(
+                    &preamble,
+                    &prompt,
+                    &history,
+                    tools,
+                    max_turns,
+                    session_id.as_deref(),
+                )
                 .await
             {
                 Ok(stream) => stream,
@@ -610,7 +631,13 @@ impl ToolLoop {
         let max_turns = self.max_iterations.max(1);
 
         provider
-            .prompt_with_tools(system_prompt, user_message, tools, max_turns)
+            .prompt_with_tools(
+                system_prompt,
+                user_message,
+                tools,
+                max_turns,
+                self.session_id.as_deref(),
+            )
             .await
     }
 }

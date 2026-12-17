@@ -199,7 +199,8 @@ impl PipelineEngine {
                                 }
                                 let provider = providers.get(mid)?;
                                 let system = sys.as_deref().unwrap_or("");
-                                let content = provider.prompt(system, &prompt).await?;
+                                // 工作流引擎没有会话上下文，不设缓存路由键。
+                                let content = provider.prompt(system, &prompt, None).await?;
                                 Ok(Value::String(content))
                             }
                         })

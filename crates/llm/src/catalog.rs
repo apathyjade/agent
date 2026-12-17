@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 /// 底层用哪个 Rig client 构造；决定 `rig.rs` 的分派。
 ///
 /// 序列化名固定为 `openai`、`anthropic`、`gemini`、`groq`、`deepseek`、
-/// `moonshot`、`ollama`、`openai-compatible`。
+/// `moonshot`、`ollama`、`openai-compatible`、`opencode-go`。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ClientKind {
@@ -17,6 +17,9 @@ pub enum ClientKind {
     /// 用 Rig 的 OpenAI Chat Completions client + 自定义 base_url。
     #[serde(rename = "openai-compatible")]
     OpenAiCompatible,
+    /// 用 Rig 原生 OpenCode Go client（请求自带 `x-opencode-session` 会话头）。
+    #[serde(rename = "opencode-go")]
+    OpenCodeGo,
 }
 
 /// 单个 provider 的元数据（唯一事实源）。
@@ -203,6 +206,17 @@ pub const PROVIDER_SPECS: &[ProviderSpec] = &[
         requires_api_key: false,
         client: ClientKind::OpenAiCompatible,
     },
+    // OpenCode Go 网关：模板自带会话头，base URL 由 Rig 的 dialect 决定，
+    // 这里的地址只用于界面展示与模型清单拉取。
+    ProviderSpec {
+        id: "opencode-go",
+        label: "OpenCode Go",
+        default_base_url: "https://opencode.ai/inference/go/openai/v1/chat/completions",
+        default_model: "deepseek-v4.1-flash",
+        models: &["deepseek-v4.1-flash"],
+        requires_api_key: true,
+        client: ClientKind::OpenCodeGo,
+    },
 ];
 
 /// 暴露给前端配置界面的模型信息。
@@ -260,6 +274,7 @@ mod spec_tests {
             (ClientKind::Moonshot, "\"moonshot\""),
             (ClientKind::Ollama, "\"ollama\""),
             (ClientKind::OpenAiCompatible, "\"openai-compatible\""),
+            (ClientKind::OpenCodeGo, "\"opencode-go\""),
         ];
         for (kind, json) in pairs {
             assert_eq!(serde_json::to_string(&kind).unwrap(), json);
@@ -286,6 +301,17 @@ mod spec_tests {
         );
         assert!(!s.requires_api_key);
         assert_eq!(s.client, ClientKind::OpenAiCompatible);
+    }
+
+    #[test]
+    fn opencode_go_spec_uses_native_client() {
+        let s = ProviderSpec::find("opencode-go").expect("opencode-go spec");
+        assert_eq!(s.client, ClientKind::OpenCodeGo);
+        assert!(s.requires_api_key);
+        assert_eq!(s.default_model, "deepseek-v4.1-flash");
+        assert!(s
+            .default_base_url
+            .starts_with("https://opencode.ai/inference/go"));
     }
 
     #[test]

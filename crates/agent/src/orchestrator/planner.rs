@@ -109,6 +109,7 @@ impl LlmPlanner {
                 goal,
                 context,
                 trace,
+                Some(session_id),
             )
             .await?;
 
@@ -202,6 +203,7 @@ impl LlmPlanner {
     /// 解析模型并调用规划器，返回 `(模型 id, 原始响应)`。
     ///
     /// 拿到 provider 后立即释放注册表锁，避免 LLM 调用期间阻塞其他使用者。
+    #[allow(clippy::too_many_arguments)]
     async fn call_planner(
         &self,
         model_id: Option<&str>,
@@ -210,6 +212,7 @@ impl LlmPlanner {
         goal: &str,
         context: Option<&str>,
         trace: Option<&TraceCtx>,
+        session_id: Option<&str>,
     ) -> Result<(String, String), ExecutionError> {
         let (mid, provider) = {
             let providers = self.providers.lock().await;
@@ -252,7 +255,7 @@ impl LlmPlanner {
         let started_at = Utc::now();
         let clock = Instant::now();
 
-        let content = match provider.prompt(&planner_system, &user_message).await {
+        let content = match provider.prompt(&planner_system, &user_message, session_id).await {
             Ok(content) => {
                 if let Some(ctx) = trace {
                     ctx.record_ok(

@@ -269,12 +269,16 @@ impl IntentRouter {
     ///
     /// 超时和路由共用 `llm_timeout_ms`：追问是澄清流程的辅助输出，不能比
     /// 一次正常路由更久。
-    pub async fn clarify_question(&self, clarify: &ClarifyContext) -> Option<String> {
+    pub async fn clarify_question(
+        &self,
+        clarify: &ClarifyContext,
+        session_id: Option<&str>,
+    ) -> Option<String> {
         if !self.config.enabled {
             return None;
         }
         let wait = Duration::from_millis(self.config.llm_timeout_ms);
-        tokio::time::timeout(wait, self.decomposer.clarify_question(clarify))
+        tokio::time::timeout(wait, self.decomposer.clarify_question(clarify, session_id))
             .await
             .unwrap_or_default()
     }
@@ -359,7 +363,7 @@ impl IntentRouter {
         let outcome = tokio::time::timeout(
             Duration::from_millis(timeout_ms),
             self.decomposer
-                .narrow_scope_traced(ctx.content, &candidates, trace),
+                .narrow_scope_traced(ctx.content, &candidates, trace, Some(ctx.session_id)),
         )
         .await
         .ok()
@@ -456,6 +460,7 @@ impl IntentRouter {
                 &candidates,
                 ctx.clarify,
                 trace,
+                Some(ctx.session_id),
             ),
         )
         .await;
@@ -1078,6 +1083,7 @@ mod tests {
             &self,
             _message: &str,
             _resources: &[CatalogTool],
+            _session_id: Option<&str>,
         ) -> Option<ScopeDraft> {
             self.scope_calls.fetch_add(1, Ordering::SeqCst);
             self.scope.as_ref().map(|tools| ScopeDraft {
@@ -1091,6 +1097,7 @@ mod tests {
             _message: &str,
             _recent_messages: &[Message],
             candidates: &[IntentRecord],
+            _session_id: Option<&str>,
         ) -> DecomposeOutcome {
             self.calls.fetch_add(1, Ordering::SeqCst);
             *self.last_candidates.lock().await =

@@ -177,7 +177,8 @@ pub async fn generate_workflow(state: &AppState, description: String) -> Result<
             .get(agent_core::prompts::ids::WORKFLOW_GENERATE)
             .to_string();
 
-        provider.prompt(&system_prompt, &description).await
+        // 工作流生成没有会话上下文，不设缓存路由键。
+        provider.prompt(&system_prompt, &description, None).await
     }?;
 
     // 写入工作流目录。

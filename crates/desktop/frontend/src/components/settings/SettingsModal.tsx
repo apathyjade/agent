@@ -146,6 +146,7 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
       zhipu: 'bg-cyan-100 text-cyan-700',
       moonshot: 'bg-rose-100 text-rose-700',
       siliconflow: 'bg-indigo-100 text-indigo-700',
+      'opencode-go': 'bg-sky-100 text-sky-700',
       ollama: 'bg-gray-100 text-gray-700',
       lmstudio: 'bg-pink-100 text-pink-700',
       llamacpp: 'bg-teal-100 text-teal-700',

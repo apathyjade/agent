@@ -89,6 +89,7 @@ mod tests {
             ClientKind::Moonshot,
             ClientKind::Ollama,
             ClientKind::OpenAiCompatible,
+            ClientKind::OpenCodeGo,
         ];
         for kind in kinds {
             let m = sample("p", kind, None);
