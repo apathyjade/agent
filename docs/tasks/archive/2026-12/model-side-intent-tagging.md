@@ -1,9 +1,11 @@
 ---
 type: task
-status: 进行中
+status: 已归档
 req: "[[prd/model-side-intent-tagging]]"
 id: model-side-intent-tagging#1
 change: model-side-intent-tagging
+verified: b150a79
+completed: 2026-12-17
 ---
 # 去掉意图预处理，改由模型侧给任务打意图标签
 

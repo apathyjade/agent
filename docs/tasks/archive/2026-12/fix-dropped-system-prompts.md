@@ -1,9 +1,11 @@
 ---
 type: task
-status: 进行中
+status: 已归档
 req: "[[prd/fix-dropped-system-prompts]]"
 id: fix-dropped-system-prompts#1
 change: fix-dropped-system-prompts
+verified: ca513d4
+completed: 2026-12-17
 ---
 # 修复多 system 消息被丢弃导致任务协议/人设/记忆不生效
 
