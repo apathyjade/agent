@@ -2551,24 +2551,33 @@ fn subagent_run_config(
     (agents, policy)
 }
 
-/// 按任务模式装配条目；`plan_dag` 仅在注入执行器时提供。
+/// 按任务模式装配条目；执行器只在注入时提供。
 fn build_task_tool_entries(
     mode: TaskMode,
     turn_state: Arc<agent_engine::tools::task::TaskTurn>,
-    runner: Option<Arc<dyn agent_engine::tools::plan_dag::DagRunner>>,
+    dag_executor: Option<Arc<dyn agent_engine::tools::task_executor::TaskExecutor>>,
+    todo_executor: Option<Arc<dyn agent_engine::tools::task_executor::TaskExecutor>>,
     allowed_intents: &[String],
 ) -> Option<Vec<agent_engine::tools::convert::ToolEntry>> {
     let extras: Vec<_> = crate::task_protocol::allowed_task_tools(mode)
         .iter()
         .filter_map(|name| match *name {
-            "todo_write" => Some(agent_engine::tools::convert::into_dynamic(
-                agent_engine::tools::todo_write::TodoWrite::new(turn_state.clone())
-                    .with_allowed_intents(allowed_intents.to_vec()),
-            )),
-            "plan_dag" => runner.as_ref().map(|runner| {
+            "todo_write" => {
+                let tool = agent_engine::tools::todo_write::TodoWrite::new(turn_state.clone())
+                    .with_allowed_intents(allowed_intents.to_vec());
+                let tool = match todo_executor.as_ref() {
+                    Some(executor) => tool.with_executor(executor.clone()),
+                    None => tool,
+                };
+                Some(agent_engine::tools::convert::into_dynamic(tool))
+            }
+            "plan_dag" => dag_executor.as_ref().map(|executor| {
                 agent_engine::tools::convert::into_dynamic(
-                    agent_engine::tools::plan_dag::PlanDag::new(turn_state.clone(), runner.clone())
-                        .with_allowed_intents(allowed_intents.to_vec()),
+                    agent_engine::tools::plan_dag::PlanDag::new(
+                        turn_state.clone(),
+                        executor.clone(),
+                    )
+                    .with_allowed_intents(allowed_intents.to_vec()),
                 )
             }),
             _ => None,
@@ -2601,31 +2610,39 @@ fn task_tool_entries(
         TaskMode::Auto => agent_engine::tools::task::TaskTurn::new(session_id.clone(), store.clone()),
         pinned => agent_engine::tools::task::TaskTurn::pinned(session_id.clone(), pinned, store.clone()),
     });
-    let runner: Option<Arc<dyn agent_engine::tools::plan_dag::DagRunner>> =
-        matches!(mode, TaskMode::Auto | TaskMode::Dag).then(|| {
-            let max_iterations = per_segment_turns.clamp(1, 100);
-            let (_, policy) = subagent_run_config(state, turn);
-            let context = crate::dag_runner::RunContext {
-                session_id,
-                model_id: turn.model_id.clone(),
-                workspace: turn.workspace.clone(),
-                tools_enabled: turn.tools_enabled,
-                tool_ceiling: turn.allowed_tools.clone(),
-                policy,
-                prompt_catalog: turn.prompt_catalog.clone(),
-                agents: state.agents.clone(),
-                providers: state.providers.clone(),
-                tools: state.tools.clone(),
-                max_iterations,
-                total_turns,
-            };
-            let executor = Arc::new(crate::dag_runner::HarnessNodeExecutor::new(
-                context.clone(),
-            ));
-            let runner = crate::dag_runner::HarnessDagRunner::new(store, context, executor);
-            Arc::new(runner) as Arc<dyn agent_engine::tools::plan_dag::DagRunner>
-        });
-    build_task_tool_entries(mode, turn_state, runner, &turn.intent_ids)
+    let max_iterations = per_segment_turns.clamp(1, 100);
+    let (_, policy) = subagent_run_config(state, turn);
+    let context = crate::dag_runner::RunContext {
+        session_id,
+        model_id: turn.model_id.clone(),
+        workspace: turn.workspace.clone(),
+        tools_enabled: turn.tools_enabled,
+        tool_ceiling: turn.allowed_tools.clone(),
+        policy,
+        prompt_catalog: turn.prompt_catalog.clone(),
+        agents: state.agents.clone(),
+        providers: state.providers.clone(),
+        tools: state.tools.clone(),
+        max_iterations,
+        total_turns,
+    };
+    // 两种任务共用节点执行器，各自注入自己的调度执行器。
+    let node_executor = Arc::new(crate::dag_runner::HarnessNodeExecutor::new(context.clone()));
+    let dag_executor = matches!(mode, TaskMode::Auto | TaskMode::Dag).then(|| {
+        Arc::new(crate::dag_runner::HarnessDagRunner::new(
+            store.clone(),
+            context.clone(),
+            node_executor.clone(),
+        )) as Arc<dyn agent_engine::tools::task_executor::TaskExecutor>
+    });
+    let todo_executor = matches!(mode, TaskMode::Auto | TaskMode::Todo).then(|| {
+        Arc::new(crate::todo_runner::TodoExecutor::new(
+            store.clone(),
+            context.clone(),
+            node_executor.clone(),
+        )) as Arc<dyn agent_engine::tools::task_executor::TaskExecutor>
+    });
+    build_task_tool_entries(mode, turn_state, dag_executor, todo_executor, &turn.intent_ids)
 }
 
 /// 读取会话当前待办载荷中未完成的事项；读取或解析失败时返回空列表。
@@ -4821,12 +4838,14 @@ mod tests {
     struct NeverDagRunner;
 
     #[async_trait::async_trait]
-    impl agent_engine::tools::plan_dag::DagRunner for NeverDagRunner {
+    impl agent_engine::tools::task_executor::TaskExecutor for NeverDagRunner {
         async fn run(
             &self,
-            _session_id: &str,
-            _request: agent_engine::tools::plan_dag::DagRequest,
-        ) -> std::result::Result<String, String> {
+            _plan: agent_engine::tools::task_executor::TaskPlan,
+        ) -> std::result::Result<
+            agent_engine::tools::task_executor::TaskRunOutcome,
+            String,
+        > {
             Err("runner should not be invoked".to_string())
         }
     }
@@ -4910,8 +4929,10 @@ mod tests {
         let store = Arc::new(RecordingTaskStore::default());
         let turn_state =
             Arc::new(agent_engine::tools::task::TaskTurn::new("session-1", store.clone()));
-        let runner: Arc<dyn agent_engine::tools::plan_dag::DagRunner> = Arc::new(NeverDagRunner);
-        let entries = build_task_tool_entries(TaskMode::Auto, turn_state, Some(runner), &[])
+        let runner: Arc<dyn agent_engine::tools::task_executor::TaskExecutor> =
+            Arc::new(NeverDagRunner);
+        // todo 不注入执行器：本测试只验证两工具共享模式锁。
+        let entries = build_task_tool_entries(TaskMode::Auto, turn_state, Some(runner), None, &[])
             .expect("应注入任务工具");
         let todo = entries
             .iter()
