@@ -338,6 +338,34 @@ export interface ToolApprovalRequest {
   session_id?: string;
 }
 
+export interface ClarificationOption {
+  label: string;
+  description?: string;
+}
+
+export interface ClarificationQuestion {
+  id: string;
+  header?: string;
+  prompt: string;
+  options: ClarificationOption[];
+  multi: boolean;
+  allow_freeform: boolean;
+}
+
+export interface ClarificationRequest {
+  id: string;
+  session_id?: string;
+  title?: string;
+  questions: ClarificationQuestion[];
+}
+
+export type ClarificationOutcome =
+  | {
+      kind: 'answered';
+      answers: { question_id: string; selected: string[]; freeform?: string }[];
+    }
+  | { kind: 'skipped' };
+
 export interface StreamChunk {
   content: string;
   done: boolean;

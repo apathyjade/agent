@@ -15,6 +15,7 @@ import { phaseLabel } from './phaseLabel';
 import { SessionIntentSelector } from './SessionIntentSelector';
 import { TaskPanel } from './TaskPanel';
 import { ToolApprovalBar } from './ToolApprovalBar';
+import { ClarificationBar } from './ClarificationBar';
 import { SessionShellProcessBar } from './SessionShellProcessBar';
 import { SessionLogPanel } from './SessionLogPanel';
 import { ClarifyPrompt } from './ClarifyPrompt';
@@ -384,6 +385,8 @@ export function ChatArea() {
           <SessionShellProcessBar />
           {/* 工具审批：输入框上方的内联确认条，不弹窗 */}
           <ToolApprovalBar />
+          {/* 澄清问题：非模态面板挂在输入框上方 */}
+          <ClarificationBar />
           <ChatInput onSend={handleChatSend} disabled={isStreaming} />
         </div>
       </div>
