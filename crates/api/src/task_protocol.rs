@@ -54,6 +54,13 @@ mod tests {
     }
 
     #[test]
+    fn common_fragment_guides_structured_clarification() {
+        let common = catalog().get(ids::TASK_PROTOCOL_COMMON).to_string();
+        assert!(common.contains("ask_user"));
+        assert!(common.contains("选项"));
+    }
+
+    #[test]
     fn allowed_task_tools_by_mode() {
         assert_eq!(
             allowed_task_tools(TaskMode::Auto),
