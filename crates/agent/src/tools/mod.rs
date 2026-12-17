@@ -4,6 +4,7 @@
 //! [`rig::tool::DynamicTool`]（唯一运行时形态），再由 `registry` 统一注册。
 
 pub mod approval;
+pub mod ask_user;
 pub mod base;
 pub mod convert;
 pub mod fetch;
