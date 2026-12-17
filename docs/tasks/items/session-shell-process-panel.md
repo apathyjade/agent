@@ -1,9 +1,10 @@
 ---
 type: task
-status: 进行中
+status: 待验收
 req: "[[prd/session-shell-process-panel]]"
 id: session-shell-process-panel#1
 change: session-shell-process-panel
+verified: bf493a0
 ---
 # 会话后台进程面板
 
