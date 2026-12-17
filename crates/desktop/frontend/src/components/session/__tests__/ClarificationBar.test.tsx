@@ -53,9 +53,22 @@ async function emit(payload: ClarificationRequest) {
 
 beforeEach(() => {
   listeners.length = 0;
-  vi.mocked(rpc).mockClear();
+  vi.mocked(rpc).mockReset();
+  vi.mocked(rpc).mockImplementation(async () => undefined);
   useStore.setState({ currentSession: null });
 });
+
+function sessionState(id: string) {
+  return {
+    currentSession: {
+      id,
+      title: '当前会话',
+      model_id: 'test-model',
+      created_at: '',
+      updated_at: '',
+    },
+  };
+}
 
 describe('ClarificationBar', () => {
   it('renders nothing without a request', () => {
@@ -256,5 +269,79 @@ describe('ClarificationBar', () => {
 
     expect(await screen.findByText('第二个请求')).toBeTruthy();
     expect(screen.getByTestId('clarification-submit').hasAttribute('disabled')).toBe(true);
+  });
+
+  it('replays pending requests on mount without duplicating queued ids', async () => {
+    useStore.setState(sessionState('sess-1'));
+    vi.mocked(rpc).mockImplementation(async (method: string) => {
+      if (method === 'clarification.list_pending') {
+        return [request({ id: 'clarification-1', session_id: 'sess-1' })];
+      }
+      return undefined;
+    });
+
+    render(<ClarificationBar />);
+
+    expect(await screen.findByTestId('clarification-bar')).toBeTruthy();
+    expect(vi.mocked(rpc)).toHaveBeenCalledWith('clarification.list_pending', {
+      session_id: 'sess-1',
+    });
+
+    // 同一请求的事件晚到，不应重复入队。
+    await emit(request({ id: 'clarification-1', session_id: 'sess-1' }));
+    expect(screen.queryByText(/还有 \d+ 个问题等待回答/)).toBeNull();
+
+    // 不同 id 的事件正常入队。
+    await emit(request({ id: 'clarification-2', title: '第二个请求', session_id: 'sess-1' }));
+    expect(screen.getByText('还有 1 个问题等待回答')).toBeTruthy();
+  });
+
+  it('replays pending requests when the current session changes', async () => {
+    vi.mocked(rpc).mockImplementation(async (method: string, params?: Record<string, unknown>) => {
+      if (method === 'clarification.list_pending' && params?.session_id === 'sess-2') {
+        return [request({ id: 'clarification-2', session_id: 'sess-2' })];
+      }
+      return undefined;
+    });
+
+    render(<ClarificationBar />);
+    expect(screen.queryByTestId('clarification-bar')).toBeNull();
+
+    await act(async () => {
+      useStore.setState(sessionState('sess-2'));
+    });
+
+    expect(await screen.findByTestId('clarification-bar')).toBeTruthy();
+    expect(vi.mocked(rpc)).toHaveBeenCalledWith('clarification.list_pending', {
+      session_id: 'sess-2',
+    });
+  });
+
+  it('keeps the request and allows retry when respond fails', async () => {
+    let attempts = 0;
+    vi.mocked(rpc).mockImplementation(async (method: string) => {
+      if (method === 'clarification.respond') {
+        attempts += 1;
+        if (attempts === 1) {
+          throw new Error('rpc failed');
+        }
+      }
+      return undefined;
+    });
+
+    render(<ClarificationBar />);
+    await emit(request());
+
+    await userEvent.click(screen.getByTestId('clarification-skip'));
+
+    expect(await screen.findByTestId('clarification-error')).toBeTruthy();
+    // 请求仍保留在队列中，按钮可再次点击。
+    expect(screen.getByTestId('clarification-bar')).toBeTruthy();
+    expect(screen.getByTestId('clarification-skip').hasAttribute('disabled')).toBe(false);
+
+    await userEvent.click(screen.getByTestId('clarification-skip'));
+
+    await waitFor(() => expect(screen.queryByTestId('clarification-bar')).toBeNull());
+    expect(attempts).toBe(2);
   });
 });

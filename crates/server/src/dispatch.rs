@@ -388,6 +388,9 @@ impl Server {
             methods::CLARIFICATION_RESPOND => {
                 clarification_methods::respond(&self.state, &request.params).await
             }
+            methods::CLARIFICATION_LIST_PENDING => {
+                clarification_methods::list_pending(&self.state, &request.params).await
+            }
             methods::SHELL_LIST_PROCESSES => {
                 tool_methods::list_shell_processes(&self.state, &request.params).await
             }

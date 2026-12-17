@@ -232,6 +232,8 @@ pub const TOOL_RESET: &str = "tool.reset_tools";
 pub const TOOL_RESPOND_APPROVAL: &str = "tool.respond_tool_approval";
 /// 回复一次澄清请求。
 pub const CLARIFICATION_RESPOND: &str = "clarification.respond";
+/// 列出某会话尚未回答的澄清请求（供前端刷新后重放）。
+pub const CLARIFICATION_LIST_PENDING: &str = "clarification.list_pending";
 
 /// 列出后台 shell 进程。
 pub const SHELL_LIST_PROCESSES: &str = "shell.list_processes";

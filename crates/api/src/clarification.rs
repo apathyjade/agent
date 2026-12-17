@@ -3,9 +3,17 @@
 //! 前端通过 RPC 回复一次澄清请求，本入口把结果路由回进程内的
 //! [`ClarificationBroker`]。只依赖 broker 而不是整个 `AppState`，便于单测。
 
-use agent_core::clarify::ClarificationOutcome;
+use agent_core::clarify::{ClarificationOutcome, ClarificationRequestEvent};
 use agent_core::error::{AppError, Result};
 use agent_engine::clarify::ClarificationBroker;
+
+/// 列出某会话下尚未回答的澄清请求，供前端刷新/重连后重放。
+pub fn list_pending(
+    clarification: &ClarificationBroker,
+    session_id: &str,
+) -> Vec<ClarificationRequestEvent> {
+    clarification.pending_for(session_id)
+}
 
 /// 回复一次澄清请求。
 ///
@@ -34,7 +42,7 @@ mod tests {
     use agent_core::events::RecordingSink;
     use agent_engine::clarify::{ClarificationBroker, ClarificationPrompt};
 
-    use super::respond;
+    use super::{list_pending, respond};
 
     /// 轮询事件出口直到出现第一条 `clarification_request`，返回其请求 id。
     async fn first_request_id(sink: &RecordingSink) -> String {
@@ -88,5 +96,37 @@ mod tests {
             .expect("等待中的 ask 必须被结算")
             .expect("任务不 panic");
         assert_eq!(outcome, ClarificationOutcome::Skipped);
+    }
+
+    #[tokio::test]
+    async fn list_pending_replays_unanswered_requests_for_session() {
+        let sink = Arc::new(RecordingSink::default());
+        let broker = ClarificationBroker::new(sink.clone());
+        let id = broker.ask_with(
+            ClarificationPrompt {
+                session_id: Some("sess-1".into()),
+                title: Some("需要更多信息".into()),
+                questions: Vec::new(),
+            },
+            Box::new(|_| {}),
+        );
+        let _other = broker.ask_with(
+            ClarificationPrompt {
+                session_id: Some("sess-2".into()),
+                title: None,
+                questions: Vec::new(),
+            },
+            Box::new(|_| {}),
+        );
+
+        let pending = list_pending(&broker, "sess-1");
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].id, id);
+        assert_eq!(pending[0].title.as_deref(), Some("需要更多信息"));
+        assert!(list_pending(&broker, "sess-2").len() == 1);
+        assert!(list_pending(&broker, "sess-3").is_empty());
+
+        respond(&broker, id, ClarificationOutcome::Skipped).expect("已知 id 必须成功");
+        assert!(list_pending(&broker, "sess-1").is_empty());
     }
 }

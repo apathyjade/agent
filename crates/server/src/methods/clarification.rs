@@ -5,7 +5,14 @@ use agent_core::clarify::ClarificationOutcome;
 use agent_protocol::jsonrpc::RpcError;
 use serde_json::Value;
 
-use super::params::{internal, invalid_params, required_str};
+use super::params::{internal, invalid_params, required_str, serialization_failure};
+
+/// 列出某会话尚未回答的澄清请求，供前端刷新后重放。
+pub async fn list_pending(state: &AppState, params: &Value) -> Result<Value, RpcError> {
+    let session_id = required_str(params, "session_id")?;
+    let pending = agent_api::clarification::list_pending(&state.clarification, &session_id);
+    serde_json::to_value(pending).map_err(|error| serialization_failure(&error))
+}
 
 /// 回复一次澄清请求。
 ///

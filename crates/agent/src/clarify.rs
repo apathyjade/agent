@@ -50,6 +50,8 @@ impl Resolver {
 struct Pending {
     /// 所属会话。
     session_id: Option<String>,
+    /// 发给前端的事件副本，供重连/刷新后重放。
+    event: ClarificationRequestEvent,
     /// 结算方式。
     resolver: Resolver,
 }
@@ -82,8 +84,24 @@ impl ClarificationBroker {
     }
 
     /// 发起澄清并立即返回请求 id；结果通过回调交付。
+    ///
+    /// 回调式请求没有 future Drop 守卫：如果业务侧放弃等待，调用方必须保留返回的
+    /// id 并在放弃时调用 [`ClarificationBroker::cancel_turn`]，否则条目会永久残留。
     pub fn ask_with(&self, prompt: ClarificationPrompt, callback: ClarificationCallback) -> String {
         self.register(prompt, Resolver::Callback(callback))
+    }
+
+    /// 克隆某会话下全部待结算请求事件（不消费条目），供前端重放。
+    pub fn pending_for(&self, session_id: &str) -> Vec<ClarificationRequestEvent> {
+        let pending = self
+            .pending
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        pending
+            .values()
+            .filter(|entry| entry.session_id.as_deref() == Some(session_id))
+            .map(|entry| entry.event.clone())
+            .collect()
     }
 
     /// 结算指定请求；找不到对应请求时返回 `false`。
@@ -130,6 +148,12 @@ impl ClarificationBroker {
     fn register(&self, prompt: ClarificationPrompt, resolver: Resolver) -> String {
         let id = uuid::Uuid::new_v4().to_string();
         let session_id = prompt.session_id.clone();
+        let event = ClarificationRequestEvent {
+            id: id.clone(),
+            session_id: session_id.clone(),
+            title: prompt.title,
+            questions: prompt.questions,
+        };
         {
             let mut pending = self
                 .pending
@@ -139,6 +163,7 @@ impl ClarificationBroker {
                 id.clone(),
                 Pending {
                     session_id: session_id.clone(),
+                    event: event.clone(),
                     resolver,
                 },
             );
@@ -148,12 +173,7 @@ impl ClarificationBroker {
             "clarification_request",
             session_id.as_deref(),
             None,
-            &ClarificationRequestEvent {
-                id: id.clone(),
-                session_id: session_id.clone(),
-                title: prompt.title,
-                questions: prompt.questions,
-            },
+            &event,
         );
         id
     }
@@ -370,5 +390,53 @@ mod tests {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .clone();
         assert_eq!(recorded, Some(ClarificationOutcome::Skipped));
+    }
+
+    #[tokio::test]
+    async fn pending_for_returns_matching_events_without_removing() {
+        let sink = Arc::new(RecordingSink::default());
+        let broker = ClarificationBroker::new(sink.clone());
+        let id_one = broker.ask_with(
+            prompt_one_question(Some("sess-1")),
+            Box::new(|_| {}),
+        );
+        let _id_two = broker.ask_with(
+            prompt_one_question(Some("sess-2")),
+            Box::new(|_| {}),
+        );
+
+        let replay = broker.pending_for("sess-1");
+        assert_eq!(replay.len(), 1);
+        assert_eq!(replay[0].id, id_one);
+        assert_eq!(replay[0].questions.len(), 1);
+        assert!(broker.pending_for("sess-2").len() == 1);
+        assert!(broker.pending_for("sess-3").is_empty());
+        // 重放不消费条目，仍可正常回复。
+        assert!(broker.respond(&id_one, ClarificationOutcome::Skipped));
+        assert!(broker.pending_for("sess-1").is_empty());
+    }
+
+    #[tokio::test]
+    async fn cancel_turn_resolves_callback_style_pending() {
+        let sink = Arc::new(RecordingSink::default());
+        let broker = ClarificationBroker::new(sink.clone());
+        let seen: Arc<Mutex<Option<ClarificationOutcome>>> = Arc::new(Mutex::new(None));
+        let seen_for_callback = seen.clone();
+        let _id = broker.ask_with(
+            prompt_one_question(Some("sess-1")),
+            Box::new(move |outcome| {
+                *seen_for_callback
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(outcome);
+            }),
+        );
+
+        assert_eq!(broker.cancel_turn("sess-1"), 1);
+        let recorded = seen
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        assert_eq!(recorded, Some(ClarificationOutcome::Cancelled));
+        assert!(broker.pending_for("sess-1").is_empty());
     }
 }

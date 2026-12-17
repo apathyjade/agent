@@ -21,14 +21,23 @@ export function ClarificationBar() {
     answers: Record<string, QuestionAnswer>;
   }>({ requestId: null, answers: {} });
   const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
   const currentSessionId = useStore((state) => state.currentSession?.id);
+
+  const mergeRequests = useCallback((incoming: ClarificationRequest[]) => {
+    setQueue((current) => {
+      const seen = new Set(current.map((item) => item.id));
+      const fresh = incoming.filter((item) => !seen.has(item.id));
+      return fresh.length > 0 ? [...current, ...fresh] : current;
+    });
+  }, []);
 
   useEffect(() => {
     let unlisten: (() => void) | undefined;
     let disposed = false;
 
     listen<ClarificationRequest>('clarification_request', (event) => {
-      setQueue((current) => [...current, event.payload]);
+      mergeRequests([event.payload]);
     })
       .then((fn) => {
         if (disposed) {
@@ -45,10 +54,34 @@ export function ClarificationBar() {
       disposed = true;
       unlisten?.();
     };
-  }, []);
+  }, [mergeRequests]);
+
+  // 刷新或切换会话后重放该会话尚未回答的澄清请求，避免面板消失后回合永久挂起。
+  useEffect(() => {
+    if (!currentSessionId) {
+      return;
+    }
+    let disposed = false;
+    rpc<ClarificationRequest[]>('clarification.list_pending', { session_id: currentSessionId })
+      .then((items) => {
+        if (!disposed && Array.isArray(items)) {
+          mergeRequests(items);
+        }
+      })
+      .catch(() => {
+        // 重放失败不阻塞其它功能；事件通道仍可接收后续请求。
+      });
+    return () => {
+      disposed = true;
+    };
+  }, [currentSessionId, mergeRequests]);
 
   const current = queue[0];
   const currentId = current?.id ?? null;
+
+  useEffect(() => {
+    setSubmitError(null);
+  }, [currentId]);
   const answers =
     currentId !== null && answerState.requestId === currentId ? answerState.answers : {};
 
@@ -91,14 +124,16 @@ export function ClarificationBar() {
       }
 
       setSubmitting(true);
+      setSubmitError(null);
       try {
         await rpc('clarification.respond', { id: current.id, outcome });
+        setQueue((rest) => rest.slice(1));
       } catch (err) {
-        // 请求可能已失效；无论结果如何都收起当前面板，继续处理后续请求。
+        // 保留当前请求并显示可重试错误，避免 RPC 失败时丢失请求导致回合挂起。
         console.error('Failed to respond to clarification:', err);
+        setSubmitError('提交失败，请重试。');
       } finally {
         setSubmitting(false);
-        setQueue((rest) => rest.slice(1));
       }
     },
     [canSubmit, current, submitting],
@@ -187,21 +222,22 @@ export function ClarificationBar() {
                       {question.options.map((option, optionIndex) => (
                         <div
                           key={option.label}
-                          className="flex cursor-pointer items-start gap-2 rounded-lg border border-gray-200 bg-white px-3 py-2 transition-colors hover:border-gray-300 dark:border-gray-700 dark:bg-gray-900/60 dark:hover:border-gray-500"
+                          className="flex items-start gap-2 rounded-lg border border-gray-200 bg-white px-3 py-2 transition-colors hover:border-gray-300 dark:border-gray-700 dark:bg-gray-900/60 dark:hover:border-gray-500"
                         >
                           <Checkbox
                             data-testid={`clarification-option-${question.id}-${optionIndex}`}
                             value={option.label}
+                            className="flex w-full items-start"
                           >
-                            {option.label}
+                            <span className="min-w-0">
+                              <span className="block">{option.label}</span>
+                              {option.description && (
+                                <span className="block text-xs text-gray-500 dark:text-gray-400">
+                                  {option.description}
+                                </span>
+                              )}
+                            </span>
                           </Checkbox>
-                          <span className="min-w-0">
-                            {option.description && (
-                              <span className="block text-xs text-gray-500 dark:text-gray-400">
-                                {option.description}
-                              </span>
-                            )}
-                          </span>
                         </div>
                       ))}
                     </Checkbox.Group>
@@ -217,21 +253,22 @@ export function ClarificationBar() {
                       {question.options.map((option, optionIndex) => (
                         <div
                           key={option.label}
-                          className="flex cursor-pointer items-start gap-2 rounded-lg border border-gray-200 bg-white px-3 py-2 transition-colors hover:border-gray-300 dark:border-gray-700 dark:bg-gray-900/60 dark:hover:border-gray-500"
+                          className="flex items-start gap-2 rounded-lg border border-gray-200 bg-white px-3 py-2 transition-colors hover:border-gray-300 dark:border-gray-700 dark:bg-gray-900/60 dark:hover:border-gray-500"
                         >
                           <Radio
                             data-testid={`clarification-option-${question.id}-${optionIndex}`}
                             value={option.label}
+                            className="flex w-full items-start"
                           >
-                            {option.label}
+                            <span className="min-w-0">
+                              <span className="block">{option.label}</span>
+                              {option.description && (
+                                <span className="block text-xs text-gray-500 dark:text-gray-400">
+                                  {option.description}
+                                </span>
+                              )}
+                            </span>
                           </Radio>
-                          <span className="min-w-0">
-                            {option.description && (
-                              <span className="block text-xs text-gray-500 dark:text-gray-400">
-                                {option.description}
-                              </span>
-                            )}
-                          </span>
                         </div>
                       ))}
                     </Radio.Group>
@@ -276,6 +313,15 @@ export function ClarificationBar() {
             {queue.length > 1 && (
               <span className="text-xs text-gray-500 dark:text-gray-400">
                 还有 {queue.length - 1} 个问题等待回答
+              </span>
+            )}
+            {submitError && (
+              <span
+                role="alert"
+                data-testid="clarification-error"
+                className="text-xs text-red-600 dark:text-red-400"
+              >
+                {submitError}
               </span>
             )}
           </div>
