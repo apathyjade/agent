@@ -2585,6 +2585,7 @@ fn task_tool_entries(
     state: &AppState,
     turn: &PreparedTurn,
     per_segment_turns: usize,
+    total_turns: usize,
 ) -> Option<Vec<agent_engine::tools::convert::ToolEntry>> {
     let mode = TaskMode::parse(&turn.session.task_mode).unwrap_or_default();
     // 子会话不再向下编排；工具关闭时不注入任何任务工具。
@@ -2616,6 +2617,7 @@ fn task_tool_entries(
                 providers: state.providers.clone(),
                 tools: state.tools.clone(),
                 max_iterations,
+                total_turns,
             };
             let executor = Arc::new(crate::dag_runner::HarnessNodeExecutor::new(
                 context.clone(),
@@ -2643,6 +2645,7 @@ fn build_tool_loop(
     state: &AppState,
     turn: &PreparedTurn,
     per_segment_turns: usize,
+    total_turns: usize,
 ) -> (ToolLoop, usize) {
     let (subagent_agents, agent_policy) = subagent_run_config(state, turn);
     // 子代理还要受 agent 声明（execution.max_iterations / steps）约束；主会话不变。
@@ -2665,7 +2668,7 @@ fn build_tool_loop(
         .with_session_id(Some(turn.session.id.clone()))
         .with_policy(agent_policy)
         .with_subagent_agents(subagent_agents)
-        .with_task_extras(task_tool_entries(state, turn, max_turns))
+        .with_task_extras(task_tool_entries(state, turn, max_turns, total_turns))
         .with_max_iterations(max_turns);
     (loop_, max_turns)
 }
@@ -2719,6 +2722,41 @@ mod stream_end_tests {
     }
 }
 
+#[cfg(test)]
+mod turn_counter_tests {
+    use super::*;
+
+    #[test]
+    fn parallel_tool_calls_in_one_reply_count_as_one_turn() {
+        let mut counter = SegmentTurnCounter::default();
+        counter.on_content();
+        counter.on_tool_call();
+        counter.on_tool_call();
+        counter.on_tool_result();
+        counter.on_tool_result();
+        assert_eq!(counter.turns(), 1);
+    }
+
+    #[test]
+    fn next_reply_after_tool_result_starts_new_turn() {
+        let mut counter = SegmentTurnCounter::default();
+        counter.on_tool_call();
+        counter.on_tool_result();
+        counter.on_content();
+        counter.on_content();
+        counter.on_tool_call();
+        counter.on_tool_result();
+        counter.on_content();
+        assert_eq!(counter.turns(), 3);
+    }
+
+    #[test]
+    fn empty_segment_counts_at_least_one_turn() {
+        let counter = SegmentTurnCounter::default();
+        assert_eq!(counter.turns(), 1);
+    }
+}
+
 /// 用段结果与当前待办构造决策摘要。
 fn segment_summary(outcome: &SegmentOutcome, pending: Vec<String>) -> SegmentSummary {
     SegmentSummary {
@@ -2742,6 +2780,42 @@ fn failed_outcome(error: &AppError) -> SegmentOutcome {
     }
 }
 
+/// 段内模型回合计数：一条模型回复（含同轮多个并行工具调用）只计 1 回合。
+#[derive(Debug, Default)]
+struct SegmentTurnCounter {
+    turns: usize,
+    in_round: bool,
+}
+
+impl SegmentTurnCounter {
+    /// 文本增量属于当前回合；若上一回合已结束则开始新回合。
+    fn on_content(&mut self) {
+        self.begin_if_idle();
+    }
+
+    /// 工具调用属于当前回合（同一回复里的多个调用不重复计回合）。
+    fn on_tool_call(&mut self) {
+        self.begin_if_idle();
+    }
+
+    /// 工具结果返回意味着本轮助手回复结束，下一条文本/工具调用进入下一回合。
+    fn on_tool_result(&mut self) {
+        self.in_round = false;
+    }
+
+    fn begin_if_idle(&mut self) {
+        if !self.in_round {
+            self.turns += 1;
+            self.in_round = true;
+        }
+    }
+
+    /// 可计费回合数：至少 1，避免无模型输出的异常段零计费。
+    fn turns(&self) -> usize {
+        self.turns.max(1)
+    }
+}
+
 /// 消费一段流式事件：落库工具调用/结果并写日志；`app_handle` 为 `None` 时
 /// 不向前端推任何实时事件（非流式路径复用同一套持久化逻辑）。
 async fn consume_segment_stream(
@@ -2753,7 +2827,7 @@ async fn consume_segment_stream(
 ) -> SegmentOutcome {
     let sess_id = turn.session.id.clone();
     let mut full_content = String::new();
-    let mut tool_calls = 0usize;
+    let mut turn_counter = SegmentTurnCounter::default();
     let mut failed_tools = 0usize;
     let mut end = SegmentEnd::Completed;
     let mut last_failure: Option<String> = None;
@@ -2769,12 +2843,13 @@ async fn consume_segment_stream(
         match chunk {
             StreamEvent::Content(text) => {
                 full_content.push_str(&text);
+                turn_counter.on_content();
                 if let Some(ui) = app_handle {
                     emit_content(ui, &sess_id, text);
                 }
             }
             StreamEvent::ToolCall(tool_call) => {
-                tool_calls += 1;
+                turn_counter.on_tool_call();
                 // 先把 assistant 的工具调用落库，保证顺序是
                 // assistant(call) → tool(result) → assistant(final)。
                 tool_starts.insert(
@@ -2802,6 +2877,7 @@ async fn consume_segment_stream(
                 }
             }
             StreamEvent::ToolResult(tool_result) => {
+                turn_counter.on_tool_result();
                 // 工具结果落库后才能进入会话历史。
                 persist_tool_result(state, &sess_id, &tool_result).await;
                 if tool_result.is_error {
@@ -2918,7 +2994,7 @@ async fn consume_segment_stream(
 
     let turns_used = match end {
         SegmentEnd::HitTurnLimit => per_segment_turns.clamp(1, 100),
-        _ => tool_calls.max(1),
+        _ => turn_counter.turns(),
     };
 
     SegmentOutcome {
@@ -3002,7 +3078,7 @@ async fn execute_harness_streaming(
 
     loop {
         let segment_turns = tracker.next_segment_turns().clamp(1, 100);
-        let (agent, effective_turns) = build_tool_loop(state, turn, segment_turns);
+        let (agent, effective_turns) = build_tool_loop(state, turn, segment_turns, budget.total_turns);
         let outcome = match agent
             .run_stream(
                 &turn.model_id,
@@ -3083,7 +3159,7 @@ async fn execute_harness_non_streaming(state: &AppState, turn: &PreparedTurn) ->
 
     loop {
         let segment_turns = tracker.next_segment_turns().clamp(1, 100);
-        let (agent, effective_turns) = build_tool_loop(state, turn, segment_turns);
+        let (agent, effective_turns) = build_tool_loop(state, turn, segment_turns, budget.total_turns);
         let outcome = match agent
             .run_stream(
                 &turn.model_id,
@@ -4758,7 +4834,7 @@ mod tests {
     async fn task_tool_entries_auto_injects_both_tools() {
         let (_dir, state) = task_test_state();
         let turn = task_test_turn(&state, "auto");
-        let entries = task_tool_entries(&state, &turn, 10).expect("auto 应注入任务工具");
+        let entries = task_tool_entries(&state, &turn, 10, 200).expect("auto 应注入任务工具");
         let names: Vec<String> = entries.iter().map(|entry| entry.name()).collect();
         assert_eq!(
             names,
@@ -4772,12 +4848,12 @@ mod tests {
 
         let todo_turn = task_test_turn(&state, "todo");
         let todo_entries =
-            task_tool_entries(&state, &todo_turn, 10).expect("todo 应注入 todo_write");
+            task_tool_entries(&state, &todo_turn, 10, 200).expect("todo 应注入 todo_write");
         let todo_names: Vec<String> = todo_entries.iter().map(|entry| entry.name()).collect();
         assert_eq!(todo_names, vec!["todo_write".to_string()]);
 
         let dag_turn = task_test_turn(&state, "dag");
-        let dag_entries = task_tool_entries(&state, &dag_turn, 10).expect("dag 应注入 plan_dag");
+        let dag_entries = task_tool_entries(&state, &dag_turn, 10, 200).expect("dag 应注入 plan_dag");
         let dag_names: Vec<String> = dag_entries.iter().map(|entry| entry.name()).collect();
         assert_eq!(dag_names, vec!["plan_dag".to_string()]);
     }
@@ -4788,11 +4864,11 @@ mod tests {
 
         let mut subagent = task_test_turn(&state, "auto");
         subagent.session.kind = "subagent".to_string();
-        assert!(task_tool_entries(&state, &subagent, 10).is_none());
+        assert!(task_tool_entries(&state, &subagent, 10, 200).is_none());
 
         let mut tools_off = task_test_turn(&state, "auto");
         tools_off.tools_enabled = false;
-        assert!(task_tool_entries(&state, &tools_off, 10).is_none());
+        assert!(task_tool_entries(&state, &tools_off, 10, 200).is_none());
     }
 
     #[tokio::test]

@@ -101,7 +101,17 @@ pub struct RunContext {
     pub agents: Arc<std::sync::RwLock<Arc<AgentCatalog>>>,
     pub providers: Arc<Mutex<ProviderRegistry>>,
     pub tools: Arc<Mutex<ToolRegistry>>,
+    /// 单节点回合上限。
     pub max_iterations: usize,
+    /// 整图共享回合总预算。
+    pub total_turns: usize,
+}
+
+/// 单个节点的执行结果：最终输出与本次实际消耗的模型回合数。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct NodeOutput {
+    pub output: String,
+    pub turns_used: usize,
 }
 
 /// 节点执行器抽象；生产实现驱动 [`ToolLoop`] 非流式入口，测试用替身。
@@ -113,7 +123,18 @@ pub(crate) trait NodeExecutor: Send + Sync {
         input: &str,
         role: &ResolvedRole,
         allowed_tools: Option<Vec<String>>,
-    ) -> Result<String, String>;
+        max_turns: usize,
+    ) -> Result<NodeOutput, String>;
+}
+
+/// 按本次可用回合上限执行隔离节点，并统计实际消耗的模型回合。
+fn model_turns_from_messages(messages: &[Message], max_turns: usize) -> usize {
+    let cap = max_turns.max(1);
+    let turns = messages
+        .iter()
+        .filter(|message| matches!(message, Message::Assistant(_)))
+        .count();
+    turns.clamp(1, cap)
 }
 
 /// 生产节点执行器：隔离的静默 `ToolLoop::run` 回合。
@@ -135,12 +156,14 @@ impl NodeExecutor for HarnessNodeExecutor {
         input: &str,
         role: &ResolvedRole,
         allowed_tools: Option<Vec<String>>,
-    ) -> Result<String, String> {
+        max_turns: usize,
+    ) -> Result<NodeOutput, String> {
+        let max_turns = max_turns.clamp(1, 100);
         let run = ToolLoop::new(self.context.providers.clone(), self.context.tools.clone())
             .with_workspace(self.context.workspace.clone())
             .with_session_id(Some(self.context.session_id.clone()))
             .with_policy(self.context.policy.clone())
-            .with_max_iterations(self.context.max_iterations);
+            .with_max_iterations(max_turns);
         let messages = vec![
             Message::system(role.system_prompt.clone()),
             Message::user(input.to_string()),
@@ -154,7 +177,11 @@ impl NodeExecutor for HarnessNodeExecutor {
             )
             .await
             .map_err(|error| format!("节点 '{}' 执行失败：{error}", node.id))?;
-        Ok(outcome.output)
+        let turns_used = model_turns_from_messages(&outcome.messages, max_turns);
+        Ok(NodeOutput {
+            output: outcome.output,
+            turns_used,
+        })
     }
 }
 
@@ -300,6 +327,9 @@ fn node_input(
         input.push_str("\n\n直接上游结果：\n");
         input.push_str(&parts.join("\n\n"));
     }
+    input.push_str(
+        "\n\n执行纪律：\n- 彼此独立、无先后依赖的工具调用必须在同一次回复中合并发出（可并行）；只有后一步依赖前一步结果时才分轮调用。",
+    );
     input
 }
 
@@ -381,6 +411,24 @@ fn failure_summary(payload: &DagPayload) -> String {
         failed_ids.join(", ")
     );
     truncate_chars(&summary, TOTAL_SUMMARY_MAX_CHARS).to_string()
+}
+
+/// 整图回合预算耗尽时的失败摘要：明确原因并统计未完成节点。
+fn budget_exhausted_summary(payload: &DagPayload, total_turns: usize) -> String {
+    let completed = payload
+        .nodes
+        .iter()
+        .filter(|node| node.status == NodeStatus::Completed)
+        .count();
+    let skipped = payload
+        .nodes
+        .iter()
+        .filter(|node| node.status == NodeStatus::Skipped)
+        .count();
+    format!(
+        "dag turn budget exhausted: {completed}/{} node(s) completed, {skipped} node(s) skipped after {total_turns} turn(s)",
+        payload.nodes.len()
+    )
 }
 
 /// 持久化状态并同步取消快照。
@@ -504,6 +552,7 @@ async fn run_dag(
         .collect();
     let mut results: HashMap<String, String> = HashMap::new();
     let snapshot = Arc::new(std::sync::Mutex::new(payload.clone()));
+    let mut remaining_turns = context.total_turns;
     let mut guard = AbortOnDrop {
         handles: Arc::new(std::sync::Mutex::new(Vec::new())),
         store: store.clone(),
@@ -557,6 +606,12 @@ async fn run_dag(
             break Ok(completed_summary(&payload));
         }
 
+        if remaining_turns == 0 {
+            mark_pending_skipped(&mut payload);
+            let _ = persist_state(&store, &session_id, &payload, &snapshot).await;
+            break Err(budget_exhausted_summary(&payload, context.total_turns));
+        }
+
         let agents = context
             .agents
             .read()
@@ -582,6 +637,18 @@ async fn run_dag(
         }
 
         if !parallel.is_empty() {
+            if remaining_turns < parallel.len() {
+                mark_pending_skipped(&mut payload);
+                let _ = persist_state(&store, &session_id, &payload, &snapshot).await;
+                break Err(budget_exhausted_summary(&payload, context.total_turns));
+            }
+            let base = remaining_turns / parallel.len();
+            let extra = remaining_turns % parallel.len();
+            let mut allowances: HashMap<usize, usize> = HashMap::new();
+            for (position, &idx) in parallel.iter().enumerate() {
+                let quota = base + usize::from(position < extra);
+                allowances.insert(idx, quota.min(context.max_iterations).max(1));
+            }
             for &idx in &parallel {
                 payload.nodes[idx].status = NodeStatus::Running;
             }
@@ -598,25 +665,31 @@ async fn run_dag(
                     continue;
                 };
                 let executor = executor.clone();
+                let max_turns = allowances.get(&idx).copied().unwrap_or(1);
                 let abort = set.spawn(async move {
-                    let result = executor.execute(&node, &input, &role, allowed).await;
-                    (idx, result)
+                    let result = executor
+                        .execute(&node, &input, &role, allowed, max_turns)
+                        .await;
+                    (idx, max_turns, result)
                 });
                 guard.push(abort);
             }
 
             let mut join_failed = false;
+            let mut turns_used = 0usize;
             while let Some(joined) = set.join_next().await {
                 match joined {
-                    Ok((idx, Ok(output))) => {
-                        let truncated = truncate_chars(&output, NODE_RESULT_MAX_CHARS).to_string();
+                    Ok((idx, max_turns, Ok(output))) => {
+                        turns_used += output.turns_used.clamp(1, max_turns);
+                        let truncated =
+                            truncate_chars(&output.output, NODE_RESULT_MAX_CHARS).to_string();
                         results.insert(payload.nodes[idx].id.clone(), truncated.clone());
                         payload.nodes[idx].status = NodeStatus::Completed;
                         payload.nodes[idx].result = Some(truncated);
                         payload.nodes[idx].error = None;
                         persist_state(&store, &session_id, &payload, &snapshot).await?;
                     }
-                    Ok((idx, Err(error))) => {
+                    Ok((idx, _max_turns, Err(error))) => {
                         let truncated = truncate_chars(&error, NODE_ERROR_MAX_CHARS).to_string();
                         payload.nodes[idx].status = NodeStatus::Failed;
                         payload.nodes[idx].error = Some(truncated);
@@ -628,6 +701,7 @@ async fn run_dag(
                     }
                 }
             }
+            remaining_turns = remaining_turns.saturating_sub(turns_used);
             if join_failed {
                 let mut changed = false;
                 for node in &mut payload.nodes {
@@ -647,6 +721,7 @@ async fn run_dag(
         let Some(&idx) = serial.first() else {
             break Err("dag stalled: no schedulable node".to_string());
         };
+        let max_turns = remaining_turns.min(context.max_iterations).max(1);
         payload.nodes[idx].status = NodeStatus::Running;
         persist_state(&store, &session_id, &payload, &snapshot).await?;
 
@@ -661,20 +736,25 @@ async fn run_dag(
         let executor = executor.clone();
         let mut set = tokio::task::JoinSet::new();
         let abort = set.spawn(async move {
-            let result = executor.execute(&node, &input, &role, allowed).await;
-            (idx, result)
+            let result = executor
+                .execute(&node, &input, &role, allowed, max_turns)
+                .await;
+            (idx, max_turns, result)
         });
         guard.push(abort);
         match set.join_next().await {
-            Some(Ok((idx, Ok(output)))) => {
-                let truncated = truncate_chars(&output, NODE_RESULT_MAX_CHARS).to_string();
+            Some(Ok((idx, node_cap, Ok(output)))) => {
+                remaining_turns =
+                    remaining_turns.saturating_sub(output.turns_used.clamp(1, node_cap));
+                let truncated =
+                    truncate_chars(&output.output, NODE_RESULT_MAX_CHARS).to_string();
                 results.insert(payload.nodes[idx].id.clone(), truncated.clone());
                 payload.nodes[idx].status = NodeStatus::Completed;
                 payload.nodes[idx].result = Some(truncated);
                 payload.nodes[idx].error = None;
                 persist_state(&store, &session_id, &payload, &snapshot).await?;
             }
-            Some(Ok((idx, Err(error)))) => {
+            Some(Ok((idx, _node_cap, Err(error)))) => {
                 let truncated = truncate_chars(&error, NODE_ERROR_MAX_CHARS).to_string();
                 payload.nodes[idx].status = NodeStatus::Failed;
                 payload.nodes[idx].error = Some(truncated);
@@ -733,6 +813,7 @@ mod tests {
         system_prompt: String,
         allowed_tools: Option<Vec<String>>,
         input: String,
+        max_turns: usize,
     }
 
     /// 可编程的测试节点执行器，同时统计并发度。
@@ -741,10 +822,18 @@ mod tests {
         handler: Arc<FakeHandler>,
         active: AtomicUsize,
         max_active: AtomicUsize,
+        turns_per_node: usize,
     }
 
     impl FakeExecutor {
         fn new<F>(handler: F) -> Arc<Self>
+        where
+            F: Fn(CallArgs) -> FakeFuture + Send + Sync + 'static,
+        {
+            Self::new_with_turns(handler, 1)
+        }
+
+        fn new_with_turns<F>(handler: F, turns_per_node: usize) -> Arc<Self>
         where
             F: Fn(CallArgs) -> FakeFuture + Send + Sync + 'static,
         {
@@ -753,6 +842,7 @@ mod tests {
                 handler: Arc::new(handler),
                 active: AtomicUsize::new(0),
                 max_active: AtomicUsize::new(0),
+                turns_per_node,
             })
         }
 
@@ -772,7 +862,8 @@ mod tests {
             input: &str,
             role: &ResolvedRole,
             allowed_tools: Option<Vec<String>>,
-        ) -> Result<String, String> {
+            max_turns: usize,
+        ) -> Result<NodeOutput, String> {
             self.calls
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -783,6 +874,7 @@ mod tests {
                     system_prompt: role.system_prompt.clone(),
                     allowed_tools: allowed_tools.clone(),
                     input: input.to_string(),
+                    max_turns,
                 });
             let current = self.active.fetch_add(1, Ordering::SeqCst) + 1;
             self.max_active.fetch_max(current, Ordering::SeqCst);
@@ -792,7 +884,10 @@ mod tests {
             });
             let result = future.await;
             self.active.fetch_sub(1, Ordering::SeqCst);
-            result
+            result.map(|output| NodeOutput {
+                output,
+                turns_used: self.turns_per_node,
+            })
         }
     }
 
@@ -865,6 +960,7 @@ mod tests {
             providers: Arc::new(Mutex::new(ProviderRegistry::new(&[]))),
             tools: Arc::new(Mutex::new(tools)),
             max_iterations: 3,
+            total_turns: 200,
         }
     }
 
@@ -1316,5 +1412,117 @@ mod tests {
                 "json={json}"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn shared_turn_budget_stops_serial_chain_when_exhausted() {
+        let store = Arc::new(RecordingStore::default());
+        let executor = FakeExecutor::new_with_turns(
+            |args| Box::pin(async move { Ok(format!("done-{}", args.node.id)) }),
+            2,
+        );
+        let mut context = test_context("s-budget");
+        context.total_turns = 3;
+        context.max_iterations = 10;
+        let req = request(
+            "budget",
+            vec![
+                dag_node("a", "explorer", &[]),
+                dag_node("b", "explorer", &["a"]),
+                dag_node("c", "explorer", &["b"]),
+            ],
+            vec![],
+        );
+        let err = run_dag(store.clone(), executor.clone(), context, req)
+            .await
+            .expect_err("预算耗尽应失败");
+        assert!(err.contains("budget exhausted"), "err={err}");
+        let calls = executor.calls();
+        let ids: Vec<&str> = calls.iter().map(|call| call.id.as_str()).collect();
+        assert_eq!(ids, vec!["a", "b"], "c 不应再调用模型");
+        assert_eq!(calls[0].max_turns, 3);
+        assert_eq!(calls[1].max_turns, 1);
+        assert_eq!(store.last_json()["nodes"][2]["status"], "skipped");
+    }
+
+    #[tokio::test]
+    async fn parallel_wave_splits_remaining_turns_fairly() {
+        let store = Arc::new(RecordingStore::default());
+        let executor = FakeExecutor::new(|args| {
+            Box::pin(async move { Ok(format!("done-{}", args.node.id)) })
+        });
+        let mut context = test_context("s-split");
+        context.total_turns = 10;
+        context.max_iterations = 8;
+        let req = request(
+            "split",
+            vec![
+                dag_node("a", "explorer", &[]),
+                dag_node("b", "explorer", &[]),
+                dag_node("c", "explorer", &[]),
+            ],
+            vec![],
+        );
+        run_dag(store, executor.clone(), context, req)
+            .await
+            .expect("图应完成");
+        let calls = executor.calls();
+        let allowance = |id: &str| {
+            calls
+                .iter()
+                .find(|call| call.id == id)
+                .expect("应记录调用")
+                .max_turns
+        };
+        assert_eq!(allowance("a"), 4);
+        assert_eq!(allowance("b"), 3);
+        assert_eq!(allowance("c"), 3);
+    }
+
+    #[tokio::test]
+    async fn node_allowance_uses_per_node_iteration_cap() {
+        let store = Arc::new(RecordingStore::default());
+        let executor = FakeExecutor::new(|args| {
+            Box::pin(async move { Ok(format!("done-{}", args.node.id)) })
+        });
+        let mut context = test_context("s-cap");
+        context.total_turns = 10;
+        context.max_iterations = 2;
+        let req = request(
+            "cap",
+            vec![
+                dag_node("a", "explorer", &[]),
+                dag_node("b", "explorer", &[]),
+            ],
+            vec![],
+        );
+        run_dag(store, executor.clone(), context, req)
+            .await
+            .expect("图应完成");
+        for call in executor.calls() {
+            assert_eq!(call.max_turns, 2, "节点 {} 应受单节点上限约束", call.id);
+        }
+    }
+
+    #[test]
+    fn node_turn_count_uses_assistant_messages_with_bounds() {
+        let messages = vec![
+            Message::assistant("one"),
+            Message::assistant("two"),
+            Message::assistant("three"),
+        ];
+        assert_eq!(model_turns_from_messages(&messages, 10), 3);
+        assert_eq!(model_turns_from_messages(&messages, 2), 2);
+        assert_eq!(model_turns_from_messages(&[], 5), 1);
+    }
+
+    #[test]
+    fn node_input_and_common_prompt_require_batched_tool_calls() {
+        let node = dag_node("a", "editor", &[]);
+        let input = node_input("目标", &node, &[], &HashMap::new());
+        assert!(input.contains("同一次回复"), "input={input}");
+        let prompts = builtin_catalog();
+        let common = prompts.get(agent_core::prompts::ids::TASK_PROTOCOL_COMMON);
+        assert!(common.contains("同一次回复"), "common={common}");
     }
 }
