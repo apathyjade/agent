@@ -2,7 +2,6 @@
 import type { StreamChunk, Message, PersonaInfo, SessionSummary, TaskMode } from '../types';
 import { listen } from '@tauri-apps/api/event';
 import type { TurnIntentEvent } from '../api/intent';
-import { buildPlanConfirmIntents } from '../api/plan';
 import * as api from '../api/tauri';
 import { applyStreamChunk } from './streamChunk';
 
@@ -28,8 +27,6 @@ export interface StreamSlice {
     content: string,
     toolsEnabled?: boolean,
     activePersonaId?: string,
-    planId?: string,
-    skipUserMessage?: boolean,
   ) => Promise<void>;
 }
 
@@ -109,8 +106,6 @@ export const useStore = create<AppState>()((set, get, store) => ({
     content: string,
     toolsEnabled?: boolean,
     activePersonaId?: string,
-    planId?: string,
-    skipUserMessage?: boolean,
   ) => {
     const { currentSession } = get();
     if (!currentSession) return;
@@ -126,20 +121,14 @@ export const useStore = create<AppState>()((set, get, store) => ({
     };
 
     set({
-      // 拆解阶段已落库并显示过这条消息时不再重复追加。
-      ...(skipUserMessage ? { messages: get().messages } : { messages: [...get().messages, userMessage] }),
+      messages: [...get().messages, userMessage],
       loading: true,
       error: null,
       isStreaming: true,
       streamingContent: '',
       activeToolCalls: [],
-      currentTurnIntent: null,
       currentTurnOutcome: null,
       clarifyPrompt: null,
-      // 普通聊天开启新一轮时清掉上一条已结束的计划展示；确认的计划保留。
-      ...(planId
-        ? {}
-        : { activePlan: null, executionStatus: { type: 'idle' as const }, planProgress: null }),
     });
 
     // 本回合的意图路由结局；仅在当前会话的事件时记录。
@@ -158,7 +147,6 @@ export const useStore = create<AppState>()((set, get, store) => ({
         (chunk: StreamChunk) => applyStreamChunk(set, get, chunk, currentSession),
         toolsEnabled,
         activePersonaId,
-        planId,
         turnId,
       );
 
@@ -167,26 +155,7 @@ export const useStore = create<AppState>()((set, get, store) => ({
 
       // 仅在成功结束后按路由结局分派 UI。
       const resolved = readOutcome()?.outcome;
-      if (resolved?.kind === 'task') {
-        let detail: Awaited<ReturnType<typeof api.getPlanDetail>> = null;
-        try {
-          detail = await api.getPlanDetail(resolved.plan_id);
-        } catch (err) {
-          console.error('Failed to load plan detail:', err);
-        }
-        const intents = resolved.intents;
-        set({
-          currentSession: { ...currentSession, active_plan_id: resolved.plan_id },
-          planId: resolved.plan_id,
-          planDraftContent: content,
-          planPayloadIntents: intents,
-          planScope: resolved.scope ?? null,
-          planIntents: buildPlanConfirmIntents(detail?.plan ?? null, intents),
-          pendingPlan: detail?.plan ?? null,
-          planConfirmOpen: true,
-          currentTurnOutcome: resolved,
-        });
-      } else if (resolved?.kind === 'clarify') {
+      if (resolved?.kind === 'clarify') {
         set({
           currentTurnOutcome: resolved,
           clarifyPrompt: {

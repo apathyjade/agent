@@ -1,5 +1,4 @@
 import { rpc } from './rpc';
-import type { DecomposedIntentPayload, ScopePayload } from './plan';
 
 // ── Intent Types ──
 
@@ -66,18 +65,8 @@ export interface IntentCandidate {
   signal: 'embedding' | 'llm' | 'rule' | 'probe' | 'fallback';
 }
 
-/** One intent produced by a decomposition. */
-export interface DecomposedIntentInfo {
-  intent_id: string;
-  intent_name: string;
-  instruction: string;
-  confidence: number;
-  uncertain: boolean;
-}
-
 /**
- * 本回合意图路由的结局。后端 `TurnIntentOutcome` 以 `kind` 做 serde 标签，
- * `task` 分支的 `intents` / `scope` 与 `DecomposeMessageResult` 同形。
+ * 本回合意图路由的结局。后端 `TurnIntentOutcome` 以 `kind` 做 serde 标签。
  */
 export type TurnIntentOutcome =
   | { kind: 'chat' }
@@ -88,34 +77,12 @@ export type TurnIntentOutcome =
       round: number;
       max_rounds: number;
     }
-  | {
-      kind: 'task';
-      plan_id: string;
-      intents: DecomposedIntentPayload[];
-      scope: ScopePayload | null;
-    }
   | { kind: 'unavailable' };
 
 /** Payload of the `turn_intent` Tauri event. */
 export interface TurnIntentEvent {
   session_id: string;
   outcome: TurnIntentOutcome;
-}
-
-/** Payload of the `intent_resolved` Tauri event. */
-export interface IntentResolvedEvent {
-  session_id: string;
-  domain_id: string;
-  domain_name: string;
-  /** Ordered intents produced by this decomposition; empty = zero intents. */
-  intents: DecomposedIntentInfo[];
-  confidence: number;
-  uncertain: boolean;
-  source: 'embedding' | 'llm' | 'rule' | 'probe' | 'fallback';
-  candidates: IntentCandidate[];
-  elapsed_ms: number;
-  llm_calls: number;
-  probe_used: boolean;
 }
 
 /** One intent recorded in a route trace. */

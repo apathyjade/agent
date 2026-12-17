@@ -8,5 +8,4 @@ export * from './session';
 export * from './config';
 export * from './management';
 export * from './intent';
-export * from './plan';
 export * from './prompts';

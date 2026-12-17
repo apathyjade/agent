@@ -34,7 +34,6 @@ describe('ProjectDetailPanel', () => {
       sessionLogs: [],
       liveTurnLog: null,
       executionLogs: [],
-      activePlan: null,
     });
   });
 
@@ -48,22 +47,19 @@ describe('ProjectDetailPanel', () => {
     expect(container.querySelector('.absolute')).toBeNull();
   });
 
-  it('提供五个标签并默认展示改动', async () => {
+  it('提供四个标签并默认展示改动', async () => {
     render(<ProjectDetailPanel />);
 
-    expect(screen.getAllByRole('tab')).toHaveLength(5);
+    expect(screen.getAllByRole('tab')).toHaveLength(4);
     expect(screen.getByRole('tab', { name: '改动' }).getAttribute('aria-selected')).toBe('true');
     expect(await screen.findByText('无改动')).toBeTruthy();
   });
 
-  it('可切换到文件、Todo、会话、输出标签', () => {
+  it('可切换到文件、会话、输出标签', () => {
     render(<ProjectDetailPanel />);
 
     fireEvent.click(screen.getByRole('tab', { name: '文件' }));
     expect(screen.getByPlaceholderText('搜索文件名')).toBeTruthy();
-
-    fireEvent.click(screen.getByRole('tab', { name: 'Todo' }));
-    expect(screen.getByText('当前没有执行计划')).toBeTruthy();
 
     fireEvent.click(screen.getByRole('tab', { name: '会话' }));
     expect(screen.getByText('项目会话')).toBeTruthy();

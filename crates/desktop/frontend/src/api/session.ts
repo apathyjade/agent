@@ -5,7 +5,6 @@ import type {
   SessionSummary,
   Message,
   StreamChunk,
-  PlanDetail,
   TaskMode,
   SessionTaskRecord,
   ArchiveOutcome,
@@ -103,7 +102,6 @@ export async function sendMessageStream(
   onChunk: (chunk: StreamChunk) => void,
   toolsEnabled?: boolean,
   activePersonaId?: string,
-  planId?: string,
   turnId?: string,
 ): Promise<string> {
   const unlisten = await listen<StreamChunk>('stream_chunk', (event) => {
@@ -116,32 +114,7 @@ export async function sendMessageStream(
       content,
       tools_enabled: toolsEnabled,
       active_persona_id: activePersonaId ?? null,
-      plan_id: planId ?? null,
       turn_id: turnId ?? null,
-    });
-    return result;
-  } finally {
-    unlisten();
-  }
-}
-
-/**
- * 执行一条已落库的待确认计划（`execution.execute_plan`），并转发流式分片。
- * 与 `sendMessageStream` 一样监听 `stream_chunk`，`finally` 里必定解绑。
- */
-export async function executePlanStream(
-  sessionId: string,
-  planId: string,
-  onChunk: (chunk: StreamChunk) => void,
-): Promise<string> {
-  const unlisten = await listen<StreamChunk>('stream_chunk', (event) => {
-    onChunk(event.payload);
-  });
-
-  try {
-    const result = await rpc<string>('execution.execute_plan', {
-      session_id: sessionId,
-      plan_id: planId,
     });
     return result;
   } finally {
@@ -179,16 +152,6 @@ export async function getSessionGitStatus(sessionId: string): Promise<SessionGit
 /** 删除会话前的风险预检（未提交文件与未合并提交）。 */
 export async function getSessionDeleteRisk(sessionId: string): Promise<SessionDeleteRisk> {
   return rpc('session.delete_preflight', { session_id: sessionId });
-}
-
-// ── Execution Commands ──
-
-export async function getExecutionStatus(sessionId: string): Promise<string | null> {
-  return rpc('execution.get_execution_status', { session_id: sessionId });
-}
-
-export async function getPlanDetail(planId: string): Promise<PlanDetail | null> {
-  return rpc('execution.get_plan_detail', { plan_id: planId });
 }
 
 // ── Turn log ──

@@ -21,9 +21,8 @@ import { WorkflowManagerPage } from './components/management/WorkflowManagerPage
 import { ToastContainer } from './components/common/Toast';
 import { useStore } from './store';
 import { setWindowPosition } from './api/tauri';
-import type { PlanProgressEvent, ExecutionLogEntry, TaskMode, TaskState } from './types';
+import type { ExecutionLogEntry, TaskMode, TaskState } from './types';
 import type { LlmTraceEvent, SessionLogEvent, SessionLogDoneEvent } from './api/session';
-import type { IntentResolvedEvent } from './api/intent';
 import './styles/global.css';
 
 function App() {
@@ -97,43 +96,6 @@ function App() {
     }
   }, []);
 
-  // Listen for plan_progress events from Tauri
-  useEffect(() => {
-    const unlisten = listen<PlanProgressEvent>('plan_progress', (event) => {
-      const payload = event.payload;
-      const store = useStore.getState();
-
-      switch (payload.event_type) {
-        case 'step_completed':
-        case 'step_failed':
-        case 'step_started':
-          store.setPlanProgress(payload);
-          break;
-        case 'plan_completed':
-          store.setExecutionStatus({ type: 'completed', finished_at: new Date().toISOString() });
-          store.setPlanProgress(payload);
-          break;
-        case 'plan_failed':
-          store.setExecutionStatus({
-            type: 'failed',
-            step_index: payload.step_index ?? 0,
-            error: payload.error ?? 'Unknown error',
-          });
-          store.setPlanProgress(payload);
-          break;
-        case 'cancelled':
-          store.setExecutionStatus({ type: 'idle' });
-          store.setActivePlan(null);
-          store.setPlanProgress(null);
-          break;
-      }
-    });
-
-    return () => {
-      unlisten.then((fn) => fn());
-    };
-  }, []);
-
   // 子代理报告：只在报告所属会话就是当前会话时刷新消息，避免串进别的聊天流。
   useEffect(() => {
     const unlisten = listen<{ session_id: string; child_session_id?: string; content: string }>(
@@ -195,19 +157,6 @@ function App() {
   useEffect(() => {
     const unlisten = listen<LlmTraceEvent>('llm_trace', (event) => {
       useStore.getState().appendLlmTrace(event.payload);
-    });
-    return () => {
-      unlisten.then((fn) => fn());
-    };
-  }, []);
-
-  // Listen for intent_resolved events and attach them to the current turn
-  useEffect(() => {
-    const unlisten = listen<IntentResolvedEvent>('intent_resolved', (event) => {
-      const store = useStore.getState();
-      if (event.payload.session_id === store.currentSession?.id) {
-        store.setCurrentTurnIntent(event.payload);
-      }
     });
     return () => {
       unlisten.then((fn) => fn());

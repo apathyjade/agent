@@ -11,13 +11,9 @@ import {
   type TimelineToolItem,
 } from './sessionTimeline';
 import { ChatInput } from './ChatInput';
-import { ExecutionStatusBar } from '../management/ExecutionStatusBar';
-import { PlanTimeline } from './PlanTimeline';
 import { phaseLabel } from './phaseLabel';
-import { PlanConfirmDialog } from './PlanConfirmDialog';
 import { SessionIntentSelector } from './SessionIntentSelector';
 import { TaskPanel } from './TaskPanel';
-import { IntentResolvedBadge, IntentUncertaintyNotice } from './IntentResolvedBadge';
 import { ToolApprovalBar } from './ToolApprovalBar';
 import { SessionShellProcessBar } from './SessionShellProcessBar';
 import { SessionLogPanel } from './SessionLogPanel';
@@ -63,7 +59,6 @@ export function ChatArea() {
   const setError = useStore((s) => s.setError);
   const summaries = useStore((s) => s.summaries);
   const fetchSummaries = useStore((s) => s.fetchSummaries);
-  const currentTurnIntent = useStore((s) => s.currentTurnIntent);
   const clarifyPrompt = useStore((s) => s.clarifyPrompt);
   const openSessionLog = useStore((s) => s.openSessionLog);
   const childSessions = useStore((s) => s.childSessions);
@@ -77,17 +72,6 @@ export function ChatArea() {
     }
   }, [currentSession?.id, refreshSessionGitStatus]);
 
-  // 拆解确认卡（受控）
-  const planConfirmOpen = useStore((s) => s.planConfirmOpen);
-  const planId = useStore((s) => s.planId);
-  const planIntents = useStore((s) => s.planIntents);
-  const planScope = useStore((s) => s.planScope);
-  const planConfirmLoading = useStore((s) => s.planConfirmLoading);
-  const confirmPlan = useStore((s) => s.confirmPlan);
-  const cancelPlanConfirmation = useStore((s) => s.cancelPlanConfirmation);
-  const replanPlan = useStore((s) => s.replanPlan);
-  const removePlanIntent = useStore((s) => s.removePlanIntent);
-  const updatePlanIntent = useStore((s) => s.updatePlanIntent);
   const childMessagesBySession = useStore((s) => s.childMessagesBySession);
 
   const [isNearBottom, setIsNearBottom] = useState(true);
@@ -217,30 +201,12 @@ export function ChatArea() {
     if (currentSession?.id) void fetchChildSessions(currentSession.id);
   }, [currentSession?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Esc key to cancel autonomous execution
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        const state = useStore.getState();
-        if (state.activePlan) {
-          state.clearExecution();
-        }
-      }
-    };
-    document.addEventListener('keydown', handleKeyDown);
-    return () => document.removeEventListener('keydown', handleKeyDown);
-  }, []);
-
   const handleChatSend = useCallback(async (content: string) => {
     setIsNearBottom(true);
     setShowScrollButton(false);
     const state = useStore.getState();
     const pid = state.activePersonaId;
-    // 先拆解：有意图则弹确认卡（消息暂不发送），零意图直接走普通聊天。
-    const outcome = await state.requestPlan(content);
-    if (outcome === 'chat') {
-      await state.sendMessageStream(content, undefined, pid ?? undefined, undefined, true);
-    }
+    await state.sendMessageStream(content, undefined, pid ?? undefined);
   }, []);
 
   const handleRetry = useCallback(() => setError(null), [setError]);
@@ -255,7 +221,6 @@ export function ChatArea() {
         <div className="flex items-center gap-2 flex-wrap min-w-0">
           <SessionIntentSelector />
           <SessionGitBadge />
-          {currentTurnIntent && <IntentResolvedBadge intent={currentTurnIntent} />}
           {currentSession.system_prompt && (
             <span className="px-2 py-0.5 bg-purple-50 dark:bg-purple-900/30 text-purple-600 dark:text-purple-400 text-[11px] rounded-md leading-relaxed whitespace-nowrap">
               提示词已加载
@@ -292,8 +257,6 @@ export function ChatArea() {
           )}
         </div>
       </div>
-
-      <IntentUncertaintyNotice intent={currentTurnIntent} />
 
       <TaskPanel />
 
@@ -399,26 +362,6 @@ export function ChatArea() {
           </button>
         )}
       </div>
-
-      {/* Execution status bar */}
-      <ExecutionStatusBar />
-
-      {/* Plan timeline */}
-      <PlanTimeline />
-
-      {/* 拆解结果确认卡 */}
-      <PlanConfirmDialog
-        open={planConfirmOpen}
-        planId={planId}
-        intents={planIntents}
-        scope={planScope}
-        loading={planConfirmLoading}
-        onConfirm={confirmPlan}
-        onCancel={cancelPlanConfirmation}
-        onReplan={replanPlan}
-        onRemoveIntent={removePlanIntent}
-        onUpdateInstruction={updatePlanIntent}
-      />
 
       {/* 澄清提示卡：意图路由要求澄清时展示在输入行上方 */}
       {clarifyPrompt && (

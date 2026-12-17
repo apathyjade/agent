@@ -33,7 +33,6 @@ describe('ProjectSessionInfo', () => {
         title: '重构右侧面板',
         model_id: 'model-a',
         mode: 'chat',
-        execution_status: 'idle',
         created_at: '2026-01-01T10:00:00Z',
         updated_at: '2026-01-01T10:00:00Z',
       },

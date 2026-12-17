@@ -4,7 +4,6 @@ import { useStore } from '../../store';
 import { ProjectChangesSection } from './ProjectChangesSection';
 import { ProjectGitBar } from './ProjectGitBar';
 import { ProjectFileTree } from './ProjectFileTree';
-import { ProjectTodoSection } from './ProjectTodoSection';
 import { ProjectSessionInfo } from './ProjectSessionInfo';
 import { ProjectOutputSection } from './ProjectOutputSection';
 import * as mgmt from '../../api/management';
@@ -12,12 +11,11 @@ import { getSessionTurnLogs, type TurnLogSummary } from '../../api/session';
 import type { Project, Session } from '../../types';
 
 /** 右侧面板的标签页。 */
-type PanelTab = 'changes' | 'files' | 'todo' | 'session' | 'output';
+type PanelTab = 'changes' | 'files' | 'session' | 'output';
 
 const panelTabs: { id: PanelTab; label: string }[] = [
   { id: 'changes', label: '改动' },
   { id: 'files', label: '文件' },
-  { id: 'todo', label: 'Todo' },
   { id: 'session', label: '会话' },
   { id: 'output', label: '输出' },
 ];
@@ -28,7 +26,7 @@ const statusLabels: Record<TurnLogSummary['status'], string> = {
   cancelled: '已取消',
 };
 
-/** 右侧区块：以标签页切换 改动 / 文件 / Todo / 会话 / 输出（支持收起/展开）。 */
+/** 右侧区块：以标签页切换 改动 / 文件 / 会话 / 输出（支持收起/展开）。 */
 export function ProjectDetailPanel() {
   const activeProjectId = useStore((s) => s.activeProjectId);
   const currentSessionId = useStore((s) => s.currentSession?.id);
@@ -156,8 +154,6 @@ export function ProjectDetailPanel() {
             {tab === 'changes' && <ProjectChangesSection />}
 
             {tab === 'files' && <ProjectFileTree />}
-
-            {tab === 'todo' && <ProjectTodoSection />}
 
             {tab === 'session' && (
               <div className="space-y-3">

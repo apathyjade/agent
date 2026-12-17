@@ -62,7 +62,6 @@ export function ProjectSessionInfo() {
     { label: '标题', value: currentSession.title },
     { label: '模型', value: currentSession.model_id },
     { label: '模式', value: modeLabels[currentSession.mode ?? ''] ?? currentSession.mode ?? '—' },
-    { label: '执行状态', value: currentSession.execution_status ?? '—' },
     { label: '人设', value: latestPersona(sessionLogs) },
   ];
 

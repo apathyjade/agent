@@ -8,14 +8,7 @@ import type { Message, Session } from '../../../types';
 vi.mock('../SessionLogPanel', () => ({ SessionLogPanel: () => null }));
 vi.mock('../TaskPanel', () => ({ TaskPanel: () => null }));
 vi.mock('../SessionShellProcessBar', () => ({ SessionShellProcessBar: () => null }));
-vi.mock('../PlanTimeline', () => ({ PlanTimeline: () => null }));
-vi.mock('../../management/ExecutionStatusBar', () => ({ ExecutionStatusBar: () => null }));
 vi.mock('../SessionIntentSelector', () => ({ SessionIntentSelector: () => null }));
-vi.mock('../IntentResolvedBadge', () => ({
-  IntentResolvedBadge: () => null,
-  IntentUncertaintyNotice: () => null,
-}));
-vi.mock('../PlanConfirmDialog', () => ({ PlanConfirmDialog: () => null }));
 vi.mock('../ClarifyPrompt', () => ({ ClarifyPrompt: () => null }));
 vi.mock('../ToolApprovalBar', () => ({ ToolApprovalBar: () => null }));
 vi.mock('../ChatInput', () => ({ ChatInput: () => null }));
@@ -72,17 +65,11 @@ describe('ChatArea 子代理子页面切换', () => {
       currentPhase: null,
       personas: [],
       summaries: [],
-      currentTurnIntent: null,
       clarifyPrompt: null,
       childSessions: [makeSession({ id: 'c1', kind: 'subagent', parent_session_id: 's1', running: false })],
       childMessagesBySession: {
         c1: [{ id: 'c1-m1', session_id: 'c1', role: 'assistant', content: '子代理回复', created_at: NOW }],
       },
-      planConfirmOpen: false,
-      planId: null,
-      planIntents: [],
-      planScope: null,
-      planConfirmLoading: false,
       fetchSummaries: vi.fn(),
       fetchChildSessions: vi.fn(),
       fetchChildMessages,
