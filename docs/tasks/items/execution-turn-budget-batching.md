@@ -1,10 +1,11 @@
 ---
 type: task
-status: 待验收
+status: 已完成
 req: "[[prd/execution-turn-budget-batching]]"
 id: execution-turn-budget-batching#1
 change: execution-turn-budget-batching
 verified: 09e3937
+completed: 2026-12-17
 ---
 # 共享 DAG 回合预算并按批输出工具调用
 
