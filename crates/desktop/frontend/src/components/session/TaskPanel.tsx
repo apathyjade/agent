@@ -1,5 +1,10 @@
+import { useState } from 'react';
+import { ChevronDown, ChevronRight } from 'lucide-react';
 import { useStore } from '../../store';
 import type { DagNodeStatus, TaskState, TodoItem } from '../../types';
+
+/** 看板正文的最大高度（rem）；超出部分内部滚动，避免挤占聊天区。 */
+const MAX_BODY_HEIGHT = 'max-h-40';
 
 const STATUS_MARK: Record<TodoItem['status'], string> = {
   completed: '[x]',
@@ -51,15 +56,7 @@ function TodoList({ todos }: { todos: TodoItem[] }) {
 }
 
 function TodoView({ todos }: { todos: TodoItem[] }) {
-  return (
-    <>
-      <header className="flex items-center gap-2 mb-1">
-        <span className="text-[11px] font-semibold text-gray-600 dark:text-gray-300">任务清单</span>
-        <span className="text-[10px] text-gray-400">{todos.length} 项</span>
-      </header>
-      <TodoList todos={todos} />
-    </>
-  );
+  return <TodoList todos={todos} />;
 }
 
 type DagTaskState = Extract<TaskState, { kind: 'dag' }>;
@@ -70,10 +67,6 @@ function DagView({ task }: { task: DagTaskState }) {
   const edges = task.edges ?? [];
   return (
     <>
-      <header className="flex items-center gap-2 mb-1">
-        <span className="text-[11px] font-semibold text-gray-600 dark:text-gray-300">任务图</span>
-        <span className="text-[10px] text-gray-400">{nodes.length} 个节点</span>
-      </header>
       {task.rationale && (
         <p className="text-[11px] text-gray-500 dark:text-gray-400 mb-1 break-words">
           {task.rationale}
@@ -138,17 +131,48 @@ function DagView({ task }: { task: DagTaskState }) {
  * 当前会话的任务面板。
  *
  * 没有任务状态时整块不渲染，避免占用聊天区；模式由 `TaskModeSwitch` 控制。
+ * 看板正文限高滚动，并可收起为单行标题，避免长清单挤占聊天区。
  */
 export function TaskPanel() {
   const task = useStore((s) => s.taskState);
+  const [collapsed, setCollapsed] = useState(false);
   if (!task) return null;
+
+  const isDag = task.kind === 'dag';
+  const title = isDag ? '任务图' : '任务清单';
+  const count = isDag ? `${(task.nodes ?? []).length} 个节点` : `${(task.todos ?? []).length} 项`;
 
   return (
     <section
       className="mx-6 my-2 rounded-md border border-gray-200 dark:border-gray-700 px-3 py-2 bg-gray-50/60 dark:bg-gray-800/40"
       data-testid="task-panel"
     >
-      {task.kind === 'dag' ? <DagView task={task} /> : <TodoView todos={task.todos ?? []} />}
+      <header className="flex items-center gap-2 mb-1">
+        <button
+          type="button"
+          onClick={() => setCollapsed((c) => !c)}
+          data-testid="task-panel-toggle"
+          aria-expanded={!collapsed}
+          title={collapsed ? '展开任务看板' : '收起任务看板'}
+          className="inline-flex items-center gap-1 text-[11px] font-semibold text-gray-600 dark:text-gray-300 hover:text-purple-600 dark:hover:text-purple-400 transition-colors"
+        >
+          {collapsed ? <ChevronRight size={12} /> : <ChevronDown size={12} />}
+          <span>{title}</span>
+        </button>
+        <span className="text-[10px] text-gray-400">{count}</span>
+      </header>
+      {!collapsed && (
+        <div
+          data-testid="task-panel-body"
+          className={`${MAX_BODY_HEIGHT} overflow-y-auto pr-1`}
+        >
+          {isDag ? (
+            <DagView task={task} />
+          ) : (
+            <TodoView todos={task.todos ?? []} />
+          )}
+        </div>
+      )}
     </section>
   );
 }

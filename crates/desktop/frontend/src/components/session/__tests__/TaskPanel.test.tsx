@@ -322,4 +322,53 @@ describe('TaskPanel', () => {
     expect(panel.textContent).toContain('[ ]');
     expect(panel.textContent).not.toContain('undefined');
   });
+
+  it('constrains the board body height and lets it scroll', () => {
+    useStore.setState({
+      taskState: {
+        kind: 'todo',
+        todos: [{ id: 'a', content: '先做这个', status: 'pending' }],
+      },
+    });
+    render(<TaskPanel />);
+
+    const body = screen.getByTestId('task-panel-body');
+    expect(body.className).toContain('max-h-');
+    expect(body.className).toContain('overflow-y-auto');
+  });
+
+  it('collapses the board body and restores it on toggle', async () => {
+    useStore.setState({
+      taskState: {
+        kind: 'todo',
+        todos: [{ id: 'a', content: '先做这个', status: 'pending' }],
+      },
+    });
+    render(<TaskPanel />);
+
+    expect(screen.getByTestId('task-panel-body')).toBeTruthy();
+    await userEvent.click(screen.getByTestId('task-panel-toggle'));
+
+    expect(screen.queryByTestId('task-panel-body')).toBeNull();
+    expect(screen.getByTestId('task-panel').textContent).toContain('任务清单');
+
+    await userEvent.click(screen.getByTestId('task-panel-toggle'));
+    expect(screen.getByTestId('task-panel-body')).toBeTruthy();
+  });
+
+  it('keeps the dag body constrained and collapsible', async () => {
+    useStore.setState({
+      taskState: {
+        kind: 'dag',
+        nodes: [{ id: 'n1', role: 'editor', instruction: '一' }],
+      },
+    });
+    render(<TaskPanel />);
+
+    expect(screen.getByTestId('task-panel-body').className).toContain('overflow-y-auto');
+
+    await userEvent.click(screen.getByTestId('task-panel-toggle'));
+    expect(screen.queryByTestId('task-panel-body')).toBeNull();
+    expect(screen.getByTestId('task-panel').textContent).toContain('任务图');
+  });
 });
