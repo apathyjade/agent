@@ -647,13 +647,16 @@ mod preamble_injection_tests {
 }
 
 fn extract_chat_params(messages: Vec<Message>) -> (String, String, Vec<Message>) {
+    // 所有 system 消息都并入 preamble：人设、意图上下文、任务协议与记忆都在
+    // 独立的 system 消息里，丢掉除第一条外的任何一条都会让对应指令失效。
     let preamble = messages
         .iter()
-        .find_map(|m| match m {
-            Message::System { content } => Some(content.clone()),
+        .filter_map(|m| match m {
+            Message::System { content } if !content.trim().is_empty() => Some(content.as_str()),
             _ => None,
         })
-        .unwrap_or_default();
+        .collect::<Vec<_>>()
+        .join("\n\n");
 
     let prompt = messages
         .iter()
@@ -790,6 +793,22 @@ mod tests {
         assert_eq!(preamble, "Be concise.");
         assert_eq!(prompt, "Show me an example.");
         assert_eq!(history.len(), 2);
+    }
+
+    #[test]
+    fn test_extract_chat_params_merges_extra_system_messages() {
+        let msgs = vec![
+            Message::system("base"),
+            Message::system("persona"),
+            Message::system("[Task protocol: dag]"),
+            Message::user("实现登录功能"),
+        ];
+        let (preamble, prompt, history) = extract_chat_params(msgs);
+        assert!(preamble.contains("base"));
+        assert!(preamble.contains("persona"));
+        assert!(preamble.contains("[Task protocol: dag]"));
+        assert_eq!(prompt, "实现登录功能");
+        assert!(history.is_empty());
     }
 
     #[test]
