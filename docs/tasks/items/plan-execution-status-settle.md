@@ -1,9 +1,10 @@
 ---
 type: task
-status: 进行中
+status: 待验收
 req: "[[prd/plan-execution-status-settle]]"
 id: plan-execution-status-settle#1
 change: plan-execution-status-settle
+verified: 31b7418
 ---
 # 计划执行结束后状态栏收尾
 
