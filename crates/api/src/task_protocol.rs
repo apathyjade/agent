@@ -22,9 +22,9 @@ pub fn task_protocol_text(catalog: &PromptCatalog, mode: TaskMode) -> String {
 /// 该模式允许暴露的任务工具名单：auto 同时暴露两种，todo / dag 各暴露一种。
 pub fn allowed_task_tools(mode: TaskMode) -> &'static [&'static str] {
     match mode {
-        TaskMode::Auto => &["todo_write", "plan_dag"],
-        TaskMode::Todo => &["todo_write"],
-        TaskMode::Dag => &["plan_dag"],
+        TaskMode::Auto => &["todo_write", "plan_dag", "ask_user"],
+        TaskMode::Todo => &["todo_write", "ask_user"],
+        TaskMode::Dag => &["plan_dag", "ask_user"],
     }
 }
 
@@ -57,10 +57,13 @@ mod tests {
     fn allowed_task_tools_by_mode() {
         assert_eq!(
             allowed_task_tools(TaskMode::Auto),
-            &["todo_write", "plan_dag"]
+            &["todo_write", "plan_dag", "ask_user"]
         );
-        assert_eq!(allowed_task_tools(TaskMode::Todo), &["todo_write"]);
-        assert_eq!(allowed_task_tools(TaskMode::Dag), &["plan_dag"]);
+        assert_eq!(
+            allowed_task_tools(TaskMode::Todo),
+            &["todo_write", "ask_user"]
+        );
+        assert_eq!(allowed_task_tools(TaskMode::Dag), &["plan_dag", "ask_user"]);
     }
 
     #[test]

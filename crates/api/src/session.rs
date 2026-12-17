@@ -2201,6 +2201,8 @@ fn build_task_tool_entries(
     dag_executor: Option<Arc<dyn agent_engine::tools::task_executor::TaskExecutor>>,
     todo_executor: Option<Arc<dyn agent_engine::tools::task_executor::TaskExecutor>>,
     allowed_intents: &[String],
+    clarification: Option<Arc<agent_engine::clarify::ClarificationBroker>>,
+    session_id: &str,
 ) -> Option<Vec<agent_engine::tools::convert::ToolEntry>> {
     let extras: Vec<_> = crate::task_protocol::allowed_task_tools(mode)
         .iter()
@@ -2221,6 +2223,14 @@ fn build_task_tool_entries(
                         executor.clone(),
                     )
                     .with_allowed_intents(allowed_intents.to_vec()),
+                )
+            }),
+            "ask_user" => clarification.as_ref().map(|broker| {
+                agent_engine::tools::convert::into_dynamic(
+                    agent_engine::tools::ask_user::AskUser::new(
+                        broker.clone(),
+                        Some(session_id.to_string()),
+                    ),
                 )
             }),
             _ => None,
@@ -2285,7 +2295,15 @@ fn task_tool_entries(
             node_executor.clone(),
         )) as Arc<dyn agent_engine::tools::task_executor::TaskExecutor>
     });
-    build_task_tool_entries(mode, turn_state, dag_executor, todo_executor, &turn.intent_ids)
+    build_task_tool_entries(
+        mode,
+        turn_state,
+        dag_executor,
+        todo_executor,
+        &turn.intent_ids,
+        Some(state.clarification.clone()),
+        &turn.session.id,
+    )
 }
 
 /// 读取会话当前待办载荷中未完成的事项；读取或解析失败时返回空列表。
@@ -3803,7 +3821,11 @@ mod tests {
         let names: Vec<String> = entries.iter().map(|entry| entry.name()).collect();
         assert_eq!(
             names,
-            vec!["todo_write".to_string(), "plan_dag".to_string()]
+            vec![
+                "todo_write".to_string(),
+                "plan_dag".to_string(),
+                "ask_user".to_string()
+            ]
         );
     }
 
@@ -3815,12 +3837,27 @@ mod tests {
         let todo_entries =
             task_tool_entries(&state, &todo_turn, 10, 200).expect("todo 应注入 todo_write");
         let todo_names: Vec<String> = todo_entries.iter().map(|entry| entry.name()).collect();
-        assert_eq!(todo_names, vec!["todo_write".to_string()]);
+        assert_eq!(
+            todo_names,
+            vec!["todo_write".to_string(), "ask_user".to_string()]
+        );
 
         let dag_turn = task_test_turn(&state, "dag");
         let dag_entries = task_tool_entries(&state, &dag_turn, 10, 200).expect("dag 应注入 plan_dag");
         let dag_names: Vec<String> = dag_entries.iter().map(|entry| entry.name()).collect();
-        assert_eq!(dag_names, vec!["plan_dag".to_string()]);
+        assert_eq!(
+            dag_names,
+            vec!["plan_dag".to_string(), "ask_user".to_string()]
+        );
+    }
+
+    /// 规划回合注入 `ask_user` 时，子代理会话仍不暴露任何任务工具。
+    #[tokio::test]
+    async fn task_tool_entries_subagent_has_no_ask_user() {
+        let (_dir, state) = task_test_state();
+        let mut subagent = task_test_turn(&state, "todo");
+        subagent.session.kind = "subagent".to_string();
+        assert!(task_tool_entries(&state, &subagent, 10, 200).is_none());
     }
 
     #[tokio::test]
@@ -3877,8 +3914,19 @@ mod tests {
         let runner: Arc<dyn agent_engine::tools::task_executor::TaskExecutor> =
             Arc::new(NeverDagRunner);
         // todo 不注入执行器：本测试只验证两工具共享模式锁。
-        let entries = build_task_tool_entries(TaskMode::Auto, turn_state, Some(runner), None, &[])
-            .expect("应注入任务工具");
+        let broker = Arc::new(agent_engine::clarify::ClarificationBroker::new(Arc::new(
+            agent_core::events::RecordingSink::default(),
+        )));
+        let entries = build_task_tool_entries(
+            TaskMode::Auto,
+            turn_state,
+            Some(runner),
+            None,
+            &[],
+            Some(broker),
+            "session-1",
+        )
+        .expect("应注入任务工具");
         let todo = entries
             .iter()
             .find(|entry| entry.name() == "todo_write")

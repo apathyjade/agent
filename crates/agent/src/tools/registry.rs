@@ -372,6 +372,8 @@ impl ToolRegistry {
     }
 
     /// 同 [`Self::tool_runtime_with_policy`]，但允许附带多个运行期临时工具。
+    ///
+    /// `ask_user` 自身就是向用户提问的通道，不得再触发工具审批。
     pub fn tool_runtime_with_policy_extras(
         &self,
         allowed: Option<&[String]>,
@@ -411,6 +413,12 @@ impl ToolRegistry {
                 Some(selection) => self.matches_selection(&name, selection),
                 None => true,
             };
+            // `ask_user` 是向用户提问的通道，始终放行，不再叠加工具审批。
+            if bypasses_approval(&name) {
+                allow_list.push(name);
+                entries.push(entry);
+                continue;
+            }
             match crate::tools::policy::effect_for(&policy.rules, &name, "*")
                 .unwrap_or(crate::agents_catalog::agent_def::Effect::Allow)
             {
@@ -857,6 +865,11 @@ impl Default for ToolRegistry {
     }
 }
 
+/// 该工具是否自带用户交互通道、无需工具审批（目前仅 `ask_user`）。
+fn bypasses_approval(name: &str) -> bool {
+    name == "ask_user"
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1069,6 +1082,28 @@ mod tests {
             .await
             .expect_err("用户拒绝后必须失败");
         assert!(error.to_string().contains("用户拒绝了这次工具调用"), "{error}");
+    }
+
+    #[test]
+    fn ask_user_bypasses_approval() {
+        assert!(bypasses_approval("ask_user"));
+        assert!(!bypasses_approval("shell"));
+    }
+
+    #[test]
+    fn ask_user_extra_lands_in_allow_list_even_when_unselected() {
+        let registry = fake_registry(&["read"]);
+        let extras = vec![echo_entry("ask_user")];
+        let runtime = registry.tool_runtime_with_policy_extras(
+            Some(&[]),
+            None,
+            &crate::tools::policy::RunPolicy::default(),
+            extras,
+            None,
+        );
+        let gate = runtime.approval.expect("scoped gate");
+        assert!(gate.policy().allow_list.iter().any(|name| name == "ask_user"));
+        assert!(!gate.policy().confirm_list.iter().any(|name| name == "ask_user"));
     }
 
     #[test]

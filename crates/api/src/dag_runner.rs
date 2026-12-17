@@ -173,7 +173,9 @@ impl NodeExecutor for HarnessNodeExecutor {
             );
         }
         if let Some(allowed) = allowed_tools.as_mut() {
-            allowed.retain(|name| name != "todo_write" && name != "plan_dag");
+            allowed.retain(|name| {
+                name != "todo_write" && name != "plan_dag" && name != "ask_user"
+            });
         }
         let run = ToolLoop::new(self.context.providers.clone(), self.context.tools.clone())
             .with_workspace(self.context.workspace.clone())
