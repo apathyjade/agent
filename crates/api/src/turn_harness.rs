@@ -223,7 +223,7 @@ impl HarnessTracker {
         }
 
         // 待办未清或存在失败工具时，最多追加一次核对段。
-        if !remaining.is_empty() && !self.closure_used {
+        if has_blocking_items(summary) && !self.closure_used {
             self.closure_used = true;
             let briefing = build_continuation_briefing(
                 DEFAULT_CONTINUATION_TEMPLATE,
@@ -236,8 +236,8 @@ impl HarnessTracker {
             return HarnessDecision::Closure { briefing };
         }
 
-        // 核对段之后仍有剩余项：预算未耗尽就自动续跑，直到预算耗尽再诚实收尾。
-        if !remaining.is_empty() {
+        // 核对段之后仍有阻塞项：预算未耗尽就自动续跑，直到预算耗尽再诚实收尾。
+        if has_blocking_items(summary) {
             let briefing = build_continuation_briefing(
                 DEFAULT_CONTINUATION_TEMPLATE,
                 &self.goal,
@@ -276,6 +276,13 @@ fn remaining_items(summary: &SegmentSummary) -> Vec<String> {
         });
     }
     remaining
+}
+
+/// 是否仍有需要 harness 续跑的阻塞项：只有失败的工具调用会驱动续跑。
+///
+/// 未完成待办由任务执行器在工具调用内处理，不再作为续跑依据。
+fn has_blocking_items(summary: &SegmentSummary) -> bool {
+    summary.failed_tools > 0
 }
 
 /// 判断错误消息是否属于可重试的瞬时 provider 故障。
@@ -520,7 +527,7 @@ mod tests {
     }
 
     #[test]
-    fn pending_todos_after_closure_continue_until_budget_exhausted() {
+    fn pending_todos_do_not_continue_after_closure() {
         let mut t = HarnessTracker::new("目标", HarnessBudget::default());
         let summary = SegmentSummary {
             end: SegmentEnd::Completed,
@@ -530,31 +537,9 @@ mod tests {
             pending_todos: vec!["检查测试".into()],
             last_failure: None,
         };
-        assert!(matches!(
-            t.on_segment(&summary, 1),
-            HarnessDecision::Closure { .. }
-        ));
-        let second = SegmentSummary {
-            turns_used: 1,
-            pending_todos: vec!["检查测试".into()],
-            ..summary
-        };
-        // 第 2、3、4 段仍未清完待办：继续自动续跑而不是停下。
-        for elapsed in [2u64, 3, 4] {
-            match t.on_segment(&second, elapsed) {
-                HarnessDecision::Continue { briefing } => {
-                    assert!(briefing.contains("检查测试"));
-                }
-                other => panic!("expected continue, got {other:?}"),
-            }
-        }
-        // 第 5 段触及 max_segments：诚实收尾并列出未完成项。
-        match t.on_segment(&second, 5) {
-            HarnessDecision::Finish { completed, text } => {
-                assert!(!completed);
-                assert!(text.contains("未完成"));
-                assert!(text.contains("检查测试"));
-            }
+        // 待办由任务执行器在工具调用内处理，harness 不再因此续跑。
+        match t.on_segment(&summary, 1) {
+            HarnessDecision::Finish { completed, .. } => assert!(completed),
             other => panic!("expected finish, got {other:?}"),
         }
     }

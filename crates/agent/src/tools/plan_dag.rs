@@ -3,7 +3,6 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use async_trait::async_trait;
 use rig::completion::ToolAnnotations;
 use rig::tool::{Tool, ToolContext, ToolExecutionError};
 use schemars::JsonSchema;
@@ -12,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use agent_core::task_mode::TaskMode;
 
 use crate::tools::task::{TaskStateStore, TaskTurn};
+use crate::tools::task_executor::{TaskExecutor, TaskPlan};
 
 /// `plan_dag` 参数：完整依赖图定义。
 #[derive(Clone, Debug, Deserialize, JsonSchema)]
@@ -64,25 +64,18 @@ pub struct DagRequest {
     pub edges: Vec<DagEdge>,
 }
 
-/// DAG 执行器：由上层实现并注入。
-#[async_trait]
-pub trait DagRunner: Send + Sync {
-    /// 执行整张图，返回呈现给主模型的摘要。
-    async fn run(&self, session_id: &str, request: DagRequest) -> Result<String, String>;
-}
-
 /// 绑定单回合状态的 `plan_dag` 工具。
 #[derive(Clone)]
 pub struct PlanDag {
     turn: Arc<TaskTurn>,
-    runner: Arc<dyn DagRunner>,
+    runner: Arc<dyn TaskExecutor>,
     /// 当前会话可标注意图 id 白名单；空表示未注入意图上下文，不校验。
     allowed_intents: Vec<String>,
 }
 
 impl PlanDag {
     /// 用回合状态与执行器构造。
-    pub fn new(turn: Arc<TaskTurn>, runner: Arc<dyn DagRunner>) -> Self {
+    pub fn new(turn: Arc<TaskTurn>, runner: Arc<dyn TaskExecutor>) -> Self {
         Self {
             turn,
             runner,
@@ -135,15 +128,13 @@ impl PlanDag {
         .await?;
 
         self.runner
-            .run(
-                &self.turn.session_id,
-                DagRequest {
-                    rationale: args.rationale,
-                    nodes: args.nodes,
-                    edges: args.edges,
-                },
-            )
+            .run(TaskPlan::Dag(DagRequest {
+                rationale: args.rationale,
+                nodes: args.nodes,
+                edges: args.edges,
+            }))
             .await
+            .map(|outcome| outcome.summary)
     }
 }
 
@@ -306,6 +297,8 @@ impl Tool for PlanDag {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use async_trait::async_trait;
+    use crate::tools::task_executor::TaskRunOutcome;
     use crate::tools::todo_write::{TodoWrite, TodoWriteArgs};
     use std::sync::Mutex as StdMutex;
 
@@ -331,11 +324,19 @@ mod tests {
     }
 
     #[async_trait]
-    impl DagRunner for MockRunner {
-        async fn run(&self, _session_id: &str, request: DagRequest) -> Result<String, String> {
+    impl TaskExecutor for MockRunner {
+        async fn run(&self, plan: TaskPlan) -> Result<TaskRunOutcome, String> {
+            let TaskPlan::Dag(request) = plan else {
+                return Err("MockRunner 只接受 DAG 任务".to_string());
+            };
             let count = request.nodes.len();
             self.calls.lock().expect("lock").push(request);
-            Ok(format!("dag completed: {count} of {count} steps"))
+            Ok(TaskRunOutcome {
+                summary: format!("dag completed: {count} of {count} steps"),
+                completed: count,
+                failed: 0,
+                skipped: 0,
+            })
         }
     }
 

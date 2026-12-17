@@ -18,5 +18,6 @@ pub mod shell_control;
 pub mod shell_process;
 pub mod subagent;
 pub mod task;
+pub mod task_executor;
 pub mod todo_write;
 pub mod toolchain_status;

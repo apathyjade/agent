@@ -28,6 +28,7 @@ pub mod session;
 pub mod settings;
 pub mod task_protocol;
 pub mod task_runtime;
+pub mod todo_runner;
 pub mod skills;
 pub mod state;
 pub mod subagent_runner;

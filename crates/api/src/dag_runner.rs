@@ -18,7 +18,8 @@ use agent_core::util::truncate_chars;
 use agent_engine::agents_catalog::agent_def::{AgentCatalog, AgentMode};
 use agent_engine::agents_catalog::profile::{self, AgentProfile, ConcurrencyClass};
 use agent_engine::fast_loop::ToolLoop;
-use agent_engine::tools::plan_dag::{DagEdge, DagNode, DagRequest, DagRunner};
+use agent_engine::tools::plan_dag::{DagEdge, DagNode, DagRequest};
+use agent_engine::tools::task_executor::{TaskExecutor, TaskPlan, TaskRunOutcome};
 use agent_engine::tools::policy::RunPolicy;
 use agent_engine::tools::registry::ToolRegistry;
 use agent_engine::tools::task::TaskStateStore;
@@ -159,6 +160,21 @@ impl NodeExecutor for HarnessNodeExecutor {
         max_turns: usize,
     ) -> Result<NodeOutput, String> {
         let max_turns = max_turns.clamp(1, 100);
+        // 节点回合不能再次开启任务执行器：无论上限是否为空，都显式剔除任务工具。
+        let mut allowed_tools = allowed_tools;
+        if allowed_tools.is_none() {
+            let tools = self.context.tools.lock().await;
+            allowed_tools = Some(
+                tools
+                    .active(None)
+                    .into_iter()
+                    .map(|entry| entry.name().to_string())
+                    .collect(),
+            );
+        }
+        if let Some(allowed) = allowed_tools.as_mut() {
+            allowed.retain(|name| name != "todo_write" && name != "plan_dag");
+        }
         let run = ToolLoop::new(self.context.providers.clone(), self.context.tools.clone())
             .with_workspace(self.context.workspace.clone())
             .with_session_id(Some(self.context.session_id.clone()))
@@ -185,7 +201,7 @@ impl NodeExecutor for HarnessNodeExecutor {
     }
 }
 
-/// `DagRunner` 的生产实现。
+/// `TaskExecutor` 的生产实现：按依赖图调度。
 pub struct HarnessDagRunner {
     store: Arc<dyn TaskStateStore>,
     context: RunContext,
@@ -207,13 +223,25 @@ impl HarnessDagRunner {
 }
 
 #[async_trait]
-impl DagRunner for HarnessDagRunner {
-    async fn run(&self, session_id: &str, request: DagRequest) -> Result<String, String> {
-        let mut context = self.context.clone();
-        if !session_id.trim().is_empty() {
-            context.session_id = session_id.to_string();
-        }
-        run_dag(self.store.clone(), self.executor.clone(), context, request).await
+impl TaskExecutor for HarnessDagRunner {
+    async fn run(&self, plan: TaskPlan) -> Result<TaskRunOutcome, String> {
+        let TaskPlan::Dag(request) = plan else {
+            return Err("DagExecutor 只接受依赖图任务".to_string());
+        };
+        let summary = run_dag(
+            self.store.clone(),
+            self.executor.clone(),
+            self.context.clone(),
+            request,
+        )
+        .await?;
+        // 节点计数已在摘要文本里，这里只回传摘要。
+        Ok(TaskRunOutcome {
+            summary,
+            completed: 0,
+            failed: 0,
+            skipped: 0,
+        })
     }
 }
 
@@ -230,7 +258,7 @@ fn default_serial_role(prompts: &PromptCatalog) -> ResolvedRole {
 }
 
 /// 按请求解析角色：目录优先，其次角色配置，最后回退默认串行角色。
-fn resolve_role(catalog: &AgentCatalog, prompts: &PromptCatalog, role: &str) -> ResolvedRole {
+pub(crate) fn resolve_role(catalog: &AgentCatalog, prompts: &PromptCatalog, role: &str) -> ResolvedRole {
     if let Some(agent) = catalog.get(role) {
         let def = &agent.def;
         if def.mode == AgentMode::Primary {
@@ -269,7 +297,7 @@ fn resolve_role(catalog: &AgentCatalog, prompts: &PromptCatalog, role: &str) -> 
 }
 
 /// 角色工具边界与会话/意图上限取交集。
-fn intersect_tools(role: &ResolvedRole, ceiling: Option<&[String]>) -> Option<Vec<String>> {
+pub(crate) fn intersect_tools(role: &ResolvedRole, ceiling: Option<&[String]>) -> Option<Vec<String>> {
     match (&role.tools, ceiling) {
         (Some(role_tools), Some(ceiling)) => Some(
             role_tools
@@ -1287,7 +1315,7 @@ mod tests {
             vec![dag_node("a", "explorer", &[])],
             vec![],
         );
-        let handle = tokio::spawn(async move { runner.run("s-cancel", req).await });
+        let handle = tokio::spawn(async move { runner.run(TaskPlan::Dag(req)).await });
         tokio::time::timeout(Duration::from_secs(2), started.notified())
             .await
             .expect("节点应启动执行");
@@ -1326,7 +1354,7 @@ mod tests {
             vec![],
         );
 
-        let result = runner.run("parent-session", req).await;
+        let result = runner.run(TaskPlan::Dag(req)).await;
         assert!(result.is_err(), "空 provider 注册表下节点执行应失败");
 
         let events = sink.events();

@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use agent_core::task_mode::TaskMode;
 
 use crate::tools::task::{TaskStateStore, TaskTurn};
+use crate::tools::task_executor::{TaskExecutor, TaskPlan};
 
 /// 合法状态值。
 const STATUSES: [&str; 3] = ["pending", "in_progress", "completed"];
@@ -41,6 +42,8 @@ pub struct TodoItem {
 #[derive(Clone)]
 pub struct TodoWrite {
     turn: Arc<TaskTurn>,
+    /// 任务执行器；注入后清单落库即执行，未注入时只落库（测试/旁路）。
+    executor: Option<Arc<dyn TaskExecutor>>,
     /// 当前会话可标注意图 id 白名单；空表示未注入意图上下文，不校验。
     allowed_intents: Vec<String>,
 }
@@ -50,8 +53,15 @@ impl TodoWrite {
     pub fn new(turn: Arc<TaskTurn>) -> Self {
         Self {
             turn,
+            executor: None,
             allowed_intents: Vec::new(),
         }
+    }
+
+    /// 注入任务执行器：清单落库后由它执行到终态。
+    pub fn with_executor(mut self, executor: Arc<dyn TaskExecutor>) -> Self {
+        self.executor = Some(executor);
+        self
     }
 
     /// 设置可标注意图 id 白名单；非空时条目的 `intent_id` 必须命中。
@@ -68,7 +78,7 @@ impl TodoWrite {
 
         let payload = serde_json::to_string(&serde_json::json!({
             "kind": "todo",
-            "todos": args.todos,
+            "todos": &args.todos,
         }))
         .map_err(|error| format!("序列化 todo 载荷失败：{error}"))?;
         TaskStateStore::save(
@@ -79,7 +89,13 @@ impl TodoWrite {
         )
         .await?;
 
-        Ok(render(&args.todos))
+        match &self.executor {
+            Some(executor) => {
+                let outcome = executor.run(TaskPlan::Todo(args.todos)).await?;
+                Ok(outcome.summary)
+            }
+            None => Ok(render(&args.todos)),
+        }
     }
 }
 
