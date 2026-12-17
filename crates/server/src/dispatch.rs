@@ -15,8 +15,8 @@ use agent_protocol::methods;
 
 use crate::methods::session as session_methods;
 use crate::methods::{
-    agents as agents_methods, execution as execution_methods, intent as intent_methods,
-    intent_plan as intent_plan_methods, lifecycle as lifecycle_methods, mcp as mcp_methods,
+    agents as agents_methods, intent as intent_methods, lifecycle as lifecycle_methods,
+    mcp as mcp_methods,
     memory as memory_methods, model as model_methods, persona as persona_methods,
     project as project_methods, project_env as project_env_methods,
     prompt as prompt_methods, provider as provider_methods, settings as settings_methods,
@@ -558,33 +558,6 @@ impl Server {
             }
             methods::INTENT_GET_PENDING_CLARIFICATION => {
                 intent_methods::get_pending_clarification(&self.state, &request.params).await
-            }
-            methods::INTENT_PLAN_DECOMPOSE => {
-                intent_plan_methods::decompose_message(&self.state, &request.params).await
-            }
-            methods::INTENT_PLAN_UPDATE_STEP => {
-                intent_plan_methods::update_plan_step(&self.state, &request.params).await
-            }
-            methods::INTENT_PLAN_REMOVE_STEP => {
-                intent_plan_methods::remove_plan_step(&self.state, &request.params).await
-            }
-            methods::INTENT_PLAN_CANCEL => {
-                intent_plan_methods::cancel_plan(&self.state, &request.params).await
-            }
-            methods::INTENT_PLAN_SKIP_STEP => {
-                intent_plan_methods::skip_plan_step(&self.state, &request.params).await
-            }
-            methods::INTENT_PLAN_RETRY_STEP => {
-                intent_plan_methods::retry_plan_step(&self.state, &request.params).await
-            }
-            methods::EXECUTION_EXECUTE_PLAN => {
-                execution_methods::execute_plan(&self.state, &request.params).await
-            }
-            methods::EXECUTION_GET_STATUS => {
-                execution_methods::get_execution_status(&self.state, &request.params).await
-            }
-            methods::EXECUTION_GET_PLAN_DETAIL => {
-                execution_methods::get_plan_detail(&self.state, &request.params).await
             }
             methods::LIFECYCLE_GET_SESSION_SUMMARIES => {
                 lifecycle_methods::get_session_summaries(&self.state, &request.params).await

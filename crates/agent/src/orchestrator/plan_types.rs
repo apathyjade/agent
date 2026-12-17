@@ -510,7 +510,7 @@ fn combine_step_results(steps: &[CompletedStep]) -> Option<String> {
 // ── 事件 ──
 //
 // 负载类型已下沉到 `agent-protocol`，这里只做转出，保持既有路径不变。
-pub use agent_protocol::events::{ExecutionLogEntry, PlanProgressEvent};
+pub use agent_protocol::events::ExecutionLogEntry;
 
 // ── 数据库记录 ──
 

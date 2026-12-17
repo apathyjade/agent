@@ -353,26 +353,6 @@ pub const INTENT_SET_ROUTING_CONFIG: &str = "intent.set_routing_config";
 /// 读取会话待答澄清。
 pub const INTENT_GET_PENDING_CLARIFICATION: &str = "intent.get_pending_clarification";
 
-/// 拆解一条消息并生成待确认计划。
-pub const INTENT_PLAN_DECOMPOSE: &str = "intent_plan.decompose_message";
-/// 改写待确认步骤的指令。
-pub const INTENT_PLAN_UPDATE_STEP: &str = "intent_plan.update_plan_step";
-/// 移除待确认步骤。
-pub const INTENT_PLAN_REMOVE_STEP: &str = "intent_plan.remove_plan_step";
-/// 取消待确认计划。
-pub const INTENT_PLAN_CANCEL: &str = "intent_plan.cancel_plan";
-/// 跳过失败的计划步骤。
-pub const INTENT_PLAN_SKIP_STEP: &str = "intent_plan.skip_plan_step";
-/// 重试失败的计划步骤。
-pub const INTENT_PLAN_RETRY_STEP: &str = "intent_plan.retry_plan_step";
-
-/// 执行一份已确认的计划。
-pub const EXECUTION_EXECUTE_PLAN: &str = "execution.execute_plan";
-/// 读取会话执行状态。
-pub const EXECUTION_GET_STATUS: &str = "execution.get_execution_status";
-/// 读取计划详情。
-pub const EXECUTION_GET_PLAN_DETAIL: &str = "execution.get_plan_detail";
-
 /// 列出会话摘要。
 pub const LIFECYCLE_GET_SESSION_SUMMARIES: &str = "lifecycle.get_session_summaries";
 /// 强制生成会话摘要。

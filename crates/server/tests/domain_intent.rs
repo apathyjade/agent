@@ -96,21 +96,6 @@ async fn active_domain_is_null_or_an_object() {
 }
 
 #[tokio::test]
-async fn cancelling_a_missing_plan_is_a_business_error() {
-    let dir = tempfile::tempdir().unwrap();
-    let server = test_server(dir.path());
-
-    let outcome = server
-        .handle(request(
-            "intent_plan.cancel_plan",
-            json!({ "plan_id": "no-such-plan" }),
-        ))
-        .await;
-    // 计划不存在是业务错误（内部错误码），不是 panic，也不是未知方法。
-    assert_eq!(error_code(&outcome), -32603);
-}
-
-#[tokio::test]
 async fn malformed_params_return_invalid_params() {
     let dir = tempfile::tempdir().unwrap();
     let server = test_server(dir.path());

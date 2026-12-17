@@ -63,18 +63,9 @@ fn error_code(outcome: &agent_server::dispatch::Outcome) -> i64 {
 }
 
 #[tokio::test]
-async fn execution_status_and_lifecycle_config() {
+async fn lifecycle_config_is_readable() {
     let dir = tempfile::tempdir().unwrap();
     let server = test_server(dir.path());
-
-    // 无该会话时执行状态为 null。
-    let status = server
-        .handle(request(
-            "execution.get_execution_status",
-            json!({ "session_id": "missing-session" }),
-        ))
-        .await;
-    assert!(result_of(&status).is_null());
 
     // 生命周期配置默认可读。
     let config = server
@@ -104,11 +95,6 @@ async fn workflow_list_and_vars() {
 async fn missing_params_return_invalid_params() {
     let dir = tempfile::tempdir().unwrap();
     let server = test_server(dir.path());
-
-    let status = server
-        .handle(request("execution.get_execution_status", json!({})))
-        .await;
-    assert_eq!(error_code(&status), -32602);
 
     let summaries = server
         .handle(request("lifecycle.get_session_summaries", json!({})))
