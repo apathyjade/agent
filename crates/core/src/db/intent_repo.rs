@@ -1091,8 +1091,6 @@ mod tests {
             created_at: TEST_TS.to_string(),
             updated_at: TEST_TS.to_string(),
             mode: "chat".to_string(),
-            execution_status: r#"{"type":"idle"}"#.to_string(),
-            active_plan_id: None,
             project_id: None,
             intent_domain_id: domain_id.map(str::to_string),
             intent_domain_mode: mode.to_string(),

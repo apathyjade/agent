@@ -8,7 +8,6 @@ pub mod agents;
 pub mod bootstrap;
 pub mod config;
 pub mod dag_runner;
-pub mod execution;
 pub mod intent;
 pub mod lifecycle;
 pub mod mcp;

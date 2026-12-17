@@ -1,7 +1,7 @@
 //! 数据库连接、表结构与迁移，以及项目、绑定项目、运行时版本缓存和工作流运行记录的读写。
 //!
-//! 会话、记忆、人格、执行计划与意图相关的 `impl Database` 分别位于
-//! `session_repo`、`memory_repo`、`persona_repo`、`plan_repo` 与 `intent_repo`；
+//! 会话、记忆、人格与意图相关的 `impl Database` 分别位于
+//! `session_repo`、`memory_repo`、`persona_repo` 与 `intent_repo`；
 //! 调用方统一通过 [`Database`] 使用，无需感知文件划分。
 
 use std::collections::HashMap;
@@ -297,35 +297,6 @@ impl Database {
             CREATE INDEX IF NOT EXISTS idx_summaries_session ON session_summaries(session_id);
             CREATE INDEX IF NOT EXISTS idx_summaries_range ON session_summaries(session_id, message_end_id);
 
-            CREATE TABLE IF NOT EXISTS execution_plans (
-                id TEXT PRIMARY KEY,
-                session_id TEXT NOT NULL,
-                source TEXT NOT NULL,
-                goal TEXT,
-                plan_json TEXT NOT NULL,
-                status TEXT NOT NULL DEFAULT 'pending',
-                created_at TEXT NOT NULL,
-                finished_at TEXT,
-                FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
-            );
-
-            CREATE TABLE IF NOT EXISTS execution_plan_steps (
-                id TEXT PRIMARY KEY,
-                plan_id TEXT NOT NULL,
-                step_index INTEGER NOT NULL,
-                label TEXT NOT NULL,
-                step_type TEXT NOT NULL,
-                status TEXT NOT NULL DEFAULT 'pending',
-                result_json TEXT,
-                error TEXT,
-                started_at TEXT,
-                duration_ms INTEGER,
-                FOREIGN KEY (plan_id) REFERENCES execution_plans(id) ON DELETE CASCADE
-            );
-
-            CREATE INDEX IF NOT EXISTS idx_exec_plans_session ON execution_plans(session_id);
-            CREATE INDEX IF NOT EXISTS idx_exec_steps_plan ON execution_plan_steps(plan_id);
-
             CREATE TABLE IF NOT EXISTS clarification_sessions (
                 id TEXT PRIMARY KEY,
                 session_id TEXT NOT NULL,
@@ -462,12 +433,12 @@ impl Database {
             conn.execute_batch(
                 "INSERT OR IGNORE INTO sessions
                      (id, title, model_id, system_prompt, created_at, updated_at, project_id,
-                      title_source, archived, persona_id, config, mode, execution_status,
-                      active_plan_id, intent_domain_id, intent_domain_mode, provider)
+                      title_source, archived, persona_id, config, mode,
+                      intent_domain_id, intent_domain_mode, provider)
                  SELECT
                      id, title, model_id, system_prompt, created_at, updated_at, project_id,
-                     title_source, archived, persona_id, config, mode, execution_status,
-                     active_plan_id, intent_domain_id, intent_domain_mode, provider
+                     title_source, archived, persona_id, config, mode,
+                     intent_domain_id, intent_domain_mode, provider
                  FROM sessions_old;",
             )?;
         } else {
@@ -799,6 +770,37 @@ impl Database {
                  ALTER TABLE sessions ADD COLUMN branch TEXT;
                  ALTER TABLE sessions ADD COLUMN worktree_path TEXT;",
             )?;
+        }
+
+        // 迁移 v18：删除执行计划存储，并移除 sessions 上已废弃的两列。
+        // 旧库可能仍有这些表与列，按存在性判断，重复执行是空操作。
+        conn.execute_batch(
+            "DROP INDEX IF EXISTS idx_exec_plans_session;
+             DROP INDEX IF EXISTS idx_exec_steps_plan;
+             DROP TABLE IF EXISTS execution_plan_steps;
+             DROP TABLE IF EXISTS execution_plans;",
+        )?;
+
+        let has_execution_status = conn
+            .query_row(
+                "SELECT COUNT(*) FROM pragma_table_info('sessions') WHERE name='execution_status'",
+                [],
+                |row| row.get::<_, i32>(0),
+            )
+            .unwrap_or(0);
+        if has_execution_status > 0 {
+            conn.execute("ALTER TABLE sessions DROP COLUMN execution_status", [])?;
+        }
+
+        let has_active_plan_id = conn
+            .query_row(
+                "SELECT COUNT(*) FROM pragma_table_info('sessions') WHERE name='active_plan_id'",
+                [],
+                |row| row.get::<_, i32>(0),
+            )
+            .unwrap_or(0);
+        if has_active_plan_id > 0 {
+            conn.execute("ALTER TABLE sessions DROP COLUMN active_plan_id", [])?;
         }
 
         // 迁移 v5：为尚未建立索引的历史记忆重建 FTS5 索引。
@@ -1145,18 +1147,18 @@ impl Database {
     /// 取归属某项目的会话，按 `updated_at` 倒序。
     pub fn get_sessions_by_project(&self, project_id: &str) -> Result<Vec<Session>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, title, model_id, system_prompt, persona_id, config, title_source, archived, created_at, updated_at, mode, execution_status, active_plan_id, project_id, intent_domain_id, intent_domain_mode, provider, parent_session_id, agent_id, kind, task_mode, subagent_brief, base_branch, base_commit, branch, worktree_path
+            "SELECT id, title, model_id, system_prompt, persona_id, config, title_source, archived, created_at, updated_at, mode, project_id, intent_domain_id, intent_domain_mode, provider, parent_session_id, agent_id, kind, task_mode, subagent_brief, base_branch, base_commit, branch, worktree_path
              FROM sessions WHERE project_id = ?1 ORDER BY updated_at DESC",
         )?;
         let sessions = stmt
             .query_map(params![project_id], |row| {
-                let intent_domain_id: Option<String> = row.get(14)?;
-                let stored_mode: String = row.get(15)?;
+                let intent_domain_id: Option<String> = row.get(12)?;
+                let stored_mode: String = row.get(13)?;
                 Ok(Session {
                     id: row.get(0)?,
                     title: row.get(1)?,
                     model_id: row.get(2)?,
-                    provider: row.get(16)?,
+                    provider: row.get(14)?,
                     system_prompt: row.get(3)?,
                     persona_id: row.get(4)?,
                     config: row.get(5)?,
@@ -1165,23 +1167,21 @@ impl Database {
                     created_at: row.get(8)?,
                     updated_at: row.get(9)?,
                     mode: row.get(10)?,
-                    execution_status: row.get(11)?,
-                    active_plan_id: row.get(12)?,
-                    project_id: row.get(13)?,
+                    project_id: row.get(11)?,
                     intent_domain_mode: normalize_intent_domain_mode(
                         intent_domain_id.as_deref(),
                         &stored_mode,
                     ),
                     intent_domain_id,
-                    parent_session_id: row.get(17)?,
-                    agent_id: row.get(18)?,
-                    kind: row.get(19)?,
-                    task_mode: row.get(20)?,
-                    subagent_brief: row.get(21)?,
-                    base_branch: row.get(22)?,
-                    base_commit: row.get(23)?,
-                    branch: row.get(24)?,
-                    worktree_path: row.get(25)?,
+                    parent_session_id: row.get(15)?,
+                    agent_id: row.get(16)?,
+                    kind: row.get(17)?,
+                    task_mode: row.get(18)?,
+                    subagent_brief: row.get(19)?,
+                    base_branch: row.get(20)?,
+                    base_commit: row.get(21)?,
+                    branch: row.get(22)?,
+                    worktree_path: row.get(23)?,
                 })
             })?
             .collect::<std::result::Result<Vec<_>, _>>()?;
@@ -1211,8 +1211,6 @@ mod tests {
             created_at: TEST_TS.to_string(),
             updated_at: TEST_TS.to_string(),
             mode: "chat".to_string(),
-            execution_status: r#"{"type":"idle"}"#.to_string(),
-            active_plan_id: None,
             project_id: None,
             intent_domain_id: None,
             intent_domain_mode: "none".to_string(),
@@ -1717,5 +1715,107 @@ mod tests {
         let kept = db.get_session("session-e").unwrap().unwrap();
         assert_eq!(kept.intent_domain_id.as_deref(), Some("domain-b"));
         assert_eq!(kept.intent_domain_mode, "pinned");
+    }
+
+    #[test]
+    fn migration_drops_execution_plan_storage_and_legacy_session_columns() {
+        let conn = Connection::open_in_memory().unwrap();
+        Database::init_tables(&conn).unwrap();
+        // 模拟 v18 之前的库：补上已废弃的两列、两张计划表与索引。
+        conn.execute_batch(
+            "ALTER TABLE sessions ADD COLUMN mode TEXT NOT NULL DEFAULT 'chat';
+             ALTER TABLE sessions ADD COLUMN execution_status TEXT NOT NULL DEFAULT 'idle';
+             ALTER TABLE sessions ADD COLUMN active_plan_id TEXT;
+             CREATE TABLE execution_plans (
+                 id TEXT PRIMARY KEY,
+                 session_id TEXT NOT NULL,
+                 source TEXT NOT NULL,
+                 goal TEXT,
+                 plan_json TEXT NOT NULL,
+                 status TEXT NOT NULL DEFAULT 'pending',
+                 created_at TEXT NOT NULL,
+                 finished_at TEXT
+             );
+             CREATE TABLE execution_plan_steps (
+                 id TEXT PRIMARY KEY,
+                 plan_id TEXT NOT NULL,
+                 step_index INTEGER NOT NULL,
+                 label TEXT NOT NULL,
+                 step_type TEXT NOT NULL,
+                 status TEXT NOT NULL DEFAULT 'pending',
+                 result_json TEXT,
+                 error TEXT,
+                 started_at TEXT,
+                 duration_ms INTEGER
+             );
+             CREATE INDEX idx_exec_plans_session ON execution_plans(session_id);
+             CREATE INDEX idx_exec_steps_plan ON execution_plan_steps(plan_id);",
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO sessions (id, title, model_id, created_at, updated_at, execution_status, active_plan_id)
+             VALUES ('s-legacy', '旧会话', 'model-a', ?1, ?1, '{\"type\":\"running\"}', 'plan-1')",
+            params![TEST_TS],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO messages (id, session_id, role, content, created_at)
+             VALUES ('m-1', 's-legacy', 'user', '你好', ?1)",
+            params![TEST_TS],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO execution_plans (id, session_id, source, goal, plan_json, status, created_at)
+             VALUES ('plan-1', 's-legacy', 'model', '目标', '[]', 'running', ?1)",
+            params![TEST_TS],
+        )
+        .unwrap();
+
+        Database::migrate_tables(&conn).unwrap();
+        // 与既有迁移一致：第二次执行必须是空操作。
+        Database::migrate_tables(&conn).unwrap();
+
+        let tables: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type='table'
+                 AND name IN ('execution_plans', 'execution_plan_steps')",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(tables, 0, "计划两张表必须被迁移删除");
+        let columns: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM pragma_table_info('sessions')
+                 WHERE name IN ('execution_status', 'active_plan_id')",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(columns, 0, "sessions 的计划两列必须被迁移删除");
+        let legacy_session: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sessions WHERE id = 's-legacy'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(legacy_session, 1, "旧会话必须保留");
+        let legacy_message: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM messages WHERE id = 'm-1'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(legacy_message, 1, "旧消息必须保留");
+        let mode: String = conn
+            .query_row(
+                "SELECT mode FROM sessions WHERE id = 's-legacy'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(mode, "chat", "迁移必须保留 sessions.mode");
     }
 }

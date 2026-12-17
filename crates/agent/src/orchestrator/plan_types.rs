@@ -512,10 +512,6 @@ fn combine_step_results(steps: &[CompletedStep]) -> Option<String> {
 // 负载类型已下沉到 `agent-protocol`，这里只做转出，保持既有路径不变。
 pub use agent_protocol::events::ExecutionLogEntry;
 
-// ── 数据库记录 ──
-
-pub use agent_core::db::models::{ExecutionPlanRecord, PlanStepRecord};
-
 // ── 执行句柄 ──
 
 /// 运行时执行句柄，用于外部控制暂停/取消

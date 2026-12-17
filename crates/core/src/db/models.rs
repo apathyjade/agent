@@ -68,13 +68,6 @@ pub struct Session {
     /// 会话模式，合法值："chat"（普通对话）与 "autonomous"（自主执行）。
     #[serde(default)]
     pub mode: String,
-    /// 执行状态，JSON 序列化的 ExecStatus（如 `{"type":"idle"}`）；
-    /// 由执行运行时写入，数据库层不解析。
-    #[serde(default)]
-    pub execution_status: String,
-    /// 当前活跃执行计划 id；`None` 表示没有进行中的计划。
-    #[serde(default)]
-    pub active_plan_id: Option<String>,
     /// 会话归属的项目；`None` 表示未归属任何项目。
     #[serde(default)]
     pub project_id: Option<String>,
@@ -273,48 +266,6 @@ pub struct MemoryRecord {
     pub last_accessed_at: String,
     /// 累计被访问次数。
     pub access_count: i32,
-}
-
-/// `execution_plans` 表的记录。
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ExecutionPlanRecord {
-    pub id: String,
-    pub session_id: String,
-    /// 计划来源（如 "user" / "model"）；由上层定义，数据库层不校验。
-    pub source: String,
-    /// 计划目标描述；`None` 表示未提供。
-    pub goal: Option<String>,
-    /// 计划正文的 JSON 字符串（结构化步骤定义）。
-    pub plan_json: String,
-    /// 计划状态字符串（如 "pending" / "running" / "completed" / "failed"）；
-    /// 由上层维护，数据库层不校验。
-    pub status: String,
-    pub created_at: String,
-    /// 完成时间；`None` 表示尚未结束。
-    pub finished_at: Option<String>,
-}
-
-/// `execution_plan_steps` 表的记录。
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct PlanStepRecord {
-    pub id: String,
-    pub plan_id: String,
-    /// 步骤在计划中的序号（从 0 开始）；读取时按此升序。
-    pub step_index: i32,
-    pub label: String,
-    /// 步骤类型标记；由上层定义，数据库层不校验。
-    pub step_type: String,
-    /// 步骤状态字符串（如 "pending" / "running" / "completed" / "failed"）；
-    /// 由上层维护。
-    pub status: String,
-    /// 步骤结果的 JSON 字符串；`None` 表示无结果。
-    pub result_json: Option<String>,
-    /// 失败原因；`None` 表示未失败。
-    pub error: Option<String>,
-    /// 开始时间；`None` 表示尚未开始。
-    pub started_at: Option<String>,
-    /// 耗时（毫秒）；`None` 表示未统计。
-    pub duration_ms: Option<i64>,
 }
 
 /// `workflow_runs` 表的记录：一次工作流执行的快照。
@@ -678,8 +629,6 @@ mod tests {
             created_at: "2026-11-05T00:00:00Z".to_string(),
             updated_at: "2026-11-05T00:00:00Z".to_string(),
             mode: "chat".to_string(),
-            execution_status: r#"{"type":"idle"}"#.to_string(),
-            active_plan_id: None,
             project_id: None,
             intent_domain_id: Some("domain-a".to_string()),
             intent_domain_mode: "pinned".to_string(),

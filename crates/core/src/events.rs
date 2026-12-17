@@ -103,14 +103,14 @@ mod tests {
         let sink = RecordingSink::default();
         emit_serde(
             &sink,
-            "plan_progress",
+            "execution_log",
             Some("s1"),
             None,
             &serde_json::json!({"step": 3}),
         );
         let seen = sink.events();
         assert_eq!(seen.len(), 1);
-        assert_eq!(seen[0].0, "plan_progress");
+        assert_eq!(seen[0].0, "execution_log");
         assert_eq!(seen[0].3["step"], serde_json::json!(3));
     }
 }
