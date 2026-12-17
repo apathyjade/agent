@@ -4,6 +4,7 @@ status: 待验收
 req: "[[prd/thinking-chain-and-multi-agent]]"
 id: task-panel-height-collapse#1
 change: task-panel-height-collapse
+verified: 0766e0c
 ---
 # 任务看板限高并支持收起
 
