@@ -16,7 +16,10 @@ interface QuestionAnswer {
  */
 export function ClarificationBar() {
   const [queue, setQueue] = useState<ClarificationRequest[]>([]);
-  const [answers, setAnswers] = useState<Record<string, QuestionAnswer>>({});
+  const [answerState, setAnswerState] = useState<{
+    requestId: string | null;
+    answers: Record<string, QuestionAnswer>;
+  }>({ requestId: null, answers: {} });
   const [submitting, setSubmitting] = useState(false);
   const currentSessionId = useStore((state) => state.currentSession?.id);
 
@@ -46,25 +49,30 @@ export function ClarificationBar() {
 
   const current = queue[0];
   const currentId = current?.id ?? null;
-
-  useEffect(() => {
-    setAnswers({});
-  }, [currentId]);
+  const answers =
+    currentId !== null && answerState.requestId === currentId ? answerState.answers : {};
 
   const updateAnswer = useCallback(
     (questionId: string, update: Partial<QuestionAnswer>) => {
-      setAnswers((currentAnswers) => {
+      if (currentId === null) {
+        return;
+      }
+      setAnswerState((state) => {
+        const currentAnswers = state.requestId === currentId ? state.answers : {};
         const previous = currentAnswers[questionId];
         return {
-          ...currentAnswers,
-          [questionId]: {
-            selected: update.selected ?? previous?.selected ?? [],
-            freeform: update.freeform ?? previous?.freeform ?? '',
+          requestId: currentId,
+          answers: {
+            ...currentAnswers,
+            [questionId]: {
+              selected: update.selected ?? previous?.selected ?? [],
+              freeform: update.freeform ?? previous?.freeform ?? '',
+            },
           },
         };
       });
     },
-    [],
+    [currentId],
   );
 
   const isAnswered = (questionId: string) => {
@@ -177,21 +185,24 @@ export function ClarificationBar() {
                       className="grid gap-2 sm:grid-cols-2"
                     >
                       {question.options.map((option, optionIndex) => (
-                        <label
+                        <div
                           key={option.label}
-                          data-testid={`clarification-option-${question.id}-${optionIndex}`}
                           className="flex cursor-pointer items-start gap-2 rounded-lg border border-gray-200 bg-white px-3 py-2 transition-colors hover:border-gray-300 dark:border-gray-700 dark:bg-gray-900/60 dark:hover:border-gray-500"
                         >
-                          <Checkbox value={option.label} />
+                          <Checkbox
+                            data-testid={`clarification-option-${question.id}-${optionIndex}`}
+                            value={option.label}
+                          >
+                            {option.label}
+                          </Checkbox>
                           <span className="min-w-0">
-                            <span className="block font-medium">{option.label}</span>
                             {option.description && (
-                              <span className="mt-0.5 block text-xs text-gray-500 dark:text-gray-400">
+                              <span className="block text-xs text-gray-500 dark:text-gray-400">
                                 {option.description}
                               </span>
                             )}
                           </span>
-                        </label>
+                        </div>
                       ))}
                     </Checkbox.Group>
                   ) : (
@@ -204,21 +215,24 @@ export function ClarificationBar() {
                       className="grid gap-2 sm:grid-cols-2"
                     >
                       {question.options.map((option, optionIndex) => (
-                        <label
+                        <div
                           key={option.label}
-                          data-testid={`clarification-option-${question.id}-${optionIndex}`}
                           className="flex cursor-pointer items-start gap-2 rounded-lg border border-gray-200 bg-white px-3 py-2 transition-colors hover:border-gray-300 dark:border-gray-700 dark:bg-gray-900/60 dark:hover:border-gray-500"
                         >
-                          <Radio value={option.label} />
+                          <Radio
+                            data-testid={`clarification-option-${question.id}-${optionIndex}`}
+                            value={option.label}
+                          >
+                            {option.label}
+                          </Radio>
                           <span className="min-w-0">
-                            <span className="block font-medium">{option.label}</span>
                             {option.description && (
-                              <span className="mt-0.5 block text-xs text-gray-500 dark:text-gray-400">
+                              <span className="block text-xs text-gray-500 dark:text-gray-400">
                                 {option.description}
                               </span>
                             )}
                           </span>
-                        </label>
+                        </div>
                       ))}
                     </Radio.Group>
                   )}
@@ -226,6 +240,7 @@ export function ClarificationBar() {
                   {question.allow_freeform && (
                     <Input
                       data-testid={`clarification-freeform-${question.id}`}
+                      aria-label={`其他回答：${question.prompt}`}
                       value={answer.freeform}
                       disabled={submitting}
                       placeholder="其他（可补充）"

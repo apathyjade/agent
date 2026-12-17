@@ -138,7 +138,9 @@ describe('ClarificationBar', () => {
     );
 
     await userEvent.click(screen.getByTestId('clarification-option-question-1-0'));
-    await userEvent.type(screen.getByTestId('clarification-freeform-question-1'), '需要兼容旧版');
+    const freeform = screen.getByTestId('clarification-freeform-question-1');
+    expect(freeform.getAttribute('aria-label')).toBe('其他回答：选择并补充');
+    await userEvent.type(freeform, '需要兼容旧版');
     await userEvent.click(screen.getByTestId('clarification-submit'));
 
     expect(vi.mocked(rpc)).toHaveBeenCalledWith('clarification.respond', {
@@ -228,5 +230,31 @@ describe('ClarificationBar', () => {
     await emit(request({ session_id: 'other-session' }));
 
     expect(screen.getByText('来自其它会话')).toBeTruthy();
+  });
+
+  it('resets answers when queued requests reuse the same question id', async () => {
+    render(<ClarificationBar />);
+    await emit(request({ id: 'clarification-1' }));
+    await emit(
+      request({
+        id: 'clarification-2',
+        title: '第二个请求',
+        questions: [
+          {
+            id: 'question-1',
+            prompt: '另一个选择',
+            options: [{ label: '新方案' }],
+            multi: false,
+            allow_freeform: false,
+          },
+        ],
+      }),
+    );
+
+    await userEvent.click(screen.getByTestId('clarification-option-question-1-0'));
+    await userEvent.click(screen.getByTestId('clarification-skip'));
+
+    expect(await screen.findByText('第二个请求')).toBeTruthy();
+    expect(screen.getByTestId('clarification-submit').hasAttribute('disabled')).toBe(true);
   });
 });
