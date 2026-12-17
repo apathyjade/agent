@@ -6,6 +6,7 @@
 pub mod db;
 pub mod error;
 pub mod events;
+pub mod clarify;
 pub mod ipc;
 pub mod task_mode;
 pub mod keychain;
