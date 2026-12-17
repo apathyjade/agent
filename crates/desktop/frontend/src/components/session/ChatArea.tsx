@@ -19,6 +19,7 @@ import { SessionIntentSelector } from './SessionIntentSelector';
 import { TaskPanel } from './TaskPanel';
 import { IntentResolvedBadge, IntentUncertaintyNotice } from './IntentResolvedBadge';
 import { ToolApprovalBar } from './ToolApprovalBar';
+import { SessionShellProcessBar } from './SessionShellProcessBar';
 import { SessionLogPanel } from './SessionLogPanel';
 import { ClarifyPrompt } from './ClarifyPrompt';
 import { SessionGitBadge } from '../chat/SessionGitBadge';
@@ -436,6 +437,8 @@ export function ChatArea() {
       {/* Input area */}
       <div className="border-t border-gray-100 dark:border-gray-700 bg-white dark:bg-gray-900 flex-shrink-0 transition-colors">
         <div className="max-w-4xl mx-auto px-6 py-3">
+          {/* 后台进程：本会话运行中的 shell 进程，可展开关闭 */}
+          <SessionShellProcessBar />
           {/* 工具审批：输入框上方的内联确认条，不弹窗 */}
           <ToolApprovalBar />
           <ChatInput onSend={handleChatSend} disabled={isStreaming} />

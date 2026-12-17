@@ -2,7 +2,6 @@ import { useEffect, useMemo, useState } from 'react';
 import { Wrench, Loader2, Search, RotateCcw, AlertTriangle, Lock } from 'lucide-react';
 import { useStore } from '../../store';
 import { ManagerPageLayout } from '../common/ManagerPageLayout';
-import { ShellProcessPanel } from './ShellProcessPanel';
 import { listTools, toggleTool, resetTools } from '../../api/config';
 import type { ToolInfo } from '../../types';
 
@@ -281,14 +280,6 @@ export function ToolManagerPage() {
               })}
             </div>
           ))}
-
-        {/* 后台进程区块 */}
-        <div className="pt-4 border-t border-gray-100 dark:border-gray-700">
-          <div className="flex items-center gap-2 px-1 mb-2">
-            <h3 className="text-xs font-medium text-gray-500 dark:text-gray-400">后台进程</h3>
-          </div>
-          <ShellProcessPanel />
-        </div>
       </div>
     </ManagerPageLayout>
   );

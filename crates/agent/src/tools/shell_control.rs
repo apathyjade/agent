@@ -7,7 +7,7 @@ use rig::tool::{Tool, ToolContext, ToolExecutionError};
 use schemars::JsonSchema;
 use serde::Deserialize;
 
-use crate::tools::shell_process::{ProcessInfo, ProcessStatus, ShellProcesses};
+use crate::tools::shell_process::{ProcessStatus, ShellProcesses};
 
 /// 查看后台进程输出与列表。
 #[derive(Clone, Debug, Default)]
@@ -20,8 +20,8 @@ pub struct ShellOutput {
 #[derive(Clone, Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ShellOutputArgs {
-    /// 进程 id；省略时列出全部后台进程。
-    pub id: Option<String>,
+    /// 进程 id。
+    pub id: String,
     /// 读取起始字节偏移；省略时从 0 开始。
     pub offset: Option<u64>,
 }
@@ -33,7 +33,7 @@ impl Tool for ShellOutput {
     type Error = ToolExecutionError;
 
     fn description(&self) -> String {
-        "查看后台 shell 进程：省略 id 列出全部进程，指定 id 增量读取输出与状态".to_string()
+        "查看后台 shell 进程输出：按 id 增量读取输出与状态".to_string()
     }
 
     fn parameters(&self) -> serde_json::Value {
@@ -55,18 +55,13 @@ impl Tool for ShellOutput {
             .procs
             .as_ref()
             .ok_or_else(|| ToolExecutionError::other("后台运行未启用"))?;
-        match args.id {
-            None => Ok(render_list(&procs.list())),
-            Some(id) => {
-                let res = procs.read(&id, args.offset.unwrap_or(0))?;
-                Ok(format!(
-                    "状态：{}\nnext_offset：{}\n输出：\n{}",
-                    render_status(&res.status),
-                    res.next_offset,
-                    res.output
-                ))
-            }
-        }
+        let res = procs.read(&args.id, args.offset.unwrap_or(0))?;
+        Ok(format!(
+            "状态：{}\nnext_offset：{}\n输出：\n{}",
+            render_status(&res.status),
+            res.next_offset,
+            res.output
+        ))
     }
 }
 
@@ -133,31 +128,6 @@ fn render_status(status: &ProcessStatus) -> String {
     }
 }
 
-/// 进程列表的文本展示。
-fn render_list(list: &[ProcessInfo]) -> String {
-    if list.is_empty() {
-        return "当前没有后台进程".to_string();
-    }
-    list.iter()
-        .map(|p| {
-            let pid = p
-                .pid
-                .map(|v| v.to_string())
-                .unwrap_or_else(|| "-".to_string());
-            let session = p.session_id.as_deref().unwrap_or("-");
-            format!(
-                "{} pid={} 状态={} 会话={} 命令={}",
-                p.id,
-                pid,
-                render_status(&p.status),
-                session,
-                p.command
-            )
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -199,23 +169,11 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
 
-    #[tokio::test]
-    async fn shell_output_without_id_lists_processes() {
-        let procs = Arc::new(ShellProcesses::new(temp_log_dir()));
-        let tool = ShellOutput {
-            procs: Some(procs.clone()),
-        };
-        let out = tool
-            .call(
-                &mut ToolContext::new(),
-                ShellOutputArgs {
-                    id: None,
-                    offset: None,
-                },
-            )
-            .await
-            .expect("列出进程");
-        assert!(out.contains("当前没有后台进程"), "{out}");
+    #[test]
+    fn shell_output_requires_id() {
+        let err = serde_json::from_value::<ShellOutputArgs>(serde_json::json!({}))
+            .expect_err("缺 id 应反序列化失败");
+        assert!(err.to_string().contains("id"), "{err}");
     }
 
     #[tokio::test]
@@ -233,7 +191,7 @@ mod tests {
             .call(
                 &mut ToolContext::new(),
                 ShellOutputArgs {
-                    id: Some(info.id.clone()),
+                    id: info.id.clone(),
                     offset: None,
                 },
             )
@@ -267,7 +225,7 @@ mod tests {
             .call(
                 &mut ToolContext::new(),
                 ShellOutputArgs {
-                    id: None,
+                    id: "bg-1".to_string(),
                     offset: None,
                 },
             )

@@ -7,6 +7,7 @@ import type { Message, Session } from '../../../types';
 
 vi.mock('../SessionLogPanel', () => ({ SessionLogPanel: () => null }));
 vi.mock('../TaskPanel', () => ({ TaskPanel: () => null }));
+vi.mock('../SessionShellProcessBar', () => ({ SessionShellProcessBar: () => null }));
 vi.mock('../PlanTimeline', () => ({ PlanTimeline: () => null }));
 vi.mock('../../management/ExecutionStatusBar', () => ({ ExecutionStatusBar: () => null }));
 vi.mock('../SessionIntentSelector', () => ({ SessionIntentSelector: () => null }));
