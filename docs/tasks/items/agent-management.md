@@ -1,6 +1,7 @@
 ---
 type: task
-status: 进行中
+status: 待验收
+verified: 744e76b
 req: "[[prd/thinking-chain-and-multi-agent]]"
 id: agent-management#1
 change: agent-management
