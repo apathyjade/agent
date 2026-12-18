@@ -21,7 +21,7 @@ const TRUNCATED_MARKER: &str = "[...truncated...]";
 /// 一个待组装的提示词片段。
 #[derive(Debug, Clone)]
 pub struct Fragment {
-    /// 去重键，例如 `session`、`intent.<id>`。
+    /// 去重键，例如 `session`、`skill.<name>`。
     pub key: String,
     /// 数字越大越先被裁掉；同时决定输出顺序（升序）。
     pub priority: i32,
@@ -298,12 +298,12 @@ mod tests {
             vec![
                 fragment("session", 10, "session"),
                 fragment("persona", 20, "persona"),
-                fragment("intent", 30, "intent"),
+                fragment("skill", 30, "skill"),
             ],
             &PromptBudget::new(1000),
         );
 
-        assert_eq!(out.text, "session\n\npersona\n\nintent");
+        assert_eq!(out.text, "session\n\npersona\n\nskill");
         assert!(out.dropped.is_empty());
         assert!(!out.truncated);
         assert!(!out.over_budget);
@@ -315,7 +315,7 @@ mod tests {
         let out = compose(
             vec![
                 fragment("session", 10, &"s".repeat(120)),
-                fragment("intent", 30, &"i".repeat(120)),
+                fragment("skill", 30, &"i".repeat(120)),
                 fragment("memory", 40, &"m".repeat(120)),
             ],
             &PromptBudget::new(100),

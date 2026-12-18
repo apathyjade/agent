@@ -674,7 +674,7 @@ mod preamble_injection_tests {
 }
 
 fn extract_chat_params(messages: Vec<Message>) -> (String, String, Vec<Message>) {
-    // 所有 system 消息都并入 preamble：人设、意图上下文、任务协议与记忆都在
+    // 所有 system 消息都并入 preamble：人设、角色技能、任务协议与记忆都在
     // 独立的 system 消息里，丢掉除第一条外的任何一条都会让对应指令失效。
     let preamble = messages
         .iter()

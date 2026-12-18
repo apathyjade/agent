@@ -1,6 +1,6 @@
 //! 共享的文本 embedding 服务。
 //!
-//! 由 `AppState` 持有，并注入 `MemoryManager` 与意图路由器，使 OpenAI client 只
+//! 由 `AppState` 持有，并注入 `MemoryManager`，使 OpenAI client 只
 //! 初始化一次。所有失败路径都返回 `None`；调用方降级处理，而不是让请求失败。
 
 use std::sync::Arc;
@@ -34,7 +34,7 @@ impl TextEmbedder for RigEmbedder {
     }
 }
 
-/// 记忆检索与意图召回共用的 embedding 边界。
+/// 记忆检索所用的 embedding 边界。
 pub struct EmbeddingService {
     embedder: Option<Arc<dyn TextEmbedder>>,
 }

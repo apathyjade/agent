@@ -8,12 +8,12 @@
 |------|----------|
 | [architecture.md](architecture.md) | 技术栈、crate 分层、IPC、Rig、Agent 循环、工具、记忆、DB |
 | [code-style.md](code-style.md) | 注释、类型安全、依赖、配置约定 |
-| [business.md](business.md) | 产品域、意图管理、branch-per-session、OpenSpec |
+| [business.md](business.md) | 产品域、Agent 定义、branch-per-session、OpenSpec |
 | [traps.md](traps.md) | 构建失败（MSVC D8050 / WebView2 Low IL）、Rig 迁移史 |
 
 ## 设计与计划归档
 
-- **设计决策**：`docs/design/`。重点：`2026-12-03-agent-daemon-split-design.md`（daemon 拆分）、`2026-10-29-rig-0.45-migration.md`（Rig 迁移）、`2026-11-04-intent-management-design.md`（意图）、`2026-11-04-src-tauri-restructure.md`（目录重构）、`2026-12-15-session-turn-workflow.md`（会话完整工作流程）、`2026-12-15-subagent-intent-skip-design.md`（子代理显式意图与执行策略声明）。其余按文件名检索。
+- **设计决策**：`docs/design/`。重点：`2026-12-03-agent-daemon-split-design.md`（daemon 拆分）、`2026-10-29-rig-0.45-migration.md`（Rig 迁移）、`2026-12-19-remove-intent-management-design.md`（移除意图管理并收敛到 Agent 定义）、`2026-11-04-intent-management-design.md`（历史：意图管理）、`2026-11-04-src-tauri-restructure.md`（目录重构）、`2026-12-15-session-turn-workflow.md`（会话完整工作流程）、`2026-12-15-subagent-intent-skip-design.md`（历史：子代理执行策略声明）。其余按文件名检索。
 - **实施计划**：`docs/plans/`，与 design 一一对应（daemon 拆分见 `2026-12-03-agent-daemon-split-phase-a…b4.md`）。
 - **需求 / 规格 / 路线图**：
   - `docs/prd/`：`mcp-management-v3.md`、`mcp-workflow-v2.md`、`persona.md`

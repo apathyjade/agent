@@ -390,7 +390,7 @@ pub(crate) fn resolve_role(catalog: &AgentCatalog, prompts: &PromptCatalog, role
     default_serial_role(prompts)
 }
 
-/// 角色工具边界与会话/意图上限取交集。
+/// 角色声明的工具边界与会话上限取交集。
 pub(crate) fn intersect_tools(role: &ResolvedRole, ceiling: Option<&[String]>) -> Option<Vec<String>> {
     match (&role.tools, ceiling) {
         (Some(role_tools), Some(ceiling)) => Some(

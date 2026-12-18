@@ -16,7 +16,7 @@ pub struct ExecutionLogEntry {
     pub timestamp: String,
     /// 取值：`info` | `warn` | `error` | `debug`
     pub level: String,
-    /// 取值：`intent` | `planner` | `execution` | `runtime`
+    /// 日志来源标签，例如 `model` | `planner` | `execution`
     pub step: String,
     pub message: String,
     #[serde(default)]

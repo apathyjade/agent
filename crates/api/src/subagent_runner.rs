@@ -156,7 +156,7 @@ impl SubagentRunner for BackgroundRuns {
             )));
         }
 
-        // 意图简报落库：新建子会话时随行写入，续跑时用新简报覆盖。
+        // 任务简报落库：新建子会话时随行写入，续跑时用新简报覆盖。
         let brief_json = request
             .brief
             .as_ref()

@@ -26,7 +26,7 @@ impl Database {
     ///
     /// 子会话 `kind = "subagent"`，继承父会话的 `project_id`，
     /// `provider` 与 `model_id` 由调用方按解析后的 agent 配置传入；
-    /// `brief` 是意图简报表的 JSON 文本。
+    /// `brief` 是任务简报表的 JSON 文本。
     pub fn create_subagent_session(
         &self,
         parent_session_id: &str,
@@ -245,7 +245,7 @@ impl Database {
         Ok(())
     }
 
-    /// 覆盖子代理会话保存的意图简报 JSON；传 `None` 表示清空。
+    /// 覆盖子代理会话保存的任务简报 JSON；传 `None` 表示清空。
     pub fn update_subagent_brief(&self, id: &str, brief: Option<&str>) -> Result<()> {
         self.conn.execute(
             "UPDATE sessions SET subagent_brief = ?2 WHERE id = ?1",

@@ -9,24 +9,23 @@
 | 域 | 载体 | 说明 |
 |----|------|------|
 | 会话 | `features/session` | 生命周期、轮次日志、摘要 |
-| 意图管理 | `features/intent_management` + `llm/intent` | 意图库、领域切换、路由 |
+| Agent 定义 | `agents/*.md`（`features/agents` 发现） | 角色模式、模型、工具、权限、轮次、`skills`、`mcp_servers` |
 | 记忆 | `features/memory` | 语义 / 关键词双模检索 |
 | 工具与审批 | `agent/tools`、`features/mcp` | 内置工具、MCP、审批策略 |
 | 技能 | 外部 `skills` CLI | SKILL.md 指令包，不注册为应用工具 |
 | 工作区 | `features/workspace` | 工作区绑定与代码索引 |
 | 工作流 | `features/workflow` | 工作流引擎（engine + models + scanner） |
 
-## 意图管理
+## Agent 定义与能力收敛
 
-意图是**可管理的数据**，不是代码常量：两张表（`intent_domains` / `intents`）在 `core/db`，仓库方法 `core/db/intent_repo.rs`，内置模板与导入导出在 `features/intent_management/`，IPC 在 `app/commands/intent.rs`，界面 `frontend/src/components/management/IntentManagerPage.tsx`。
+意图管理（领域、意图、能力包、解析器、`intent.*` RPC、管理页，以及 `intents` / `intent_domains` / `resource_scopes` 表）已于 2026-12-19 整体移除；能力全部收敛到 `agents/*.md` 的 `AgentDef`（发现入口 `crates/features/src/agents/discovery.rs`）。
 
-- **意图 = 稳定标签 + 可解析的能力包**：识别面只保留 `name` / `description` / `examples` / `enabled` / `sort_order`；能力包包含工具三态权限、MCP 服务器、绑定 Skill、提示词附录、默认执行子 agent、模型覆盖、轮数上限。
-- **领域（domain）是一套可切换的工作集**，同一时刻恰好一个活跃；只从活跃领域里**启用**的意图中识别。携带 `intent_id` 的落点（DAG 节点、todo、子代理等）执行前统一经 resolver 解析为 `ResolvedIntent` 快照。
-- **工具权限按工具三态**：`允许` / `需确认` / `拒绝`，未配置的工具跟随系统默认；优先级：系统/角色硬拒绝 > 意图拒绝 > 意图允许 > 意图需确认 > 系统默认。
-- **绑定 Skill 用于收窄**：配置了绑定 skill 时，该意图执行时注入已勾选 skill 并收窄 skill 集合，不再把全量 skill 交给模型；缺失的 skill / MCP 跳过并告警。
-- **默认执行子 agent** 单选，留空沿用现有选择；模型覆盖、轮数上限等同理，不填 = 不额外收窄。
-- **首启播种**内置「程序开发」领域（12 条意图），成功后写 `settings` 的 `intent.seeded`，之后永不重播（删掉内置领域也不复活）；整段播种在一个事务内完成。
-- **`workflow` 已从意图字段移除，待另起设计**；`path` / `confidence_threshold` / `fallback_intent` / `auto_escalate` 等旧路由字段与 `llm/intent` 路由栈一并退役。
+- **字段**：`system`、`tools`、`permissions`（三态权限规则）、`model`、`steps`、`skills`、`mcp_servers`；`tools` 是唯一工具边界，`steps` 是唯一轮次上限。
+- **统一应用**：子代理回合按 `session.agent_id`、DAG/todo 节点按节点 `role` 解析 `AgentDef`，由 `ResolvedRole` 统一应用模型、轮次、工具权限与技能附录；todo 清单项固定用 `editor` 角色。
+- **技能**：`skills` 经 `render_skill_appendix` 从已安装 SKILL.md 渲染并注入系统提示；缺失或读取失败只告警跳过，不阻断执行。
+- **MCP**：`mcp_servers` 本轮只解析、存储并在 `agents.list_agents` 展示，执行期收窄另行设计。
+- **澄清**：`intent.get_pending_clarification` 已迁为 `clarification.get_pending`。
+- 设计见 `docs/design/2026-12-19-remove-intent-management-design.md`。
 
 ## 开发流程（branch-per-session）
 

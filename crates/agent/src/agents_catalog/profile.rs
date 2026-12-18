@@ -39,7 +39,7 @@ pub struct AgentProfile {
     pub kinds: &'static [WorkerKind],
     /// 角色身份提示词 id；正文在提示词目录，不包含具体任务指令。
     pub prompt_id: &'static str,
-    /// 角色能力边界；实际可用工具还要与意图/会话上限取交集。
+    /// 角色能力边界；实际可用工具还要与会话上限取交集。
     pub tools: &'static [&'static str],
     /// 结构化产出的 schema 名。
     pub output_schema: &'static str,

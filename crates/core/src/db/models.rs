@@ -83,7 +83,7 @@ pub struct Session {
     /// 任务模式：`auto`（LLM 决定）、`todo`（线性清单）或 `dag`（图调度）。
     #[serde(default = "default_task_mode")]
     pub task_mode: String,
-    /// 子代理会话保存的意图简报 JSON；`None` 表示未提供或非子代理会话。
+    /// 子代理会话保存的任务简报 JSON；`None` 表示未提供或非子代理会话。
     #[serde(default)]
     pub subagent_brief: Option<String>,
     /// 会话分支的基线分支名（创建会话时项目当前分支）；旧会话为 `None`。

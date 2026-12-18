@@ -4,7 +4,6 @@
  * 未知阶段回落到通用文案，避免前端升级滞后时显示原始英文或空白。
  */
 const PHASE_LABELS: Record<string, string> = {
-  classifying: '正在分析意图...',
   building_context: '正在构建上下文...',
   thinking: '正在思考...',
   deep_think: '深度思考...',

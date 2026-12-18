@@ -12,7 +12,7 @@ use rig::tool::{Tool, ToolContext, ToolExecutionError};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-/// 主 agent 交给子代理的结构化意图简报。
+/// 主 agent 交给子代理的结构化任务简报。
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 pub struct SubagentBrief {
     /// 一句话目标（必填；缺省时回退为 prompt 原文并记录 missing_brief）。
@@ -33,7 +33,7 @@ pub struct SubagentRequest {
     pub prompt: String,
     /// 续跑已有子任务时由模型回传；`None` 表示新建子会话。
     pub task_id: Option<String>,
-    /// 主 agent 显式给出的意图简报；`None` 为兼容旧调用。
+    /// 主 agent 显式给出的任务简报；`None` 为兼容旧调用。
     pub brief: Option<SubagentBrief>,
 }
 
@@ -65,7 +65,7 @@ pub struct SubagentArgs {
     /// 之前启动返回的 task id；提供时续跑同一子会话。
     #[serde(default)]
     pub task_id: Option<String>,
-    /// 结构化意图简报：目标/约束/期望产出；提供时子代理不再自行推断意图。
+    /// 结构化任务简报：目标/约束/期望产出；提供时以简报为准，缺失字段才回退。
     #[serde(default)]
     pub brief: Option<SubagentBrief>,
 }
@@ -126,7 +126,7 @@ impl Tool for Subagent {
             "为一个独立任务启动子代理。子代理在自己的会话中运行，空闲时回报结果；\
              本次调用会立即返回一个任务 id。\n\
              启动时请尽量提供 brief（目标 goal、执行约束 constraints、期望产出 deliverable），\
-             让子代理明确执行意图；prompt 仍是执行所需的详细任务说明。\n\n可用子代理：\n",
+             让子代理明确任务目标；prompt 仍是执行所需的详细任务说明。\n\n可用子代理：\n",
         );
         for (id, description) in self.agents.iter() {
             text.push_str(&format!("- {id}: {description}\n"));

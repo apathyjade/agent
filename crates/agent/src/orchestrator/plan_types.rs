@@ -383,16 +383,16 @@ pub struct PlanStep {
     pub started_at: Option<String>,
     #[serde(default)]
     pub duration_ms: Option<u64>,
-    /// 拆解时该意图的置信度。
+    /// 拆解时该步骤的置信度。
     #[serde(default)]
     pub confidence: Option<f32>,
-    /// 置信度低于意图阈值；只影响展示，不放宽任何配方。
+    /// 置信度低于阈值；只影响展示，不放宽任何配方。
     #[serde(default)]
     pub uncertain: bool,
-    /// 意图的提示词补充，随步骤持久化以便确认卡与执行时都能看到。
+    /// 步骤的提示词补充，随步骤持久化以便确认卡与执行时都能看到。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prompt_appendix: Option<String>,
-    /// 意图绑定的工作流名；空表示该意图不使用工作流。
+    /// 步骤绑定的工作流名；空表示该步骤不使用工作流。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workflow: Option<String>,
 }
@@ -543,7 +543,7 @@ impl ExecutionHandle {
 mod tests {
     use super::*;
 
-    /// 历史计划（没有 intent 元数据与提示词附录）必须仍能反序列化。
+    /// 历史计划（缺少新增元数据与提示词附录）必须仍能反序列化。
     #[test]
     fn legacy_plan_step_deserializes_with_defaults() {
         let legacy = r#"{
@@ -569,7 +569,7 @@ mod tests {
 
     /// 新字段必须随计划一起持久化，才能在确认卡上展示。
     #[test]
-    fn plan_step_round_trips_intent_metadata() {
+    fn plan_step_round_trips_plan_metadata() {
         let step = PlanStep {
             id: "step-1".to_string(),
             label: "实现功能".to_string(),
@@ -589,7 +589,7 @@ mod tests {
             duration_ms: None,
             confidence: Some(0.82),
             uncertain: true,
-            prompt_appendix: Some("只改路由".to_string()),
+            prompt_appendix: Some("补充提示".to_string()),
             workflow: Some("tool_execute".to_string()),
         };
 
@@ -598,7 +598,7 @@ mod tests {
 
         assert_eq!(restored.confidence, Some(0.82));
         assert!(restored.uncertain);
-        assert_eq!(restored.prompt_appendix.as_deref(), Some("只改路由"));
+        assert_eq!(restored.prompt_appendix.as_deref(), Some("补充提示"));
         assert_eq!(restored.workflow.as_deref(), Some("tool_execute"));
         match restored.execution {
             ExecStep::AgentTask { task_appendix, .. } => {

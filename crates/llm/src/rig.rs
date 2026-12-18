@@ -153,7 +153,7 @@ impl ProviderBox for RigProvider {
             .preamble(preamble)
             .tool(ToolDefinition::new(
                 name.clone(),
-                "把用户消息绑定到零个或多个候选意图。",
+                "按参数调用目标工具",
                 parameters,
             ))
             .tool_choice(tool_choice)
@@ -517,7 +517,7 @@ pub fn create_rig_provider_with_approval(
 /// 泛型参数 `T` 是目标结构体，必须派生 [`Serialize`]、[`Deserialize`] 与
 /// [`schemars::JsonSchema`]。
 ///
-/// 意图分类器与执行规划器用它替代易碎的手写 JSON 解析。
+/// 执行规划器与结构化抽取用它替代易碎的手写 JSON 解析。
 ///
 /// [`Extractor`]: rig::extractor::Extractor
 pub async fn extract_structured<T>(

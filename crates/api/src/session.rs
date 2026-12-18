@@ -251,8 +251,7 @@ const MEMORY_PROMPT_LIMIT: i64 = 5;
 /// 新建会话。
 ///
 /// 会话必须绑定项目，并从项目当前分支与 HEAD 建立独立 worktree 与会话分支
-/// `ai/<id>`。`persona_id` 为 `None` 时表示不绑定人设。会话创建时**不**自动
-/// 绑定全局活跃领域：领域必须由用户在发送首条消息前显式选择。返回值是
+/// `ai/<id>`。`persona_id` 为 `None` 时表示不绑定人设。返回值是
 /// **落库后重新读取**的行。
 pub async fn create_session(
     state: &AppState,
@@ -1197,8 +1196,6 @@ pub(crate) struct PreparedTurn {
     pub session: DbSession,
     pub tools_enabled: bool,
     pub allowed_tools: Option<Vec<String>>,
-    /// 本轮子代理绑定的技能已渲染成的提示词附录；`None` 表示无技能。
-    pub skill_appendix: Option<String>,
     /// 本轮工作区根目录（文件工具与 shell 的相对路径基准）；`None` 为进程 CWD。
     pub workspace: Option<std::path::PathBuf>,
     pub model_id: String,
@@ -1241,9 +1238,9 @@ fn clip_text(text: &str, limit: usize) -> String {
     out
 }
 
-/// 解析一个普通回合：把用户消息落库、注入会话绑定的意图领域并组装提示词。
+/// 解析一个普通回合：把用户消息落库并组装提示词。
 ///
-/// 意图分析完全交给模型：这里只提供领域与可用意图清单，不做程序侧路由。
+/// 任务方式由模型在回合中通过 `todo_write` / `plan_dag` 自行选择。
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn prepare_turn(
     state: &AppState,
@@ -1320,8 +1317,6 @@ async fn prepare_turn_with_inputs(
         _ => None,
     };
     let session_system_prompt = append_skill_appendix(&session_system_prompt, rendered_skills.as_deref());
-
-    // 子代理没有领域绑定，不写 understand 条目。
 
     // 子代理不解析人设：提示词只来自 agent 定义与任务协议。
     let (persona_block, persona_model, persona_name) = if is_subagent {
@@ -1410,7 +1405,6 @@ async fn prepare_turn_with_inputs(
         session: inputs.session,
         tools_enabled: tools_enabled.unwrap_or(true),
         allowed_tools,
-        skill_appendix: None,
         workspace,
         model_id,
         fast_messages,
@@ -2552,7 +2546,7 @@ async fn execute_harness_streaming(
                 messages.clone(),
                 turn.tools_enabled,
                 turn.allowed_tools.clone(),
-                turn.skill_appendix.clone(),
+                None,
             )
             .await
         {
@@ -2633,7 +2627,7 @@ async fn execute_harness_non_streaming(state: &AppState, turn: &PreparedTurn) ->
                 messages.clone(),
                 turn.tools_enabled,
                 turn.allowed_tools.clone(),
-                turn.skill_appendix.clone(),
+                None,
             )
             .await
         {
@@ -3480,7 +3474,6 @@ mod tests {
             session,
             tools_enabled: true,
             allowed_tools: None,
-            skill_appendix: None,
             workspace: None,
             model_id: "test-model".to_string(),
             fast_messages: Vec::new(),

@@ -14,7 +14,7 @@ use agent_core::db::models::MemoryRecord;
 use agent_core::db::repository::Database;
 use agent_core::error::{AppError, Result};
 
-// 与意图召回共用的 Rig embedding 边界。
+// 记忆检索所用的 Rig embedding 边界
 use agent_llm::embedding::EmbeddingService;
 
 pub mod seeds;

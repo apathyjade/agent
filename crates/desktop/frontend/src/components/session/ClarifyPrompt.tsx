@@ -7,7 +7,7 @@ export interface ClarifyPromptProps {
   onDismiss?: () => void;
 }
 
-/** 意图路由要求澄清时的轻量提示卡；只做展示，回复由聊天输入行负责。 */
+/** 需要向用户澄清时的轻量提示卡；只做展示，回复由聊天输入行负责。 */
 export function ClarifyPrompt({ question, round, max_rounds, onDismiss }: ClarifyPromptProps) {
   return (
     <div

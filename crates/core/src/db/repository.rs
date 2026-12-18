@@ -642,7 +642,7 @@ impl Database {
             )?;
         }
 
-        // 迁移 v16：为 sessions 增加子代理意图简报列；旧会话一律为 NULL。
+        // 迁移 v16：为 sessions 增加子代理任务简报列；旧会话一律为 NULL。
         let has_subagent_brief = conn
             .query_row(
                 "SELECT COUNT(*) FROM pragma_table_info('sessions') WHERE name='subagent_brief'",

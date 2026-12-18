@@ -23,9 +23,9 @@
 | `crates/protocol` | `agent-protocol` | JSON-RPC 信封、NDJSON 帧、方法名常量 |
 | `crates/core` | `agent-core` | `AppError`、`EventSink`、IPC 类型、SQLite 存储 |
 | `crates/runtime` | `agent-runtime` | 本地工具链与项目环境 |
-| `crates/llm` | `agent-llm` | 模型接入、provider 注册、意图路由 |
+| `crates/llm` | `agent-llm` | 模型接入、provider 注册、结构化抽取 |
 | `crates/agent` | `agent-engine` | Agent 引擎、工具系统、orchestrator |
-| `crates/features` | `agent-features` | 业务能力（记忆、意图管理等） |
+| `crates/features` | `agent-features` | 业务能力（记忆、工作流、Persona、Skill 等）
 | `crates/api` | `agent-api` | tauri-free 装配根（`AppState`/`Paths`）与命令实现 |
 | `crates/client` | `agent-client` | 传输无关的 JSON-RPC 客户端（stdio / 命名管道） |
 | `crates/server` | `agent-server` | 常驻 daemon 二进制（`--stdio` / `--pipe <NAME>`） |
@@ -169,4 +169,4 @@ schemars = "1.2"    # JSON Schema derive（匹配 Rig 内部版本）
 
 - **位置**：`dirs::data_dir()/agent/agent.db`
 - **迁移**：`migrate_tables()` 增量执行（加列 / 重命名）
-- **表**：`bound_projects`、`execution_plan_steps`、`execution_plans`、`intent_domains`、`intents`、`memories`、`messages`、`persona_memories`、`persona_projects`、`personas`、`projects`、`resource_scopes`、`runtime_version_cache`、`session_summaries`、`session_turn_logs`、`sessions`、`settings`、`system_prompts`、`workflow_runs`
+- **表**：`bound_projects`、`execution_plan_steps`、`execution_plans`、`memories`、`messages`、`persona_memories`、`persona_projects`、`personas`、`projects`、`runtime_version_cache`、`session_summaries`、`session_turn_logs`、`sessions`、`settings`、`system_prompts`、`workflow_runs`
