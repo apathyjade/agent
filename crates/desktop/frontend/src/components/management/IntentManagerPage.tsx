@@ -14,21 +14,44 @@ import {
 } from 'lucide-react';
 import * as api from '../../api/intent';
 import type { IntentDomainInfo, IntentInfo, IntentInput } from '../../api/intent';
-import type { ToolPermission } from '../../types';
+import type { AgentSummary, ToolInfo, ToolPermission } from '../../types';
 import { listAgents } from '../../api/agents';
+import { listTools } from '../../api/config';
 import { listInstalledSkills, listMcpConnections } from '../../api/management';
-import type { AgentSummary } from '../../types';
 import { ManagerPageLayout } from '../common/ManagerPageLayout';
 
 // ── Constants ──
 
-const TOOL_OPTIONS = [
-  { value: 'file_system', label: '文件系统' },
-  { value: 'code_executor', label: '命令执行' },
-  { value: 'web_search', label: '网络搜索' },
-  { value: 'calculator', label: '计算器' },
-  { value: 'run_workflow', label: '运行工作流' },
+/** 工具列表拉取失败时的兜底项；正常由 `listTools()` 提供真实注册表。 */
+const FALLBACK_TOOLS: ToolChoice[] = [
+  { name: 'file_system', description: '读写工作区文件', category: 'file', enabled: true },
+  { name: 'code_executor', description: '执行命令或脚本', category: 'exec', enabled: true },
+  { name: 'web_search', description: '检索网络信息', category: 'net', enabled: true },
+  { name: 'calculator', description: '数值计算', category: 'other', enabled: true },
+  { name: 'run_workflow', description: '运行已定义的工作流', category: 'other', enabled: true },
 ];
+
+const TOOL_CATEGORY_ORDER = ['file', 'exec', 'net', 'time', 'mcp', 'other'];
+
+const TOOL_CATEGORY_LABELS: Record<string, string> = {
+  file: '文件',
+  exec: '执行',
+  net: '网络',
+  time: '时间',
+  mcp: '外部',
+  other: '其他',
+};
+
+interface ToolChoice {
+  name: string;
+  description: string;
+  category: string;
+  enabled: boolean;
+}
+
+function normalizeToolCategory(category: string): string {
+  return TOOL_CATEGORY_ORDER.includes(category) ? category : 'other';
+}
 
 /** 工具三态权限选项；空值表示不覆盖，跟随系统默认。 */
 const TOOL_PERMISSION_OPTIONS = [
@@ -349,6 +372,7 @@ function IntentEditorDrawer({
   availableSkills,
   availableServers,
   agents,
+  tools,
   onClose,
   onSaved,
   onDeleted,
@@ -358,6 +382,7 @@ function IntentEditorDrawer({
   availableSkills: string[];
   availableServers: string[];
   agents: AgentSummary[];
+  tools: ToolInfo[];
   onClose: () => void;
   onSaved: () => Promise<void>;
   onDeleted: () => Promise<void>;
@@ -385,13 +410,40 @@ function IntentEditorDrawer({
   const [confirmDelete, setConfirmDelete] = useState(false);
 
   // 导入的未知工具名也要保留，避免保存时静默丢掉权限配置。
-  const toolOptions = useMemo(() => {
-    const known = TOOL_OPTIONS.map((option) => ({ ...option }));
-    const extras = Object.keys(editing?.tool_permissions ?? {})
-      .filter((value) => !TOOL_OPTIONS.some((option) => option.value === value))
-      .map((value) => ({ value, label: value }));
-    return [...known, ...extras];
-  }, [editing]);
+  // 工具清单以 `listTools()` 真实注册表为准；拉取失败或为空时回退内置兜底列表。
+  const toolChoices = useMemo<ToolChoice[]>(() => {
+    const base: ToolChoice[] =
+      tools.length > 0
+        ? tools.map((tool) => ({
+            name: tool.name,
+            description: tool.description,
+            category: tool.category,
+            enabled: tool.enabled,
+          }))
+        : FALLBACK_TOOLS;
+    const knownNames = new Set(base.map((tool) => tool.name));
+    const extras: ToolChoice[] = Object.keys(editing?.tool_permissions ?? {})
+      .filter((name) => !knownNames.has(name))
+      .sort()
+      .map((name) => ({
+        name,
+        description: '配置中出现、当前未注册的工具',
+        category: 'other',
+        enabled: true,
+      }));
+    return [...base, ...extras];
+  }, [tools, editing]);
+
+  const toolGroups = useMemo(
+    () =>
+      TOOL_CATEGORY_ORDER.map((category) => ({
+        category,
+        label: TOOL_CATEGORY_LABELS[category],
+        tools: toolChoices.filter((tool) => normalizeToolCategory(tool.category) === category),
+      })).filter((group) => group.tools.length > 0),
+    [toolChoices],
+  );
+  const configuredToolCount = Object.keys(toolPermissions).length;
 
   const setToolPermission = (tool: string, value: string) => {
     setToolPermissions((prev) => {
@@ -415,13 +467,23 @@ function IntentEditorDrawer({
     [availableServers, boundServers],
   );
   const subagentChoices = useMemo(() => {
-    const ids = new Set(agents.map((agent) => agent.id));
-    const choices = agents.map((agent) => ({ id: agent.id, description: agent.description }));
-    if (defaultSubagent && !ids.has(defaultSubagent)) {
-      choices.unshift({ id: defaultSubagent, description: '未找到' });
+    const knownIds = new Set(agents.map((agent) => agent.id));
+    const choices = agents.map((agent) => ({
+      id: agent.id,
+      description: agent.description,
+      missing: false,
+    }));
+    if (defaultSubagent && !knownIds.has(defaultSubagent)) {
+      choices.unshift({
+        id: defaultSubagent,
+        description: '',
+        missing: true,
+      });
     }
     return choices;
   }, [agents, defaultSubagent]);
+  const selectedSubagent = subagentChoices.find((agent) => agent.id === defaultSubagent);
+  const subagentMissing = Boolean(defaultSubagent.trim()) && !selectedSubagent;
 
   const toggleSkill = (value: string) => {
     setBoundSkills((prev) =>
@@ -631,42 +693,86 @@ function IntentEditorDrawer({
             能力包
           </div>
 
-          <div>
-            <label className={labelClass}>工具权限（未配置时跟随系统默认）</label>
-            <div className="space-y-2">
-              {toolOptions.map((option) => (
-                <div
-                  key={option.value}
-                  className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg border border-gray-200 dark:border-gray-600"
-                >
-                  <span className="flex-1 min-w-0 text-xs text-gray-700 dark:text-gray-200 truncate">
-                    {option.label}
-                    <code className="text-[10px] text-gray-400 dark:text-gray-500 ml-1.5">
-                      {option.value}
-                    </code>
-                  </span>
-                  <select
-                    aria-label={`工具 ${option.label}`}
-                    value={toolPermissions[option.value] ?? ''}
-                    onChange={(e) => setToolPermission(option.value, e.target.value)}
-                    className={`${inputClass} w-36 flex-shrink-0`}
-                  >
-                    {TOOL_PERMISSION_OPTIONS.map((permission) => (
-                      <option key={permission.value} value={permission.value}>
-                        {permission.label}
-                      </option>
-                    ))}
-                  </select>
+          <div className="rounded-xl border border-gray-200 dark:border-gray-700 p-3 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <label className={labelClass}>工具权限</label>
+              <span className="mb-1 text-[11px] text-gray-400 dark:text-gray-500">
+                {configuredToolCount}/{toolChoices.length} 项已覆盖
+              </span>
+            </div>
+            <p className="-mt-1 text-[11px] text-gray-400 dark:text-gray-500">
+              未配置跟随系统默认；显式设置只收窄、不放宽。
+            </p>
+            <div className="space-y-3">
+              {toolGroups.map((group) => (
+                <div key={group.category} className="space-y-1.5">
+                  <div className="text-[10px] font-medium uppercase tracking-wide text-gray-400 dark:text-gray-500">
+                    {group.label}
+                  </div>
+                  <div className="space-y-1.5">
+                    {group.tools.map((tool) => {
+                      const value: string = toolPermissions[tool.name] ?? '';
+                      const configured = value !== '';
+                      return (
+                        <div
+                          key={tool.name}
+                          className={`flex items-center gap-2 px-2.5 py-1.5 rounded-lg border transition-colors ${
+                            configured
+                              ? 'border-purple-200 dark:border-purple-800 bg-purple-50 dark:bg-purple-900/20'
+                              : 'border-gray-200 dark:border-gray-600'
+                          }`}
+                        >
+                          <div className="flex-1 min-w-0">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span className="font-mono text-xs text-gray-800 dark:text-gray-100 truncate">
+                                {tool.name}
+                              </span>
+                              {!tool.enabled && (
+                                <span className="text-[10px] px-1 rounded bg-gray-100 dark:bg-gray-700 text-gray-400 dark:text-gray-500 flex-shrink-0">
+                                  系统未启用
+                                </span>
+                              )}
+                            </div>
+                            {tool.description && (
+                              <p
+                                className="text-[11px] text-gray-400 dark:text-gray-500 truncate"
+                                title={tool.description}
+                              >
+                                {tool.description}
+                              </p>
+                            )}
+                          </div>
+                          <select
+                            aria-label={`工具 ${tool.name}`}
+                            value={value}
+                            onChange={(e) => setToolPermission(tool.name, e.target.value)}
+                            className={`${inputClass} w-28 flex-shrink-0 py-1 text-xs`}
+                          >
+                            {TOOL_PERMISSION_OPTIONS.map((permission) => (
+                              <option key={permission.value} value={permission.value}>
+                                {permission.label}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      );
+                    })}
+                  </div>
                 </div>
               ))}
             </div>
-            <p className="text-[11px] text-gray-400 dark:text-gray-500 mt-1">
-              未配置即不覆盖系统默认；仅显式选择「允许 / 询问 / 拒绝」时按意图收窄。
-            </p>
           </div>
 
-          <div>
-            <label className={labelClass}>绑定技能（命中后只注入已勾选技能）</label>
+          <div className="rounded-xl border border-gray-200 dark:border-gray-700 p-3 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <label className={labelClass}>绑定技能</label>
+              <span className="mb-1 text-[11px] text-gray-400 dark:text-gray-500">
+                已选 {boundSkills.length}/{skillChoices.length}
+              </span>
+            </div>
+            <p className="-mt-1 text-[11px] text-gray-400 dark:text-gray-500">
+              命中后只注入已勾选技能；缺失会跳过并告警。
+            </p>
             {skillChoices.length === 0 ? (
               <p className="text-[11px] text-gray-400 dark:text-gray-500">
                 暂无已安装技能；先在「技能管理」里安装后再绑定。
@@ -699,13 +805,18 @@ function IntentEditorDrawer({
                 })}
               </div>
             )}
-            <p className="text-[11px] text-gray-400 dark:text-gray-500 mt-1">
-              未绑定技能时沿用默认行为；绑定后若被卸载，执行时跳过并告警，不阻断任务。
-            </p>
           </div>
 
-          <div>
-            <label className={labelClass}>MCP 服务器</label>
+          <div className="rounded-xl border border-gray-200 dark:border-gray-700 p-3 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <label className={labelClass}>MCP 服务器</label>
+              <span className="mb-1 text-[11px] text-gray-400 dark:text-gray-500">
+                已选 {boundServers.length}/{serverChoices.length}
+              </span>
+            </div>
+            <p className="-mt-1 text-[11px] text-gray-400 dark:text-gray-500">
+              空表示不按服务器收窄。
+            </p>
             {serverChoices.length === 0 ? (
               <p className="text-[11px] text-gray-400 dark:text-gray-500">
                 暂无 MCP 服务器；先在「MCP 管理」里连接。
@@ -738,9 +849,6 @@ function IntentEditorDrawer({
                 })}
               </div>
             )}
-            <p className="text-[11px] text-gray-400 dark:text-gray-500 mt-1">
-              空表示不按服务器收窄；作用域只收窄工具，不放宽。
-            </p>
           </div>
 
           <div>
@@ -767,13 +875,27 @@ function IntentEditorDrawer({
               {subagentChoices.map((agent) => (
                 <option key={agent.id} value={agent.id}>
                   {agent.id}
-                  {agent.description ? ` — ${agent.description}` : ''}
+                  {agent.missing ? '（未找到）' : ''}
                 </option>
               ))}
             </select>
-            <p className="text-[11px] text-gray-400 dark:text-gray-500 mt-1">
-              留空表示沿用现有子 agent 选择；仅对需要默认执行子 agent 的路径生效。
-            </p>
+            {subagentMissing ? (
+              <p className="flex items-center gap-1 text-[11px] text-amber-600 dark:text-amber-400 mt-1">
+                <AlertTriangle size={11} className="flex-shrink-0" />
+                未在已安装 agent 中找到 {defaultSubagent}
+              </p>
+            ) : selectedSubagent?.description ? (
+              <p
+                className="text-[11px] text-gray-400 dark:text-gray-500 mt-1 truncate"
+                title={selectedSubagent.description}
+              >
+                {selectedSubagent.description}
+              </p>
+            ) : (
+              <p className="text-[11px] text-gray-400 dark:text-gray-500 mt-1">
+                留空沿用现有子 agent 选择；仅对需要默认执行子 agent 的路径生效。
+              </p>
+            )}
           </div>
 
           <div className="grid grid-cols-2 gap-4">
@@ -881,6 +1003,7 @@ export function IntentManagerPage() {
   const [availableSkills, setAvailableSkills] = useState<string[]>([]);
   const [availableServers, setAvailableServers] = useState<string[]>([]);
   const [agents, setAgents] = useState<AgentSummary[]>([]);
+  const [tools, setTools] = useState<ToolInfo[]>([]);
 
   const loadDomainIntents = useCallback(async (domainId: string) => {
     const rows = await api.listIntents(domainId);
@@ -890,7 +1013,7 @@ export function IntentManagerPage() {
   const refresh = useCallback(async () => {
     setLoading(true);
     try {
-      const [nextDomains, nextActive, globalSkills, projectSkills, connections, agentList] =
+      const [nextDomains, nextActive, globalSkills, projectSkills, connections, agentList, toolList] =
         await Promise.all([
           api.listIntentDomains(),
           api.getActiveIntentDomain(),
@@ -898,6 +1021,7 @@ export function IntentManagerPage() {
           listInstalledSkills('project').catch(() => []),
           listMcpConnections().catch(() => []),
           listAgents().catch(() => []),
+          listTools().catch(() => []),
         ]);
       setDomains(nextDomains);
       setActiveDomain(nextActive);
@@ -911,6 +1035,7 @@ export function IntentManagerPage() {
       );
       setAvailableServers(connections.map((connection) => connection.name));
       setAgents(agentList);
+      setTools(toolList);
       if (nextActive) {
         await loadDomainIntents(nextActive.id);
       } else {
@@ -1213,36 +1338,41 @@ export function IntentManagerPage() {
                       >
                         <button
                           onClick={() => setEditor({ mode: 'edit', intent })}
-                          className="flex flex-1 min-w-0 items-center gap-2 text-left"
+                          className="flex flex-1 min-w-0 flex-col gap-0.5 text-left"
                         >
-                          <span
-                            className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${
-                              intent.enabled ? 'bg-emerald-500' : 'bg-gray-300 dark:bg-gray-600'
-                            }`}
-                          />
-                          <span
-                            className={`truncate text-sm ${
-                              intent.enabled
-                                ? 'text-gray-800 dark:text-gray-100'
-                                : 'text-gray-400 dark:text-gray-500 line-through'
-                            }`}
-                          >
-                            {intent.name}
-                          </span>
-                          <span className="text-[10px] px-1.5 py-0.5 rounded-full flex-shrink-0 bg-gray-100 dark:bg-gray-700 text-gray-500 dark:text-gray-300">
-                            {summary}
-                          </span>
-                          {danglingHints.length > 0 && (
+                          <span className="flex items-center gap-2 min-w-0">
                             <span
-                              title={danglingHints.join('；')}
-                              className="flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-full flex-shrink-0 bg-amber-50 dark:bg-amber-900/30 text-amber-600 dark:text-amber-400"
+                              className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${
+                                intent.enabled ? 'bg-emerald-500' : 'bg-gray-300 dark:bg-gray-600'
+                              }`}
+                            />
+                            <span
+                              className={`truncate text-sm ${
+                                intent.enabled
+                                  ? 'text-gray-800 dark:text-gray-100'
+                                  : 'text-gray-400 dark:text-gray-500 line-through'
+                              }`}
                             >
-                              <AlertTriangle size={10} />
-                              {danglingHints.join('；')}
+                              {intent.name}
                             </span>
-                          )}
+                            {danglingHints.length > 0 && (
+                              <span
+                                title={danglingHints.join('；')}
+                                className="flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-full flex-shrink-0 bg-amber-50 dark:bg-amber-900/30 text-amber-600 dark:text-amber-400"
+                              >
+                                <AlertTriangle size={10} />
+                                {danglingHints.length} 处引用缺失
+                              </span>
+                            )}
+                            <span className="ml-auto text-[10px] px-1.5 py-0.5 rounded-full flex-shrink-0 bg-gray-100 dark:bg-gray-700 text-gray-500 dark:text-gray-300">
+                              {summary}
+                            </span>
+                          </span>
                           {intent.description && (
-                            <span className="hidden md:inline text-[11px] text-gray-400 dark:text-gray-500 truncate">
+                            <span
+                              className="pl-3.5 text-[11px] text-gray-400 dark:text-gray-500 truncate"
+                              title={intent.description}
+                            >
                               {intent.description}
                             </span>
                           )}
@@ -1359,6 +1489,7 @@ export function IntentManagerPage() {
           availableSkills={availableSkills}
           availableServers={availableServers}
           agents={agents}
+          tools={tools}
           onClose={() => setEditor(null)}
           onSaved={async () => {
             await loadDomainIntents(activeDomain.id);

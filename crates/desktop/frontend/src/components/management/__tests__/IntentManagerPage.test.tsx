@@ -26,9 +26,14 @@ vi.mock('../../../api/agents', () => ({
   listAgents: vi.fn(),
 }));
 
+vi.mock('../../../api/config', () => ({
+  listTools: vi.fn(),
+}));
+
 import * as api from '../../../api/intent';
 import type { IntentDomainInfo, IntentInfo } from '../../../api/intent';
 import { listAgents } from '../../../api/agents';
+import { listTools } from '../../../api/config';
 import { listInstalledSkills, listMcpConnections } from '../../../api/management';
 import { IntentManagerPage } from '../IntentManagerPage';
 
@@ -78,6 +83,7 @@ describe('IntentManagerPage', () => {
     vi.mocked(listInstalledSkills).mockResolvedValue([]);
     vi.mocked(listMcpConnections).mockResolvedValue([]);
     vi.mocked(listAgents).mockResolvedValue([]);
+    vi.mocked(listTools).mockResolvedValue([]);
   });
 
   it('renders empty state when no active domain', async () => {
@@ -269,7 +275,7 @@ describe('IntentManagerPage', () => {
     render(<IntentManagerPage />);
 
     await user.click(await screen.findByText('规划方案'));
-    await user.selectOptions(screen.getByLabelText('工具 文件系统'), 'allow');
+    await user.selectOptions(screen.getByLabelText('工具 file_system'), 'allow');
     fireEvent.change(screen.getByLabelText('提示词附录'), { target: { value: '补充说明' } });
     await user.selectOptions(await screen.findByLabelText('默认执行子 agent'), 'reviewer');
     fireEvent.change(screen.getByLabelText('模型覆盖'), { target: { value: 'gpt-5' } });
@@ -315,8 +321,115 @@ describe('IntentManagerPage', () => {
     render(<IntentManagerPage />);
 
     expect(await screen.findByText('1 项工具权限 · 1 个技能 · 1 个 MCP')).toBeTruthy();
-    expect(screen.getByText(/技能缺失：missing-skill/)).toBeTruthy();
-    expect(screen.getByText(/MCP 缺失：gone-server/)).toBeTruthy();
-    expect(screen.getByText(/子 agent 缺失：ghost-agent/)).toBeTruthy();
+    const badge = screen.getByText('3 处引用缺失');
+    const details = badge.getAttribute('title') ?? '';
+    expect(details).toMatch(/技能缺失：missing-skill/);
+    expect(details).toMatch(/MCP 缺失：gone-server/);
+    expect(details).toMatch(/子 agent 缺失：ghost-agent/);
+  });
+
+  it('lists real registry tools grouped by category with visible names', async () => {
+    vi.mocked(api.listIntentDomains).mockResolvedValue([makeDomain()]);
+    vi.mocked(api.getActiveIntentDomain).mockResolvedValue(makeDomain());
+    vi.mocked(api.listIntents).mockResolvedValue([makeIntent({ name: '规划方案' })]);
+    vi.mocked(listTools).mockResolvedValue([
+      {
+        name: 'read_file',
+        description: '读取工作区文件内容',
+        parameters: {},
+        enabled: true,
+        read_only: true,
+        destructive: false,
+        open_world: false,
+        source: 'builtin',
+        category: 'file',
+        default_enabled: true,
+      },
+      {
+        name: 'shell_exec',
+        description: '在工作区执行命令',
+        parameters: {},
+        enabled: false,
+        read_only: false,
+        destructive: true,
+        open_world: false,
+        source: 'builtin',
+        category: 'exec',
+        default_enabled: false,
+      },
+    ]);
+
+    const user = userEvent.setup();
+    render(<IntentManagerPage />);
+
+    await user.click(await screen.findByText('规划方案'));
+
+    expect(await screen.findByText('read_file')).toBeTruthy();
+    expect(screen.getByText('读取工作区文件内容')).toBeTruthy();
+    expect(screen.getByText('shell_exec')).toBeTruthy();
+    expect(screen.getByText('系统未启用')).toBeTruthy();
+    expect(screen.getByLabelText('工具 read_file')).toBeTruthy();
+    expect(screen.getByLabelText('工具 shell_exec')).toBeTruthy();
+  });
+
+  it('keeps imported unknown tool names in the permission list', async () => {
+    vi.mocked(api.listIntentDomains).mockResolvedValue([makeDomain()]);
+    vi.mocked(api.getActiveIntentDomain).mockResolvedValue(makeDomain());
+    vi.mocked(api.listIntents).mockResolvedValue([
+      makeIntent({
+        name: '规划方案',
+        tool_permissions: { legacy_tool: 'deny' },
+      }),
+    ]);
+    vi.mocked(listTools).mockResolvedValue([
+      {
+        name: 'read_file',
+        description: '读取工作区文件内容',
+        parameters: {},
+        enabled: true,
+        read_only: true,
+        destructive: false,
+        open_world: false,
+        source: 'builtin',
+        category: 'file',
+        default_enabled: true,
+      },
+    ]);
+
+    const user = userEvent.setup();
+    render(<IntentManagerPage />);
+
+    await user.click(await screen.findByText('规划方案'));
+
+    expect(await screen.findByText('legacy_tool')).toBeTruthy();
+    expect((screen.getByLabelText('工具 legacy_tool') as HTMLSelectElement).value).toBe('deny');
+  });
+
+  it('shows the selected subagent description below the select', async () => {
+    vi.mocked(api.listIntentDomains).mockResolvedValue([makeDomain()]);
+    vi.mocked(api.getActiveIntentDomain).mockResolvedValue(makeDomain());
+    vi.mocked(api.listIntents).mockResolvedValue([makeIntent({ name: '规划方案' })]);
+    vi.mocked(listAgents).mockResolvedValue([
+      {
+        id: 'reviewer',
+        description: '负责代码评审并给出可执行修改意见的子 agent',
+        mode: 'subagent',
+        source: 'builtin',
+        hidden: false,
+        disabled: false,
+      },
+    ]);
+
+    const user = userEvent.setup();
+    render(<IntentManagerPage />);
+
+    await user.click(await screen.findByText('规划方案'));
+    const select = await screen.findByLabelText('默认执行子 agent');
+    const option = select.querySelector('option[value="reviewer"]');
+    expect(option?.textContent).toBe('reviewer');
+    expect(screen.queryByText('负责代码评审并给出可执行修改意见的子 agent')).toBeNull();
+
+    await user.selectOptions(select, 'reviewer');
+    expect(screen.getByText('负责代码评审并给出可执行修改意见的子 agent')).toBeTruthy();
   });
 });
