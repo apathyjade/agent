@@ -1,6 +1,6 @@
 ---
 type: task
-status: 已完成
+status: 已归档
 completed: 2026-12-19
 req: "[[prd/remove-intent-management]]"
 id: remove-intent-management#1
