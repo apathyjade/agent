@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useState } from 'react';
-import { Bot, Loader2 } from 'lucide-react';
-import { message, Table, Tag } from 'antd';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Bot, Loader2, Plus } from 'lucide-react';
+import { Button, Popconfirm, message, Table, Tag } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { ManagerPageLayout } from '../common/ManagerPageLayout';
-import { listAgents } from '../../api/agents';
-import type { AgentSummary } from '../../types';
+import { AgentEditDrawer } from './AgentEditDrawer';
+import { deleteAgent, getAgent, listAgents } from '../../api/agents';
+import type { AgentDetail, AgentSummary } from '../../types';
 
 const MODE_LABELS: Record<string, string> = {
   primary: '主代理',
@@ -18,28 +19,67 @@ const SOURCE_LABELS: Record<string, string> = {
   project: '项目',
 };
 
-/** Agent 定义列表：来源、模式与可用状态。 */
+/** Agent 定义列表：来源、模式与可用状态，支持新建、编辑与删除。 */
 export function AgentsPanel() {
   const [agents, setAgents] = useState<AgentSummary[]>([]);
   const [loading, setLoading] = useState(true);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [drawerMode, setDrawerMode] = useState<'create' | 'edit'>('create');
+  const [drawerDetail, setDrawerDetail] = useState<AgentDetail | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const rows = await listAgents();
+      setAgents(rows);
+    } catch (error: unknown) {
+      const text = error instanceof Error ? error.message : String(error);
+      message.error(`读取 agent 列表失败：${text}`);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
-    let cancelled = false;
-    listAgents()
-      .then((rows) => {
-        if (!cancelled) setAgents(rows);
-      })
-      .catch((error: unknown) => {
+    void load();
+  }, [load]);
+
+  const openCreate = () => {
+    setDrawerDetail(null);
+    setDrawerMode('create');
+    setDrawerOpen(true);
+  };
+
+  const openEdit = useCallback(
+    async (id: string) => {
+      if (detailLoading) return;
+      setDetailLoading(true);
+      try {
+        const detail = await getAgent(id);
+        setDrawerDetail(detail);
+        setDrawerMode('edit');
+        setDrawerOpen(true);
+      } catch (error: unknown) {
         const text = error instanceof Error ? error.message : String(error);
-        message.error(`读取 agent 列表失败：${text}`);
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+        message.error(`读取 agent 详情失败：${text}`);
+      } finally {
+        setDetailLoading(false);
+      }
+    },
+    [detailLoading],
+  );
+
+  const handleDelete = async (row: AgentSummary) => {
+    try {
+      await deleteAgent(row.source as 'global' | 'project', row.id);
+      message.success('已删除');
+      await load();
+    } catch (error: unknown) {
+      const text = error instanceof Error ? error.message : String(error);
+      message.error(`删除 agent 失败：${text}`);
+    }
+  };
 
   const subagents = useMemo(
     () => agents.filter((agent) => agent.mode !== 'primary' && !agent.hidden && !agent.disabled).length,
@@ -124,6 +164,34 @@ export function AgentsPanel() {
         return <Tag color="green">可用</Tag>;
       },
     },
+    {
+      title: '操作',
+      key: 'actions',
+      width: 140,
+      fixed: 'right',
+      render: (_, row) => (
+        <div className="flex items-center gap-1" onClick={(event) => event.stopPropagation()}>
+          <Button
+            type="link"
+            size="small"
+            loading={detailLoading}
+            onClick={() => void openEdit(row.id)}
+          >
+            编辑
+          </Button>
+          {row.source !== 'builtin' && (
+            <Popconfirm
+              title="确认删除该 agent 定义？"
+              onConfirm={() => handleDelete(row)}
+            >
+              <Button type="link" size="small" danger>
+                删除
+              </Button>
+            </Popconfirm>
+          )}
+        </div>
+      ),
+    },
   ];
 
   return (
@@ -131,6 +199,11 @@ export function AgentsPanel() {
       icon={<Bot size={20} />}
       title="Agent 管理"
       subtitle={`共 ${agents.length} 个定义，其中 ${subagents} 个可被模型启动为子代理`}
+      headerActions={
+        <Button type="primary" icon={<Plus size={14} />} onClick={openCreate}>
+          新建 Agent
+        </Button>
+      }
     >
       {loading ? (
         <div className="flex items-center gap-2 text-sm text-gray-500">
@@ -143,8 +216,19 @@ export function AgentsPanel() {
           dataSource={agents}
           pagination={false}
           size="small"
+          onRow={(row) => ({
+            onClick: () => void openEdit(row.id),
+            style: { cursor: 'pointer' },
+          })}
         />
       )}
+      <AgentEditDrawer
+        open={drawerOpen}
+        mode={drawerMode}
+        detail={drawerDetail}
+        onClose={() => setDrawerOpen(false)}
+        onSaved={() => void load()}
+      />
     </ManagerPageLayout>
   );
 }
