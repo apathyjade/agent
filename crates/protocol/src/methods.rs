@@ -191,6 +191,16 @@ pub const PROJECT_ENV_SYNC: &str = "project_env.sync_project";
 
 /// 列出当前生效的 agent 定义（设置页展示）。
 pub const AGENTS_LIST: &str = "agents.list_agents";
+/// 读取单个 agent 定义的完整信息与磁盘原文。
+pub const AGENTS_GET: &str = "agents.get_agent";
+/// 保存 agent 定义（表单字段或源码原文）。
+pub const AGENTS_SAVE: &str = "agents.save_agent";
+/// 删除指定来源的 agent 定义。
+pub const AGENTS_DELETE: &str = "agents.delete_agent";
+/// 把表单字段渲染为 Markdown 原文（无副作用）。
+pub const AGENTS_RENDER: &str = "agents.render_agent";
+/// 把 Markdown 原文解析为表单字段（无副作用）。
+pub const AGENTS_PARSE: &str = "agents.parse_agent";
 
 /// 取消某个子会话上仍在跑的 subagent 任务。
 pub const SUBAGENT_CANCEL: &str = "subagent.cancel";

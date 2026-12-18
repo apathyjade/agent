@@ -337,6 +337,21 @@ impl Server {
             methods::AGENTS_LIST => {
                 agents_methods::list_agents(&self.state, &request.params).await
             }
+            methods::AGENTS_GET => {
+                agents_methods::get_agent(&self.state, &request.params).await
+            }
+            methods::AGENTS_SAVE => {
+                agents_methods::save_agent(&self.state, &request.params).await
+            }
+            methods::AGENTS_DELETE => {
+                agents_methods::delete_agent(&self.state, &request.params).await
+            }
+            methods::AGENTS_RENDER => {
+                agents_methods::render_agent(&self.state, &request.params).await
+            }
+            methods::AGENTS_PARSE => {
+                agents_methods::parse_agent(&self.state, &request.params).await
+            }
             methods::SUBAGENT_CANCEL => {
                 subagent_methods::cancel(&self.state, &request.params).await
             }
