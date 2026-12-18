@@ -1,11 +1,12 @@
----
+﻿---
 type: task
-status: 待验收
+status: 已归档
 req: "[[prd/intent-capability-package]]"
 id: intent-capability-package#10
 change: intent-manager-ui-polish
 progress: 5/5
 verified: ebdc737
+completed: 2026-12-19
 ---
 # 意图管理编辑面 UI 重整
 
