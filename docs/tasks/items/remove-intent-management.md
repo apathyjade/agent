@@ -1,10 +1,11 @@
 ---
 type: task
-status: 进行中
+status: 待验收
 req: "[[prd/remove-intent-management]]"
 id: remove-intent-management#1
 change: remove-intent-management
-progress: 0/19
+progress: 13/13
+verified: 10ca1f8
 ---
 # 移除意图管理并收敛到 Agent 定义
 
