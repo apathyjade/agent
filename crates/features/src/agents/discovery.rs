@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use agent_engine::agents_catalog::agent_def::{
-    AgentCatalog, AgentDef, AgentExecutionSpec, AgentMode, AgentSource, ModelSpec, PermissionRule,
+    AgentCatalog, AgentDef, AgentMode, AgentSource, ModelSpec, PermissionRule,
 };
 use serde::Deserialize;
 
@@ -18,12 +18,13 @@ struct AgentFrontmatter {
     mode: Option<AgentMode>,
     model: Option<ModelSpec>,
     tools: Option<Vec<String>>,
+    skills: Option<Vec<String>>,
+    mcp_servers: Option<Vec<String>>,
     permissions: Vec<PermissionRule>,
     steps: Option<usize>,
     hidden: bool,
     color: Option<String>,
     disabled: bool,
-    execution: Option<AgentExecutionSpec>,
 }
 
 /// 路径相对根目录的 id：去掉 `.md`，分隔符统一为 `/`。
@@ -47,13 +48,14 @@ pub fn parse_agent(text: &str, id_hint: &str, source: AgentSource) -> Result<Age
         model: fm.model,
         system: body,
         tools: fm.tools,
+        skills: fm.skills,
+        mcp_servers: fm.mcp_servers,
         permissions: fm.permissions,
         steps: fm.steps,
         hidden: fm.hidden,
         color: fm.color,
         source,
         disabled: fm.disabled,
-        execution: fm.execution,
     })
 }
 
@@ -160,25 +162,29 @@ mod tests {
     }
 
     #[test]
-    fn parses_execution_spec_from_frontmatter() {
-        let raw = "---\ndescription: reviews code\nmode: subagent\nexecution:\n  intent_id: custom.review\n  name: 审查\n  instruction: 只读审查\n  tools: [read, grep]\n  max_iterations: 5\n---\nBody";
+    fn parses_skills_and_mcp_servers_from_frontmatter() {
+        let raw = "---\ndescription: reviews code\nmode: subagent\nskills: [skill-a, skill-b]\nmcp_servers: [github]\n---\nBody";
         let def = parse_agent(raw, "reviewer", AgentSource::Global).expect("parse");
-        let spec = def.execution.expect("execution spec");
-        assert_eq!(spec.intent_id.as_deref(), Some("custom.review"));
-        assert_eq!(spec.name.as_deref(), Some("审查"));
-        assert_eq!(spec.instruction.as_deref(), Some("只读审查"));
         assert_eq!(
-            spec.tools,
-            Some(vec!["read".to_string(), "grep".to_string()])
+            def.skills,
+            Some(vec!["skill-a".to_string(), "skill-b".to_string()])
         );
-        assert_eq!(spec.max_iterations, Some(5));
+        assert_eq!(def.mcp_servers, Some(vec!["github".to_string()]));
     }
 
     #[test]
-    fn defaults_execution_to_none() {
+    fn defaults_skills_and_mcp_to_none() {
         let raw = "---\ndescription: plain\n---\nBody";
         let def = parse_agent(raw, "plain", AgentSource::Global).expect("parse");
-        assert!(def.execution.is_none());
+        assert!(def.skills.is_none());
+        assert!(def.mcp_servers.is_none());
+    }
+
+    #[test]
+    fn legacy_execution_section_is_ignored() {
+        let raw = "---\ndescription: plain\nmode: subagent\nexecution:\n  intent_id: x\n  tools: [read]\n---\nBody";
+        let def = parse_agent(raw, "plain", AgentSource::Global).expect("parse");
+        assert_eq!(def.mode, AgentMode::Subagent);
     }
 
     #[test]

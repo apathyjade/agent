@@ -330,10 +330,8 @@ pub fn append_verify_step(plan: &mut ExecutionPlan, max_nodes: usize) -> bool {
         error: None,
         started_at: None,
         duration_ms: None,
-        intent_id: None,
         confidence: None,
         uncertain: false,
-        scope: None,
         prompt_appendix: None,
         workflow: None,
     });
@@ -385,20 +383,12 @@ pub struct PlanStep {
     pub started_at: Option<String>,
     #[serde(default)]
     pub duration_ms: Option<u64>,
-    /// 产生该步骤的意图 id；计划由 planner 生成（而非拆解）时为空。
-    #[serde(default)]
-    pub intent_id: Option<String>,
     /// 拆解时该意图的置信度。
     #[serde(default)]
     pub confidence: Option<f32>,
     /// 置信度低于意图阈值；只影响展示，不放宽任何配方。
     #[serde(default)]
     pub uncertain: bool,
-    /// 该步骤推导出的意图作用域快照（工具/提示词等收窄轴）。
-    ///
-    /// 旧计划没有这一段，反序列化为 `None` 表示「不额外收窄」。
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub scope: Option<agent_llm::intent::scope::IntentScopeV1>,
     /// 意图的提示词补充，随步骤持久化以便确认卡与执行时都能看到。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prompt_appendix: Option<String>,
@@ -568,7 +558,6 @@ mod tests {
         }"#;
 
         let step: PlanStep = serde_json::from_str(legacy).expect("legacy plan step");
-        assert!(step.intent_id.is_none());
         assert!(step.confidence.is_none());
         assert!(!step.uncertain);
 
@@ -598,12 +587,8 @@ mod tests {
             error: None,
             started_at: None,
             duration_ms: None,
-            intent_id: Some("builtin.software_dev.implement".to_string()),
             confidence: Some(0.82),
             uncertain: true,
-            scope: Some(agent_llm::intent::scope::IntentScopeV1::allow_exact(&[
-                "read_file".to_string(),
-            ])),
             prompt_appendix: Some("只改路由".to_string()),
             workflow: Some("tool_execute".to_string()),
         };
@@ -611,13 +596,8 @@ mod tests {
         let json = serde_json::to_string(&step).expect("serialize");
         let restored: PlanStep = serde_json::from_str(&json).expect("deserialize");
 
-        assert_eq!(
-            restored.intent_id.as_deref(),
-            Some("builtin.software_dev.implement")
-        );
         assert_eq!(restored.confidence, Some(0.82));
         assert!(restored.uncertain);
-        assert_eq!(restored.scope, step.scope);
         assert_eq!(restored.prompt_appendix.as_deref(), Some("只改路由"));
         assert_eq!(restored.workflow.as_deref(), Some("tool_execute"));
         match restored.execution {
@@ -660,10 +640,8 @@ mod tests {
                     error: None,
                     started_at: None,
                     duration_ms: None,
-                    intent_id: None,
                     confidence: None,
                     uncertain: false,
-                    scope: None,
                     prompt_appendix: None,
                     workflow: None,
                 })

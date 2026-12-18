@@ -12,7 +12,6 @@ import {
 } from './sessionTimeline';
 import { ChatInput } from './ChatInput';
 import { phaseLabel } from './phaseLabel';
-import { SessionIntentSelector } from './SessionIntentSelector';
 import { TaskPanel } from './TaskPanel';
 import { ToolApprovalBar } from './ToolApprovalBar';
 import { ClarificationBar } from './ClarificationBar';
@@ -220,7 +219,6 @@ export function ChatArea() {
       {/* Top status bar — session context badges */}
       <div className="flex items-center justify-between px-6 py-2.5 border-b border-gray-100 dark:border-gray-700 bg-white/80 dark:bg-gray-900/80 backdrop-blur-sm flex-shrink-0">
         <div className="flex items-center gap-2 flex-wrap min-w-0">
-          <SessionIntentSelector />
           <SessionGitBadge />
           {currentSession.system_prompt && (
             <span className="px-2 py-0.5 bg-purple-50 dark:bg-purple-900/30 text-purple-600 dark:text-purple-400 text-[11px] rounded-md leading-relaxed whitespace-nowrap">
@@ -364,7 +362,7 @@ export function ChatArea() {
         )}
       </div>
 
-      {/* 澄清提示卡：意图路由要求澄清时展示在输入行上方 */}
+      {/* 澄清提示卡：需要澄清时展示在输入行上方 */}
       {clarifyPrompt && (
         <div className="border-t border-gray-100 dark:border-gray-700 bg-white dark:bg-gray-900 flex-shrink-0">
           <div className="max-w-4xl mx-auto px-6 py-2">

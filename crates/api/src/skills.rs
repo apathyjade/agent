@@ -57,7 +57,7 @@ pub async fn get_skill_content(
         .await
 }
 
-/// 把意图绑定的技能渲染为可注入系统提示的附录；未安装/读取失败只告警跳过。
+/// 把技能渲染为可注入系统提示的附录；未安装/读取失败只告警跳过。
 ///
 /// 先按全局作用域查找，找不到再按项目作用域尝试（需要 `project_path`）。
 /// 失败的技能不阻断任务，只写一条告警。
@@ -66,12 +66,21 @@ pub async fn render_skill_appendix(
     selectors: &[String],
     project_path: Option<&str>,
 ) -> String {
+    render_skill_appendix_with(state.skills.as_ref(), selectors, project_path).await
+}
+
+/// 以 [`SkillsService`] 为入口渲染技能附录，供没有 `AppState` 的执行器复用。
+pub async fn render_skill_appendix_with(
+    skills: &agent_features::skills::SkillsService,
+    selectors: &[String],
+    project_path: Option<&str>,
+) -> String {
     let mut contents: Vec<(String, String)> = Vec::new();
     for name in selectors {
-        let content = match state.skills.content(name, "global", project_path).await {
+        let content = match skills.content(name, "global", project_path).await {
             Ok(text) => Some(text),
             Err(_) if project_path.is_some() => {
-                state.skills.content(name, "project", project_path).await.ok()
+                skills.content(name, "project", project_path).await.ok()
             }
             Err(_) => None,
         };
@@ -96,7 +105,7 @@ pub(crate) fn render_skill_blocks(
         match text {
             Some(text) if !text.trim().is_empty() => out.push_str(&format_skill_block(name, text)),
             _ => log::warn!(
-                "intent-bound skill '{}' is not installed or unreadable; skipping",
+                "skill '{}' is not installed or unreadable; skipping",
                 name
             ),
         }

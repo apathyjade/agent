@@ -1,7 +1,5 @@
 ﻿import { create } from 'zustand';
 import type { StreamChunk, Message, PersonaInfo, SessionSummary, TaskMode } from '../types';
-import { listen } from '@tauri-apps/api/event';
-import type { TurnIntentEvent } from '../api/intent';
 import * as api from '../api/tauri';
 import { applyStreamChunk } from './streamChunk';
 
@@ -127,17 +125,7 @@ export const useStore = create<AppState>()((set, get, store) => ({
       isStreaming: true,
       streamingContent: '',
       activeToolCalls: [],
-      currentTurnOutcome: null,
       clarifyPrompt: null,
-    });
-
-    // 本回合的意图路由结局；仅在当前会话的事件时记录。
-    let outcome: TurnIntentEvent | null = null;
-    // 用函数读取，避免 TS 把闭包里的赋值判成「始终为 null」。
-    const readOutcome = (): TurnIntentEvent | null => outcome;
-    const unlistenIntent = await listen<TurnIntentEvent>('turn_intent', (event) => {
-      if (event.payload.session_id !== currentSession.id) return;
-      outcome = event.payload;
     });
 
     try {
@@ -152,26 +140,6 @@ export const useStore = create<AppState>()((set, get, store) => ({
 
       // 回合结束：实时区收起，事件侧（session_log_done）负责刷新历史列表。
       set({ activeTurnId: null, liveTurnLog: null });
-
-      // 仅在成功结束后按路由结局分派 UI。
-      const resolved = readOutcome()?.outcome;
-      if (resolved?.kind === 'clarify') {
-        set({
-          currentTurnOutcome: resolved,
-          clarifyPrompt: {
-            question: resolved.question,
-            round: resolved.round,
-            max_rounds: resolved.max_rounds,
-          },
-        });
-      } else if (resolved?.kind === 'unavailable') {
-        set({
-          currentTurnOutcome: resolved,
-          error: '意图路由暂时不可用，本条已按普通聊天处理。',
-        });
-      } else {
-        set({ currentTurnOutcome: resolved ?? null });
-      }
     } catch (err) {
       set({
         error: String(err),
@@ -180,8 +148,6 @@ export const useStore = create<AppState>()((set, get, store) => ({
         activeTurnId: null,
         liveTurnLog: null,
       });
-    } finally {
-      unlistenIntent();
     }
   },
 }));

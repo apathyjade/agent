@@ -14,7 +14,9 @@ use agent_engine::tools::task::TaskStateStore;
 use agent_engine::tools::task_executor::{TaskExecutor, TaskPlan, TaskRunOutcome};
 use agent_engine::tools::todo_write::TodoItem;
 
-use crate::dag_runner::{intersect_tools, resolve_role, NodeExecutor, RunContext};
+use crate::dag_runner::{
+    intersect_tools, resolve_role, role_max_turns, NodeExecutor, RunContext,
+};
 
 /// 单项输出在摘要里的最大字符数。
 const ITEM_SUMMARY_MAX_CHARS: usize = 200;
@@ -94,39 +96,14 @@ impl TaskExecutor for TodoExecutor {
             items[index].status = "in_progress".to_string();
             self.save(&items).await?;
 
-            // 条目带 intent_id 时解析能力包；查不到或不满足条件时保持现状。
-            let item_intent = {
-                let db = self.context.db.lock().await;
-                items[index]
-                    .intent_id
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|id| !id.is_empty())
-                    .and_then(|id| crate::intent_resolver::resolve_intent(&db, id))
-            };
-            let item_role = match item_intent
-                .as_ref()
-                .and_then(|intent| intent.default_subagent.as_deref())
-                .map(str::trim)
-                .filter(|name| !name.is_empty())
-            {
-                Some(role_name) => {
-                    resolve_role(&agents, &self.context.prompt_catalog, role_name)
-                }
-                None => role.clone(),
-            };
-            let item_allowed = intersect_tools(&item_role, self.context.tool_ceiling.as_deref());
-            let item_max_turns = item_intent
-                .as_ref()
-                .and_then(|intent| intent.max_turns)
-                .map(|cap| self.context.max_iterations.min(cap.max(1)))
-                .unwrap_or(self.context.max_iterations);
+            // 清单项统一使用固定的 editor 角色能力。
+            let item_allowed = intersect_tools(&role, self.context.tool_ceiling.as_deref());
+            let item_max_turns = role_max_turns(&role, self.context.max_iterations);
             let node = DagNode {
                 id: items[index].id.clone(),
-                role: item_role.name.clone(),
+                role: role.name.clone(),
                 instruction: items[index].content.clone(),
                 needs: Vec::new(),
-                intent_id: items[index].intent_id.clone(),
             };
             let mut input = format!("当前任务：\n{}", items[index].content);
             if !history.is_empty() {
@@ -139,10 +116,9 @@ impl TaskExecutor for TodoExecutor {
                 .execute(
                     &node,
                     &input,
-                    &item_role,
+                    &role,
                     item_allowed,
                     item_max_turns,
-                    item_intent.as_ref(),
                 )
                 .await;
 
@@ -242,7 +218,7 @@ mod tests {
     /// 可编程节点执行器：记录调用顺序，可在指定项失败。
     struct MockNodeExecutor {
         calls: StdMutex<Vec<String>>,
-        details: StdMutex<Vec<(String, String, usize, Option<String>)>>,
+        details: StdMutex<Vec<(String, String, usize)>>,
         fail_on: Option<&'static str>,
     }
 
@@ -251,7 +227,7 @@ mod tests {
             self.calls.lock().expect("lock").clone()
         }
 
-        fn details(&self) -> Vec<(String, String, usize, Option<String>)> {
+        fn details(&self) -> Vec<(String, String, usize)> {
             self.details.lock().expect("lock").clone()
         }
     }
@@ -265,14 +241,12 @@ mod tests {
             role: &ResolvedRole,
             _allowed_tools: Option<Vec<String>>,
             max_turns: usize,
-            intent: Option<&crate::intent_resolver::ResolvedIntent>,
         ) -> Result<NodeOutput, String> {
             self.calls.lock().expect("lock").push(node.id.clone());
             self.details.lock().expect("lock").push((
                 node.id.clone(),
                 role.name.clone(),
                 max_turns,
-                intent.map(|resolved| resolved.intent_id.clone()),
             ));
             if self.fail_on == Some(node.id.as_str()) {
                 return Err("节点失败".to_string());
@@ -298,9 +272,7 @@ mod tests {
             )))),
             providers: Arc::new(Mutex::new(ProviderRegistry::new(&[]))),
             tools: Arc::new(Mutex::new(ToolRegistry::new())),
-            db: Arc::new(Mutex::new(
-                agent_core::db::repository::Database::new_test().expect("test database"),
-            )),
+            skills: Arc::new(agent_features::skills::SkillsService::new()),
             max_iterations: 3,
             total_turns: 200,
         }
@@ -311,7 +283,6 @@ mod tests {
             id: id.to_string(),
             content: format!("任务 {id}"),
             status: status.to_string(),
-            intent_id: None,
         }
     }
 
@@ -391,80 +362,6 @@ mod tests {
         assert_eq!(node.calls(), vec!["t2"]);
         assert_eq!(outcome.completed, 2);
         assert!(store.saves().len() >= 2, "运行前后都应落库");
-    }
-
-    fn seed_intent(
-        db: &agent_core::db::repository::Database,
-        id: &str,
-        default_subagent: Option<&str>,
-        max_turns: Option<usize>,
-    ) {
-        use agent_core::db::models::{IntentDomainRecord, IntentRecord, ToolPermission};
-        let now = "2026-12-19T00:00:00Z".to_string();
-        let domain = IntentDomainRecord {
-            id: format!("{id}-domain"),
-            name: id.to_string(),
-            description: String::new(),
-            is_active: false,
-            source: "user".to_string(),
-            version: 1,
-            created_at: now.clone(),
-            updated_at: now.clone(),
-        };
-        db.insert_intent_domain(&domain).expect("domain");
-        let intent = IntentRecord {
-            id: id.to_string(),
-            domain_id: domain.id,
-            name: id.to_string(),
-            description: String::new(),
-            examples: Vec::new(),
-            enabled: true,
-            version: 1,
-            prompt_appendix: Some("意图补充".to_string()),
-            model_override: Some("intent-model".to_string()),
-            max_turns,
-            tool_permissions: std::collections::BTreeMap::from([(
-                "shell".to_string(),
-                ToolPermission::Allow,
-            )]),
-            default_subagent: default_subagent.map(str::to_string),
-            sort_order: 0,
-            created_at: now.clone(),
-            updated_at: now,
-        };
-        db.insert_intent(&intent).expect("intent");
-    }
-
-    #[tokio::test]
-    async fn applies_intent_capabilities_and_tolerates_missing() {
-        let store = Arc::new(RecordingStore::default());
-        let node = Arc::new(MockNodeExecutor {
-            calls: StdMutex::new(Vec::new()),
-            details: StdMutex::new(Vec::new()),
-            fail_on: None,
-        });
-        let context = test_context("s-todo-intent");
-        {
-            let db = context.db.lock().await;
-            seed_intent(&db, "intent-todo", Some("researcher"), Some(1));
-        }
-        let executor = TodoExecutor::new(store, context, node.clone());
-        let mut with_intent = item("t1", "pending");
-        with_intent.intent_id = Some("intent-todo".to_string());
-        let mut missing = item("t2", "pending");
-        missing.intent_id = Some("ghost".to_string());
-        executor
-            .run(TaskPlan::Todo(vec![with_intent, missing]))
-            .await
-            .expect("意图缺失不应阻断");
-
-        let details = node.details();
-        assert_eq!(details[0].1, "researcher");
-        assert_eq!(details[0].2, 1);
-        assert_eq!(details[0].3.as_deref(), Some("intent-todo"));
-        assert_eq!(details[1].1, "editor");
-        assert_eq!(details[1].2, 3);
-        assert_eq!(details[1].3, None);
     }
 
     #[tokio::test]

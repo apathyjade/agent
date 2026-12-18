@@ -15,7 +15,7 @@ use agent_protocol::methods;
 
 use crate::methods::session as session_methods;
 use crate::methods::{
-    agents as agents_methods, clarification as clarification_methods, intent as intent_methods,
+    agents as agents_methods, clarification as clarification_methods,
     lifecycle as lifecycle_methods,
     mcp as mcp_methods,
     memory as memory_methods, model as model_methods, persona as persona_methods,
@@ -391,6 +391,9 @@ impl Server {
             methods::CLARIFICATION_LIST_PENDING => {
                 clarification_methods::list_pending(&self.state, &request.params).await
             }
+            methods::CLARIFICATION_GET_PENDING => {
+                clarification_methods::get_pending(&self.state, &request.params).await
+            }
             methods::SHELL_LIST_PROCESSES => {
                 tool_methods::list_shell_processes(&self.state, &request.params).await
             }
@@ -501,55 +504,6 @@ impl Server {
             }
             methods::MCP_CONNECTION_STATS => {
                 mcp_methods::get_mcp_connection_stats(&self.state, &request.params).await
-            }
-            methods::INTENT_LIST_DOMAINS => {
-                intent_methods::list_intent_domains(&self.state, &request.params).await
-            }
-            methods::INTENT_GET_ACTIVE_DOMAIN => {
-                intent_methods::get_active_intent_domain(&self.state, &request.params).await
-            }
-            methods::INTENT_CREATE_DOMAIN => {
-                intent_methods::create_intent_domain(&self.state, &request.params).await
-            }
-            methods::INTENT_UPDATE_DOMAIN => {
-                intent_methods::update_intent_domain(&self.state, &request.params).await
-            }
-            methods::INTENT_DELETE_DOMAIN => {
-                intent_methods::delete_intent_domain(&self.state, &request.params).await
-            }
-            methods::INTENT_SET_ACTIVE_DOMAIN => {
-                intent_methods::set_active_intent_domain(&self.state, &request.params).await
-            }
-            methods::INTENT_GET_SESSION_STATE => {
-                intent_methods::get_session_intent_state(&self.state, &request.params).await
-            }
-            methods::INTENT_SET_SESSION_DOMAIN => {
-                intent_methods::set_session_intent_domain(&self.state, &request.params).await
-            }
-            methods::INTENT_LIST => {
-                intent_methods::list_intents(&self.state, &request.params).await
-            }
-            methods::INTENT_GET => intent_methods::get_intent(&self.state, &request.params).await,
-            methods::INTENT_CREATE => {
-                intent_methods::create_intent(&self.state, &request.params).await
-            }
-            methods::INTENT_UPDATE => {
-                intent_methods::update_intent(&self.state, &request.params).await
-            }
-            methods::INTENT_DELETE => {
-                intent_methods::delete_intent(&self.state, &request.params).await
-            }
-            methods::INTENT_SET_ENABLED => {
-                intent_methods::set_intent_enabled(&self.state, &request.params).await
-            }
-            methods::INTENT_IMPORT_DOMAIN => {
-                intent_methods::import_intent_domain(&self.state, &request.params).await
-            }
-            methods::INTENT_EXPORT_DOMAIN => {
-                intent_methods::export_intent_domain(&self.state, &request.params).await
-            }
-            methods::INTENT_GET_PENDING_CLARIFICATION => {
-                intent_methods::get_pending_clarification(&self.state, &request.params).await
             }
             methods::LIFECYCLE_GET_SESSION_SUMMARIES => {
                 lifecycle_methods::get_session_summaries(&self.state, &request.params).await

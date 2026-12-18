@@ -2,11 +2,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { create } from 'zustand';
 
 vi.mock('../../api/tauri', () => ({
-  setSessionIntentDomain: vi.fn(),
   getSession: vi.fn(),
   getMessages: vi.fn(),
   getRequestContext: vi.fn(),
-  getSessionIntentState: vi.fn(),
   getPendingClarification: vi.fn(),
   getSessionTaskState: vi.fn(),
   createSession: vi.fn(),
@@ -61,11 +59,6 @@ describe('sessionSlice clarify prompt', () => {
     });
     apiMock.getMessages.mockResolvedValue([]);
     apiMock.getRequestContext.mockResolvedValue(null);
-    apiMock.getSessionIntentState.mockResolvedValue({
-      domain_id: null,
-      domain_name: null,
-      mode: 'none',
-    });
     apiMock.getPendingClarification.mockResolvedValue({
       question: '你想做哪个功能？',
       round: 1,
@@ -93,11 +86,6 @@ describe('sessionSlice clarify prompt', () => {
     });
     apiMock.getMessages.mockResolvedValue([]);
     apiMock.getRequestContext.mockResolvedValue(null);
-    apiMock.getSessionIntentState.mockResolvedValue({
-      domain_id: null,
-      domain_name: null,
-      mode: 'none',
-    });
     apiMock.getPendingClarification.mockResolvedValue(null);
 
     const { store } = testStore();
@@ -197,14 +185,14 @@ describe('parseTaskState', () => {
     });
   });
 
-  it('保留 todo 与 dag 节点上的 intent_id 标签', () => {
+  it('忽略载荷中旧的 intent_id 字段', () => {
     const todoPayload = JSON.stringify({
       kind: 'todo',
       todos: [{ id: 'a', content: '实现功能', status: 'pending', intent_id: 'dev.implement' }],
     });
     expect(parseTaskState(todoPayload)).toEqual({
       kind: 'todo',
-      todos: [{ id: 'a', content: '实现功能', status: 'pending', intent_id: 'dev.implement' }],
+      todos: [{ id: 'a', content: '实现功能', status: 'pending' }],
     });
 
     const dagPayload = JSON.stringify({
@@ -217,7 +205,7 @@ describe('parseTaskState', () => {
     expect(parseTaskState(dagPayload)).toEqual({
       kind: 'dag',
       nodes: [
-        { id: 'n1', role: 'editor', instruction: '实现功能', intent_id: 'dev.implement' },
+        { id: 'n1', role: 'editor', instruction: '实现功能' },
         { id: 'n2', role: 'editor', instruction: '补充测试' },
       ],
     });
@@ -318,11 +306,6 @@ describe('sessionSlice task mode', () => {
     });
     apiMock.getMessages.mockResolvedValue([]);
     apiMock.getRequestContext.mockResolvedValue(null);
-    apiMock.getSessionIntentState.mockResolvedValue({
-      domain_id: null,
-      domain_name: null,
-      mode: 'none',
-    });
     apiMock.getPendingClarification.mockResolvedValue(null);
     apiMock.getSessionTaskState.mockResolvedValue({
       session_id: 'session-1',
@@ -377,11 +360,6 @@ describe('sessionSlice task mode', () => {
       model_id: 'model-1',
       created_at: '',
       updated_at: '',
-    });
-    apiMock.getSessionIntentState.mockResolvedValue({
-      domain_id: null,
-      domain_name: null,
-      mode: 'none',
     });
     const { store } = testStore();
     seedSession(store);

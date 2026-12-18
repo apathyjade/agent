@@ -130,13 +130,14 @@ mod tests {
                 model: None,
                 system: String::new(),
                 tools: None,
+                skills: None,
+                mcp_servers: None,
                 permissions,
                 steps: None,
                 hidden: false,
                 color: None,
                 source: AgentSource::Builtin,
                 disabled: false,
-                execution: None,
             },
         }
     }

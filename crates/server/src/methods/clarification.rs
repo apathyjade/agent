@@ -14,6 +14,36 @@ pub async fn list_pending(state: &AppState, params: &Value) -> Result<Value, Rpc
     serde_json::to_value(pending).map_err(|error| serialization_failure(&error))
 }
 
+/// 读取会话最近一条仍在澄清中的记录；没有时返回 `null`。
+///
+/// 返回形状沿用旧的待答澄清 RPC：`{ question, round, max_rounds }`，
+/// 其中 `question` 取最近一条问答的提问。
+pub async fn get_pending(state: &AppState, params: &Value) -> Result<Value, RpcError> {
+    let session_id = required_str(params, "session_id")?;
+    let pending = {
+        let db = state.db.lock().await;
+        db.latest_pending_clarification(&session_id).map_err(internal)?
+    };
+    let Some(session) = pending else {
+        return Ok(Value::Null);
+    };
+    let question = serde_json::from_str::<Vec<serde_json::Value>>(&session.answers_json)
+        .ok()
+        .and_then(|entries| {
+            entries
+                .last()
+                .and_then(|entry| entry.get("question"))
+                .and_then(|value| value.as_str())
+                .map(str::to_string)
+        })
+        .unwrap_or_default();
+    Ok(serde_json::json!({
+        "question": question,
+        "round": session.round,
+        "max_rounds": session.max_rounds,
+    }))
+}
+
 /// 回复一次澄清请求。
 ///
 /// `outcome` 缺失或无法解析为 [`ClarificationOutcome`] 时返回参数错误；

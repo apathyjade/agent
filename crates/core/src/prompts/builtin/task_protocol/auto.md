@@ -10,4 +10,3 @@ description: 自动模式下由模型在 todo_write 与 plan_dag 中选择一种
 - 其余情况用 todo_write 维护线性任务清单。
 - 两者只用一种；首次调用任一工具即锁定本轮模式，之后不得切换。
 - 拿不准时优先用 todo_write。
-- 若提示词给出了可用意图清单：为 todo_write 条目 / plan_dag 节点按任务内容匹配意图并填写 intent_id（只能选清单内的 id）；没有匹配的意图就留空。

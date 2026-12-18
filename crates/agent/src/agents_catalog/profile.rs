@@ -136,38 +136,29 @@ pub const BUILTIN_PROFILES: &[AgentProfile] = &[
     PLANNER, EXPLORER, EDITOR, RUNNER, REVIEWER, RESEARCHER,
 ];
 
-/// 计算节点真正可用的工具：意图上限、角色边界、会话上限的交集。
+/// 计算节点真正可用的工具：角色边界与会话上限的交集。
 ///
 /// 语义：
-/// - `None` 表示该层不限制，不参与收窄；
+/// - `None` 表示会话层不限制，不参与收窄；
 /// - 角色恒有工具集，因此返回值恒为 `Some`；
 /// - 交集为空时返回 `Some(vec![])`，调用方按「无工具」执行并记录告警，
 ///   不得静默放行。
 pub fn effective_tools(
     profile: &AgentProfile,
-    intent_ceiling: Option<&[String]>,
     session_ceiling: Option<&[String]>,
 ) -> Option<Vec<String>> {
     let role: Vec<String> = profile.tools.iter().map(|name| (*name).to_string()).collect();
 
-    // 逐层收窄：先意图上限，再会话上限，最后角色边界。
-    let mut scopes: Vec<Vec<String>> = Vec::new();
-    if let Some(list) = intent_ceiling {
-        scopes.push(list.to_vec());
-    }
-    if let Some(list) = session_ceiling {
-        scopes.push(list.to_vec());
-    }
-    scopes.push(role);
-
-    let mut iter = scopes.into_iter();
-    let mut effective = iter.next().unwrap_or_default();
-    for next in iter {
-        effective.retain(|name| next.iter().any(|other| other == name));
+    let mut effective = match session_ceiling {
+        Some(list) => list.to_vec(),
+        None => role.clone(),
+    };
+    if session_ceiling.is_some() {
+        effective.retain(|name| role.iter().any(|other| other == name));
     }
 
-    // FR-7.2：上限存在但交集为空时必须告警，调用方按「无工具」执行。
-    if effective.is_empty() && (intent_ceiling.is_some() || session_ceiling.is_some()) {
+    // 上限存在但交集为空时必须告警，调用方按「无工具」执行。
+    if effective.is_empty() && session_ceiling.is_some() {
         log::warn!(
             "role '{}' has no tools after intersecting the ceilings; running without tools",
             profile.name
@@ -205,32 +196,21 @@ impl AgentProfile {
     }
 }
 
-/// 两层工具上限取交集；`None` 表示该层不限制。
-fn converge(a: Option<&[String]>, b: Option<&[String]>) -> Option<Vec<String>> {
-    match (a, b) {
-        (Some(a), Some(b)) => Some(a.iter().filter(|tool| b.contains(tool)).cloned().collect()),
-        (Some(a), None) => Some(a.to_vec()),
-        (None, Some(b)) => Some(b.to_vec()),
-        (None, None) => None,
-    }
-}
-
 /// 解析角色名并计算该角色可用的工具。
 ///
 /// 未知或歧义角色不静默放行：记录告警后保留传入的上限。交集为空同样记录
 /// 告警，并按「无任何工具」返回——不得静默扩权。
 pub fn effective_tools_for_role(
     role: &str,
-    intent_ceiling: Option<&[String]>,
     session_ceiling: Option<&[String]>,
 ) -> Option<Vec<String>> {
     let Some(profile) = AgentProfile::by_name(role) else {
         log::warn!("unknown agent role '{role}'; keeping the caller's tool ceiling");
-        return converge(intent_ceiling, session_ceiling);
+        return session_ceiling.map(|list| list.to_vec());
     };
 
     // 空交集的告警在 `effective_tools` 内统一记录，这里不再重复。
-    effective_tools(profile, intent_ceiling, session_ceiling)
+    effective_tools(profile, session_ceiling)
 }
 
 #[cfg(test)]
@@ -268,9 +248,9 @@ mod tests {
     }
 
     #[test]
-    fn effective_tools_intersects_intent_and_role() {
+    fn effective_tools_intersects_session_ceiling_and_role() {
         let ceiling = names(&["read", "write", "shell"]);
-        let tools = effective_tools(&EXPLORER, Some(&ceiling), None).expect("角色总有工具集");
+        let tools = effective_tools(&EXPLORER, Some(&ceiling)).expect("角色总有工具集");
 
         assert!(tools.contains(&"read".to_string()));
         assert!(!tools.contains(&"write".to_string()));
@@ -280,7 +260,7 @@ mod tests {
     #[test]
     fn empty_intersection_is_explicit() {
         let ceiling = names(&["web"]);
-        let tools = effective_tools(&RUNNER, Some(&ceiling), None).expect("角色总有工具集");
+        let tools = effective_tools(&RUNNER, Some(&ceiling)).expect("角色总有工具集");
 
         assert!(tools.is_empty());
     }
@@ -288,7 +268,7 @@ mod tests {
     #[test]
     fn session_ceiling_also_applies() {
         let session = names(&["read"]);
-        let tools = effective_tools(&EDITOR, None, Some(&session)).expect("角色总有工具集");
+        let tools = effective_tools(&EDITOR, Some(&session)).expect("角色总有工具集");
 
         assert_eq!(tools, names(&["read"]));
     }
@@ -328,17 +308,16 @@ mod tests {
     fn effective_tools_for_role_applies_profile_then_ceiling() {
         let ceiling = names(&["read", "write", "shell"]);
 
-        let tools = effective_tools_for_role("explorer", Some(&ceiling), None).expect("已知角色");
+        let tools = effective_tools_for_role("explorer", Some(&ceiling)).expect("已知角色");
         assert_eq!(tools, names(&["read"]));
 
         // 未知角色保留调用方上限，既不静默放行也不清空。
-        let kept = effective_tools_for_role("nope", Some(&ceiling), None).expect("未知角色");
+        let kept = effective_tools_for_role("nope", Some(&ceiling)).expect("未知角色");
         assert_eq!(kept, names(&["read", "write", "shell"]));
 
         // 空交集显式返回空列表，不静默放宽。
         let write_only = names(&["write"]);
-        let empty =
-            effective_tools_for_role("runner", Some(&write_only), None).expect("已知角色");
+        let empty = effective_tools_for_role("runner", Some(&write_only)).expect("已知角色");
         assert!(empty.is_empty());
     }
 }

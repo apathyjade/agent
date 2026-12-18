@@ -9,7 +9,6 @@ import type {
   TaskMode,
   TaskState,
 } from '../types';
-import type { SessionIntentState, TurnIntentOutcome } from '../api/intent';
 import type {
   LlmTraceEvent,
   LlmTraceSummary,
@@ -30,15 +29,6 @@ export interface SessionSlice {
   sessionMode: SessionMode;
   executionLogs: ExecutionLogEntry[];
 
-  // Intent domain state for the active session
-  intentDomainId: string | null;
-  intentDomainName: string | null;
-  intentDomainMode: 'pinned' | 'none';
-  /** 请求领域选择器聚焦/展开的计数器；ChatInput 拦截发送时递增。 */
-  intentDomainFocusNonce: number;
-  requestIntentDomainFocus: () => void;
-  /** 本回合意图路由结局（`turn_intent` 事件）；`null` 表示尚未收到。 */
-  currentTurnOutcome: TurnIntentOutcome | null;
   /** 当前待回复的澄清问题；非空时聊天区展示澄清卡。 */
   clarifyPrompt: { question: string; round: number; max_rounds: number } | null;
 
@@ -97,10 +87,6 @@ export interface SessionSlice {
   /** 接收 `task_state_updated` 推送的清单或 DAG。 */
   setTaskState: (taskState: TaskState | null) => void;
 
-  // Intent domain actions
-  fetchSessionIntentState: (sessionId: string) => Promise<void>;
-  setSessionIntentDomain: (sessionId: string, domainId: string | null) => Promise<void>;
-
   // Execution actions
   setSessionMode: (mode: SessionMode) => void;
   addExecutionLog: (entry: ExecutionLogEntry) => void;
@@ -128,11 +114,6 @@ export const createSessionSlice: StateCreator<any, [], [], SessionSlice> = (set,
   sessionMode: 'chat',
   executionLogs: [],
   taskState: null,
-  intentDomainId: null,
-  intentDomainName: null,
-  intentDomainMode: 'none',
-  intentDomainFocusNonce: 0,
-  currentTurnOutcome: null,
   clarifyPrompt: null,
   activeTurnId: null,
   liveTurnLog: null,
@@ -182,7 +163,6 @@ export const createSessionSlice: StateCreator<any, [], [], SessionSlice> = (set,
         projectId,
         provider,
       );
-      await get().fetchSessionIntentState(conv.id);
 
       set((state: any) => ({
         sessions: [conv, ...state.sessions],
@@ -224,7 +204,6 @@ export const createSessionSlice: StateCreator<any, [], [], SessionSlice> = (set,
           childMessagesBySession: {},
           loading: false,
         });
-        await get().fetchSessionIntentState(id);
         void get().fetchChildSessions(id);
         // 恢复上次落库的清单 / DAG；解析失败按无状态处理，不影响聊天。
         try {
@@ -262,9 +241,6 @@ export const createSessionSlice: StateCreator<any, [], [], SessionSlice> = (set,
         sessions: state.sessions.filter((c: Session) => c.id !== id),
         currentSession: isCurrent ? null : state.currentSession,
         messages: isCurrent ? [] : state.messages,
-        intentDomainId: isCurrent ? null : state.intentDomainId,
-        intentDomainName: isCurrent ? null : state.intentDomainName,
-        intentDomainMode: isCurrent ? 'none' : state.intentDomainMode,
         loading: false,
       }));
       if (isCurrent) {
@@ -328,9 +304,6 @@ export const createSessionSlice: StateCreator<any, [], [], SessionSlice> = (set,
       currentSession: null,
       messages: [],
       taskState: null,
-      intentDomainId: null,
-      intentDomainName: null,
-      intentDomainMode: 'none',
       clarifyPrompt: null,
       childSessions: [],
       childMessagesBySession: {},
@@ -402,37 +375,6 @@ export const createSessionSlice: StateCreator<any, [], [], SessionSlice> = (set,
   },
 
   setTaskState: (taskState) => set({ taskState }),
-
-  // ── Intent Domain Actions ──
-
-  fetchSessionIntentState: async (sessionId) => {
-    try {
-      const state: SessionIntentState = await api.getSessionIntentState(sessionId);
-      set({
-        intentDomainId: state.domain_id,
-        intentDomainName: state.domain_name,
-        intentDomainMode: state.mode,
-      });
-    } catch (err) {
-      console.error('Failed to fetch session intent state:', err);
-    }
-  },
-
-  setSessionIntentDomain: async (sessionId, domainId) => {
-    try {
-      const state: SessionIntentState = await api.setSessionIntentDomain(sessionId, domainId);
-      set({
-        intentDomainId: state.domain_id,
-        intentDomainName: state.domain_name,
-        intentDomainMode: state.mode,
-      });
-    } catch (err) {
-      set({ error: String(err) });
-    }
-  },
-
-  requestIntentDomainFocus: () =>
-    set((state: any) => ({ intentDomainFocusNonce: state.intentDomainFocusNonce + 1 })),
 
   // ── 会话日志 ──
 

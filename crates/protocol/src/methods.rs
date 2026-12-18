@@ -234,6 +234,8 @@ pub const TOOL_RESPOND_APPROVAL: &str = "tool.respond_tool_approval";
 pub const CLARIFICATION_RESPOND: &str = "clarification.respond";
 /// 列出某会话尚未回答的澄清请求（供前端刷新后重放）。
 pub const CLARIFICATION_LIST_PENDING: &str = "clarification.list_pending";
+/// 读取会话当前待答澄清；没有时返回 `null`。
+pub const CLARIFICATION_GET_PENDING: &str = "clarification.get_pending";
 
 /// 列出后台 shell 进程。
 pub const SHELL_LIST_PROCESSES: &str = "shell.list_processes";
@@ -311,41 +313,6 @@ pub const MCP_UPDATE_TOOL_CONFIG: &str = "mcp.update_mcp_tool_config";
 pub const MCP_UPDATE_STARTUP_POLICY: &str = "mcp.update_mcp_startup_policy";
 /// 读取 MCP 连接统计。
 pub const MCP_CONNECTION_STATS: &str = "mcp.get_mcp_connection_stats";
-
-/// 列出全部意图领域。
-pub const INTENT_LIST_DOMAINS: &str = "intent.list_intent_domains";
-/// 读取当前激活领域。
-pub const INTENT_GET_ACTIVE_DOMAIN: &str = "intent.get_active_intent_domain";
-/// 新建意图领域。
-pub const INTENT_CREATE_DOMAIN: &str = "intent.create_intent_domain";
-/// 更新意图领域。
-pub const INTENT_UPDATE_DOMAIN: &str = "intent.update_intent_domain";
-/// 删除意图领域。
-pub const INTENT_DELETE_DOMAIN: &str = "intent.delete_intent_domain";
-/// 设置全局激活领域。
-pub const INTENT_SET_ACTIVE_DOMAIN: &str = "intent.set_active_intent_domain";
-/// 读取会话的领域绑定状态。
-pub const INTENT_GET_SESSION_STATE: &str = "intent.get_session_intent_state";
-/// 设置会话的领域绑定。
-pub const INTENT_SET_SESSION_DOMAIN: &str = "intent.set_session_intent_domain";
-/// 列出领域下的意图。
-pub const INTENT_LIST: &str = "intent.list_intents";
-/// 按 id 读取意图。
-pub const INTENT_GET: &str = "intent.get_intent";
-/// 新建意图。
-pub const INTENT_CREATE: &str = "intent.create_intent";
-/// 更新意图。
-pub const INTENT_UPDATE: &str = "intent.update_intent";
-/// 删除意图。
-pub const INTENT_DELETE: &str = "intent.delete_intent";
-/// 启用或禁用意图。
-pub const INTENT_SET_ENABLED: &str = "intent.set_intent_enabled";
-/// 导入意图领域。
-pub const INTENT_IMPORT_DOMAIN: &str = "intent.import_intent_domain";
-/// 导出意图领域。
-pub const INTENT_EXPORT_DOMAIN: &str = "intent.export_intent_domain";
-/// 读取会话待答澄清。
-pub const INTENT_GET_PENDING_CLARIFICATION: &str = "intent.get_pending_clarification";
 
 /// 列出会话摘要。
 pub const LIFECYCLE_GET_SESSION_SUMMARIES: &str = "lifecycle.get_session_summaries";

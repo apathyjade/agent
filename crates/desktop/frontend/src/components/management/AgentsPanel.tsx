@@ -87,6 +87,34 @@ export function AgentsPanel() {
       render: (model?: string) => model ?? <span className="text-gray-400">继承会话</span>,
     },
     {
+      title: '技能',
+      dataIndex: 'skills',
+      key: 'skills',
+      width: 180,
+      render: (skills: string[]) =>
+        skills.length > 0 ? (
+          <div className="flex flex-wrap gap-1">
+            {skills.map((skill) => (
+              <Tag key={skill}>{skill}</Tag>
+            ))}
+          </div>
+        ) : null,
+    },
+    {
+      title: 'MCP',
+      dataIndex: 'mcp_servers',
+      key: 'mcp_servers',
+      width: 180,
+      render: (servers: string[]) =>
+        servers.length > 0 ? (
+          <div className="flex flex-wrap gap-1">
+            {servers.map((server) => (
+              <Tag key={server}>{server}</Tag>
+            ))}
+          </div>
+        ) : null,
+    },
+    {
       title: '状态',
       key: 'status',
       width: 100,

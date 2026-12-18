@@ -1,4 +1,4 @@
-//! 应用全局状态（Tauri managed state）。
+﻿//! 应用全局状态（Tauri managed state）。
 //!
 //! [`AppState`] 是每个 IPC command 拿到的唯一入口：数据库、配置、provider
 //! 注册表、工具注册表、各 feature manager 都在这里集中构造一次，避免各命令
@@ -59,7 +59,7 @@ pub struct AppState {
     /// 工具注册表，MCP 动态工具也注册在这里。
     pub tools: Arc<Mutex<ToolRegistry>>,
     /// skills 的安装、更新与市场查询。
-    pub skills: SkillsService,
+    pub skills: Arc<SkillsService>,
     /// 记忆的增删改查与召回。
     pub memory: MemoryManager,
     /// 人设的增删改查与自动匹配。
@@ -103,19 +103,12 @@ pub struct AppState {
 impl AppState {
     /// 构造全部子系统。只应在启动时调用一次。
     ///
-    /// 顺序约束：
-    /// - 内置意图领域必须在 `db` 被 `Arc` 共享、路由器建立之前写入，
-    ///   否则首轮路由看到的是空索引；`core` 不能依赖 `features`，所以
-    ///   这一步只能放在这里而不是 `Database::new()`。
-    /// - `embedding` 同时供记忆召回与意图召回使用，必须早于两者构造。
-    /// - `intent_router` 建好后立刻异步 `warm_up`，避免首条消息等待建索引。
+    /// `embedding` 同时供记忆召回使用，必须早于记忆子系统构造。
     pub fn new(
         events: Arc<dyn agent_core::events::EventSink>,
         paths: Paths,
     ) -> agent_core::error::Result<Self> {
         let db = Database::open_at(paths.data_dir.join("agent.db"))?;
-        // 种子数据必须在 db 被共享、router 被构造之前写入。
-        agent_features::intent_management::seeds::seed_builtin_intents(&db)?;
 
         let config = AppConfig::load_from(&paths.config_dir)?;
         // 配置里的 `api_key` 在 keychain 写入成功时是空串，真实 key 只在
@@ -226,7 +219,7 @@ impl AppState {
             config,
             providers: providers_arc,
             tools: tools_arc,
-            skills: SkillsService::new(),
+            skills: Arc::new(SkillsService::new()),
             memory,
             persona,
             mcp,
@@ -463,8 +456,6 @@ struct TurnLogBuffer {
     path: String,
     model_id: Option<String>,
     persona_name: Option<String>,
-    /// 本回合意图路由结果（`{ intents, source, confidence, at }`）。
-    intent_json: Option<String>,
     /// 本回合已落库的用户消息 id；拆解先落库后，发送入口据此跳过重复插入。
     user_message_id: Option<String>,
     started_at: DateTime<Utc>,
@@ -543,7 +534,6 @@ impl TurnLogBook {
                 path: "unknown".to_string(),
                 model_id: None,
                 persona_name: None,
-                intent_json: None,
                 user_message_id: None,
                 started_at: Utc::now(),
                 emit,
@@ -648,17 +638,6 @@ impl TurnLogBook {
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         if let Some(buffer) = buffers.get_mut(turn_id) {
             buffer.path = path.to_string();
-        }
-    }
-
-    /// 记录本回合的意图路由结果，`finish` 时随回合日志落库。
-    pub fn set_intent(&self, turn_id: &str, intent_json: String) {
-        let mut buffers = self
-            .buffers
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if let Some(buffer) = buffers.get_mut(turn_id) {
-            buffer.intent_json = Some(intent_json);
         }
     }
 
@@ -791,7 +770,6 @@ impl TurnLogBook {
                         (finished_at - buffer.started_at).num_milliseconds().max(0) as u64
                     ),
                     entry_count: buffer.entries.len() as i64,
-                    intent_json: buffer.intent_json,
                     entries: buffer.entries,
                 },
                 buffer.emit,

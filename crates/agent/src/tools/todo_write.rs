@@ -33,9 +33,6 @@ pub struct TodoItem {
     pub content: String,
     /// `pending` / `in_progress` / `completed`。
     pub status: String,
-    /// 所属意图 id（必须是当前会话领域下已启用的意图）；可选，用于任务打标分组。
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub intent_id: Option<String>,
 }
 
 /// 绑定单回合状态的 `todo_write` 工具。
@@ -44,8 +41,6 @@ pub struct TodoWrite {
     turn: Arc<TaskTurn>,
     /// 任务执行器；注入后清单落库即执行，未注入时只落库（测试/旁路）。
     executor: Option<Arc<dyn TaskExecutor>>,
-    /// 当前会话可标注意图 id 白名单；空表示未注入意图上下文，不校验。
-    allowed_intents: Vec<String>,
 }
 
 impl TodoWrite {
@@ -54,7 +49,6 @@ impl TodoWrite {
         Self {
             turn,
             executor: None,
-            allowed_intents: Vec::new(),
         }
     }
 
@@ -64,16 +58,9 @@ impl TodoWrite {
         self
     }
 
-    /// 设置可标注意图 id 白名单；非空时条目的 `intent_id` 必须命中。
-    pub fn with_allowed_intents(mut self, allowed_intents: Vec<String>) -> Self {
-        self.allowed_intents = allowed_intents;
-        self
-    }
-
     /// 校验并持久化清单；成功返回渲染后的文本。
     pub async fn apply(&self, args: TodoWriteArgs) -> Result<String, String> {
         validate(&args)?;
-        validate_intent_ids(&args, &self.allowed_intents)?;
         self.turn.claim(TaskMode::Todo).await?;
 
         let payload = serde_json::to_string(&serde_json::json!({
@@ -126,24 +113,6 @@ fn validate(args: &TodoWriteArgs) -> Result<(), String> {
     Ok(())
 }
 
-/// 校验条目 `intent_id`：非空时必须是白名单里的意图 id。
-fn validate_intent_ids(args: &TodoWriteArgs, allowed: &[String]) -> Result<(), String> {
-    if allowed.is_empty() {
-        return Ok(());
-    }
-    for item in &args.todos {
-        if let Some(intent_id) = item.intent_id.as_deref() {
-            if !allowed.iter().any(|id| id == intent_id) {
-                return Err(format!(
-                    "todo '{}' 的 intent_id '{}' 不在当前可用意图列表内",
-                    item.id, intent_id
-                ));
-            }
-        }
-    }
-    Ok(())
-}
-
 /// 渲染成模型可读的文本。
 fn render(todos: &[TodoItem]) -> String {
     let mut out = String::from("待办清单：");
@@ -167,7 +136,6 @@ impl Tool for TodoWrite {
     fn description(&self) -> String {
         "维护会话的待办清单，适用于单线程工作。\n\
          每次调用都重写整张清单；同一时间只允许一项处于 in_progress。\n\
-         如果提示词给出了可用意图清单，为每项填 intent_id 标注所属意图。\n\
          完成一项后立即标记为 completed，不要悄悄丢弃未完成项。"
             .to_string()
     }
@@ -222,7 +190,6 @@ mod tests {
             id: id.to_string(),
             content: format!("task {id}"),
             status: status.to_string(),
-            intent_id: None,
         }
     }
 
@@ -265,37 +232,13 @@ mod tests {
         assert!(store.calls.lock().expect("lock").is_empty());
     }
 
-    #[tokio::test]
-    async fn intent_tags_are_persisted_and_validated_against_whitelist() {
-        let store = Arc::new(MockStore::default());
-        let tool = TodoWrite::new(turn(store.clone()))
-            .with_allowed_intents(vec!["test.intent".to_string()]);
-
-        let mut tagged = item("a", "pending");
-        tagged.intent_id = Some("test.intent".to_string());
-        tool.apply(TodoWriteArgs {
-            todos: vec![tagged],
-        })
-        .await
-        .expect("allowed intent");
-        let calls = store.calls.lock().expect("lock");
-        let payload: serde_json::Value = serde_json::from_str(&calls[0].2).expect("json");
-        assert_eq!(payload["todos"][0]["intent_id"], "test.intent");
-        drop(calls);
-
-        let store2 = Arc::new(MockStore::default());
-        let tool2 = TodoWrite::new(turn(store2.clone()))
-            .with_allowed_intents(vec!["test.intent".to_string()]);
-        let mut unknown = item("a", "pending");
-        unknown.intent_id = Some("ghost".to_string());
-        let error = tool2
-            .apply(TodoWriteArgs {
-                todos: vec![unknown],
-            })
-            .await
-            .expect_err("unknown intent rejected");
-        assert!(error.contains("不在当前可用意图列表内"));
-        assert!(store2.calls.lock().expect("lock").is_empty());
+    #[test]
+    fn legacy_intent_id_field_is_rejected() {
+        let error = serde_json::from_str::<TodoItem>(
+            r#"{"id":"a","content":"task","status":"pending","intent_id":"legacy.intent"}"#,
+        )
+        .expect_err("旧 intent_id 字段应被拒绝");
+        assert!(error.to_string().contains("intent_id"));
     }
 
     #[tokio::test]

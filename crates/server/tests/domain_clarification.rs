@@ -1,9 +1,9 @@
-//! 意图域（intent / intent_plan）的协议方法：happy path 与参数校验。
+//! 澄清域（clarification）的协议方法：参数校验与待答查询。
 
 use std::sync::{Arc, Mutex};
 
 use agent_api::state::{AppState, Paths};
-use agent_protocol::jsonrpc::{Message, Request};
+use agent_protocol::jsonrpc::{codes, Message, Request};
 use agent_server::dispatch::Server;
 use agent_server::sink::{LineWriter, ProtocolEventSink};
 use serde_json::{json, Value};
@@ -59,65 +59,28 @@ fn error_code(outcome: &agent_server::dispatch::Outcome) -> i64 {
 }
 
 #[tokio::test]
-async fn create_domain_then_list_domains() {
+async fn pending_without_session_is_null() {
     let dir = tempfile::tempdir().unwrap();
     let server = test_server(dir.path());
 
-    let created = server
-        .handle(request(
-            "intent.create_intent_domain",
-            json!({ "name": "测试领域", "description": "测试用" }),
-        ))
-        .await;
-    let domain = result_of(&created);
-    assert_eq!(domain["name"], "测试领域");
-    assert_eq!(domain["is_active"], false);
-
-    let listed = server
-        .handle(request("intent.list_intent_domains", json!({})))
-        .await;
-    let domains = result_of(&listed)
-        .as_array()
-        .expect("domains array")
-        .clone();
-    assert!(domains.iter().any(|item| item["name"] == "测试领域"));
-}
-
-#[tokio::test]
-async fn active_domain_is_null_or_an_object() {
-    let dir = tempfile::tempdir().unwrap();
-    let server = test_server(dir.path());
-
+    // 会话没有待答澄清时返回 null。
     let outcome = server
-        .handle(request("intent.get_active_intent_domain", json!({})))
+        .handle(request(
+            "clarification.get_pending",
+            json!({ "session_id": "missing-session" }),
+        ))
         .await;
-    let value = result_of(&outcome);
-    assert!(value.is_null() || value["id"].is_string());
+    assert!(result_of(&outcome).is_null());
 }
 
 #[tokio::test]
-async fn malformed_params_return_invalid_params() {
+async fn pending_missing_session_id_is_invalid_params() {
     let dir = tempfile::tempdir().unwrap();
     let server = test_server(dir.path());
 
-    let missing = server
-        .handle(request("intent.list_intents", json!({})))
+    // 缺少 session_id 返回参数错误。
+    let outcome = server
+        .handle(request("clarification.get_pending", json!({})))
         .await;
-    assert_eq!(error_code(&missing), -32602);
-
-    let bad_type = server
-        .handle(request(
-            "intent.set_intent_enabled",
-            json!({ "id": "i1", "enabled": "yes" }),
-        ))
-        .await;
-    assert_eq!(error_code(&bad_type), -32602);
-
-    let bad_intent = server
-        .handle(request(
-            "intent.create_intent",
-            json!({ "domain_id": "d1", "intent": 1 }),
-        ))
-        .await;
-    assert_eq!(error_code(&bad_intent), -32602);
+    assert_eq!(error_code(&outcome), codes::INVALID_PARAMS);
 }

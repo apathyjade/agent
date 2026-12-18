@@ -16,7 +16,6 @@ export type AppView =
   | 'runtime-manager'
   | 'memory-manager'
   | 'persona-manager'
-  | 'intent-manager'
   | 'settings';
 
 export interface UISlice {

@@ -14,13 +14,7 @@ vi.mock('../../../api/tauri', async (importOriginal) => {
   };
 });
 
-vi.mock('../../../api/intent', () => ({
-  listIntentDomains: vi.fn(),
-  listIntents: vi.fn(),
-}));
-
 import { updateSessionTaskMode } from '../../../api/tauri';
-import { listIntentDomains, listIntents } from '../../../api/intent';
 
 const updateSessionTaskModeMock = vi.mocked(updateSessionTaskMode);
 
@@ -145,10 +139,6 @@ describe('TaskModeSwitch', () => {
 describe('TaskPanel', () => {
   beforeEach(() => {
     useStore.setState({ taskState: null });
-    vi.mocked(listIntentDomains).mockReset();
-    vi.mocked(listIntents).mockReset();
-    vi.mocked(listIntentDomains).mockResolvedValue([]);
-    vi.mocked(listIntents).mockResolvedValue([]);
   });
 
   it('renders nothing without task state', () => {
@@ -175,77 +165,6 @@ describe('TaskPanel', () => {
     expect(panel.textContent).toContain('[x]');
     expect(panel.textContent).toContain('[>]');
     expect(panel.textContent).toContain('[ ]');
-  });
-
-  it('falls back to the raw intent id when the intent name is unavailable', async () => {
-    useStore.setState({
-      taskState: {
-        kind: 'todo',
-        todos: [
-          { id: 'a', content: '实现功能', status: 'pending', intent_id: 'dev.implement' },
-          { id: 'b', content: '无标签', status: 'pending' },
-        ],
-      },
-    });
-    render(<TaskPanel />);
-    expect(await screen.findByText('dev.implement')).toBeTruthy();
-    expect(listIntentDomains).toHaveBeenCalled();
-  });
-
-  it('renders resolved intent names on todos and dag nodes', async () => {
-    vi.mocked(listIntentDomains).mockResolvedValue([
-      {
-        id: 'domain-1',
-        name: '程序开发',
-        description: '',
-        is_active: true,
-        source: 'builtin',
-        version: 1,
-        created_at: '',
-        updated_at: '',
-      },
-    ]);
-    vi.mocked(listIntents).mockResolvedValue([
-      {
-        id: 'dev.implement',
-        domain_id: 'domain-1',
-        name: '功能实现',
-        description: '',
-        examples: [],
-        tool_permissions: {},
-        skills: [],
-        mcp_servers: [],
-        enabled: true,
-        version: 1,
-        prompt_appendix: null,
-        default_subagent: null,
-        model_override: null,
-        max_turns: null,
-        sort_order: 0,
-        created_at: '',
-        updated_at: '',
-      },
-    ]);
-
-    useStore.setState({
-      taskState: {
-        kind: 'todo',
-        todos: [{ id: 'a', content: '实现功能', status: 'pending', intent_id: 'dev.implement' }],
-      },
-    });
-    const { unmount } = render(<TaskPanel />);
-    expect(await screen.findByText('功能实现')).toBeTruthy();
-    expect(screen.queryByText('dev.implement')).toBeNull();
-    unmount();
-
-    useStore.setState({
-      taskState: {
-        kind: 'dag',
-        nodes: [{ id: 'n1', role: 'editor', instruction: '实现功能', intent_id: 'dev.implement' }],
-      },
-    });
-    render(<TaskPanel />);
-    expect(await screen.findByText('功能实现')).toBeTruthy();
   });
 
   it('renders an empty todo list for a task without todos', () => {

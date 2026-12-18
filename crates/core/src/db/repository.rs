@@ -1,7 +1,7 @@
 //! 数据库连接、表结构与迁移，以及项目、绑定项目、运行时版本缓存和工作流运行记录的读写。
 //!
-//! 会话、记忆、人格与意图相关的 `impl Database` 分别位于
-//! `session_repo`、`memory_repo`、`persona_repo` 与 `intent_repo`；
+//! 会话、记忆、人格相关的 `impl Database` 分别位于
+//! `session_repo`、`memory_repo`、`persona_repo`；
 //! 调用方统一通过 [`Database`] 使用，无需感知文件划分。
 
 use std::collections::HashMap;
@@ -10,8 +10,7 @@ use std::path::PathBuf;
 use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::db::models::{
-    normalize_intent_domain_mode, BoundProjectModel, Project, RuntimeVersionCache, Session,
-    WorkflowRunRecord,
+    BoundProjectModel, Project, RuntimeVersionCache, Session, WorkflowRunRecord,
 };
 use crate::error::Result;
 
@@ -203,47 +202,6 @@ impl Database {
                 PRIMARY KEY (persona_id, project_path)
             );
 
-            CREATE TABLE IF NOT EXISTS intent_domains (
-                id TEXT PRIMARY KEY,
-                name TEXT NOT NULL UNIQUE,
-                description TEXT NOT NULL DEFAULT '',
-                is_active INTEGER NOT NULL DEFAULT 0,
-                source TEXT NOT NULL DEFAULT 'user',
-                version INTEGER NOT NULL DEFAULT 1,
-                created_at TEXT NOT NULL,
-                updated_at TEXT NOT NULL
-            );
-
-            CREATE TABLE IF NOT EXISTS intents (
-                id TEXT PRIMARY KEY,
-                domain_id TEXT NOT NULL REFERENCES intent_domains(id) ON DELETE CASCADE,
-                name TEXT NOT NULL,
-                description TEXT NOT NULL DEFAULT '',
-                examples TEXT NOT NULL DEFAULT '[]',
-                workflow TEXT NOT NULL DEFAULT '',
-                allowed_tools TEXT NOT NULL DEFAULT '[]',
-                default_agent TEXT NOT NULL DEFAULT '',
-                scope TEXT NOT NULL DEFAULT 'global',
-                enabled INTEGER NOT NULL DEFAULT 1,
-                version INTEGER NOT NULL DEFAULT 1,
-                confidence_threshold REAL NOT NULL DEFAULT 0.7,
-                fallback_intent TEXT NOT NULL DEFAULT '',
-                path TEXT NOT NULL DEFAULT 'fast',
-                auto_escalate INTEGER NOT NULL DEFAULT 0,
-                system_prompt_appendix TEXT NOT NULL DEFAULT '',
-                model_id TEXT NOT NULL DEFAULT '',
-                max_iterations INTEGER,
-                role_config TEXT NOT NULL DEFAULT '',
-                tool_permissions TEXT NOT NULL DEFAULT '{}',
-                default_subagent TEXT NOT NULL DEFAULT '',
-                sort_order INTEGER NOT NULL DEFAULT 0,
-                created_at TEXT NOT NULL,
-                updated_at TEXT NOT NULL,
-                UNIQUE(domain_id, name)
-            );
-
-            CREATE INDEX IF NOT EXISTS idx_intents_domain ON intents(domain_id, sort_order);
-
             CREATE INDEX IF NOT EXISTS idx_messages_session ON messages(session_id);
             ",
         )?;
@@ -317,14 +275,6 @@ impl Database {
             CREATE INDEX IF NOT EXISTS idx_clarification_session
                 ON clarification_sessions(session_id, phase);
 
-            CREATE TABLE IF NOT EXISTS resource_scopes (
-                owner_kind TEXT NOT NULL,
-                owner_id   TEXT NOT NULL,
-                scope_json TEXT NOT NULL,
-                updated_at TEXT NOT NULL,
-                PRIMARY KEY (owner_kind, owner_id)
-            );
-
             CREATE TABLE IF NOT EXISTS session_turn_logs (
                 turn_id      TEXT PRIMARY KEY,
                 session_id   TEXT NOT NULL,
@@ -337,8 +287,7 @@ impl Database {
                 finished_at  TEXT,
                 total_ms     INTEGER,
                 entry_count  INTEGER NOT NULL DEFAULT 0,
-                entries_json TEXT NOT NULL,
-                intent_json  TEXT
+                entries_json TEXT NOT NULL
             );
 
             CREATE INDEX IF NOT EXISTS idx_turn_logs_session
@@ -435,12 +384,10 @@ impl Database {
             conn.execute_batch(
                 "INSERT OR IGNORE INTO sessions
                      (id, title, model_id, system_prompt, created_at, updated_at, project_id,
-                      title_source, archived, persona_id, config, mode,
-                      intent_domain_id, intent_domain_mode, provider)
+                      title_source, archived, persona_id, config, mode, provider)
                  SELECT
                      id, title, model_id, system_prompt, created_at, updated_at, project_id,
-                     title_source, archived, persona_id, config, mode,
-                     intent_domain_id, intent_domain_mode, provider
+                     title_source, archived, persona_id, config, mode, provider
                  FROM sessions_old;",
             )?;
         } else {
@@ -631,26 +578,6 @@ impl Database {
             )?;
         }
 
-        // 迁移 v11：为 sessions 增加会话级意图领域状态。
-        // `intent_domain_id` 是会话绑定的领域（硬过滤来源，不是排序先验）；
-        // `intent_domain_mode` 的合法值为 "pinned" 或 "none"。迁移默认值用
-        // "none"：没有领域的历史会话退化为普通聊天；显式存过 "auto" 的历史行
-        // 在读取时归一化为 "pinned"。
-        let has_intent_domain_id = conn
-            .query_row(
-                "SELECT COUNT(*) FROM pragma_table_info('sessions') WHERE name='intent_domain_id'",
-                [],
-                |row| row.get::<_, i32>(0),
-            )
-            .unwrap_or(0);
-
-        if has_intent_domain_id == 0 {
-            conn.execute_batch(
-                "ALTER TABLE sessions ADD COLUMN intent_domain_id TEXT;
-                 ALTER TABLE sessions ADD COLUMN intent_domain_mode TEXT NOT NULL DEFAULT 'none';",
-            )?;
-        }
-
         // 迁移 v14：为 sessions 增加 provider 列（凭证与模型解耦后按 provider 选择）。
         // 旧行留空串，运行时按模型缓存推断。
         let has_provider_col = conn
@@ -698,34 +625,6 @@ impl Database {
 
         if has_tool_name == 0 {
             conn.execute_batch("ALTER TABLE messages ADD COLUMN tool_name TEXT;")?;
-        }
-
-        // 迁移 v13：为 session_turn_logs 增加本回合意图路由结果。
-        // 旧库的历史回合补 NULL，表示没有记录过意图绑定。
-        let has_intent_json = conn
-            .query_row(
-                "SELECT COUNT(*) FROM pragma_table_info('session_turn_logs') WHERE name='intent_json'",
-                [],
-                |row| row.get::<_, i32>(0),
-            )
-            .unwrap_or(0);
-
-        if has_intent_json == 0 {
-            conn.execute_batch("ALTER TABLE session_turn_logs ADD COLUMN intent_json TEXT;")?;
-        }
-
-        // 迁移 v14：为 intents 增加角色配置 JSON。
-        // 旧库补空串，读取时解析为空配置并按旧列回落，不丢既有语义。
-        let has_role_config = conn
-            .query_row(
-                "SELECT COUNT(*) FROM pragma_table_info('intents') WHERE name='role_config'",
-                [],
-                |row| row.get::<_, i32>(0),
-            )
-            .unwrap_or(0);
-
-        if has_role_config == 0 {
-            conn.execute_batch("ALTER TABLE intents ADD COLUMN role_config TEXT NOT NULL DEFAULT '';")?;
         }
 
         // 迁移 v15：为 sessions 增加任务模式；旧会话一律按 auto 处理。
@@ -805,52 +704,38 @@ impl Database {
             conn.execute("ALTER TABLE sessions DROP COLUMN active_plan_id", [])?;
         }
 
-        // 迁移 v19：intents 增加工具三态权限与默认执行子代理列。
-        // 旧 allowed_tools 非空时转换为全部 Allow 的三态表；损坏 JSON 跳过。
-        let has_tool_permissions = conn
+        // 迁移 v20：彻底删除意图管理遗留的旧表与列（幂等）。
+        // 先删三张旧表（索引随表一起删除）；再按列存在性删除 sessions 与
+        // session_turn_logs 上的旧列，重复执行是空操作。
+        conn.execute_batch(
+            "DROP INDEX IF EXISTS idx_intents_domain;
+             DROP TABLE IF EXISTS intents;
+             DROP TABLE IF EXISTS intent_domains;
+             DROP TABLE IF EXISTS resource_scopes;",
+        )?;
+
+        for column in ["intent_domain_id", "intent_domain_mode"] {
+            let has_column = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM pragma_table_info('sessions') WHERE name=?1",
+                    params![column],
+                    |row| row.get::<_, i32>(0),
+                )
+                .unwrap_or(0);
+            if has_column > 0 {
+                conn.execute(&format!("ALTER TABLE sessions DROP COLUMN {column}"), [])?;
+            }
+        }
+
+        let has_intent_json = conn
             .query_row(
-                "SELECT COUNT(*) FROM pragma_table_info('intents') WHERE name='tool_permissions'",
+                "SELECT COUNT(*) FROM pragma_table_info('session_turn_logs') WHERE name='intent_json'",
                 [],
                 |row| row.get::<_, i32>(0),
             )
             .unwrap_or(0);
-        if has_tool_permissions == 0 {
-            conn.execute_batch(
-                "ALTER TABLE intents ADD COLUMN tool_permissions TEXT NOT NULL DEFAULT '{}';
-                 ALTER TABLE intents ADD COLUMN default_subagent TEXT NOT NULL DEFAULT '';",
-            )?;
-            let legacy_rows = {
-                let mut stmt = conn.prepare("SELECT id, allowed_tools FROM intents")?;
-                let rows = stmt
-                    .query_map([], |row| {
-                        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-                    })?
-                    .collect::<std::result::Result<Vec<_>, _>>()?;
-                rows
-            };
-            for (id, raw) in legacy_rows {
-                let trimmed = raw.trim();
-                if trimmed.is_empty() || trimmed == "[]" {
-                    continue;
-                }
-                let Ok(tools) = serde_json::from_str::<Vec<String>>(trimmed) else {
-                    continue;
-                };
-                if tools.is_empty() {
-                    continue;
-                }
-                let permissions: std::collections::BTreeMap<
-                    String,
-                    crate::db::models::ToolPermission,
-                > = tools
-                    .into_iter()
-                    .map(|tool| (tool, crate::db::models::ToolPermission::Allow))
-                    .collect();
-                conn.execute(
-                    "UPDATE intents SET tool_permissions = ?1 WHERE id = ?2",
-                    params![serde_json::to_string(&permissions)?, id],
-                )?;
-            }
+        if has_intent_json > 0 {
+            conn.execute("ALTER TABLE session_turn_logs DROP COLUMN intent_json", [])?;
         }
 
         // 迁移 v5：为尚未建立索引的历史记忆重建 FTS5 索引。
@@ -1197,18 +1082,16 @@ impl Database {
     /// 取归属某项目的会话，按 `updated_at` 倒序。
     pub fn get_sessions_by_project(&self, project_id: &str) -> Result<Vec<Session>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, title, model_id, system_prompt, persona_id, config, title_source, archived, created_at, updated_at, mode, project_id, intent_domain_id, intent_domain_mode, provider, parent_session_id, agent_id, kind, task_mode, subagent_brief, base_branch, base_commit, branch, worktree_path
+            "SELECT id, title, model_id, system_prompt, persona_id, config, title_source, archived, created_at, updated_at, mode, project_id, provider, parent_session_id, agent_id, kind, task_mode, subagent_brief, base_branch, base_commit, branch, worktree_path
              FROM sessions WHERE project_id = ?1 ORDER BY updated_at DESC",
         )?;
         let sessions = stmt
             .query_map(params![project_id], |row| {
-                let intent_domain_id: Option<String> = row.get(12)?;
-                let stored_mode: String = row.get(13)?;
                 Ok(Session {
                     id: row.get(0)?,
                     title: row.get(1)?,
                     model_id: row.get(2)?,
-                    provider: row.get(14)?,
+                    provider: row.get(12)?,
                     system_prompt: row.get(3)?,
                     persona_id: row.get(4)?,
                     config: row.get(5)?,
@@ -1218,20 +1101,15 @@ impl Database {
                     updated_at: row.get(9)?,
                     mode: row.get(10)?,
                     project_id: row.get(11)?,
-                    intent_domain_mode: normalize_intent_domain_mode(
-                        intent_domain_id.as_deref(),
-                        &stored_mode,
-                    ),
-                    intent_domain_id,
-                    parent_session_id: row.get(15)?,
-                    agent_id: row.get(16)?,
-                    kind: row.get(17)?,
-                    task_mode: row.get(18)?,
-                    subagent_brief: row.get(19)?,
-                    base_branch: row.get(20)?,
-                    base_commit: row.get(21)?,
-                    branch: row.get(22)?,
-                    worktree_path: row.get(23)?,
+                    parent_session_id: row.get(13)?,
+                    agent_id: row.get(14)?,
+                    kind: row.get(15)?,
+                    task_mode: row.get(16)?,
+                    subagent_brief: row.get(17)?,
+                    base_branch: row.get(18)?,
+                    base_commit: row.get(19)?,
+                    branch: row.get(20)?,
+                    worktree_path: row.get(21)?,
                 })
             })?
             .collect::<std::result::Result<Vec<_>, _>>()?;
@@ -1262,8 +1140,6 @@ mod tests {
             updated_at: TEST_TS.to_string(),
             mode: "chat".to_string(),
             project_id: None,
-            intent_domain_id: None,
-            intent_domain_mode: "none".to_string(),
             parent_session_id: None,
             agent_id: None,
             kind: "primary".to_string(),
@@ -1342,44 +1218,65 @@ mod tests {
         assert_eq!(loaded.model_id, "gpt-x");
     }
 
-    /// 插入一个领域和一个启用意图，并把该领域设为活跃领域
-    /// （即新会话的默认领域）。
-    fn seed_active_domain(db: &Database, domain_id: &str) {
-        db.conn
-            .execute(
-                "INSERT INTO intent_domains (id, name, is_active, source, version, created_at, updated_at)
-                 VALUES (?1, ?2, 0, 'user', 1, ?3, ?3)",
-                params![domain_id, format!("领域-{domain_id}"), TEST_TS],
-            )
-            .unwrap();
-        db.conn
-            .execute(
-                "INSERT INTO intents (id, domain_id, name, enabled, created_at, updated_at)
-                 VALUES (?1, ?2, ?3, 1, ?4, ?4)",
-                params![format!("intent-{domain_id}"), domain_id, "意图", TEST_TS],
-            )
-            .unwrap();
-        db.set_active_intent_domain(domain_id).unwrap();
-    }
-
     #[test]
-    fn migrating_old_sessions_table_adds_intent_domain_columns_with_defaults() {
+    fn migration_drops_legacy_intent_tables_and_columns_idempotently() {
         let conn = Connection::open_in_memory().unwrap();
-        // init_tables 对应 v11 之前的表结构；迁移一个已有数据的库
-        // 不能丢数据，也不能在既有行上报错。
         Database::init_tables(&conn).unwrap();
+        // 模拟旧库：意图三张表、sessions 的两列与回合日志的 intent_json 都存在且有数据。
+        conn.execute_batch(
+            "ALTER TABLE sessions ADD COLUMN intent_domain_id TEXT;
+             ALTER TABLE sessions ADD COLUMN intent_domain_mode TEXT NOT NULL DEFAULT 'none';
+             ALTER TABLE session_turn_logs ADD COLUMN intent_json TEXT;
+             CREATE TABLE intent_domains (
+                 id TEXT PRIMARY KEY,
+                 name TEXT NOT NULL UNIQUE,
+                 created_at TEXT NOT NULL,
+                 updated_at TEXT NOT NULL
+             );
+             CREATE TABLE intents (
+                 id TEXT PRIMARY KEY,
+                 domain_id TEXT NOT NULL,
+                 name TEXT NOT NULL,
+                 sort_order INTEGER NOT NULL DEFAULT 0
+             );
+             CREATE INDEX idx_intents_domain ON intents(domain_id, sort_order);
+             CREATE TABLE resource_scopes (
+                 owner_kind TEXT NOT NULL,
+                 owner_id TEXT NOT NULL,
+                 scope_json TEXT NOT NULL,
+                 updated_at TEXT NOT NULL,
+                 PRIMARY KEY (owner_kind, owner_id)
+             );",
+        )
+        .unwrap();
         conn.execute(
-            "INSERT INTO sessions (id, title, model_id, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?4)",
-            params!["legacy-session", "旧会话", "model-a", TEST_TS],
+            "INSERT INTO sessions (id, title, model_id, created_at, updated_at, intent_domain_id, intent_domain_mode)
+             VALUES ('legacy-session', '旧会话', 'model-a', ?1, ?1, 'domain-a', 'pinned')",
+            params![TEST_TS],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO session_turn_logs (turn_id, session_id, status, path, question, started_at, entry_count, entries_json, intent_json)
+             VALUES ('t1', 'legacy-session', 'completed', 'fast', '你好', ?1, 0, '[]', '{\"source\":\"llm\"}')",
+            params![TEST_TS],
         )
         .unwrap();
 
         Database::migrate_tables(&conn).unwrap();
-        // v11 迁移有存在性判断，因此第二次执行必须是空操作。
+        // 第二次执行必须是空操作。
         Database::migrate_tables(&conn).unwrap();
 
-        let columns: i64 = conn
+        let tables: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type='table'
+                 AND name IN ('intents', 'intent_domains', 'resource_scopes')",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(tables, 0, "意图相关的三张表必须被删除");
+
+        let session_columns: i64 = conn
             .query_row(
                 "SELECT COUNT(*) FROM pragma_table_info('sessions')
                  WHERE name IN ('intent_domain_id', 'intent_domain_mode')",
@@ -1387,68 +1284,61 @@ mod tests {
                 |row| row.get(0),
             )
             .unwrap();
-        assert_eq!(columns, 2, "升级后 sessions 必须存在领域两列");
+        assert_eq!(session_columns, 0, "sessions 的意图两列必须被删除");
 
-        let (domain, mode): (Option<String>, String) = conn
+        let turn_columns: i64 = conn
             .query_row(
-                "SELECT intent_domain_id, intent_domain_mode FROM sessions WHERE id = 'legacy-session'",
+                "SELECT COUNT(*) FROM pragma_table_info('session_turn_logs')
+                 WHERE name = 'intent_json'",
                 [],
-                |row| Ok((row.get(0)?, row.get(1)?)),
+                |row| row.get(0),
             )
             .unwrap();
-        assert!(
-            domain.is_none(),
-            "既有会话的 intent_domain_id 必须默认为 NULL"
-        );
-        assert_eq!(
-            mode, "none",
-            "既有会话的 intent_domain_mode 必须默认为 none"
-        );
+        assert_eq!(turn_columns, 0, "session_turn_logs.intent_json 必须被删除");
+
+        let legacy_session: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sessions WHERE id = 'legacy-session'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(legacy_session, 1, "旧会话必须保留");
     }
 
     #[test]
-    fn migrates_legacy_allowed_tools_into_tool_permissions() {
+    fn fresh_database_has_no_legacy_intent_schema() {
         let db = Database::new_test().unwrap();
-        db.conn
-            .execute_batch(
-                "ALTER TABLE intents DROP COLUMN tool_permissions;
-                 ALTER TABLE intents DROP COLUMN default_subagent;",
+        let tables: i64 = db
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type='table'
+                 AND name IN ('intents', 'intent_domains', 'resource_scopes')",
+                [],
+                |row| row.get(0),
             )
             .unwrap();
-        db.conn
-            .execute_batch(
-                "INSERT INTO intent_domains (id, name, created_at, updated_at)
-                 VALUES ('legacy-domain', '旧领域', 't0', 't0');
-                 INSERT INTO intents (id, domain_id, name, allowed_tools, created_at, updated_at)
-                 VALUES ('legacy-a', 'legacy-domain', '甲', '[\"read\",\"grep\"]', 't0', 't0');
-                 INSERT INTO intents (id, domain_id, name, allowed_tools, created_at, updated_at)
-                 VALUES ('legacy-b', 'legacy-domain', '乙', '[]', 't0', 't0');
-                 INSERT INTO intents (id, domain_id, name, allowed_tools, created_at, updated_at)
-                 VALUES ('legacy-c', 'legacy-domain', '丙', 'not-json', 't0', 't0');",
+        assert_eq!(tables, 0);
+        let session_columns: i64 = db
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM pragma_table_info('sessions')
+                 WHERE name IN ('intent_domain_id', 'intent_domain_mode')",
+                [],
+                |row| row.get(0),
             )
             .unwrap();
-
-        Database::migrate_tables(&db.conn).unwrap();
-        Database::migrate_tables(&db.conn).unwrap();
-
-        let a = db.get_intent("legacy-a").unwrap().unwrap();
-        assert_eq!(a.tool_permissions.len(), 2);
-        assert_eq!(
-            a.tool_permissions.get("read"),
-            Some(&crate::db::models::ToolPermission::Allow)
-        );
-        assert_eq!(
-            a.tool_permissions.get("grep"),
-            Some(&crate::db::models::ToolPermission::Allow)
-        );
-        assert!(a.default_subagent.is_none());
-
-        let b = db.get_intent("legacy-b").unwrap().unwrap();
-        assert!(b.tool_permissions.is_empty());
-        assert!(b.default_subagent.is_none());
-
-        let c = db.get_intent("legacy-c").unwrap().unwrap();
-        assert!(c.tool_permissions.is_empty());
+        assert_eq!(session_columns, 0);
+        let turn_columns: i64 = db
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM pragma_table_info('session_turn_logs')
+                 WHERE name = 'intent_json'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(turn_columns, 0);
     }
 
     #[test]
@@ -1517,12 +1407,10 @@ mod tests {
     }
 
     #[test]
-    fn subagent_brief_round_trips_and_child_inherits_parent_domain() {
+    fn subagent_brief_round_trips() {
         let db = Database::new_test().expect("in-memory db");
-        let mut parent = mk_session("parent");
-        parent.intent_domain_id = Some("domain-a".to_string());
-        parent.intent_domain_mode = "pinned".to_string();
-        db.create_session(&parent).expect("create parent");
+        db.create_session(&mk_session("parent"))
+            .expect("create parent");
 
         let brief = r#"{"goal":"审查","constraints":["只读"],"deliverable":null,"source_intent_id":null}"#;
         let child = db
@@ -1536,8 +1424,6 @@ mod tests {
             )
             .expect("create child");
         assert_eq!(child.subagent_brief.as_deref(), Some(brief));
-        assert_eq!(child.intent_domain_id.as_deref(), Some("domain-a"));
-        assert_eq!(child.intent_domain_mode, "pinned");
 
         let updated = r#"{"goal":"新目标","constraints":[],"deliverable":null,"source_intent_id":null}"#;
         db.update_subagent_brief(&child.id, Some(updated))
@@ -1731,85 +1617,6 @@ mod tests {
             .collect::<std::result::Result<_, _>>()
             .unwrap();
         assert_eq!(ids, vec!["new-row".to_string(), "old-row".to_string()]);
-    }
-
-    #[test]
-    fn create_session_inherits_active_domain() {
-        let db = Database::new_test().unwrap();
-        seed_active_domain(&db, "domain-a");
-
-        db.create_session(&mk_session("session-a")).unwrap();
-
-        let stored = db.get_session("session-a").unwrap().unwrap();
-        assert_eq!(
-            stored.intent_domain_id.as_deref(),
-            Some("domain-a"),
-            "未指定领域的新会话必须继承当前默认（is_active）领域"
-        );
-        assert_eq!(stored.intent_domain_mode, "pinned");
-    }
-
-    #[test]
-    fn create_session_without_active_domain_leaves_domain_null() {
-        let db = Database::new_test().unwrap();
-
-        db.create_session(&mk_session("session-b")).unwrap();
-
-        let stored = db.get_session("session-b").unwrap().unwrap();
-        assert!(
-            stored.intent_domain_id.is_none(),
-            "无默认领域时必须保持 NULL"
-        );
-        assert_eq!(stored.intent_domain_mode, "none");
-    }
-
-    #[test]
-    fn set_session_intent_domain_updates_only_intent_columns() {
-        let db = Database::new_test().unwrap();
-        db.create_session(&mk_session("session-c")).unwrap();
-        let before = db.get_session("session-c").unwrap().unwrap();
-
-        db.set_session_intent_domain("session-c", Some("domain-a"), "pinned")
-            .unwrap();
-
-        let after = db.get_session("session-c").unwrap().unwrap();
-        assert_eq!(after.intent_domain_id.as_deref(), Some("domain-a"));
-        assert_eq!(after.intent_domain_mode, "pinned");
-        assert_eq!(after.title, before.title, "不得改动标题");
-        assert_eq!(
-            after.updated_at, before.updated_at,
-            "只更新领域两列，不得刷新 updated_at"
-        );
-
-        db.set_session_intent_domain("session-c", None, "none")
-            .unwrap();
-        let cleared = db.get_session("session-c").unwrap().unwrap();
-        assert!(cleared.intent_domain_id.is_none(), "传 None 必须清空领域");
-        assert_eq!(cleared.intent_domain_mode, "none");
-    }
-
-    #[test]
-    fn clear_intent_domain_references_only_touches_matching_sessions() {
-        let db = Database::new_test().unwrap();
-        let mut referencing = mk_session("session-d");
-        referencing.intent_domain_id = Some("domain-a".to_string());
-        referencing.intent_domain_mode = "pinned".to_string();
-        db.create_session(&referencing).unwrap();
-
-        let mut unrelated = mk_session("session-e");
-        unrelated.intent_domain_id = Some("domain-b".to_string());
-        unrelated.intent_domain_mode = "pinned".to_string();
-        db.create_session(&unrelated).unwrap();
-
-        db.clear_intent_domain_references("domain-a").unwrap();
-
-        let cleared = db.get_session("session-d").unwrap().unwrap();
-        assert!(cleared.intent_domain_id.is_none(), "引用会话必须置 NULL");
-        assert_eq!(cleared.intent_domain_mode, "none", "模式必须回落 none");
-
-        let kept = db.get_session("session-e").unwrap().unwrap();
-        assert_eq!(kept.intent_domain_id.as_deref(), Some("domain-b"));
-        assert_eq!(kept.intent_domain_mode, "pinned");
     }
 
     #[test]

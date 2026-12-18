@@ -6,7 +6,6 @@
 pub mod agents;
 pub mod clarification;
 pub mod execution;
-pub mod intent;
 pub mod lifecycle;
 pub mod mcp;
 pub mod memory;

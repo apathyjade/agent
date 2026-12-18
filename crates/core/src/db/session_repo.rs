@@ -3,32 +3,28 @@
 //! 与其他仓储文件一样，这里的方法都是 `impl Database` 的固有方法，
 //! 调用方统一通过 [`Database`] 使用，无需感知文件拆分。
 
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, OptionalExtension};
 
 use crate::db::models::{
-    normalize_intent_domain_mode, Message, Session, SessionSummary, SessionTaskState, Setting,
-    SystemPrompt,
+    Message, Session, SessionSummary, SessionTaskState, Setting, SystemPrompt,
 };
 use crate::db::repository::Database;
 use crate::error::Result;
 
 impl Database {
-    /// 插入一个会话。
-    ///
-    /// 当调用方未提供 `intent_domain_id` 时，用当前 `is_active` 的领域补齐
-    /// （即新会话的默认领域）；其余字段按传入值原样写入。只影响这一列，不做其他联动。
+    /// 插入一个会话，字段按传入值原样写入。
     pub fn create_session(&self, sess: &Session) -> Result<()> {
         self.conn.execute(
-            "INSERT INTO sessions (id, title, model_id, system_prompt, persona_id, config, title_source, archived, created_at, updated_at, mode, project_id, intent_domain_id, intent_domain_mode, provider, parent_session_id, agent_id, kind, task_mode, subagent_brief, base_branch, base_commit, branch, worktree_path)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, COALESCE(?13, (SELECT id FROM intent_domains WHERE is_active = 1 LIMIT 1)), ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24)",
-            params![sess.id, sess.title, sess.model_id, sess.system_prompt, sess.persona_id, sess.config, sess.title_source, sess.archived as i32, sess.created_at, sess.updated_at, sess.mode, sess.project_id, sess.intent_domain_id, sess.intent_domain_mode, sess.provider, sess.parent_session_id, sess.agent_id, sess.kind, sess.task_mode, sess.subagent_brief, sess.base_branch, sess.base_commit, sess.branch, sess.worktree_path],
+            "INSERT INTO sessions (id, title, model_id, system_prompt, persona_id, config, title_source, archived, created_at, updated_at, mode, project_id, provider, parent_session_id, agent_id, kind, task_mode, subagent_brief, base_branch, base_commit, branch, worktree_path)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22)",
+            params![sess.id, sess.title, sess.model_id, sess.system_prompt, sess.persona_id, sess.config, sess.title_source, sess.archived as i32, sess.created_at, sess.updated_at, sess.mode, sess.project_id, sess.provider, sess.parent_session_id, sess.agent_id, sess.kind, sess.task_mode, sess.subagent_brief, sess.base_branch, sess.base_commit, sess.branch, sess.worktree_path],
         )?;
         Ok(())
     }
 
     /// 为子代理创建一个子会话并落库；返回从数据库读回的行。
     ///
-    /// 子会话 `kind = "subagent"`，继承父会话的 `project_id` 与意图领域，
+    /// 子会话 `kind = "subagent"`，继承父会话的 `project_id`，
     /// `provider` 与 `model_id` 由调用方按解析后的 agent 配置传入；
     /// `brief` 是意图简报表的 JSON 文本。
     pub fn create_subagent_session(
@@ -42,11 +38,6 @@ impl Database {
     ) -> Result<Session> {
         let parent = self.get_session(parent_session_id)?;
         let project_id = parent.as_ref().and_then(|item| item.project_id.clone());
-        let intent_domain_id = parent
-            .as_ref()
-            .and_then(|item| item.intent_domain_id.clone());
-        let intent_domain_mode =
-            normalize_intent_domain_mode(intent_domain_id.as_deref(), "none");
         // 子会话共享父会话的分支与 worktree，不另建分支。
         let base_branch = parent.as_ref().and_then(|item| item.base_branch.clone());
         let base_commit = parent.as_ref().and_then(|item| item.base_commit.clone());
@@ -67,8 +58,6 @@ impl Database {
             updated_at: now,
             mode: "chat".to_string(),
             project_id,
-            intent_domain_id,
-            intent_domain_mode,
             parent_session_id: Some(parent_session_id.to_string()),
             agent_id: Some(agent_id.to_string()),
             kind: "subagent".to_string(),
@@ -88,17 +77,15 @@ impl Database {
     /// 按父会话 id 列出子会话，按创建时间升序。
     pub fn child_sessions(&self, parent_session_id: &str) -> Result<Vec<Session>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, title, model_id, system_prompt, persona_id, config, title_source, archived, created_at, updated_at, mode, project_id, intent_domain_id, intent_domain_mode, provider, parent_session_id, agent_id, kind, task_mode, subagent_brief, base_branch, base_commit, branch, worktree_path FROM sessions WHERE parent_session_id = ?1 ORDER BY created_at ASC",
+            "SELECT id, title, model_id, system_prompt, persona_id, config, title_source, archived, created_at, updated_at, mode, project_id, provider, parent_session_id, agent_id, kind, task_mode, subagent_brief, base_branch, base_commit, branch, worktree_path FROM sessions WHERE parent_session_id = ?1 ORDER BY created_at ASC",
         )?;
         let sessions = stmt
             .query_map(params![parent_session_id], |row| {
-                let intent_domain_id: Option<String> = row.get(12)?;
-                let stored_mode: String = row.get(13)?;
                 Ok(Session {
                     id: row.get(0)?,
                     title: row.get(1)?,
                     model_id: row.get(2)?,
-                    provider: row.get(14)?,
+                    provider: row.get(12)?,
                     system_prompt: row.get(3)?,
                     persona_id: row.get(4)?,
                     config: row.get(5)?,
@@ -108,20 +95,15 @@ impl Database {
                     updated_at: row.get(9)?,
                     mode: row.get(10)?,
                     project_id: row.get(11)?,
-                    intent_domain_mode: normalize_intent_domain_mode(
-                        intent_domain_id.as_deref(),
-                        &stored_mode,
-                    ),
-                    intent_domain_id,
-                    parent_session_id: row.get(15)?,
-                    agent_id: row.get(16)?,
-                    kind: row.get(17)?,
-                    task_mode: row.get(18)?,
-                    subagent_brief: row.get(19)?,
-                    base_branch: row.get(20)?,
-                    base_commit: row.get(21)?,
-                    branch: row.get(22)?,
-                    worktree_path: row.get(23)?,
+                    parent_session_id: row.get(13)?,
+                    agent_id: row.get(14)?,
+                    kind: row.get(15)?,
+                    task_mode: row.get(16)?,
+                    subagent_brief: row.get(17)?,
+                    base_branch: row.get(18)?,
+                    base_commit: row.get(19)?,
+                    branch: row.get(20)?,
+                    worktree_path: row.get(21)?,
                 })
             })?
             .collect::<std::result::Result<Vec<_>, _>>()?;
@@ -131,17 +113,15 @@ impl Database {
     /// 列出全部会话（含已归档），按 `updated_at` 倒序。
     pub fn list_sessions(&self) -> Result<Vec<Session>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, title, model_id, system_prompt, persona_id, config, title_source, archived, created_at, updated_at, mode, project_id, intent_domain_id, intent_domain_mode, provider, parent_session_id, agent_id, kind, task_mode, subagent_brief, base_branch, base_commit, branch, worktree_path FROM sessions ORDER BY updated_at DESC",
+            "SELECT id, title, model_id, system_prompt, persona_id, config, title_source, archived, created_at, updated_at, mode, project_id, provider, parent_session_id, agent_id, kind, task_mode, subagent_brief, base_branch, base_commit, branch, worktree_path FROM sessions ORDER BY updated_at DESC",
         )?;
         let sessions = stmt
             .query_map([], |row| {
-                let intent_domain_id: Option<String> = row.get(12)?;
-                let stored_mode: String = row.get(13)?;
                 Ok(Session {
                     id: row.get(0)?,
                     title: row.get(1)?,
                     model_id: row.get(2)?,
-                    provider: row.get(14)?,
+                    provider: row.get(12)?,
                     system_prompt: row.get(3)?,
                     persona_id: row.get(4)?,
                     config: row.get(5)?,
@@ -151,20 +131,15 @@ impl Database {
                     updated_at: row.get(9)?,
                     mode: row.get(10)?,
                     project_id: row.get(11)?,
-                    intent_domain_mode: normalize_intent_domain_mode(
-                        intent_domain_id.as_deref(),
-                        &stored_mode,
-                    ),
-                    intent_domain_id,
-                    parent_session_id: row.get(15)?,
-                    agent_id: row.get(16)?,
-                    kind: row.get(17)?,
-                    task_mode: row.get(18)?,
-                    subagent_brief: row.get(19)?,
-                    base_branch: row.get(20)?,
-                    base_commit: row.get(21)?,
-                    branch: row.get(22)?,
-                    worktree_path: row.get(23)?,
+                    parent_session_id: row.get(13)?,
+                    agent_id: row.get(14)?,
+                    kind: row.get(15)?,
+                    task_mode: row.get(16)?,
+                    subagent_brief: row.get(17)?,
+                    base_branch: row.get(18)?,
+                    base_commit: row.get(19)?,
+                    branch: row.get(20)?,
+                    worktree_path: row.get(21)?,
                 })
             })?
             .collect::<std::result::Result<Vec<_>, _>>()?;
@@ -174,17 +149,15 @@ impl Database {
     /// 按 id 取会话；不存在返回 `None`。
     pub fn get_session(&self, id: &str) -> Result<Option<Session>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, title, model_id, system_prompt, persona_id, config, title_source, archived, created_at, updated_at, mode, project_id, intent_domain_id, intent_domain_mode, provider, parent_session_id, agent_id, kind, task_mode, subagent_brief, base_branch, base_commit, branch, worktree_path FROM sessions WHERE id = ?1",
+            "SELECT id, title, model_id, system_prompt, persona_id, config, title_source, archived, created_at, updated_at, mode, project_id, provider, parent_session_id, agent_id, kind, task_mode, subagent_brief, base_branch, base_commit, branch, worktree_path FROM sessions WHERE id = ?1",
         )?;
         let sess = stmt
             .query_row(params![id], |row| {
-                let intent_domain_id: Option<String> = row.get(12)?;
-                let stored_mode: String = row.get(13)?;
                 Ok(Session {
                     id: row.get(0)?,
                     title: row.get(1)?,
                     model_id: row.get(2)?,
-                    provider: row.get(14)?,
+                    provider: row.get(12)?,
                     system_prompt: row.get(3)?,
                     persona_id: row.get(4)?,
                     config: row.get(5)?,
@@ -194,20 +167,15 @@ impl Database {
                     updated_at: row.get(9)?,
                     mode: row.get(10)?,
                     project_id: row.get(11)?,
-                    intent_domain_mode: normalize_intent_domain_mode(
-                        intent_domain_id.as_deref(),
-                        &stored_mode,
-                    ),
-                    intent_domain_id,
-                    parent_session_id: row.get(15)?,
-                    agent_id: row.get(16)?,
-                    kind: row.get(17)?,
-                    task_mode: row.get(18)?,
-                    subagent_brief: row.get(19)?,
-                    base_branch: row.get(20)?,
-                    base_commit: row.get(21)?,
-                    branch: row.get(22)?,
-                    worktree_path: row.get(23)?,
+                    parent_session_id: row.get(13)?,
+                    agent_id: row.get(14)?,
+                    kind: row.get(15)?,
+                    task_mode: row.get(16)?,
+                    subagent_brief: row.get(17)?,
+                    base_branch: row.get(18)?,
+                    base_commit: row.get(19)?,
+                    branch: row.get(20)?,
+                    worktree_path: row.get(21)?,
                 })
             })
             .optional()?;
@@ -343,42 +311,6 @@ impl Database {
             )
             .optional()?;
         Ok(state)
-    }
-
-    /// 更新会话的意图领域状态（`intent_domain_id` 与 `intent_domain_mode`）。
-    ///
-    /// 只改这两列，**不**刷新 `updated_at`，避免路由写入把会话顶到列表最前面。
-    pub fn set_session_intent_domain(
-        &self,
-        session_id: &str,
-        domain_id: Option<&str>,
-        mode: &str,
-    ) -> Result<()> {
-        self.conn.execute(
-            "UPDATE sessions SET intent_domain_id = ?1, intent_domain_mode = ?2 WHERE id = ?3",
-            params![domain_id, mode, session_id],
-        )?;
-        Ok(())
-    }
-
-    /// 在给定连接或事务上解绑引用 `domain_id` 的会话：领域置 NULL，模式回落 `none`。
-    ///
-    /// 项目内 `PRAGMA foreign_keys` 为 OFF，领域删除时必须显式调用本方法；
-    /// 传入事务连接可与删除操作保持原子。
-    pub(crate) fn clear_intent_domain_references_on(
-        conn: &Connection,
-        domain_id: &str,
-    ) -> Result<()> {
-        conn.execute(
-            "UPDATE sessions SET intent_domain_id = NULL, intent_domain_mode = 'none' WHERE intent_domain_id = ?1",
-            params![domain_id],
-        )?;
-        Ok(())
-    }
-
-    /// 解绑所有引用 `domain_id` 的会话：领域置空，模式回落 `none`。
-    pub fn clear_intent_domain_references(&self, domain_id: &str) -> Result<()> {
-        Self::clear_intent_domain_references_on(&self.conn, domain_id)
     }
 
     /// 清空会话的全部消息，并把会话的 `updated_at` 刷新为当前时间。

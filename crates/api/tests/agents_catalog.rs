@@ -40,16 +40,15 @@ fn global_agents_dir_is_loaded_at_startup() {
     );
 }
 
-/// `execution:` 声明必须从 frontmatter 一路透传到 `AgentDef`：
-/// 子代理回合据此合成单意图，不经过意图路由。
+/// `skills` 与 `mcp_servers` 声明必须从 frontmatter 一路透传到 `AgentDef`。
 #[test]
-fn agent_execution_spec_is_loaded_from_frontmatter() {
+fn agent_skills_and_mcp_servers_load_from_frontmatter() {
     let dir = tempfile::tempdir().expect("tempdir");
     let global = dir.path().join("config").join("agents");
     std::fs::create_dir_all(&global).expect("create global agents dir");
     std::fs::write(
         global.join("reviewer.md"),
-        "---\ndescription: 审阅代码\nmode: subagent\ntools:\n  - read\n  - grep\nexecution:\n  intent_id: subagent.review\n  name: 代码审阅\n  instruction: 只看 diff\n  tools:\n    - read\n  max_iterations: 6\n---\n你是审阅者。\n",
+        "---\ndescription: 审阅代码\nmode: subagent\ntools:\n  - read\n  - grep\nskills:\n  - code-review\nmcp_servers:\n  - github\nsteps: 6\n---\n你是审阅者。\n",
     )
     .expect("write agent markdown");
 
@@ -68,11 +67,7 @@ fn agent_execution_spec_is_loaded_from_frontmatter() {
         Some(vec!["read".to_string(), "grep".to_string()]),
         "agent 硬边界工具集必须解析"
     );
-
-    let execution = def.execution.clone().expect("execution 声明必须透传");
-    assert_eq!(execution.intent_id.as_deref(), Some("subagent.review"));
-    assert_eq!(execution.name.as_deref(), Some("代码审阅"));
-    assert_eq!(execution.instruction.as_deref(), Some("只看 diff"));
-    assert_eq!(execution.tools, Some(vec!["read".to_string()]));
-    assert_eq!(execution.max_iterations, Some(6));
+    assert_eq!(def.skills, Some(vec!["code-review".to_string()]));
+    assert_eq!(def.mcp_servers, Some(vec!["github".to_string()]));
+    assert_eq!(def.steps, Some(6));
 }

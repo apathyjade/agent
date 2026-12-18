@@ -14,7 +14,6 @@ use serde::{Deserialize, Serialize};
 
 /// 主 agent 交给子代理的结构化意图简报。
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
 pub struct SubagentBrief {
     /// 一句话目标（必填；缺省时回退为 prompt 原文并记录 missing_brief）。
     pub goal: String,
@@ -24,9 +23,6 @@ pub struct SubagentBrief {
     /// 期望产出 / 验收标准（可选）。
     #[serde(default)]
     pub deliverable: Option<String>,
-    /// 主会话中此次委派对应的意图 id（可选，仅用于追踪关联）。
-    #[serde(default)]
-    pub source_intent_id: Option<String>,
 }
 
 /// 启动子代理的请求；`parent_session_id` 由运行期工具实例绑定，模型不可指定。
@@ -294,12 +290,12 @@ mod tests {
     }
 
     #[test]
-    fn brief_rejects_unknown_field() {
-        let error = serde_json::from_str::<SubagentBrief>(
-            r#"{"goal":"do it","unknown":1}"#,
+    fn brief_ignores_legacy_source_intent_field() {
+        let brief = serde_json::from_str::<SubagentBrief>(
+            r#"{"goal":"do it","constraints":[],"deliverable":null,"source_intent_id":"legacy.intent"}"#,
         )
-        .expect_err("unknown field must fail");
-        assert!(error.to_string().contains("unknown"));
+        .expect("legacy brief json must still deserialize");
+        assert_eq!(brief.goal, "do it");
     }
 
     #[tokio::test]
@@ -317,7 +313,6 @@ mod tests {
                         goal: "   ".to_string(),
                         constraints: Vec::new(),
                         deliverable: None,
-                        source_intent_id: None,
                     }),
                 },
             )
@@ -335,7 +330,6 @@ mod tests {
             goal: "审查改动".to_string(),
             constraints: vec!["只看 diff".to_string()],
             deliverable: Some("问题列表".to_string()),
-            source_intent_id: Some("builtin.software_dev.review".to_string()),
         };
         tool.call(
             &mut ToolContext::new(),

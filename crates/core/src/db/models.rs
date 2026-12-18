@@ -3,8 +3,6 @@
 //! 这些结构体同时用于数据库读写与 IPC 序列化，因此字段名即对外契约：
 //! 重命名会破坏前端与已持久化的数据，只能新增或弃用。
 
-use std::collections::BTreeMap;
-
 use serde::{Deserialize, Serialize};
 
 /// 虚拟人格：一个有名字、独立系统提示词、记忆与工具配置的身份。
@@ -73,17 +71,6 @@ pub struct Session {
     /// 会话归属的项目；`None` 表示未归属任何项目。
     #[serde(default)]
     pub project_id: Option<String>,
-    /// 会话绑定的意图领域；`None` 表示没有绑定（普通聊天）。
-    #[serde(default)]
-    pub intent_domain_id: Option<String>,
-    /// 会话领域模式，只有两个合法值：
-    /// - "pinned"：会话被钉在 `intent_domain_id` 指向的领域；
-    /// - "none"：没有领域绑定，消息走普通聊天兜底。
-    ///
-    /// 领域被删除时会回落到 "none"。该字段刻意保持字符串而非枚举，
-    /// 以维持与前端和数据库的契约。
-    #[serde(default = "default_intent_domain_mode")]
-    pub intent_domain_mode: String,
     /// 父会话 id；`None` 表示主会话（不是子代理会话）。
     #[serde(default)]
     pub parent_session_id: Option<String>,
@@ -131,24 +118,6 @@ pub struct SessionTaskState {
     pub mode: String,
     pub payload: String,
     pub updated_at: String,
-}
-
-/// [`Session::intent_domain_mode`] 的默认值；读取旧版本持久化数据时同样适用。
-fn default_intent_domain_mode() -> String {
-    "none".to_string()
-}
-
-/// 读时归一化旧数据：只要存在领域绑定就映射为 `'pinned'`（历史的 `'auto'`
-/// 也归入其中）；领域为空映射为 `'none'`。
-///
-/// 只改 serde 默认值不足以修正已经落库的 `'auto'`，因此所有读取会话的
-/// SQL 映射都必须调用本函数。
-pub fn normalize_intent_domain_mode(domain_id: Option<&str>, _mode: &str) -> String {
-    if domain_id.is_none() {
-        "none".to_string()
-    } else {
-        "pinned".to_string()
-    }
 }
 
 /// 会话内一段消息区间的摘要。
@@ -290,113 +259,6 @@ pub struct WorkflowRunRecord {
     pub finished_at: Option<String>,
 }
 
-/// `intent_domains` 表的记录：路由的第一层分类。
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct IntentDomainRecord {
-    pub id: String,
-    pub name: String,
-    pub description: String,
-    /// 是否为当前活跃领域。自会话拥有独立领域状态后，它也充当**新会话的默认领域**。
-    ///
-    /// 注意它与 [`IntentRecord::enabled`] 含义不同：`is_active` 表示“整个领域
-    /// 当前被选中”，`enabled` 表示“单个意图是否参与路由”，两者互不推导。
-    pub is_active: bool,
-    /// 领域来源（如 "user" 表示用户创建，或内置种子）；数据库层不校验。
-    pub source: String,
-    /// 领域结构版本号，导入与升级时用于比对。
-    pub version: i64,
-    pub created_at: String,
-    pub updated_at: String,
-}
-
-/// 意图的角色偏好与资源上限。
-///
-/// 与旧的单值字段（`default_agent`、`model_id`、`max_iterations`、
-/// `system_prompt_appendix`、`auto_escalate`）并存：旧记录解析出全默认值，
-/// 由 [`IntentRecord`] 上的 `effective_*` 方法回落到旧列。所有字段都有默认值，
-/// 缺失字段不会让整份配置解析失败。
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct RoleConfig {
-    /// 偏好角色名（如 "explorer"、"editor"）；空表示沿用 `default_agent`。
-    pub preferred_roles: Vec<String>,
-    /// 允许启动的子代理 id 集合；空表示不额外限制。
-    pub allowed_subagents: Vec<String>,
-    /// 模型覆盖；空表示沿用 `model_id`。
-    pub model_override: String,
-    /// 预算上限（节点数或轮数，由消费方解释）；`None` 表示沿用 `max_iterations`。
-    pub budget_cap: Option<usize>,
-    /// 任务补充说明；空表示沿用 `system_prompt_appendix`。
-    pub task_appendix: String,
-    /// 升级策略（如 "auto" / "none"）；空表示由 `auto_escalate` 推导。
-    pub escalation_policy: String,
-}
-
-impl RoleConfig {
-    /// 解析偏好角色：新字段非空直接用；否则把旧 `default_agent` 中无歧义的
-    /// worker 名映射为角色名。
-    ///
-    /// `thinker` 同时对应 planner 与 reviewer，存在歧义，返回空由调用方决定。
-    pub fn resolved_preferred_roles(&self, default_agent: &str) -> Vec<String> {
-        if !self.preferred_roles.is_empty() {
-            return self.preferred_roles.clone();
-        }
-        let role = match default_agent.trim() {
-            "code_explorer" | "explorer" => "explorer",
-            "code_editor" | "editor" => "editor",
-            "shell" | "runner" => "runner",
-            _ => return Vec::new(),
-        };
-        vec![role.to_string()]
-    }
-}
-
-/// `intents` 表的记录：领域内的一条具体处理路径。
-///
-/// 能力包字段映射到历史列名：prompt_appendix → system_prompt_appendix，
-/// model_override → model_id，max_turns → max_iterations。
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct IntentRecord {
-    pub id: String,
-    pub domain_id: String,
-    /// 领域内唯一的名称。
-    pub name: String,
-    pub description: String,
-    /// 触发示例句子，落库为 JSON 数组文本。
-    pub examples: Vec<String>,
-    /// 是否参与路由。与 [`IntentDomainRecord::is_active`] 不同：
-    /// 后者指整个领域被选中，这里指单条意图是否可用。
-    pub enabled: bool,
-    /// 意图版本号；每次更新由数据库层 +1。
-    pub version: i64,
-    /// 提示词附录；映射列 system_prompt_appendix。
-    pub prompt_appendix: Option<String>,
-    /// 模型覆盖；映射列 model_id。
-    pub model_override: Option<String>,
-    /// 轮数上限；映射列 max_iterations。
-    pub max_turns: Option<usize>,
-    /// 工具三态权限表；落库为 JSON 对象文本。
-    pub tool_permissions: BTreeMap<String, ToolPermission>,
-    /// 默认执行子 agent；映射列 default_subagent，空串读作 None。
-    pub default_subagent: Option<String>,
-    /// 领域内的展示与路由顺序，越小越靠前；读取时按此升序。
-    pub sort_order: i64,
-    pub created_at: String,
-    pub updated_at: String,
-}
-
-/// 意图级工具权限的三态取值。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ToolPermission {
-    /// 免确认直接执行。
-    Allow,
-    /// 执行前需要确认。
-    Ask,
-    /// 拒绝执行。
-    Deny,
-}
-
 /// 会话回合日志中的单条记录。
 ///
 /// `detail` 只落库、不进实时事件，前端按需展开；`at` 为 RFC3339 时间。
@@ -450,8 +312,6 @@ pub struct TurnLogRecord {
     pub finished_at: Option<String>,
     pub total_ms: Option<u64>,
     pub entry_count: i64,
-    /// 本回合意图路由结果（`{ intents, source, confidence, at }`）；旧行为 `None`。
-    pub intent_json: Option<String>,
     pub entries: Vec<TurnLogEntry>,
 }
 
@@ -539,29 +399,6 @@ pub struct LlmTraceSummary {
 mod tests {
     use super::*;
 
-    #[test]
-    fn resolved_preferred_roles_prefers_new_field() {
-        let config = RoleConfig {
-            preferred_roles: vec!["reviewer".to_string()],
-            ..RoleConfig::default()
-        };
-        assert_eq!(
-            config.resolved_preferred_roles("code_editor"),
-            vec!["reviewer".to_string()]
-        );
-    }
-
-    #[test]
-    fn resolved_preferred_roles_falls_back_to_unambiguous_worker() {
-        let config = RoleConfig::default();
-        assert_eq!(
-            config.resolved_preferred_roles("code_explorer"),
-            vec!["explorer".to_string()]
-        );
-        // thinker 同时对应 planner / reviewer，歧义时返回空。
-        assert!(config.resolved_preferred_roles("thinker").is_empty());
-    }
-
     fn sample_session() -> Session {
         Session {
             id: "session-a".to_string(),
@@ -577,8 +414,6 @@ mod tests {
             updated_at: "2026-11-05T00:00:00Z".to_string(),
             mode: "chat".to_string(),
             project_id: None,
-            intent_domain_id: Some("domain-a".to_string()),
-            intent_domain_mode: "pinned".to_string(),
             parent_session_id: None,
             agent_id: None,
             kind: "primary".to_string(),
@@ -592,61 +427,33 @@ mod tests {
     }
 
     #[test]
-    fn session_json_round_trips_intent_domain_fields() {
+    fn session_json_round_trips_core_fields() {
         let session = sample_session();
         let json = serde_json::to_string(&session).unwrap();
         let restored: Session = serde_json::from_str(&json).unwrap();
 
-        assert_eq!(restored.intent_domain_id.as_deref(), Some("domain-a"));
-        assert_eq!(restored.intent_domain_mode, "pinned");
         assert_eq!(restored.id, session.id);
+        assert_eq!(restored.title, session.title);
+        assert_eq!(restored.project_id, session.project_id);
     }
 
     #[test]
-    fn session_json_without_intent_fields_still_deserializes() {
+    fn session_json_without_legacy_intent_fields_still_deserializes() {
         let mut value = serde_json::to_value(sample_session()).unwrap();
         let object = value.as_object_mut().unwrap();
-        object.remove("intent_domain_id");
-        object.remove("intent_domain_mode");
+        // 旧 JSON 可能携带已删除的意图领域字段，必须被忽略而不是报错。
+        object.insert(
+            "intent_domain_id".to_string(),
+            serde_json::Value::String("domain-a".to_string()),
+        );
+        object.insert(
+            "intent_domain_mode".to_string(),
+            serde_json::Value::String("pinned".to_string()),
+        );
 
         let restored: Session = serde_json::from_value(value).unwrap();
 
-        assert!(
-            restored.intent_domain_id.is_none(),
-            "缺少 intent_domain_id 的旧 JSON 必须默认为 None"
-        );
-        assert_eq!(
-            restored.intent_domain_mode, "none",
-            "缺少 intent_domain_mode 的旧 JSON 必须默认为 none"
-        );
+        assert_eq!(restored.id, "session-a");
+        assert!(restored.project_id.is_none());
     }
-
-    #[test]
-    fn legacy_auto_mode_normalizes_to_pinned() {
-        assert_eq!(
-            normalize_intent_domain_mode(Some("domain-a"), "auto"),
-            "pinned",
-            "显式存为 auto 的历史会话必须按 pinned 处理"
-        );
-    }
-
-    #[test]
-    fn missing_domain_normalizes_to_none() {
-        assert_eq!(
-            normalize_intent_domain_mode(None, "auto"),
-            "none",
-            "领域为空的会话必须按 none 处理"
-        );
-        assert_eq!(normalize_intent_domain_mode(None, "pinned"), "none");
-    }
-
-    #[test]
-    fn pinned_mode_is_preserved() {
-        assert_eq!(
-            normalize_intent_domain_mode(Some("domain-a"), "pinned"),
-            "pinned"
-        );
-    }
-
-
 }

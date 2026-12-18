@@ -36,7 +36,6 @@ fn builtin_task_protocol_documents_parse() {
     assert!(auto.body.contains("todo_write"));
     assert!(auto.body.contains("plan_dag"));
     assert!(auto.body.contains("拿不准"));
-    assert!(auto.body.contains("intent_id"));
     assert_eq!(auto.source, PromptSource::Builtin);
 
     let dag = catalog
@@ -44,14 +43,12 @@ fn builtin_task_protocol_documents_parse() {
         .expect("dag protocol doc");
     assert!(dag.body.contains("plan_dag"));
     assert!(dag.body.contains("无环"));
-    assert!(dag.body.contains("intent_id"));
     assert_eq!(dag.source, PromptSource::Builtin);
 
     let todo = catalog
         .doc(prompts::ids::TASK_PROTOCOL_TODO)
         .expect("todo protocol doc");
     assert!(todo.body.contains("todo_write"));
-    assert!(todo.body.contains("intent_id"));
     assert!(!todo.body.contains("plan_dag"));
 
     let continuation = catalog

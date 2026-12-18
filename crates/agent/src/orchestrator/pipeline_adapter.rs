@@ -134,10 +134,8 @@ impl PipelineAdapter {
             error: None,
             started_at: None,
             duration_ms: None,
-            intent_id: None,
             confidence: None,
             uncertain: false,
-            scope: None,
             prompt_appendix: None,
             workflow: None,
         }

@@ -19,17 +19,13 @@ use agent_engine::fast_loop::{SegmentEnd, StreamEvent, ToolLoop};
 use agent_engine::agents_catalog::agent_def::{AgentCatalog, AgentDef};
 use agent_engine::tools::subagent::SubagentBrief;
 use agent_engine::orchestrator::plan_types::ExecutionLogEntry;
-/// 会话领域绑定模式：无领域。
-pub const MODE_NONE: &str = "none";
-/// 会话领域绑定模式：固定到某领域。
-pub const MODE_PINNED: &str = "pinned";
 use crate::state::AppState;
 use crate::turn_harness::{
     build_continuation_briefing, next_segment_messages, HarnessBudget, HarnessDecision,
     HarnessTracker, SegmentSummary,
 };
 use crate::ui::Ui;
-use agent_core::db::models::{IntentDomainRecord, IntentRecord, Message as DbMessage, Session as DbSession};
+use agent_core::db::models::{Message as DbMessage, Session as DbSession};
 use agent_core::error::{AppError, Result};
 use agent_core::ipc::{StreamChunk, ToolCallEvent};
 use agent_core::llm_trace::TraceCtx;
@@ -301,7 +297,6 @@ pub async fn create_session(
         .join(&id);
     git.create_worktree(&worktree_path, &branch, &base_commit)?;
 
-    let (intent_domain_id, intent_domain_mode) = initial_intent_binding();
     let now = Utc::now().to_rfc3339();
     let sess = DbSession {
         id: id.clone(),
@@ -317,8 +312,6 @@ pub async fn create_session(
         updated_at: now,
         mode: "chat".to_string(),
         project_id: Some(project_id),
-        intent_domain_id,
-        intent_domain_mode: intent_domain_mode.to_string(),
         parent_session_id: None,
         agent_id: None,
         kind: "primary".to_string(),
@@ -344,19 +337,9 @@ pub async fn create_session(
             return Err(error);
         }
     }
-    // `create_session` 在 SQL 里解析继承来的默认领域，内存里的值会是 `None`。
-    // 重新读一次，让调用方（会话头部选择器）拿到真实的领域状态。
     let db = state.db.lock().await;
     let stored = db.get_session(&sess.id)?.unwrap_or(sess);
     Ok(stored)
-}
-
-/// 新会话的初始领域绑定：不再继承全局 active 领域，一律为 `none`。
-///
-/// 领域是会话字段且必须在首条消息前选定；由前端选择器显式调用
-/// `set_session_intent_domain` 写入。
-pub(crate) fn initial_intent_binding() -> (Option<String>, &'static str) {
-    (None, MODE_NONE)
 }
 
 /// 子代理会话只在父会话内查看，不出现在任何主列表。
@@ -998,7 +981,7 @@ pub async fn send_message(
 }
 
 /// 发送一条消息，把回复与执行过程通过 `stream_chunk` / `execution_log` /
-/// `plan_progress` / `intent_resolved` 事件增量推给前端。
+/// `plan_progress` 事件增量推给前端。
 ///
 /// 返回最终拼接好的完整回复文本；调用方通常只把它当作「回合结束」的信号。
 /// 与 [`send_message`] 共用 [`prepare_turn`]，两条路径的路由与提示词不会
@@ -1080,7 +1063,7 @@ async fn run_stream_turn(
     active_persona_id: Option<String>,
     turn_id: &str,
 ) -> Result<(String, String)> {
-    // 路由真正完成时才 emit `intent_resolved`；不要在工作开始前就先播报
+    // 路由完成时才 emit；不要在工作开始前就先播报
     // 一个「分类中」的阶段。
 
     // 两个入口共用同一个解析器：流式与非流式的路由、配方、模型与上下文
@@ -1212,18 +1195,14 @@ pub async fn get_request_context(state: &AppState, session_id: String) -> Result
 /// 只构造一次，才能保证模型解析与提示词组装在两条路径上完全一致。
 pub(crate) struct PreparedTurn {
     pub session: DbSession,
-    /// 本回合可标注意图 id 白名单（会话绑定领域下已启用的意图）。
-    pub intent_ids: Vec<String>,
-    /// 子代理回合按简报 `source_intent_id` 解析的能力包。
-    pub intent: Option<crate::intent_resolver::ResolvedIntent>,
     pub tools_enabled: bool,
     pub allowed_tools: Option<Vec<String>>,
-    /// 本轮意图绑定的技能已渲染成的提示词附录；`None` 表示无技能。
+    /// 本轮子代理绑定的技能已渲染成的提示词附录；`None` 表示无技能。
     pub skill_appendix: Option<String>,
     /// 本轮工作区根目录（文件工具与 shell 的相对路径基准）；`None` 为进程 CWD。
     pub workspace: Option<std::path::PathBuf>,
     pub model_id: String,
-    /// 组装好的 fast 路径消息（system/persona/intents/memory/history）。
+    /// 组装好的 fast 路径消息（system/persona/task_protocol/memory/history）。
     pub fast_messages: Vec<Message>,
     /// 原始用户输入，planner 需要它作为目标。
     pub user_content: String,
@@ -1233,100 +1212,6 @@ pub(crate) struct PreparedTurn {
     pub prompt_catalog: Arc<agent_core::prompts::PromptCatalog>,
 }
 
-
-/// 会话绑定的意图领域上下文：注入系统提示词的块 + 可标注意图 id 白名单。
-pub(crate) struct TurnIntentContext {
-    pub block: Option<String>,
-    pub intent_ids: Vec<String>,
-}
-
-impl TurnIntentContext {
-    /// 空上下文：未绑定领域或子代理回合。
-    pub(crate) fn empty() -> Self {
-        Self {
-            block: None,
-            intent_ids: Vec::new(),
-        }
-    }
-}
-
-/// 读取会话绑定的意图领域及其已启用意图，组装成提示词上下文。
-async fn load_turn_intent_context(
-    state: &AppState,
-    session: &DbSession,
-) -> Result<TurnIntentContext> {
-    let Some(domain_id) = session.intent_domain_id.as_deref() else {
-        return Ok(TurnIntentContext::empty());
-    };
-    let db = state.db.lock().await;
-    let domain = db.get_intent_domain(domain_id)?;
-    let intents = db.list_enabled_intents(domain_id)?;
-    Ok(build_turn_intent_context(domain.as_ref(), &intents))
-}
-
-/// 把意图领域与已启用意图渲染成系统提示词块，并返回可标注意图 id 列表。
-///
-/// 模型据此在 `plan_dag` 节点 / `todo_write` 条目上填 `intent_id`；
-/// 未绑定领域且没有意图时返回空上下文（普通聊天不注入）。
-pub(crate) fn build_turn_intent_context(
-    domain: Option<&IntentDomainRecord>,
-    intents: &[IntentRecord],
-) -> TurnIntentContext {
-    let intent_ids: Vec<String> = intents.iter().map(|intent| intent.id.clone()).collect();
-    if domain.is_none() && intents.is_empty() {
-        return TurnIntentContext {
-            block: None,
-            intent_ids,
-        };
-    }
-
-    let mut block = String::new();
-    if let Some(domain) = domain {
-        let name = if domain.name.trim().is_empty() {
-            domain.id.as_str()
-        } else {
-            domain.name.trim()
-        };
-        block.push_str(&format!("[当前意图领域] {name} ({})", domain.id));
-        let description = domain.description.trim();
-        if !description.is_empty() {
-            block.push('\n');
-            block.push_str(description);
-        }
-    }
-    if intents.is_empty() {
-        block.push_str("\n[可用意图] 当前领域没有已启用的意图，拆解任务时无需标注 intent_id。");
-    } else {
-        block.push_str(
-            "\n[可用意图] 拆解任务时，为每个 plan_dag 节点 / todo_write 条目按任务内容匹配一个意图并填写 intent_id；能匹配就填，没有任何匹配的意图就留空，不要编造 id。只能从以下 id 中选择：",
-        );
-        for intent in intents {
-            block.push_str(&format!("\n- {}：{}", intent.id, intent.name.trim()));
-            let description = intent.description.trim();
-            if !description.is_empty() {
-                block.push_str(" — ");
-                block.push_str(description);
-            }
-            // 识别面只展示 examples；提示词附录要等命中后才注入执行提示词。
-            let examples: Vec<&str> = intent
-                .examples
-                .iter()
-                .map(String::as_str)
-                .map(str::trim)
-                .filter(|example| !example.is_empty())
-                .collect();
-            if !examples.is_empty() {
-                block.push_str("\n  示例：");
-                block.push_str(&examples.join(" / "));
-            }
-        }
-    }
-
-    TurnIntentContext {
-        block: Some(block),
-        intent_ids,
-    }
-}
 
 /// 记录一条回合日志；`turn_id` 缺失时静默跳过。
 pub(crate) fn log_turn(
@@ -1385,55 +1270,6 @@ pub(crate) async fn prepare_turn(
     .await
 }
 
-/// 把本轮的意图产物推给前端（`emit == false` 的非流式入口不推）。
-/// `session_turn_logs.intent_json` 中的单条任务（每条任务对应一个意图）。
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct TurnTaskEntry {
-    pub intent_id: String,
-    #[serde(default)]
-    pub name: String,
-    #[serde(default)]
-    pub instruction: String,
-    #[serde(default)]
-    pub confidence: f32,
-    #[serde(default)]
-    pub uncertain: bool,
-}
-
-/// 把命中的意图能力包转成 `intent_json.tasks` 记录；未命中返回空列表。
-fn intent_tasks(
-    intent: Option<&crate::intent_resolver::ResolvedIntent>,
-    instruction: &str,
-) -> Vec<TurnTaskEntry> {
-    match intent {
-        Some(intent) => vec![TurnTaskEntry {
-            intent_id: intent.intent_id.clone(),
-            name: intent.name.clone(),
-            instruction: instruction.to_string(),
-            confidence: 1.0,
-            uncertain: false,
-        }],
-        None => Vec::new(),
-    }
-}
-
-/// 解析 `intent_json`：优先新格式 `tasks`，找不到时回落到旧格式 `intents`。
-///
-/// 旧数据由两端产出过——直接写数组或写含 `intents` 键的对象；非对象/损坏
-/// 一律返回空列表，不把历史日志解析失败升级成错误。
-pub fn parse_turn_intents(raw: &str) -> Vec<TurnTaskEntry> {
-    let Ok(value) = serde_json::from_str::<serde_json::Value>(raw) else {
-        return Vec::new();
-    };
-    let Some(key) = ["tasks", "intents"]
-        .into_iter()
-        .find(|key| value.get(*key).is_some_and(serde_json::Value::is_array))
-    else {
-        return Vec::new();
-    };
-    serde_json::from_value(value.get(key).cloned().unwrap_or_default()).unwrap_or_default()
-}
-
 /// [`prepare_turn`] 的主体：输入已就位，是否落过用户消息由调用方决定。
 #[allow(clippy::too_many_arguments)]
 async fn prepare_turn_with_inputs(
@@ -1456,30 +1292,14 @@ async fn prepare_turn_with_inputs(
     let prompt_catalog = state.prompt_catalog();
     // 偏好角色与工具上限都优先在运行时 agent 目录里解析（Markdown 定义）。
     let agent_catalog = state.agents.read().ok().map(|guard| Arc::clone(&guard));
-    // 子代理按简报 source_intent_id 解析意图能力；缺失时保持现状。
-    let turn_intent = if is_subagent {
-        resolve_subagent_intent(state, &inputs.session).await
-    } else {
-        None
-    };
     let session_system_prompt =
         resolve_system_prompt(agent_catalog.as_deref(), &prompt_catalog, &inputs.session);
-    let session_system_prompt = match turn_intent
-        .as_ref()
-        .and_then(|intent| intent.prompt_fragment())
-    {
-        Some(fragment) => format!("{session_system_prompt}\n\n{fragment}"),
-        None => session_system_prompt,
-    };
 
     // 子代理回合按 agent 定义解析模型与简报来源；未知 agent 直接失败关闭。
     let subagent_setup = if is_subagent {
         Some(resolve_subagent_setup(
             agent_catalog.as_deref(),
             &inputs.session,
-            turn_intent
-                .as_ref()
-                .and_then(|intent| intent.default_subagent.as_deref()),
         )?)
     } else {
         None
@@ -1489,64 +1309,19 @@ async fn prepare_turn_with_inputs(
         .and_then(|setup| setup.model_id.as_deref());
     let brief_source = subagent_setup.as_ref().map(|setup| setup.brief_source);
 
-    // 意图预处理已移除：领域绑定与已启用子意图直接注入提示词，由模型自行拆解打标。
-    let intent_ctx = if is_subagent {
-        TurnIntentContext::empty()
-    } else {
-        load_turn_intent_context(state, &inputs.session).await?
-    };
-
-    // 命中意图时只渲染绑定的技能；未绑定技能时保持默认（无技能附录）。
+    // 子代理按 agent 定义声明的技能渲染附录并拼接到系统提示词。
     let workspace = resolve_workspace(state, &inputs.session).await;
     let project_path = workspace.as_ref().and_then(|path| path.to_str());
-    let skill_appendix = match turn_intent.as_ref() {
-        Some(intent) if !intent.skills.is_empty() => {
-            let rendered =
-                crate::skills::render_skill_appendix(state, &intent.skills, project_path).await;
+    let rendered_skills = match subagent_setup.as_ref().map(|setup| setup.skills.as_slice()) {
+        Some(skills) if !skills.is_empty() => {
+            let rendered = crate::skills::render_skill_appendix(state, skills, project_path).await;
             (!rendered.trim().is_empty()).then_some(rendered)
         }
         _ => None,
     };
-
-    // 按 turn_id 落到 turn log，不写会话字段。
-    state.turn_logs.set_intent(
-        &turn_id,
-        serde_json::json!({
-            "tasks": intent_tasks(turn_intent.as_ref(), content),
-            "source": if is_subagent { "subagent" } else { "binding" },
-            "domain_id": inputs.session.intent_domain_id.clone(),
-            "available_intents": intent_ctx.intent_ids.clone(),
-            "agent_id": inputs.session.agent_id.clone(),
-            "brief_source": brief_source,
-            "resolved_intent": turn_intent.as_ref().map(|intent| intent.snapshot()),
-            "at": Utc::now().to_rfc3339(),
-        })
-        .to_string(),
-    );
+    let session_system_prompt = append_skill_appendix(&session_system_prompt, rendered_skills.as_deref());
 
     // 子代理没有领域绑定，不写 understand 条目。
-    if !is_subagent {
-        let summary = match inputs.session.intent_domain_id.as_deref() {
-            Some(domain_id) => format!(
-                "已绑定意图领域 {}（{} 个可用意图）",
-                domain_id,
-                intent_ctx.intent_ids.len()
-            ),
-            None => "未绑定意图领域".to_string(),
-        };
-        log_turn(
-            state,
-            Some(&turn_id),
-            "understand",
-            "info",
-            "意图领域绑定",
-            summary,
-            Some(serde_json::json!({
-                "domain_id": inputs.session.intent_domain_id.clone(),
-                "available_intents": intent_ctx.intent_ids.clone(),
-            })),
-        );
-    }
 
     // 子代理不解析人设：提示词只来自 agent 定义与任务协议。
     let (persona_block, persona_model, persona_name) = if is_subagent {
@@ -1572,21 +1347,15 @@ async fn prepare_turn_with_inputs(
         route_summary,
         Some(serde_json::json!({
             "path": "fast",
-            "domain_id": inputs.session.intent_domain_id.clone(),
-            "available_intents": intent_ctx.intent_ids.clone(),
-            "source": if is_subagent { "subagent" } else { "binding" },
             "agent_id": inputs.session.agent_id.clone(),
             "brief_source": brief_source,
             "max_iterations": subagent_setup.as_ref().and_then(|setup| setup.max_iterations),
         })),
     );
-    let intent_model = turn_intent
-        .as_ref()
-        .and_then(|intent| intent.model_override.as_deref());
     let (model_id, skipped_models) = resolve_turn_model(
         state,
         &inputs.session,
-        intent_model.or(subagent_model),
+        subagent_model,
         persona_model.as_deref(),
     )
     .await;
@@ -1618,7 +1387,6 @@ async fn prepare_turn_with_inputs(
             "history_count": inputs.messages.len(),
             "tools_enabled": tools_enabled.unwrap_or(true),
             "allowed_tools": allowed_tools,
-            "available_intents": intent_ctx.intent_ids.clone(),
         })),
     );
     let task_mode = TaskMode::parse(&inputs.session.task_mode).unwrap_or_default();
@@ -1630,7 +1398,6 @@ async fn prepare_turn_with_inputs(
     let fast_messages = assemble_fast_messages(
         &session_system_prompt,
         persona_block.as_deref(),
-        intent_ctx.block.as_deref(),
         task_protocol.as_deref(),
         scaffold.as_deref(),
         memory_prompt.as_deref(),
@@ -1641,11 +1408,9 @@ async fn prepare_turn_with_inputs(
 
     Ok(PreparedTurn {
         session: inputs.session,
-        intent_ids: intent_ctx.intent_ids,
-        intent: turn_intent,
         tools_enabled: tools_enabled.unwrap_or(true),
         allowed_tools,
-        skill_appendix,
+        skill_appendix: None,
         workspace,
         model_id,
         fast_messages,
@@ -1680,17 +1445,6 @@ async fn load_turn_inputs(
     if session.archived {
         return Err(AppError::InvalidInput(
             "session is archived and read-only".to_string(),
-        ));
-    }
-
-    // 领域必须在首条消息前选定：首条消息时领域为空直接拒绝。
-    // 已有消息的历史会话允许领域为空，保持普通聊天兜底；子代理不参与路由，豁免。
-    if session.kind != "subagent"
-        && session.intent_domain_id.is_none()
-        && db.get_messages(session_id)?.is_empty()
-    {
-        return Err(AppError::InvalidInput(
-            "intent domain must be selected before the first message".to_string(),
         ));
     }
 
@@ -1768,8 +1522,10 @@ async fn resolve_persona_context(
 struct SubagentSetup {
     /// agent 定义声明的模型；缺失时回落到会话/人设。
     model_id: Option<String>,
-    /// agent 定义与执行声明的回合上限。
+    /// agent 定义声明的回合上限。
     max_iterations: Option<usize>,
+    /// agent 定义声明的技能选择器。
+    skills: Vec<String>,
     /// `brief`（会话保存了简报）或 `prompt_fallback`（回退为当轮内容）。
     brief_source: &'static str,
 }
@@ -1778,20 +1534,14 @@ struct SubagentSetup {
 fn resolve_subagent_setup(
     catalog: Option<&AgentCatalog>,
     session: &DbSession,
-    intent_agent: Option<&str>,
 ) -> Result<SubagentSetup> {
     let catalog =
         catalog.ok_or_else(|| AppError::Execution("agent catalog is unavailable".to_string()))?;
-    let agent_id = intent_agent
+    let agent_id = session
+        .agent_id
+        .as_deref()
         .map(str::trim)
         .filter(|id| !id.is_empty())
-        .or_else(|| {
-            session
-                .agent_id
-                .as_deref()
-                .map(str::trim)
-                .filter(|id| !id.is_empty())
-        })
         .ok_or_else(|| AppError::Execution("subagent session has no agent_id".to_string()))?;
     let def: AgentDef = catalog
         .get(agent_id)
@@ -1816,29 +1566,20 @@ fn resolve_subagent_setup(
         Some(goal) if !goal.is_empty() => "brief",
         _ => "prompt_fallback",
     };
-    let spec = def.execution.clone().unwrap_or_default();
-    let max_iterations = spec.max_iterations.or(def.steps);
     Ok(SubagentSetup {
         model_id: def.model.as_ref().map(|model| model.model.clone()),
-        max_iterations,
+        max_iterations: def.steps,
+        skills: def.skills.unwrap_or_default(),
         brief_source,
     })
 }
 
-/// 按子代理简报里的 `source_intent_id` 解析意图能力；缺失或未启用返回 `None`。
-async fn resolve_subagent_intent(
-    state: &AppState,
-    session: &DbSession,
-) -> Option<crate::intent_resolver::ResolvedIntent> {
-    let raw = session.subagent_brief.as_deref()?;
-    let brief = serde_json::from_str::<SubagentBrief>(raw).ok()?;
-    let intent_id = brief
-        .source_intent_id
-        .as_deref()
-        .map(str::trim)
-        .filter(|id| !id.is_empty())?;
-    let db = state.db.lock().await;
-    crate::intent_resolver::resolve_intent(&db, intent_id)
+/// 把技能附录拼接到系统提示词末尾；无附录时原样返回。
+fn append_skill_appendix(system_prompt: &str, appendix: Option<&str>) -> String {
+    match appendix {
+        Some(appendix) => format!("{system_prompt}\n\n{appendix}"),
+        None => system_prompt.to_string(),
+    }
 }
 
 /// 模型优先级：子代理定义 > 人设 > 会话，跳过未注册的候选。
@@ -1951,7 +1692,7 @@ fn report_skipped_models(state: &AppState, skipped_models: &[String]) {
         emit_execution_log(
             &Ui::from_state(state),
             "warn",
-            "intent",
+            "model",
             format!("模型 {} 不可用，已回退", skipped),
         );
     }
@@ -2044,7 +1785,7 @@ fn intersect_ceiling(ceiling: Option<Vec<String>>, allowed: &[String]) -> Option
 /// 工具勾选列表：`会话勾选`，子会话再与 agent 定义收窄取交集；
 /// 仅决定哪些工具免确认，未勾选的工具仍可用，执行前需用户确认。
 ///
-/// 子会话的 `agent.tools` 与 `execution.tools` 是硬边界，只能收紧不能放宽。
+/// 子会话的 `agent.tools` 是硬边界，只能收紧不能放宽。
 fn resolve_allowed_tools(session: &DbSession, catalog: Option<&AgentCatalog>) -> Option<Vec<String>> {
     let ceiling = session_enabled_tools(session);
 
@@ -2054,19 +1795,7 @@ fn resolve_allowed_tools(session: &DbSession, catalog: Option<&AgentCatalog>) ->
             .as_deref()
             .and_then(|id| catalog.and_then(|catalog| catalog.get(id)))
         {
-            let declared = match (
-                agent.def.tools.clone(),
-                agent
-                    .def
-                    .execution
-                    .as_ref()
-                    .and_then(|spec| spec.tools.clone()),
-            ) {
-                (Some(tools), Some(exec_tools)) => intersect_ceiling(Some(tools), &exec_tools),
-                (Some(tools), None) => Some(tools),
-                (None, exec_tools) => exec_tools,
-            };
-            if let Some(tools) = declared {
+            if let Some(tools) = agent.def.tools.clone() {
                 return intersect_ceiling(ceiling, &tools);
             }
         }
@@ -2088,14 +1817,7 @@ fn subagent_turn_budget(
         .agent_id
         .as_deref()
         .and_then(|id| catalog.and_then(|catalog| catalog.get(id)))
-        .and_then(|agent| {
-            agent
-                .def
-                .execution
-                .as_ref()
-                .and_then(|spec| spec.max_iterations)
-                .or(agent.def.steps)
-        });
+        .and_then(|agent| agent.def.steps);
     match cap {
         Some(cap) => per_segment_turns.min(cap.max(1)),
         None => per_segment_turns,
@@ -2129,11 +1851,10 @@ fn fast_reasoning_scaffold(
     Some(catalog.get(agent_core::prompts::ids::SESSION_SCAFFOLD).to_string())
 }
 
-/// 组装 fast 路径消息：系统提示词、人设、意图上下文、推理脚手架、记忆、历史。
+/// 组装 fast 路径消息：系统提示词、人设、推理脚手架、记忆、历史。
 fn assemble_fast_messages(
     system_prompt: &str,
     persona: Option<&str>,
-    intent_context: Option<&str>,
     task_protocol: Option<&str>,
     scaffold: Option<&str>,
     memory: Option<&str>,
@@ -2143,9 +1864,6 @@ fn assemble_fast_messages(
     fast_messages.push(Message::system(system_prompt.to_string()));
     if let Some(persona) = persona {
         fast_messages.push(Message::system(persona.to_string()));
-    }
-    if let Some(intent) = intent_context {
-        fast_messages.push(Message::system(intent.to_string()));
     }
     if let Some(protocol) = task_protocol {
         fast_messages.push(Message::system(protocol.to_string()));
@@ -2249,21 +1967,11 @@ fn subagent_run_config(
         return (None, None);
     };
     let session = &turn.session;
-    let mut policy = session
+    let policy = session
         .agent_id
         .as_deref()
         .and_then(|id| catalog.get(id))
         .map(agent_engine::tools::policy::compile_policy);
-    if let Some(intent) = turn.intent.as_ref() {
-        if !intent.tool_permissions.is_empty() {
-            let mut merged = policy.take().unwrap_or_default();
-            crate::intent_resolver::apply_intent_permissions(
-                &mut merged,
-                &intent.tool_permissions,
-            );
-            policy = Some(merged);
-        }
-    }
     let agents = if session.kind == "subagent" {
         None
     } else {
@@ -2284,7 +1992,6 @@ fn build_task_tool_entries(
     turn_state: Arc<agent_engine::tools::task::TaskTurn>,
     dag_executor: Option<Arc<dyn agent_engine::tools::task_executor::TaskExecutor>>,
     todo_executor: Option<Arc<dyn agent_engine::tools::task_executor::TaskExecutor>>,
-    allowed_intents: &[String],
     clarification: Option<Arc<agent_engine::clarify::ClarificationBroker>>,
     session_id: &str,
 ) -> Option<Vec<agent_engine::tools::convert::ToolEntry>> {
@@ -2292,8 +1999,7 @@ fn build_task_tool_entries(
         .iter()
         .filter_map(|name| match *name {
             "todo_write" => {
-                let tool = agent_engine::tools::todo_write::TodoWrite::new(turn_state.clone())
-                    .with_allowed_intents(allowed_intents.to_vec());
+                let tool = agent_engine::tools::todo_write::TodoWrite::new(turn_state.clone());
                 let tool = match todo_executor.as_ref() {
                     Some(executor) => tool.with_executor(executor.clone()),
                     None => tool,
@@ -2305,8 +2011,7 @@ fn build_task_tool_entries(
                     agent_engine::tools::plan_dag::PlanDag::new(
                         turn_state.clone(),
                         executor.clone(),
-                    )
-                    .with_allowed_intents(allowed_intents.to_vec()),
+                    ),
                 )
             }),
             "ask_user" => clarification.as_ref().map(|broker| {
@@ -2360,7 +2065,7 @@ fn task_tool_entries(
         agents: state.agents.clone(),
         providers: state.providers.clone(),
         tools: state.tools.clone(),
-        db: state.db.clone(),
+        skills: state.skills.clone(),
         max_iterations,
         total_turns,
     };
@@ -2385,7 +2090,6 @@ fn task_tool_entries(
         turn_state,
         dag_executor,
         todo_executor,
-        &turn.intent_ids,
         Some(state.clarification.clone()),
         &turn.session.id,
     )
@@ -2411,20 +2115,13 @@ fn build_tool_loop(
     total_turns: usize,
 ) -> (ToolLoop, usize) {
     let (subagent_agents, agent_policy) = subagent_run_config(state, turn);
-    // 子代理还要受 agent 声明（execution.max_iterations / steps）约束；主会话不变。
+    // 子代理还要受 agent 声明（steps）约束；主会话不变。
     let per_segment_turns = if turn.session.kind == "subagent" {
         let catalog = state.agents.read().ok().map(|guard| Arc::clone(&guard));
         subagent_turn_budget(per_segment_turns, &turn.session, catalog.as_deref())
     } else {
         per_segment_turns
     };
-    // 意图声明的回合上限作为额外上界，只能收紧不能放宽。
-    let per_segment_turns = turn
-        .intent
-        .as_ref()
-        .and_then(|intent| intent.max_turns)
-        .map(|cap| per_segment_turns.min(cap.max(1)))
-        .unwrap_or(per_segment_turns);
     // 单段回合上限至少 1，避免预算为 0 时工具循环立刻无效结束。
     let max_turns = per_segment_turns.clamp(1, 100);
     let loop_ = ToolLoop::new(state.providers.clone(), state.tools.clone())
@@ -3216,8 +2913,6 @@ fn spawn_lifecycle_hooks(state: &AppState, session_id: &str, model_id: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use agent_core::db::models::{IntentDomainRecord, IntentRecord};
-    use agent_engine::agents_catalog::agent_def::AgentExecutionSpec;
 
     #[test]
     fn compose_finish_content_keeps_segment_text_and_only_emits_notice() {
@@ -3261,29 +2956,20 @@ mod tests {
 
     #[test]
     fn resolution_priority_then_default_then_none() {
-        let intent = model_ref("a", "1");
+        let override_ = model_ref("a", "1");
         let persona = model_ref("b", "2");
         let session = model_ref("c", "3");
         let default = model_ref("d", "4");
 
         assert_eq!(
-            resolve_model_ref(Some(&intent), Some(&persona), Some(&session), Some(&default)),
-            Some(intent)
+            resolve_model_ref(Some(&override_), Some(&persona), Some(&session), Some(&default)),
+            Some(override_)
         );
         assert_eq!(
             resolve_model_ref(None, None, None, Some(&default)),
             Some(default)
         );
         assert_eq!(resolve_model_ref(None, None, None, None), None);
-    }
-
-    #[test]
-    fn initial_binding_does_not_pin_the_active_domain() {
-        // 新会话不再自动绑定全局 active 领域：领域必须在首条消息前由用户选定。
-        let (domain_id, mode) = initial_intent_binding();
-
-        assert!(domain_id.is_none());
-        assert_eq!(mode, MODE_NONE);
     }
 
     #[test]
@@ -3363,13 +3049,14 @@ mod tests {
             model: None,
             system: String::new(),
             tools: Some(vec!["read".to_string()]),
+            skills: None,
+            mcp_servers: None,
             permissions: Vec::new(),
             steps: None,
             hidden: false,
             color: None,
             source: AgentSource::Project(std::path::PathBuf::from("agents/reviewer.md")),
             disabled: false,
-            execution: None,
         }]);
 
         assert_eq!(
@@ -3382,9 +3069,10 @@ mod tests {
     /// 子代理测试用 agent 定义；id 固定 `reviewer`。
     fn reviewer_def(
         model: Option<agent_engine::agents_catalog::agent_def::ModelSpec>,
-        execution: Option<AgentExecutionSpec>,
+        steps: Option<usize>,
         system: &str,
         tools: Option<Vec<String>>,
+        skills: Option<Vec<String>>,
     ) -> AgentDef {
         use agent_engine::agents_catalog::agent_def::{AgentMode, AgentSource};
 
@@ -3395,13 +3083,14 @@ mod tests {
             model,
             system: system.to_string(),
             tools,
+            skills,
+            mcp_servers: None,
             permissions: Vec::new(),
-            steps: None,
+            steps,
             hidden: false,
             color: None,
             source: AgentSource::Project(std::path::PathBuf::from("agents/reviewer.md")),
             disabled: false,
-            execution,
         }
     }
 
@@ -3421,43 +3110,42 @@ mod tests {
                 model: "reviewer-model".to_string(),
                 variant: None,
             }),
-            Some(AgentExecutionSpec {
-                max_iterations: Some(6),
-                ..Default::default()
-            }),
+            Some(6),
             "你是审阅者",
             Some(vec![
                 "read".to_string(),
                 "grep".to_string(),
                 "shell".to_string(),
             ]),
+            Some(vec!["skill-a".to_string()]),
         )]);
         let brief = serde_json::to_string(&SubagentBrief {
             goal: "审阅 session.rs".to_string(),
             constraints: vec!["只看错误处理".to_string()],
             deliverable: Some("按文件列出问题".to_string()),
-            source_intent_id: Some("test.intent".to_string()),
         })
         .expect("brief json");
         let session = subagent_session_with_brief("reviewer", Some(&brief));
 
-        let setup = resolve_subagent_setup(Some(&catalog), &session, None).expect("setup");
+        let setup = resolve_subagent_setup(Some(&catalog), &session).expect("setup");
 
         assert_eq!(setup.brief_source, "brief");
         assert_eq!(setup.model_id.as_deref(), Some("reviewer-model"));
         assert_eq!(setup.max_iterations, Some(6));
+        assert_eq!(setup.skills, vec!["skill-a".to_string()]);
     }
 
     #[test]
     fn subagent_setup_without_brief_falls_back_to_prompt() {
-        let catalog = AgentCatalog::from_defs(vec![reviewer_def(None, None, "", None)]);
+        let catalog = AgentCatalog::from_defs(vec![reviewer_def(None, None, "", None, None)]);
         let session = subagent_session_with_brief("reviewer", None);
 
-        let setup = resolve_subagent_setup(Some(&catalog), &session, None).expect("setup");
+        let setup = resolve_subagent_setup(Some(&catalog), &session).expect("setup");
 
         assert_eq!(setup.brief_source, "prompt_fallback");
         assert_eq!(setup.model_id, None);
         assert_eq!(setup.max_iterations, None);
+        assert!(setup.skills.is_empty());
     }
 
     #[test]
@@ -3465,36 +3153,31 @@ mod tests {
         let catalog = AgentCatalog::from_defs(Vec::new());
         let session = subagent_session_with_brief("ghost", None);
 
-        assert!(resolve_subagent_setup(Some(&catalog), &session, None).is_err());
+        assert!(resolve_subagent_setup(Some(&catalog), &session).is_err());
         let missing_agent = subagent_session_with_brief("", None);
         assert!(
-            resolve_subagent_setup(Some(&catalog), &missing_agent, None).is_err(),
-            "没有 agent_id 的子会话不能退回意图路由"
+            resolve_subagent_setup(Some(&catalog), &missing_agent).is_err(),
+            "没有 agent_id 的子会话不能执行"
         );
-        assert!(resolve_subagent_setup(None, &session, None).is_err());
+        assert!(resolve_subagent_setup(None, &session).is_err());
     }
 
     #[test]
-    fn subagent_tools_intersect_execution_spec() {
+    fn subagent_tools_intersect_agent_definition() {
         let catalog = AgentCatalog::from_defs(vec![reviewer_def(
             None,
-            Some(AgentExecutionSpec {
-                tools: Some(vec!["Read".to_string()]),
-                ..Default::default()
-            }),
+            None,
             "",
-            Some(vec![
-                "read".to_string(),
-                "grep".to_string(),
-                "shell".to_string(),
-            ]),
+            Some(vec!["Read".to_string()]),
+            None,
         )]);
-        let session = subagent_session_with_brief("reviewer", None);
+        let mut session = subagent_session_with_brief("reviewer", None);
+        session.config = Some(r#"{"enabled_tools":["read","shell"]}"#.to_string());
 
         assert_eq!(
             resolve_allowed_tools(&session, Some(&catalog)),
             Some(vec!["read".to_string()]),
-            "execution.tools 只在 agent 声明边界内收窄"
+            "agent.tools 只在会话勾选边界内收窄"
         );
     }
 
@@ -3502,11 +3185,7 @@ mod tests {
     fn subagent_turn_budget_takes_min_of_harness_and_agent_cap() {
         let session = subagent_session_with_brief("reviewer", None);
         let with_cap = |cap: Option<usize>| {
-            let execution = cap.map(|cap| AgentExecutionSpec {
-                max_iterations: Some(cap),
-                ..Default::default()
-            });
-            AgentCatalog::from_defs(vec![reviewer_def(None, execution, "", None)])
+            AgentCatalog::from_defs(vec![reviewer_def(None, cap, "", None, None)])
         };
 
         assert_eq!(subagent_turn_budget(10, &session, Some(&with_cap(None))), 10);
@@ -3522,7 +3201,8 @@ mod tests {
     #[test]
     fn subagent_system_prompt_prefers_agent_definition() {
         let prompts = agent_core::prompts::builtin_catalog();
-        let catalog = AgentCatalog::from_defs(vec![reviewer_def(None, None, "你是审阅者", None)]);
+        let catalog =
+            AgentCatalog::from_defs(vec![reviewer_def(None, None, "你是审阅者", None, None)]);
         let mut session = subagent_session_with_brief("reviewer", None);
         session.system_prompt = Some("会话提示".to_string());
 
@@ -3548,148 +3228,25 @@ mod tests {
         );
     }
 
-    fn intent_record(
-        id: &str,
-        name: &str,
-        description: &str,
-        appendix: &str,
-        enabled: bool,
-    ) -> IntentRecord {
-        IntentRecord {
-            id: id.to_string(),
-            domain_id: "test.domain".to_string(),
-            name: name.to_string(),
-            description: description.to_string(),
-            examples: Vec::new(),
-            enabled,
-            version: 1,
-            prompt_appendix: (!appendix.trim().is_empty()).then(|| appendix.to_string()),
-            model_override: None,
-            max_turns: None,
-            tool_permissions: Default::default(),
-            default_subagent: None,
-            sort_order: 0,
-            created_at: "2026-11-09T00:00:00Z".to_string(),
-            updated_at: "2026-11-09T00:00:00Z".to_string(),
-        }
-    }
-
     #[test]
-    fn turn_intent_context_injects_domain_intents_and_tagging_rule() {
-        let domain = IntentDomainRecord {
-            id: "test.domain".to_string(),
-            name: "程序开发".to_string(),
-            description: "写代码相关任务".to_string(),
-            is_active: false,
-            source: "user".to_string(),
-            version: 1,
-            created_at: "2026-11-09T00:00:00Z".to_string(),
-            updated_at: "2026-11-09T00:00:00Z".to_string(),
-        };
-        let mut first =
-            intent_record("test.intent", "实现功能", "实现一个功能", "be strict", true);
-        first.examples = vec!["帮我写个函数".to_string(), "加个接口".to_string()];
-        let second = intent_record("test.other", "重构", "", "", true);
+    fn subagent_setup_reads_skills_and_prompt_appends_appendix() {
+        let catalog = AgentCatalog::from_defs(vec![reviewer_def(
+            None,
+            None,
+            "你是审阅者",
+            None,
+            Some(vec!["skill-a".to_string()]),
+        )]);
+        let session = subagent_session_with_brief("reviewer", None);
 
-        let context = build_turn_intent_context(Some(&domain), &[first, second]);
+        let setup = resolve_subagent_setup(Some(&catalog), &session).expect("setup");
+        assert_eq!(setup.skills, vec!["skill-a".to_string()]);
 
         assert_eq!(
-            context.intent_ids,
-            vec!["test.intent".to_string(), "test.other".to_string()]
+            append_skill_appendix("你是审阅者", Some("[skill: skill-a]")),
+            "你是审阅者\n\n[skill: skill-a]"
         );
-        let block = context.block.expect("domain and intents produce a block");
-        assert!(block.contains("[当前意图领域]"));
-        assert!(block.contains("程序开发"));
-        assert!(block.contains("写代码相关任务"));
-        assert!(block.contains("[可用意图]"));
-        assert!(block.contains("intent_id"));
-        assert!(block.contains("留空"));
-        assert!(block.contains("实现一个功能"));
-        assert!(block.contains("帮我写个函数"));
-        assert!(block.contains("加个接口"));
-        assert!(!block.contains("be strict"), "候选清单不应包含提示词附录");
-        assert!(block.contains("test.other"));
-    }
-
-    #[test]
-    fn matched_intent_prompt_includes_appendix_and_only_bound_skills() {
-        use crate::intent_resolver::ResolvedIntent;
-
-        let intent = ResolvedIntent {
-            intent_id: "test.intent".to_string(),
-            name: "实现功能".to_string(),
-            tool_permissions: Default::default(),
-            skills: vec!["skill-a".to_string()],
-            mcp_servers: Vec::new(),
-            prompt_appendix: Some("只改代码".to_string()),
-            default_subagent: None,
-            model_override: None,
-            max_turns: None,
-            warnings: Vec::new(),
-        };
-        let fragment = intent.prompt_fragment().expect("命中有附录");
-        assert!(fragment.contains("只改代码"));
-        assert!(fragment.contains("skill-a"));
-        assert!(!fragment.contains("skill-b"));
-
-        let contents = vec![
-            ("skill-a".to_string(), "A RULES".to_string()),
-            ("skill-b".to_string(), "B RULES".to_string()),
-        ];
-        let rendered = crate::skills::render_skill_blocks(&intent.skills, &contents);
-        assert!(rendered.contains("[skill: skill-a]"));
-        assert!(rendered.contains("A RULES"));
-        assert!(!rendered.contains("skill-b"));
-        assert!(!rendered.contains("B RULES"));
-
-        // 绑定技能缺失只跳过告警，不阻断；未绑定技能时维持默认（空附录）。
-        let missing = crate::skills::render_skill_blocks(&["ghost".to_string()], &contents);
-        assert!(missing.is_empty());
-        assert!(crate::skills::render_skill_blocks(&[], &contents).is_empty());
-
-        let unbound = ResolvedIntent {
-            skills: Vec::new(),
-            prompt_appendix: None,
-            ..intent
-        };
-        assert!(unbound.prompt_fragment().is_none());
-    }
-
-    #[test]
-    fn matched_intent_writes_non_empty_turn_log_tasks() {
-        use crate::intent_resolver::ResolvedIntent;
-
-        let intent = ResolvedIntent {
-            intent_id: "test.intent".to_string(),
-            name: "实现功能".to_string(),
-            tool_permissions: Default::default(),
-            skills: Vec::new(),
-            mcp_servers: Vec::new(),
-            prompt_appendix: None,
-            default_subagent: None,
-            model_override: None,
-            max_turns: None,
-            warnings: Vec::new(),
-        };
-        let tasks = intent_tasks(Some(&intent), "实现登录");
-        assert_eq!(tasks.len(), 1);
-        assert_eq!(tasks[0].intent_id, "test.intent");
-        assert_eq!(tasks[0].name, "实现功能");
-        let json = serde_json::json!({ "tasks": tasks }).to_string();
-        let parsed = parse_turn_intents(&json);
-        assert_eq!(parsed.len(), 1);
-        assert_eq!(parsed[0].intent_id, "test.intent");
-        assert_eq!(parsed[0].instruction, "实现登录");
-
-        let empty = serde_json::json!({ "tasks": intent_tasks(None, "x") }).to_string();
-        assert!(parse_turn_intents(&empty).is_empty());
-    }
-
-    #[test]
-    fn turn_intent_context_without_domain_or_intents_is_empty() {
-        let context = build_turn_intent_context(None, &[]);
-        assert!(context.block.is_none());
-        assert!(context.intent_ids.is_empty());
+        assert_eq!(append_skill_appendix("只有提示", None), "只有提示");
     }
     // ── task 6：transcript 落库与历史还原 ────────────────────────────────
 
@@ -3806,8 +3363,6 @@ mod tests {
             updated_at: "2026-11-09T00:00:00Z".to_string(),
             mode: "chat".to_string(),
             project_id: None,
-            intent_domain_id: Some("test.domain".to_string()),
-            intent_domain_mode: MODE_PINNED.to_string(),
             parent_session_id: None,
             agent_id: None,
             kind: "primary".to_string(),
@@ -3870,90 +3425,6 @@ mod tests {
         assert!(pending_todos(&state, "missing-session").await.is_empty());
     }
 
-    /// 构造带独立目录的测试状态；返回值中的 `TempDir` 必须保活。
-    #[tokio::test]
-    async fn subagent_source_intent_resolves_capabilities() {
-        use agent_core::db::models::{
-            IntentDomainRecord, IntentRecord, ToolPermission,
-        };
-
-        let (_dir, state) = task_test_state();
-        let now = "2026-12-19T00:00:00Z".to_string();
-        {
-            let db = state.db.lock().await;
-            let domain = IntentDomainRecord {
-                id: "sub-domain".to_string(),
-                name: "子代理意图".to_string(),
-                description: String::new(),
-                is_active: false,
-                source: "user".to_string(),
-                version: 1,
-                created_at: now.clone(),
-                updated_at: now.clone(),
-            };
-            db.insert_intent_domain(&domain).expect("domain");
-            let intent = IntentRecord {
-                id: "subagent-intent".to_string(),
-                domain_id: domain.id,
-                name: "子代理意图".to_string(),
-                description: String::new(),
-                examples: Vec::new(),
-                enabled: true,
-                version: 1,
-                prompt_appendix: Some("子代理补充".to_string()),
-                model_override: Some("intent-model".to_string()),
-                max_turns: Some(2),
-                tool_permissions: std::collections::BTreeMap::from([(
-                    "shell".to_string(),
-                    ToolPermission::Allow,
-                )]),
-                default_subagent: Some("researcher".to_string()),
-                sort_order: 0,
-                created_at: now.clone(),
-                updated_at: now,
-            };
-            db.insert_intent(&intent).expect("intent");
-        }
-
-        let brief = serde_json::to_string(&SubagentBrief {
-            goal: "审查".to_string(),
-            constraints: Vec::new(),
-            deliverable: None,
-            source_intent_id: Some("subagent-intent".to_string()),
-        })
-        .expect("brief json");
-        let session = subagent_session_with_brief("reviewer", Some(&brief));
-        let resolved = resolve_subagent_intent(&state, &session)
-            .await
-            .expect("应解析意图能力");
-        assert_eq!(resolved.model_override.as_deref(), Some("intent-model"));
-        assert_eq!(resolved.max_turns, Some(2));
-        assert_eq!(
-            resolved.tool_permissions.get("shell"),
-            Some(&ToolPermission::Allow)
-        );
-        assert_eq!(resolved.default_subagent.as_deref(), Some("researcher"));
-
-        let missing = serde_json::to_string(&SubagentBrief {
-            goal: "审查".to_string(),
-            constraints: Vec::new(),
-            deliverable: None,
-            source_intent_id: Some("ghost".to_string()),
-        })
-        .expect("brief json");
-        let missing_session = subagent_session_with_brief("reviewer", Some(&missing));
-        assert!(resolve_subagent_intent(&state, &missing_session).await.is_none());
-
-        let catalog = AgentCatalog::from_defs(vec![reviewer_def(None, None, "", None)]);
-        let setup = resolve_subagent_setup(
-            Some(&catalog),
-            &subagent_session_with_brief("ghost", None),
-            Some("reviewer"),
-        )
-        .expect("意图 default_subagent 可覆盖会话角色");
-        assert_eq!(setup.model_id, None);
-    }
-
     fn task_test_state() -> (tempfile::TempDir, AppState) {
         let dir = tempfile::tempdir().expect("tempdir");
         let state = AppState::new(
@@ -4007,8 +3478,6 @@ mod tests {
         session.task_mode = task_mode.to_string();
         PreparedTurn {
             session,
-            intent_ids: Vec::new(),
-            intent: None,
             tools_enabled: true,
             allowed_tools: None,
             skill_appendix: None,
@@ -4168,7 +3637,6 @@ mod tests {
             turn_state,
             Some(runner),
             None,
-            &[],
             Some(broker),
             "session-1",
         )

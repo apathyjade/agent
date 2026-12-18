@@ -8,7 +8,6 @@ import type { Message, Session } from '../../../types';
 vi.mock('../SessionLogPanel', () => ({ SessionLogPanel: () => null }));
 vi.mock('../TaskPanel', () => ({ TaskPanel: () => null }));
 vi.mock('../SessionShellProcessBar', () => ({ SessionShellProcessBar: () => null }));
-vi.mock('../SessionIntentSelector', () => ({ SessionIntentSelector: () => null }));
 vi.mock('../ClarifyPrompt', () => ({ ClarifyPrompt: () => null }));
 vi.mock('../ToolApprovalBar', () => ({ ToolApprovalBar: () => null }));
 vi.mock('../ChatInput', () => ({ ChatInput: () => null }));

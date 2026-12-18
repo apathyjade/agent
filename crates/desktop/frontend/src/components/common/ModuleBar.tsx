@@ -9,7 +9,6 @@ import {
   Server,
   BookOpen,
   Users,
-  Target,
   Wrench,
   Bot,
 } from 'lucide-react';
@@ -57,11 +56,6 @@ export function ModuleBar() {
 
   const handlePersonaClick = () => {
     setCurrentView('persona-manager');
-    setSidebarOpen(false);
-  };
-
-  const handleIntentClick = () => {
-    setCurrentView('intent-manager');
     setSidebarOpen(false);
   };
 
@@ -153,15 +147,6 @@ export function ModuleBar() {
               >
                 {activeIndicator(currentView === 'persona-manager')}
                 <Users size={18} />
-              </button>
-            </Tooltip>
-            <Tooltip title="意图管理" placement="right">
-              <button
-                onClick={handleIntentClick}
-                className={btnClass(currentView === 'intent-manager')}
-              >
-                {activeIndicator(currentView === 'intent-manager')}
-                <Target size={18} />
               </button>
             </Tooltip>
             <Tooltip title="运行时管理" placement="right">
