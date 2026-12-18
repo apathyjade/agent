@@ -234,6 +234,8 @@ impl Database {
                 model_id TEXT NOT NULL DEFAULT '',
                 max_iterations INTEGER,
                 role_config TEXT NOT NULL DEFAULT '',
+                tool_permissions TEXT NOT NULL DEFAULT '{}',
+                default_subagent TEXT NOT NULL DEFAULT '',
                 sort_order INTEGER NOT NULL DEFAULT 0,
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL,
@@ -803,6 +805,54 @@ impl Database {
             conn.execute("ALTER TABLE sessions DROP COLUMN active_plan_id", [])?;
         }
 
+        // 迁移 v19：intents 增加工具三态权限与默认执行子代理列。
+        // 旧 allowed_tools 非空时转换为全部 Allow 的三态表；损坏 JSON 跳过。
+        let has_tool_permissions = conn
+            .query_row(
+                "SELECT COUNT(*) FROM pragma_table_info('intents') WHERE name='tool_permissions'",
+                [],
+                |row| row.get::<_, i32>(0),
+            )
+            .unwrap_or(0);
+        if has_tool_permissions == 0 {
+            conn.execute_batch(
+                "ALTER TABLE intents ADD COLUMN tool_permissions TEXT NOT NULL DEFAULT '{}';
+                 ALTER TABLE intents ADD COLUMN default_subagent TEXT NOT NULL DEFAULT '';",
+            )?;
+            let legacy_rows = {
+                let mut stmt = conn.prepare("SELECT id, allowed_tools FROM intents")?;
+                let rows = stmt
+                    .query_map([], |row| {
+                        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                    })?
+                    .collect::<std::result::Result<Vec<_>, _>>()?;
+                rows
+            };
+            for (id, raw) in legacy_rows {
+                let trimmed = raw.trim();
+                if trimmed.is_empty() || trimmed == "[]" {
+                    continue;
+                }
+                let Ok(tools) = serde_json::from_str::<Vec<String>>(trimmed) else {
+                    continue;
+                };
+                if tools.is_empty() {
+                    continue;
+                }
+                let permissions: std::collections::BTreeMap<
+                    String,
+                    crate::db::models::ToolPermission,
+                > = tools
+                    .into_iter()
+                    .map(|tool| (tool, crate::db::models::ToolPermission::Allow))
+                    .collect();
+                conn.execute(
+                    "UPDATE intents SET tool_permissions = ?1 WHERE id = ?2",
+                    params![serde_json::to_string(&permissions)?, id],
+                )?;
+            }
+        }
+
         // 迁移 v5：为尚未建立索引的历史记忆重建 FTS5 索引。
         // FTS 表刚在 init_tables 中创建（或上次运行就已存在），
         // 因此这里只需判断“memories 有数据而 FTS 索引为空”的情况。
@@ -1354,6 +1404,51 @@ mod tests {
             mode, "none",
             "既有会话的 intent_domain_mode 必须默认为 none"
         );
+    }
+
+    #[test]
+    fn migrates_legacy_allowed_tools_into_tool_permissions() {
+        let db = Database::new_test().unwrap();
+        db.conn
+            .execute_batch(
+                "ALTER TABLE intents DROP COLUMN tool_permissions;
+                 ALTER TABLE intents DROP COLUMN default_subagent;",
+            )
+            .unwrap();
+        db.conn
+            .execute_batch(
+                "INSERT INTO intent_domains (id, name, created_at, updated_at)
+                 VALUES ('legacy-domain', '旧领域', 't0', 't0');
+                 INSERT INTO intents (id, domain_id, name, allowed_tools, created_at, updated_at)
+                 VALUES ('legacy-a', 'legacy-domain', '甲', '[\"read\",\"grep\"]', 't0', 't0');
+                 INSERT INTO intents (id, domain_id, name, allowed_tools, created_at, updated_at)
+                 VALUES ('legacy-b', 'legacy-domain', '乙', '[]', 't0', 't0');
+                 INSERT INTO intents (id, domain_id, name, allowed_tools, created_at, updated_at)
+                 VALUES ('legacy-c', 'legacy-domain', '丙', 'not-json', 't0', 't0');",
+            )
+            .unwrap();
+
+        Database::migrate_tables(&db.conn).unwrap();
+        Database::migrate_tables(&db.conn).unwrap();
+
+        let a = db.get_intent("legacy-a").unwrap().unwrap();
+        assert_eq!(a.tool_permissions.len(), 2);
+        assert_eq!(
+            a.tool_permissions.get("read"),
+            Some(&crate::db::models::ToolPermission::Allow)
+        );
+        assert_eq!(
+            a.tool_permissions.get("grep"),
+            Some(&crate::db::models::ToolPermission::Allow)
+        );
+        assert!(a.default_subagent.is_none());
+
+        let b = db.get_intent("legacy-b").unwrap().unwrap();
+        assert!(b.tool_permissions.is_empty());
+        assert!(b.default_subagent.is_none());
+
+        let c = db.get_intent("legacy-c").unwrap().unwrap();
+        assert!(c.tool_permissions.is_empty());
     }
 
     #[test]

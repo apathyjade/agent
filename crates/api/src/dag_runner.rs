@@ -12,6 +12,7 @@ use rig::completion::Message;
 use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
 
+use agent_core::db::repository::Database;
 use agent_core::prompts::PromptCatalog;
 use agent_core::task_mode::TaskMode;
 use agent_core::util::truncate_chars;
@@ -63,6 +64,9 @@ struct DagNodeState {
     /// 所属意图 id；模型拆图时标注，用于任务分组展示。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     intent_id: Option<String>,
+    /// 本节点解析后的意图能力快照。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    resolved_intent: Option<serde_json::Value>,
     status: NodeStatus,
     #[serde(skip_serializing_if = "Option::is_none")]
     result: Option<String>,
@@ -77,6 +81,55 @@ struct DagPayload {
     rationale: String,
     nodes: Vec<DagNodeState>,
     edges: Vec<DagEdge>,
+}
+
+/// 节点执行时叠加意图能力后的运行参数。
+struct NodeRuntime {
+    model_id: String,
+    max_turns: usize,
+    policy: Option<RunPolicy>,
+    system_prompt: String,
+}
+
+/// 把意图能力叠加到节点运行参数：模型、回合上限、工具权限与提示词附录。
+fn node_runtime(
+    context: &RunContext,
+    role: &ResolvedRole,
+    max_turns: usize,
+    intent: Option<&crate::intent_resolver::ResolvedIntent>,
+) -> NodeRuntime {
+    let max_turns = intent
+        .and_then(|resolved| resolved.max_turns)
+        .map(|cap| max_turns.min(cap.max(1)))
+        .unwrap_or(max_turns)
+        .clamp(1, 100);
+    let model_id = intent
+        .and_then(|resolved| resolved.model_override.as_deref())
+        .map(str::trim)
+        .filter(|model| !model.is_empty())
+        .unwrap_or(context.model_id.as_str())
+        .to_string();
+    let mut policy = context.policy.clone();
+    if let Some(resolved) = intent {
+        if !resolved.tool_permissions.is_empty() {
+            let mut merged = policy.take().unwrap_or_default();
+            crate::intent_resolver::apply_intent_permissions(
+                &mut merged,
+                &resolved.tool_permissions,
+            );
+            policy = Some(merged);
+        }
+    }
+    let system_prompt = match intent.and_then(|resolved| resolved.prompt_fragment()) {
+        Some(fragment) => format!("{}\n\n{fragment}", role.system_prompt),
+        None => role.system_prompt.clone(),
+    };
+    NodeRuntime {
+        model_id,
+        max_turns,
+        policy,
+        system_prompt,
+    }
 }
 
 /// 解析后的角色执行边界。
@@ -102,6 +155,8 @@ pub struct RunContext {
     pub agents: Arc<std::sync::RwLock<Arc<AgentCatalog>>>,
     pub providers: Arc<Mutex<ProviderRegistry>>,
     pub tools: Arc<Mutex<ToolRegistry>>,
+    /// 任务执行路径解析意图能力所用数据库。
+    pub db: Arc<Mutex<Database>>,
     /// 单节点回合上限。
     pub max_iterations: usize,
     /// 整图共享回合总预算。
@@ -125,6 +180,7 @@ pub(crate) trait NodeExecutor: Send + Sync {
         role: &ResolvedRole,
         allowed_tools: Option<Vec<String>>,
         max_turns: usize,
+        intent: Option<&crate::intent_resolver::ResolvedIntent>,
     ) -> Result<NodeOutput, String>;
 }
 
@@ -158,8 +214,13 @@ impl NodeExecutor for HarnessNodeExecutor {
         role: &ResolvedRole,
         allowed_tools: Option<Vec<String>>,
         max_turns: usize,
+        intent: Option<&crate::intent_resolver::ResolvedIntent>,
     ) -> Result<NodeOutput, String> {
-        let max_turns = max_turns.clamp(1, 100);
+        let runtime = node_runtime(&self.context, role, max_turns, intent);
+        let max_turns = runtime.max_turns;
+        let model_id = runtime.model_id.as_str();
+        let policy = runtime.policy;
+        let system_prompt = runtime.system_prompt;
         // 节点回合不能再次开启任务执行器：无论上限是否为空，都显式剔除任务工具。
         let mut allowed_tools = allowed_tools;
         if allowed_tools.is_none() {
@@ -180,15 +241,15 @@ impl NodeExecutor for HarnessNodeExecutor {
         let run = ToolLoop::new(self.context.providers.clone(), self.context.tools.clone())
             .with_workspace(self.context.workspace.clone())
             .with_session_id(Some(self.context.session_id.clone()))
-            .with_policy(self.context.policy.clone())
+            .with_policy(policy)
             .with_max_iterations(max_turns);
         let messages = vec![
-            Message::system(role.system_prompt.clone()),
+            Message::system(system_prompt),
             Message::user(input.to_string()),
         ];
         let outcome = run
             .run(
-                &self.context.model_id,
+                model_id,
                 messages,
                 self.context.tools_enabled,
                 allowed_tools,
@@ -568,6 +629,7 @@ async fn run_dag(
                 instruction: node.instruction.clone(),
                 needs: node.needs.clone(),
                 intent_id: node.intent_id.clone(),
+                resolved_intent: None,
                 status: NodeStatus::Pending,
                 result: None,
                 error: None,
@@ -647,12 +709,57 @@ async fn run_dag(
             .read()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .clone();
+        // 先按节点意图解析能力包，供角色覆盖、轮数上限与执行器使用。
+        let mut node_intents: HashMap<usize, crate::intent_resolver::ResolvedIntent> =
+            HashMap::new();
+        {
+            let has_intent = ready.iter().any(|&idx| {
+                request.nodes[idx]
+                    .intent_id
+                    .as_deref()
+                    .map(str::trim)
+                    .is_some_and(|id| !id.is_empty())
+            });
+            if has_intent {
+                let db = context.db.lock().await;
+                for &idx in &ready {
+                    let Some(intent_id) = request.nodes[idx]
+                        .intent_id
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|id| !id.is_empty())
+                    else {
+                        continue;
+                    };
+                    if let Some(resolved_intent) =
+                        crate::intent_resolver::resolve_intent(&db, intent_id)
+                    {
+                        payload.nodes[idx].resolved_intent =
+                            Some(resolved_intent.snapshot());
+                        node_intents.insert(idx, resolved_intent);
+                    }
+                }
+            }
+        }
+
         let mut parallel: Vec<usize> = Vec::new();
         let mut serial: Vec<usize> = Vec::new();
-        let mut resolved: HashMap<usize, (ResolvedRole, Option<Vec<String>>)> = HashMap::new();
+        // 收敛待执行节点所需的角色与意图解析结果，避免过长的元组类型。
+        type PendingResolved = (
+            ResolvedRole,
+            Option<Vec<String>>,
+            Option<crate::intent_resolver::ResolvedIntent>,
+        );
+        let mut resolved: HashMap<usize, PendingResolved> = HashMap::new();
         for &idx in &ready {
             let node = &request.nodes[idx];
-            let role = resolve_role(agents.as_ref(), context.prompt_catalog.as_ref(), &node.role);
+            let intent = node_intents.get(&idx);
+            let role_name = intent
+                .and_then(|resolved_intent| resolved_intent.default_subagent.as_deref())
+                .map(str::trim)
+                .filter(|role| !role.is_empty())
+                .unwrap_or(node.role.as_str());
+            let role = resolve_role(agents.as_ref(), context.prompt_catalog.as_ref(), role_name);
             let allowed = intersect_tools(&role, context.tool_ceiling.as_deref());
             let can_parallel = role.concurrency == ConcurrencyClass::ReadParallel
                 && !role.force_serial
@@ -663,7 +770,7 @@ async fn run_dag(
             } else {
                 serial.push(idx);
             }
-            resolved.insert(idx, (role, allowed));
+            resolved.insert(idx, (role, allowed, intent.cloned()));
         }
 
         if !parallel.is_empty() {
@@ -677,7 +784,12 @@ async fn run_dag(
             let mut allowances: HashMap<usize, usize> = HashMap::new();
             for (position, &idx) in parallel.iter().enumerate() {
                 let quota = base + usize::from(position < extra);
-                allowances.insert(idx, quota.min(context.max_iterations).max(1));
+                let node_cap = node_intents
+                    .get(&idx)
+                    .and_then(|intent| intent.max_turns)
+                    .map(|cap| context.max_iterations.min(cap.max(1)))
+                    .unwrap_or(context.max_iterations);
+                allowances.insert(idx, quota.min(node_cap).max(1));
             }
             for &idx in &parallel {
                 payload.nodes[idx].status = NodeStatus::Running;
@@ -688,7 +800,7 @@ async fn run_dag(
             for &idx in &parallel {
                 let node = request.nodes[idx].clone();
                 let input = node_input(&payload.rationale, &node, &upstream[idx], &results);
-                let Some((role, allowed)) = resolved.remove(&idx) else {
+                let Some((role, allowed, intent)) = resolved.remove(&idx) else {
                     payload.nodes[idx].status = NodeStatus::Failed;
                     payload.nodes[idx].error = Some("role resolution missing".to_string());
                     persist_state(&store, &session_id, &payload, &snapshot).await?;
@@ -698,7 +810,7 @@ async fn run_dag(
                 let max_turns = allowances.get(&idx).copied().unwrap_or(1);
                 let abort = set.spawn(async move {
                     let result = executor
-                        .execute(&node, &input, &role, allowed, max_turns)
+                        .execute(&node, &input, &role, allowed, max_turns, intent.as_ref())
                         .await;
                     (idx, max_turns, result)
                 });
@@ -751,13 +863,18 @@ async fn run_dag(
         let Some(&idx) = serial.first() else {
             break Err("dag stalled: no schedulable node".to_string());
         };
-        let max_turns = remaining_turns.min(context.max_iterations).max(1);
+        let node_cap = node_intents
+            .get(&idx)
+            .and_then(|intent| intent.max_turns)
+            .map(|cap| context.max_iterations.min(cap.max(1)))
+            .unwrap_or(context.max_iterations);
+        let max_turns = remaining_turns.min(node_cap).max(1);
         payload.nodes[idx].status = NodeStatus::Running;
         persist_state(&store, &session_id, &payload, &snapshot).await?;
 
         let node = request.nodes[idx].clone();
         let input = node_input(&payload.rationale, &node, &upstream[idx], &results);
-        let Some((role, allowed)) = resolved.remove(&idx) else {
+        let Some((role, allowed, intent)) = resolved.remove(&idx) else {
             payload.nodes[idx].status = NodeStatus::Failed;
             payload.nodes[idx].error = Some("role resolution missing".to_string());
             persist_state(&store, &session_id, &payload, &snapshot).await?;
@@ -767,7 +884,7 @@ async fn run_dag(
         let mut set = tokio::task::JoinSet::new();
         let abort = set.spawn(async move {
             let result = executor
-                .execute(&node, &input, &role, allowed, max_turns)
+                .execute(&node, &input, &role, allowed, max_turns, intent.as_ref())
                 .await;
             (idx, max_turns, result)
         });
@@ -844,6 +961,7 @@ mod tests {
         allowed_tools: Option<Vec<String>>,
         input: String,
         max_turns: usize,
+        intent_id: Option<String>,
     }
 
     /// 可编程的测试节点执行器，同时统计并发度。
@@ -893,6 +1011,7 @@ mod tests {
             role: &ResolvedRole,
             allowed_tools: Option<Vec<String>>,
             max_turns: usize,
+            intent: Option<&crate::intent_resolver::ResolvedIntent>,
         ) -> Result<NodeOutput, String> {
             self.calls
                 .lock()
@@ -905,6 +1024,7 @@ mod tests {
                     allowed_tools: allowed_tools.clone(),
                     input: input.to_string(),
                     max_turns,
+                    intent_id: intent.map(|resolved| resolved.intent_id.clone()),
                 });
             let current = self.active.fetch_add(1, Ordering::SeqCst) + 1;
             self.max_active.fetch_max(current, Ordering::SeqCst);
@@ -989,6 +1109,9 @@ mod tests {
             ))),
             providers: Arc::new(Mutex::new(ProviderRegistry::new(&[]))),
             tools: Arc::new(Mutex::new(tools)),
+            db: Arc::new(Mutex::new(
+                Database::new_test().expect("test database"),
+            )),
             max_iterations: 3,
             total_turns: 200,
         }
@@ -1392,6 +1515,7 @@ mod tests {
                 instruction: "指令".to_string(),
                 needs: Vec::new(),
                 intent_id: None,
+                resolved_intent: None,
                 status: NodeStatus::Failed,
                 result: None,
                 error: Some("错误".repeat(20)),
@@ -1532,6 +1656,160 @@ mod tests {
         for call in executor.calls() {
             assert_eq!(call.max_turns, 2, "节点 {} 应受单节点上限约束", call.id);
         }
+    }
+
+    fn seed_intent(
+        db: &Database,
+        id: &str,
+        default_subagent: Option<&str>,
+        max_turns: Option<usize>,
+    ) {
+        use agent_core::db::models::{IntentDomainRecord, IntentRecord, ToolPermission};
+        let now = "2026-12-19T00:00:00Z".to_string();
+        let domain = IntentDomainRecord {
+            id: format!("{id}-domain"),
+            name: id.to_string(),
+            description: String::new(),
+            is_active: false,
+            source: "user".to_string(),
+            version: 1,
+            created_at: now.clone(),
+            updated_at: now.clone(),
+        };
+        db.insert_intent_domain(&domain).expect("domain");
+        let intent = IntentRecord {
+            id: id.to_string(),
+            domain_id: domain.id,
+            name: id.to_string(),
+            description: String::new(),
+            examples: Vec::new(),
+            enabled: true,
+            version: 1,
+            prompt_appendix: Some("意图补充".to_string()),
+            model_override: Some("intent-model".to_string()),
+            max_turns,
+            tool_permissions: std::collections::BTreeMap::from([(
+                "shell".to_string(),
+                ToolPermission::Allow,
+            )]),
+            default_subagent: default_subagent.map(str::to_string),
+            sort_order: 0,
+            created_at: now.clone(),
+            updated_at: now,
+        };
+        db.insert_intent(&intent).expect("intent");
+    }
+
+    #[tokio::test]
+    async fn dag_node_applies_intent_role_and_turns() {
+        let store = Arc::new(RecordingStore::default());
+        let executor = FakeExecutor::new(|args| {
+            Box::pin(async move { Ok(format!("done-{}", args.node.id)) })
+        });
+        let context = test_context("s-intent");
+        {
+            let db = context.db.lock().await;
+            seed_intent(&db, "intent-a", Some("researcher"), Some(1));
+        }
+        let mut node = dag_node("a", "explorer", &[]);
+        node.intent_id = Some("intent-a".to_string());
+        run_dag(
+            store.clone(),
+            executor.clone(),
+            context,
+            request("g", vec![node], vec![]),
+        )
+        .await
+        .expect("图应完成");
+
+        let calls = executor.calls();
+        assert_eq!(calls[0].role_name, "researcher");
+        assert_eq!(calls[0].max_turns, 1);
+        assert_eq!(calls[0].intent_id.as_deref(), Some("intent-a"));
+        let payload = store.last_json();
+        assert_eq!(
+            payload["nodes"][0]["resolved_intent"]["model_override"],
+            "intent-model"
+        );
+    }
+
+    #[tokio::test]
+    async fn dag_node_missing_intent_keeps_defaults() {
+        let store = Arc::new(RecordingStore::default());
+        let executor = FakeExecutor::new(|args| {
+            Box::pin(async move { Ok(format!("done-{}", args.node.id)) })
+        });
+        let context = test_context("s-intent-missing");
+        let mut node = dag_node("a", "explorer", &[]);
+        node.intent_id = Some("ghost".to_string());
+        run_dag(
+            store,
+            executor.clone(),
+            context,
+            request("g", vec![node], vec![]),
+        )
+        .await
+        .expect("意图缺失不应阻断");
+
+        let calls = executor.calls();
+        assert_eq!(calls[0].role_name, "explorer");
+        assert_eq!(calls[0].max_turns, 3);
+        assert_eq!(calls[0].intent_id, None);
+    }
+
+    #[test]
+    fn node_runtime_applies_intent_capabilities() {
+        use crate::intent_resolver::ResolvedIntent;
+        use agent_core::db::models::ToolPermission;
+        use agent_engine::agents_catalog::agent_def::{Effect, PermissionRule};
+
+        let mut context = test_context("s-runtime");
+        context.policy = Some(RunPolicy {
+            tools: None,
+            rules: vec![PermissionRule {
+                action: "fetch".to_string(),
+                resource: "*".to_string(),
+                effect: Effect::Deny,
+            }],
+            subagent_rules: Vec::new(),
+        });
+        let role = ResolvedRole {
+            name: "explorer".to_string(),
+            system_prompt: "sys".to_string(),
+            tools: None,
+            concurrency: ConcurrencyClass::ReadParallel,
+            force_serial: false,
+        };
+        let intent = ResolvedIntent {
+            intent_id: "i".to_string(),
+            name: "i".to_string(),
+            tool_permissions: std::collections::BTreeMap::from([
+                ("shell".to_string(), ToolPermission::Allow),
+                ("fetch".to_string(), ToolPermission::Allow),
+            ]),
+            skills: vec!["skill-a".to_string()],
+            mcp_servers: Vec::new(),
+            prompt_appendix: Some("附录".to_string()),
+            default_subagent: None,
+            model_override: Some("intent-model".to_string()),
+            max_turns: Some(1),
+            warnings: Vec::new(),
+        };
+
+        let runtime = node_runtime(&context, &role, 3, Some(&intent));
+        assert_eq!(runtime.model_id, "intent-model");
+        assert_eq!(runtime.max_turns, 1);
+        assert!(runtime.system_prompt.contains("附录"));
+        assert!(runtime.system_prompt.contains("skill-a"));
+        let policy = runtime.policy.expect("policy");
+        assert_eq!(
+            agent_engine::tools::policy::effect_for(&policy.rules, "shell", "*"),
+            Some(Effect::Allow)
+        );
+        assert_eq!(
+            agent_engine::tools::policy::effect_for(&policy.rules, "fetch", "*"),
+            Some(Effect::Deny)
+        );
     }
 
     #[test]

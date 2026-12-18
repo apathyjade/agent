@@ -8,11 +8,11 @@
 //! 导入从不信任传入的 `id`：`intents.id` 是全局主键，重新导入一份导出数据
 //! 必须生成新 id，否则整批数据会与来源行冲突。
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use serde::{Deserialize, Serialize};
 
-use agent_core::db::models::{IntentRecord, RoleConfig};
+use agent_core::db::models::{IntentRecord, ToolPermission};
 use agent_core::error::{AppError, Result};
 
 /// `path` 缺省为 `fast`，使只带 `name` 的条目仍然合法。
@@ -58,6 +58,15 @@ pub struct IntentJson {
     /// 工具上限的新名字；非空时优先于 `allowed_tools`（只读兼容）。
     #[serde(default)]
     pub tool_ceiling: Vec<String>,
+    /// 三态工具权限表；非空时优先于旧的工具上限列表。
+    #[serde(default)]
+    pub tool_permissions: BTreeMap<String, ToolPermission>,
+    /// 绑定的已安装 skill id；导入时写入 `resource_scopes(owner=intent)`。
+    #[serde(default)]
+    pub skills: Vec<String>,
+    /// 绑定的 MCP 服务器名；导入时写入 `resource_scopes(owner=intent)`。
+    #[serde(default)]
+    pub mcp_servers: Vec<String>,
     #[serde(default)]
     pub default_agent: String,
     #[serde(default = "default_scope")]
@@ -196,18 +205,52 @@ pub fn to_records(domain_id: &str, inputs: &[IntentJson], now: &str) -> Result<V
     let mut records = Vec::with_capacity(inputs.len());
     for (index, input) in inputs.iter().enumerate() {
         let fallback = input.fallback_intent.trim();
-        let fallback_intent = if fallback.is_empty() {
-            String::new()
+        if !fallback.is_empty()
+            && by_id.get(fallback).or_else(|| by_name.get(fallback)).is_none()
+        {
+            return Err(AppError::InvalidInput(format!(
+                "第 {} 条意图的 fallback_intent「{fallback}」在本批次中找不到对应意图",
+                index + 1
+            )));
+        }
+
+        // 提示词附录优先取新字段 task_appendix，回落到旧列 system_prompt_appendix。
+        let appendix = if input.task_appendix.trim().is_empty() {
+            input.system_prompt_appendix.trim()
         } else {
-            match by_id.get(fallback).or_else(|| by_name.get(fallback)) {
-                Some(target) => generated_ids[*target].clone(),
-                None => {
-                    return Err(AppError::InvalidInput(format!(
-                        "第 {} 条意图的 fallback_intent「{fallback}」在本批次中找不到对应意图",
-                        index + 1
-                    )))
-                }
-            }
+            input.task_appendix.trim()
+        };
+        let prompt_appendix = if appendix.is_empty() {
+            None
+        } else {
+            Some(appendix.to_string())
+        };
+        // 模型覆盖优先取新字段 model_override，回落到旧列 model_id。
+        let model = if input.model_override.trim().is_empty() {
+            input.model_id.trim()
+        } else {
+            input.model_override.trim()
+        };
+        let model_override = if model.is_empty() {
+            None
+        } else {
+            Some(model.to_string())
+        };
+        let default_subagent = if input.default_agent.trim().is_empty() {
+            None
+        } else {
+            Some(input.default_agent.trim().to_string())
+        };
+
+        let tool_permissions: BTreeMap<String, ToolPermission> = if input.tool_permissions.is_empty()
+        {
+            input
+                .resolved_tool_ceiling()
+                .iter()
+                .map(|tool| (tool.clone(), ToolPermission::Allow))
+                .collect()
+        } else {
+            input.tool_permissions.clone()
         };
 
         records.push(IntentRecord {
@@ -216,27 +259,13 @@ pub fn to_records(domain_id: &str, inputs: &[IntentJson], now: &str) -> Result<V
             name: input.name.trim().to_string(),
             description: input.description.clone(),
             examples: input.examples.clone(),
-            workflow: input.workflow.clone(),
-            allowed_tools: input.resolved_tool_ceiling().to_vec(),
-            default_agent: input.default_agent.clone(),
-            scope: input.scope.clone(),
             enabled: input.enabled,
             version: 1,
-            confidence_threshold: input.confidence_threshold,
-            fallback_intent,
-            path: input.path.trim().to_string(),
-            auto_escalate: input.auto_escalate,
-            system_prompt_appendix: input.system_prompt_appendix.clone(),
-            model_id: input.model_id.clone(),
-            max_iterations: input.max_iterations,
-            role_config: RoleConfig {
-                preferred_roles: input.preferred_roles.clone(),
-                allowed_subagents: input.allowed_subagents.clone(),
-                model_override: input.model_override.clone(),
-                budget_cap: input.budget_cap,
-                task_appendix: input.task_appendix.clone(),
-                escalation_policy: input.escalation_policy.clone(),
-            },
+            prompt_appendix,
+            model_override,
+            max_turns: input.budget_cap.or(input.max_iterations),
+            tool_permissions,
+            default_subagent,
             sort_order: index as i64 * 10,
             created_at: now.to_string(),
             updated_at: now.to_string(),
@@ -246,37 +275,60 @@ pub fn to_records(domain_id: &str, inputs: &[IntentJson], now: &str) -> Result<V
     Ok(records)
 }
 
-/// 把记录序列化成可导入的数组格式。
-///
-/// 内部路由字段一并导出，使往返不丢失业务字段；`sort_order` 省略，因为
-/// 数组中的顺序已经表达了它。
+/// 把记录序列化成可导入的数组格式（不含 resource_scopes 绑定）。
 pub fn to_json_array(intents: &[IntentRecord]) -> Result<String> {
+    to_json_array_with_bindings(intents, &[])
+}
+
+/// 把记录与绑定的 `(skills, mcp_servers)` 列表序列化成可导入的数组格式。
+///
+/// 绑定按意图顺序对齐；缺失的条目按空绑定处理。内部路由字段一并导出，
+/// 使往返不丢失业务字段；`sort_order` 省略，因为数组中的顺序已经表达了它。
+pub fn to_json_array_with_bindings(
+    intents: &[IntentRecord],
+    bindings: &[(Vec<String>, Vec<String>)],
+) -> Result<String> {
     let payload: Vec<IntentJson> = intents
         .iter()
-        .map(|record| IntentJson {
-            id: Some(record.id.clone()),
-            name: record.name.clone(),
-            description: record.description.clone(),
-            examples: record.examples.clone(),
-            workflow: record.workflow.clone(),
-            allowed_tools: record.allowed_tools.clone(),
-            tool_ceiling: Vec::new(),
-            default_agent: record.default_agent.clone(),
-            scope: record.scope.clone(),
-            enabled: record.enabled,
-            confidence_threshold: record.confidence_threshold,
-            fallback_intent: record.fallback_intent.clone(),
-            path: record.path.clone(),
-            auto_escalate: record.auto_escalate,
-            system_prompt_appendix: record.system_prompt_appendix.clone(),
-            model_id: record.model_id.clone(),
-            max_iterations: record.max_iterations,
-            preferred_roles: record.role_config.preferred_roles.clone(),
-            allowed_subagents: record.role_config.allowed_subagents.clone(),
-            model_override: record.role_config.model_override.clone(),
-            budget_cap: record.role_config.budget_cap,
-            task_appendix: record.role_config.task_appendix.clone(),
-            escalation_policy: record.role_config.escalation_policy.clone(),
+        .enumerate()
+        .map(|(index, record)| {
+            let (skills, mcp_servers) = bindings
+                .get(index)
+                .cloned()
+                .unwrap_or_else(|| (Vec::new(), Vec::new()));
+            IntentJson {
+                id: Some(record.id.clone()),
+                name: record.name.clone(),
+                description: record.description.clone(),
+                examples: record.examples.clone(),
+                workflow: String::new(),
+                allowed_tools: record
+                    .tool_permissions
+                    .iter()
+                    .filter(|(_, permission)| **permission == ToolPermission::Allow)
+                    .map(|(tool, _)| tool.clone())
+                    .collect(),
+                tool_ceiling: Vec::new(),
+                tool_permissions: record.tool_permissions.clone(),
+                skills,
+                mcp_servers,
+                default_agent: record.default_subagent.clone().unwrap_or_default(),
+                scope: default_scope(),
+                enabled: record.enabled,
+                confidence_threshold: default_threshold(),
+                fallback_intent: String::new(),
+                path: default_path(),
+                auto_escalate: false,
+                system_prompt_appendix: record.prompt_appendix.clone().unwrap_or_default(),
+                model_id: record.model_override.clone().unwrap_or_default(),
+                max_iterations: record.max_turns,
+                preferred_roles: Vec::new(),
+                allowed_subagents: Vec::new(),
+                model_override: String::new(),
+                budget_cap: None,
+                task_appendix: String::new(),
+                escalation_policy: String::new(),
+            }
         })
         .collect();
 
@@ -285,7 +337,7 @@ pub fn to_json_array(intents: &[IntentRecord]) -> Result<String> {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeSet;
+    use std::collections::{BTreeMap, BTreeSet};
 
     use super::*;
     use crate::intent_management::seeds::builtin_software_dev;
@@ -336,6 +388,9 @@ mod tests {
             workflow: String::new(),
             allowed_tools: Vec::new(),
             tool_ceiling: Vec::new(),
+            tool_permissions: BTreeMap::new(),
+            skills: Vec::new(),
+            mcp_servers: Vec::new(),
             default_agent: String::new(),
             scope: "global".to_string(),
             enabled: true,
@@ -381,12 +436,11 @@ mod tests {
         let record = &records[0];
         assert_eq!(record.name, "最简条目");
         assert!(record.enabled, "缺省 enabled 必须为 true");
-        assert_eq!(
-            record.confidence_threshold, 0.7,
-            "缺省 confidence_threshold 必须取列默认值 0.7"
-        );
-        assert_eq!(record.scope, "global", "缺省 scope 必须取列默认值");
-        assert_eq!(record.path, "fast", "缺省 path 必须为 fast");
+        assert!(record.tool_permissions.is_empty(), "缺省没有工具权限");
+        assert!(record.default_subagent.is_none(), "缺省没有默认子代理");
+        assert!(record.prompt_appendix.is_none(), "缺省没有提示词附录");
+        assert!(record.model_override.is_none(), "缺省没有模型覆盖");
+        assert!(record.max_turns.is_none(), "缺省没有轮数上限");
     }
 
     #[test]
@@ -486,62 +540,26 @@ mod tests {
                 "第 {at} 条 examples 丢失"
             );
             assert_eq!(
-                record.workflow, original.workflow,
-                "第 {at} 条 workflow 丢失"
+                record.tool_permissions, original.tool_permissions,
+                "第 {at} 条 tool_permissions 丢失"
             );
             assert_eq!(
-                record.allowed_tools, original.allowed_tools,
-                "第 {at} 条 allowed_tools 丢失"
+                record.default_subagent, original.default_subagent,
+                "第 {at} 条 default_subagent 丢失"
             );
-            assert_eq!(
-                record.default_agent, original.default_agent,
-                "第 {at} 条 default_agent 丢失"
-            );
-            assert_eq!(record.scope, original.scope, "第 {at} 条 scope 丢失");
             assert_eq!(record.enabled, original.enabled, "第 {at} 条 enabled 丢失");
             assert_eq!(
-                record.confidence_threshold, original.confidence_threshold,
-                "第 {at} 条 confidence_threshold 丢失"
-            );
-            assert_eq!(record.path, original.path, "第 {at} 条 path 丢失");
-            assert_eq!(
-                record.auto_escalate, original.auto_escalate,
-                "第 {at} 条 auto_escalate 丢失"
+                record.prompt_appendix, original.prompt_appendix,
+                "第 {at} 条 prompt_appendix 丢失"
             );
             assert_eq!(
-                record.system_prompt_appendix, original.system_prompt_appendix,
-                "第 {at} 条 system_prompt_appendix 丢失"
+                record.model_override, original.model_override,
+                "第 {at} 条 model_override 丢失"
             );
             assert_eq!(
-                record.model_id, original.model_id,
-                "第 {at} 条 model_id 丢失"
+                record.max_turns, original.max_turns,
+                "第 {at} 条 max_turns 丢失"
             );
-            assert_eq!(
-                record.max_iterations, original.max_iterations,
-                "第 {at} 条 max_iterations 丢失"
-            );
-        }
-
-        // `fallback_intent` 保存的是 id，导入后会变化，因此按相对位置而不是
-        // 原始 id 比较目标。
-        for (index, (original, record)) in originals.iter().zip(records.iter()).enumerate() {
-            let expected = originals
-                .iter()
-                .position(|candidate| candidate.id == original.fallback_intent);
-            let actual = records
-                .iter()
-                .position(|candidate| candidate.id == record.fallback_intent);
-
-            if original.fallback_intent.is_empty() {
-                assert_eq!(actual, None, "第 {} 条空 fallback 必须保持为空", index + 1);
-            } else {
-                assert_eq!(
-                    actual,
-                    expected,
-                    "第 {} 条 fallback_intent 必须指向同一个意图",
-                    index + 1
-                );
-            }
         }
     }
 
@@ -568,22 +586,28 @@ mod tests {
     }
 
     #[test]
-    fn roundtrip_preserves_role_config() {
-        let mut intent = entry("角色意图", "");
-        intent.preferred_roles = vec!["explorer".to_string(), "reviewer".to_string()];
+    fn roundtrip_preserves_capability_fields() {
+        let mut intent = entry("能力意图", "");
+        intent.allowed_tools = vec!["read_file".to_string(), "shell".to_string()];
+        intent.default_agent = "explorer".to_string();
         intent.model_override = "model-x".to_string();
         intent.budget_cap = Some(3);
         intent.task_appendix = "补充说明".to_string();
-        intent.escalation_policy = "auto".to_string();
 
         let records = to_records("domain", &[intent], NOW).unwrap();
         let json = to_json_array(&records).unwrap();
         let restored = to_records("domain", &parse_intent_array(&json).unwrap(), NOW).unwrap();
 
-        assert_eq!(restored[0].role_config, records[0].role_config);
+        assert_eq!(restored[0].prompt_appendix.as_deref(), Some("补充说明"));
+        assert_eq!(restored[0].model_override.as_deref(), Some("model-x"));
+        assert_eq!(restored[0].max_turns, Some(3));
+        assert_eq!(restored[0].default_subagent.as_deref(), Some("explorer"));
         assert_eq!(
-            restored[0].role_config.preferred_roles,
-            vec!["explorer".to_string(), "reviewer".to_string()]
+            restored[0].tool_permissions,
+            BTreeMap::from([
+                ("read_file".to_string(), ToolPermission::Allow),
+                ("shell".to_string(), ToolPermission::Allow),
+            ])
         );
     }
 }

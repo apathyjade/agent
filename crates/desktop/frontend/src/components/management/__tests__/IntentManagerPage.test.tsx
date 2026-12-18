@@ -15,8 +15,6 @@ vi.mock('../../../api/intent', () => ({
   setIntentEnabled: vi.fn(),
   importIntentDomain: vi.fn(),
   exportIntentDomain: vi.fn(),
-  getRoutingConfig: vi.fn(),
-  setRoutingConfig: vi.fn(),
 }));
 
 vi.mock('../../../api/management', () => ({
@@ -24,8 +22,13 @@ vi.mock('../../../api/management', () => ({
   listMcpConnections: vi.fn(),
 }));
 
+vi.mock('../../../api/agents', () => ({
+  listAgents: vi.fn(),
+}));
+
 import * as api from '../../../api/intent';
 import type { IntentDomainInfo, IntentInfo } from '../../../api/intent';
+import { listAgents } from '../../../api/agents';
 import { listInstalledSkills, listMcpConnections } from '../../../api/management';
 import { IntentManagerPage } from '../IntentManagerPage';
 
@@ -50,23 +53,15 @@ function makeIntent(overrides: Partial<IntentInfo> = {}): IntentInfo {
     name: '规划方案',
     description: '',
     examples: [],
-    workflow: '',
-    allowed_tools: [],
+    tool_permissions: {},
     skills: [],
     mcp_servers: [],
-    default_agent: '',
-    scope: 'global',
     enabled: true,
     version: 1,
-    confidence_threshold: 0.7,
-    fallback_intent: '',
-    path: 'fast',
-    system_prompt_appendix: '',
-    model_id: '',
-    max_iterations: null,
-    preferred_roles: [],
-    model_override: '',
-    budget_cap: null,
+    prompt_appendix: null,
+    default_subagent: null,
+    model_override: null,
+    max_turns: null,
     sort_order: 0,
     created_at: '',
     updated_at: '',
@@ -82,38 +77,7 @@ describe('IntentManagerPage', () => {
     vi.mocked(api.listIntents).mockResolvedValue([]);
     vi.mocked(listInstalledSkills).mockResolvedValue([]);
     vi.mocked(listMcpConnections).mockResolvedValue([]);
-    vi.mocked(api.getRoutingConfig).mockResolvedValue({
-      per_turn_routing: true,
-      orchestrate: false,
-      clarify_max_rounds: 3,
-      route_timeout_ms: 8000,
-    });
-    vi.mocked(api.setRoutingConfig).mockImplementation(async (config) => ({
-      per_turn_routing: config.per_turn_routing ?? true,
-      orchestrate: config.orchestrate ?? false,
-      clarify_max_rounds: config.clarify_max_rounds ?? 3,
-      route_timeout_ms: config.route_timeout_ms ?? 8000,
-    }));
-  });
-
-  it('renders the routing mode card and saves config', async () => {
-    vi.mocked(api.listIntentDomains).mockResolvedValue([makeDomain()]);
-    vi.mocked(api.getActiveIntentDomain).mockResolvedValue(makeDomain());
-
-    const user = userEvent.setup();
-    render(<IntentManagerPage />);
-
-    expect(await screen.findByText('路由模式')).toBeTruthy();
-    const rounds = await screen.findByLabelText('澄清最大轮次');
-    await user.clear(rounds);
-    await user.type(rounds, '5');
-    await user.click(screen.getByRole('button', { name: '保存路由配置' }));
-
-    await waitFor(() => {
-      expect(api.setRoutingConfig).toHaveBeenCalledWith(
-        expect.objectContaining({ clarify_max_rounds: 5 }),
-      );
-    });
+    vi.mocked(listAgents).mockResolvedValue([]);
   });
 
   it('renders empty state when no active domain', async () => {
@@ -180,7 +144,7 @@ describe('IntentManagerPage', () => {
         id: 'intent-1',
         name: '规划方案',
         description: '旧描述',
-        allowed_tools: ['file_system', 'custom_tool'],
+        tool_permissions: { file_system: 'allow', custom_tool: 'deny' },
       }),
     ]);
     vi.mocked(api.updateIntent).mockResolvedValue(makeIntent());
@@ -190,9 +154,9 @@ describe('IntentManagerPage', () => {
 
     await user.click(await screen.findByText('规划方案'));
 
-    // An imported tool name outside the built-in set must stay visible and checked.
-    const customTool = screen.getByLabelText('工具 custom_tool') as HTMLInputElement;
-    expect(customTool.checked).toBe(true);
+    // An imported tool name outside the built-in set must stay visible with its permission.
+    const customTool = screen.getByLabelText('工具 custom_tool') as HTMLSelectElement;
+    expect(customTool.value).toBe('deny');
 
     const description = screen.getByLabelText('描述');
     fireEvent.change(description, { target: { value: '只改描述' } });
@@ -219,26 +183,6 @@ describe('IntentManagerPage', () => {
 
     expect(await screen.findByText(/最后一个启用的意图/)).toBeTruthy();
     expect(api.deleteIntent).toHaveBeenCalledWith('intent-1');
-  });
-
-  it('creates an intent without sending fallback_intent', async () => {
-    vi.mocked(api.listIntentDomains).mockResolvedValue([makeDomain()]);
-    vi.mocked(api.getActiveIntentDomain).mockResolvedValue(makeDomain());
-    vi.mocked(api.listIntents).mockResolvedValue([]);
-    vi.mocked(api.createIntent).mockResolvedValue(makeIntent());
-
-    const user = userEvent.setup();
-    render(<IntentManagerPage />);
-
-    await user.click(await screen.findByRole('button', { name: '新建意图' }));
-    fireEvent.change(screen.getByLabelText('名称'), { target: { value: '写周报' } });
-    await user.click(screen.getByRole('button', { name: '创建' }));
-
-    await waitFor(() => expect(api.createIntent).toHaveBeenCalledTimes(1));
-    const [domainId, payload] = vi.mocked(api.createIntent).mock.calls[0];
-    expect(domainId).toBe('domain-1');
-    expect(payload.name).toBe('写周报');
-    expect(payload).not.toHaveProperty('fallback_intent');
   });
 
   it('sends bound skills and mcp servers on create', async () => {
@@ -287,13 +231,10 @@ describe('IntentManagerPage', () => {
     expect(payload.mcp_servers).toEqual(['linear']);
   });
 
-  it('does not render a fallback intent control in the intent editor', async () => {
+  it('does not render obsolete intent fields in the intent editor', async () => {
     vi.mocked(api.listIntentDomains).mockResolvedValue([makeDomain()]);
     vi.mocked(api.getActiveIntentDomain).mockResolvedValue(makeDomain());
-    vi.mocked(api.listIntents).mockResolvedValue([
-      makeIntent({ id: 'intent-1', name: '规划方案', fallback_intent: 'intent-2' }),
-      makeIntent({ id: 'intent-2', name: '闲聊对话', sort_order: 1 }),
-    ]);
+    vi.mocked(api.listIntents).mockResolvedValue([makeIntent({ name: '规划方案' })]);
 
     const user = userEvent.setup();
     render(<IntentManagerPage />);
@@ -301,59 +242,81 @@ describe('IntentManagerPage', () => {
     await user.click(await screen.findByText('规划方案'));
 
     expect(screen.queryByLabelText('兜底意图')).toBeNull();
-    expect(screen.queryByText('兜底意图')).toBeNull();
-  });
-
-  it('does not render an auto_escalate control in the intent editor', async () => {
-    vi.mocked(api.listIntentDomains).mockResolvedValue([makeDomain()]);
-    vi.mocked(api.getActiveIntentDomain).mockResolvedValue(makeDomain());
-    vi.mocked(api.listIntents).mockResolvedValue([makeIntent({ name: '规划方案' })]);
-
-    const user = userEvent.setup();
-    render(<IntentManagerPage />);
-
-    await user.click(await screen.findByText('规划方案'));
-
+    expect(screen.queryByLabelText('路径')).toBeNull();
     expect(screen.queryByLabelText(/自动升级/i)).toBeNull();
-    expect(screen.queryByText(/auto_escalate/i)).toBeNull();
+    expect(screen.queryByLabelText(/角色/)).toBeNull();
+    expect(screen.queryByText(/旧字段仍生效/)).toBeNull();
+    expect(screen.queryByText(/仅存储/)).toBeNull();
   });
 
-  it('sends role config fields when editing an intent', async () => {
+  it('sends capability package fields when editing an intent', async () => {
     vi.mocked(api.listIntentDomains).mockResolvedValue([makeDomain()]);
     vi.mocked(api.getActiveIntentDomain).mockResolvedValue(makeDomain());
     vi.mocked(api.listIntents).mockResolvedValue([makeIntent({ name: '规划方案' })]);
     vi.mocked(api.updateIntent).mockResolvedValue(makeIntent());
-
-    const user = userEvent.setup();
-    render(<IntentManagerPage />);
-
-    await user.click(await screen.findByText('规划方案'));
-    await user.click(screen.getByLabelText('角色 探查'));
-    fireEvent.change(screen.getByLabelText('模型覆盖'), { target: { value: 'gpt-5' } });
-    fireEvent.change(screen.getByLabelText('轮数上限'), { target: { value: '4' } });
-    await user.click(screen.getByRole('button', { name: '保存' }));
-
-    await waitFor(() => expect(api.updateIntent).toHaveBeenCalledTimes(1));
-    expect(api.updateIntent).toHaveBeenCalledWith('intent-1', {
-      preferred_roles: ['explorer'],
-      model_override: 'gpt-5',
-      budget_cap: 4,
-    });
-  });
-
-  it('shows legacy model fields when the new config is empty', async () => {
-    vi.mocked(api.listIntentDomains).mockResolvedValue([makeDomain()]);
-    vi.mocked(api.getActiveIntentDomain).mockResolvedValue(makeDomain());
-    vi.mocked(api.listIntents).mockResolvedValue([
-      makeIntent({ name: '规划方案', model_id: 'legacy-model', max_iterations: 7 }),
+    vi.mocked(listAgents).mockResolvedValue([
+      {
+        id: 'reviewer',
+        description: '评审子 agent',
+        mode: 'subagent',
+        source: 'builtin',
+        hidden: false,
+        disabled: false,
+      },
     ]);
 
     const user = userEvent.setup();
     render(<IntentManagerPage />);
 
     await user.click(await screen.findByText('规划方案'));
+    await user.selectOptions(screen.getByLabelText('工具 文件系统'), 'allow');
+    fireEvent.change(screen.getByLabelText('提示词附录'), { target: { value: '补充说明' } });
+    await user.selectOptions(await screen.findByLabelText('默认执行子 agent'), 'reviewer');
+    fireEvent.change(screen.getByLabelText('模型覆盖'), { target: { value: 'gpt-5' } });
+    fireEvent.change(screen.getByLabelText('轮数上限'), { target: { value: '4' } });
+    await user.click(screen.getByRole('button', { name: '保存' }));
 
-    expect(screen.getByText(/旧字段仍生效：model_id=legacy-model/)).toBeTruthy();
-    expect(screen.getByText(/max_iterations=7/)).toBeTruthy();
+    await waitFor(() => expect(api.updateIntent).toHaveBeenCalledTimes(1));
+    expect(api.updateIntent).toHaveBeenCalledWith('intent-1', {
+      tool_permissions: { file_system: 'allow' },
+      prompt_appendix: '补充说明',
+      default_subagent: 'reviewer',
+      model_override: 'gpt-5',
+      max_turns: 4,
+    });
+  });
+
+  it('shows capability summary and dangling reference hints on intent cards', async () => {
+    vi.mocked(api.listIntentDomains).mockResolvedValue([makeDomain()]);
+    vi.mocked(api.getActiveIntentDomain).mockResolvedValue(makeDomain());
+    vi.mocked(api.listIntents).mockResolvedValue([
+      makeIntent({
+        id: 'intent-1',
+        name: '规划方案',
+        tool_permissions: { file_system: 'allow' },
+        skills: ['missing-skill'],
+        mcp_servers: ['gone-server'],
+        default_subagent: 'ghost-agent',
+      }),
+    ]);
+    vi.mocked(listInstalledSkills).mockResolvedValue([
+      {
+        name: 'review',
+        description: '',
+        scope: 'global',
+        agents: [],
+        status: 'installed',
+        has_skill_md: true,
+      },
+    ]);
+    vi.mocked(listMcpConnections).mockResolvedValue([]);
+    vi.mocked(listAgents).mockResolvedValue([]);
+
+    render(<IntentManagerPage />);
+
+    expect(await screen.findByText('1 项工具权限 · 1 个技能 · 1 个 MCP')).toBeTruthy();
+    expect(screen.getByText(/技能缺失：missing-skill/)).toBeTruthy();
+    expect(screen.getByText(/MCP 缺失：gone-server/)).toBeTruthy();
+    expect(screen.getByText(/子 agent 缺失：ghost-agent/)).toBeTruthy();
   });
 });

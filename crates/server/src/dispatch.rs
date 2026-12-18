@@ -548,12 +548,6 @@ impl Server {
             methods::INTENT_EXPORT_DOMAIN => {
                 intent_methods::export_intent_domain(&self.state, &request.params).await
             }
-            methods::INTENT_GET_ROUTING_CONFIG => {
-                intent_methods::get_routing_config(&self.state, &request.params).await
-            }
-            methods::INTENT_SET_ROUTING_CONFIG => {
-                intent_methods::set_routing_config(&self.state, &request.params).await
-            }
             methods::INTENT_GET_PENDING_CLARIFICATION => {
                 intent_methods::get_pending_clarification(&self.state, &request.params).await
             }

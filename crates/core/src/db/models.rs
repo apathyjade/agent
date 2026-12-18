@@ -3,6 +3,8 @@
 //! 这些结构体同时用于数据库读写与 IPC 序列化，因此字段名即对外契约：
 //! 重命名会破坏前端与已持久化的数据，只能新增或弃用。
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 /// 虚拟人格：一个有名字、独立系统提示词、记忆与工具配置的身份。
@@ -351,7 +353,8 @@ impl RoleConfig {
 
 /// `intents` 表的记录：领域内的一条具体处理路径。
 ///
-/// `examples` 与 `allowed_tools` 在 SQLite 中以 JSON 文本存储。
+/// 能力包字段映射到历史列名：prompt_appendix → system_prompt_appendix，
+/// model_override → model_id，max_turns → max_iterations。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct IntentRecord {
     pub id: String,
@@ -361,93 +364,37 @@ pub struct IntentRecord {
     pub description: String,
     /// 触发示例句子，落库为 JSON 数组文本。
     pub examples: Vec<String>,
-    /// 关联的工作流标识；空串表示不使用工作流。
-    pub workflow: String,
-    /// 该意图允许调用的工具名列表，落库为 JSON 数组文本。
-    pub allowed_tools: Vec<String>,
-    /// 默认执行 agent；空串表示沿用全局默认。
-    pub default_agent: String,
-    /// 生效范围（如 "global"）；语义由上层定义。
-    pub scope: String,
     /// 是否参与路由。与 [`IntentDomainRecord::is_active`] 不同：
     /// 后者指整个领域被选中，这里指单条意图是否可用。
     pub enabled: bool,
     /// 意图版本号；每次更新由数据库层 +1。
     pub version: i64,
-    /// 分类置信度阈值（0.0–1.0）：判定低于该值时走 `fallback_intent`。
-    pub confidence_threshold: f64,
-    /// 置信度不足时回退到的意图 id；空串表示回退到澄清（clarify）。
-    /// 删除意图时数据库层会清空指向它的引用。
-    pub fallback_intent: String,
-    /// 路由路径标记（如 "fast"）；由上层定义。
-    pub path: String,
-    /// 置信度不足时是否自动升级到更重的处理路径，而不是直接回退。
-    pub auto_escalate: bool,
-    /// 命中该意图时追加到系统提示词末尾的文本。
-    pub system_prompt_appendix: String,
-    /// 该意图指定的模型；空串表示沿用会话模型。
-    pub model_id: String,
-    /// 该意图允许的最大迭代轮数；`None` 表示沿用全局默认。
-    pub max_iterations: Option<usize>,
-    /// 角色偏好与资源上限；与上面的旧字段双读，见 [`IntentRecord::preferred_roles`]。
-    pub role_config: RoleConfig,
+    /// 提示词附录；映射列 system_prompt_appendix。
+    pub prompt_appendix: Option<String>,
+    /// 模型覆盖；映射列 model_id。
+    pub model_override: Option<String>,
+    /// 轮数上限；映射列 max_iterations。
+    pub max_turns: Option<usize>,
+    /// 工具三态权限表；落库为 JSON 对象文本。
+    pub tool_permissions: BTreeMap<String, ToolPermission>,
+    /// 默认执行子 agent；映射列 default_subagent，空串读作 None。
+    pub default_subagent: Option<String>,
     /// 领域内的展示与路由顺序，越小越靠前；读取时按此升序。
     pub sort_order: i64,
     pub created_at: String,
     pub updated_at: String,
 }
 
-impl IntentRecord {
-    /// 工具上限：`allowed_tools` 就是新的 `tool_ceiling`，语义不变。
-    pub fn tool_ceiling(&self) -> &[String] {
-        &self.allowed_tools
-    }
-
-    /// 偏好角色：新配置优先，否则把旧的 `default_agent` 当成单个偏好。
-    pub fn preferred_roles(&self) -> Vec<String> {
-        if !self.role_config.preferred_roles.is_empty() {
-            self.role_config.preferred_roles.clone()
-        } else if self.default_agent.is_empty() {
-            Vec::new()
-        } else {
-            vec![self.default_agent.clone()]
-        }
-    }
-
-    /// 模型覆盖：新配置优先，否则回落到 `model_id`。
-    pub fn model_override(&self) -> Option<&str> {
-        let value = if self.role_config.model_override.is_empty() {
-            self.model_id.as_str()
-        } else {
-            self.role_config.model_override.as_str()
-        };
-        (!value.is_empty()).then_some(value)
-    }
-
-    /// 预算上限：新配置优先，否则回落到 `max_iterations`。
-    pub fn budget_cap(&self) -> Option<usize> {
-        self.role_config.budget_cap.or(self.max_iterations)
-    }
-
-    /// 任务补充说明：新配置优先，否则回落到 `system_prompt_appendix`。
-    pub fn task_appendix(&self) -> &str {
-        if self.role_config.task_appendix.is_empty() {
-            &self.system_prompt_appendix
-        } else {
-            &self.role_config.task_appendix
-        }
-    }
-
-    /// 升级策略：新配置优先，否则把 `auto_escalate` 映射成 `"auto"` / `"none"`。
-    pub fn escalation_policy(&self) -> &str {
-        if !self.role_config.escalation_policy.is_empty() {
-            &self.role_config.escalation_policy
-        } else if self.auto_escalate {
-            "auto"
-        } else {
-            "none"
-        }
-    }
+/// 意图级工具权限的三态取值。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ToolPermission {
+    /// 免确认直接执行。
+    Allow,
+    /// 执行前需要确认。
+    Ask,
+    /// 拒绝执行。
+    Deny,
 }
 
 /// 会话回合日志中的单条记录。
@@ -701,80 +648,5 @@ mod tests {
         );
     }
 
-    /// 构造一条只填旧字段的意图，模拟升级前落库的数据。
-    fn legacy_intent() -> IntentRecord {
-        IntentRecord {
-            id: "intent-a".to_string(),
-            domain_id: "domain-a".to_string(),
-            name: "旧意图".to_string(),
-            description: String::new(),
-            examples: Vec::new(),
-            workflow: String::new(),
-            allowed_tools: vec!["read".to_string()],
-            default_agent: "thinker".to_string(),
-            scope: "global".to_string(),
-            enabled: true,
-            version: 1,
-            confidence_threshold: 0.7,
-            fallback_intent: String::new(),
-            path: "fast".to_string(),
-            auto_escalate: true,
-            system_prompt_appendix: "旧附录".to_string(),
-            model_id: "model-old".to_string(),
-            max_iterations: Some(5),
-            role_config: RoleConfig::default(),
-            sort_order: 0,
-            created_at: "2026-11-05T00:00:00Z".to_string(),
-            updated_at: "2026-11-05T00:00:00Z".to_string(),
-        }
-    }
 
-    #[test]
-    fn role_config_falls_back_to_legacy_columns() {
-        let intent = legacy_intent();
-
-        assert_eq!(intent.preferred_roles(), vec!["thinker".to_string()]);
-        assert_eq!(intent.model_override(), Some("model-old"));
-        assert_eq!(intent.budget_cap(), Some(5));
-        assert_eq!(intent.task_appendix(), "旧附录");
-        assert_eq!(intent.escalation_policy(), "auto");
-        assert_eq!(intent.tool_ceiling(), ["read".to_string()]);
-    }
-
-    #[test]
-    fn role_config_overrides_legacy_columns() {
-        let mut intent = legacy_intent();
-        intent.role_config = RoleConfig {
-            preferred_roles: vec!["editor".to_string(), "reviewer".to_string()],
-            model_override: "model-new".to_string(),
-            budget_cap: Some(3),
-            task_appendix: "新附录".to_string(),
-            escalation_policy: "none".to_string(),
-            ..RoleConfig::default()
-        };
-
-        assert_eq!(
-            intent.preferred_roles(),
-            vec!["editor".to_string(), "reviewer".to_string()]
-        );
-        assert_eq!(intent.model_override(), Some("model-new"));
-        assert_eq!(intent.budget_cap(), Some(3));
-        assert_eq!(intent.task_appendix(), "新附录");
-        // 显式 none 必须胜过旧字段的 auto_escalate = true。
-        assert_eq!(intent.escalation_policy(), "none");
-    }
-
-    #[test]
-    fn empty_legacy_fields_resolve_to_none() {
-        let mut intent = legacy_intent();
-        intent.default_agent = String::new();
-        intent.model_id = String::new();
-        intent.max_iterations = None;
-        intent.auto_escalate = false;
-
-        assert!(intent.preferred_roles().is_empty());
-        assert!(intent.model_override().is_none());
-        assert!(intent.budget_cap().is_none());
-        assert_eq!(intent.escalation_policy(), "none");
-    }
 }

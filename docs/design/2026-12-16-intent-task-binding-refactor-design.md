@@ -1,5 +1,7 @@
 # 意图模块重构：会话持有领域 + 单段产出 + 每任务 1:1 绑意图
 
+> 已被 `docs/design/2026-12-19-intent-capability-package-design.md` 取代（superseded）。
+
 > 状态：待批准
 > 日期：2026-12-16
 > 关联：`docs/design/2026-12-05-intent-tool-binding-design.md`、`docs/design/intent-decomposition-baseline.md`

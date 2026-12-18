@@ -1,6 +1,8 @@
 use chrono::Utc;
 
-use agent_core::db::models::{IntentDomainRecord, IntentRecord, RoleConfig};
+use std::collections::BTreeMap;
+
+use agent_core::db::models::{IntentDomainRecord, IntentRecord, ToolPermission};
 use agent_core::db::repository::Database;
 use agent_core::error::Result;
 
@@ -10,10 +12,17 @@ const DOMAIN_ID: &str = "builtin.software_dev";
 /// 每个数据库最多初始化一次，因此用户删掉的领域不会被重新创建。
 const SEEDED_SETTING: &str = "intent.seeded";
 
-/// 内置「程序开发」领域及其 12 条意图，逐字取自
-/// `docs/design/2026-11-04-intent-management-design.md` §6.3。
+/// 把工具名列表转换为 Allow 权限表，供内置种子使用。
+fn allow_tool_list(names: &[String]) -> BTreeMap<String, ToolPermission> {
+    names
+        .iter()
+        .map(|name| (name.clone(), ToolPermission::Allow))
+        .collect()
+}
+
+/// 内置「程序开发」领域及其 12 条种子意图。
 ///
-/// 描述刻意写成「与相邻意图的区别」：分类器提示词由这些描述生成，
+/// 描述刻意写成「与相邻意图的区别」：它们是意图标签的识别依据，
 /// 因此不能改写成营销式文案。
 pub fn builtin_software_dev() -> (IntentDomainRecord, Vec<IntentRecord>) {
     let now = Utc::now().to_rfc3339();
@@ -29,28 +38,20 @@ pub fn builtin_software_dev() -> (IntentDomainRecord, Vec<IntentRecord>) {
         updated_at: now.clone(),
     };
 
-    // 每条种子意图共享的字段（§6.3：scope 恒为 global，所有意图初始
-    // 版本为 1 且启用，可选调参项保持未设置）。
+    // 每条种子意图共享的字段（初始版本为 1 且启用，可选能力包项保持未设置）。
     let base = IntentRecord {
         id: String::new(),
         domain_id: DOMAIN_ID.to_string(),
         name: String::new(),
         description: String::new(),
         examples: Vec::new(),
-        workflow: String::new(),
-        allowed_tools: Vec::new(),
-        default_agent: String::new(),
-        scope: "global".to_string(),
         enabled: true,
         version: 1,
-        confidence_threshold: 0.0,
-        fallback_intent: String::new(),
-        path: String::new(),
-        auto_escalate: false,
-        system_prompt_appendix: String::new(),
-        model_id: String::new(),
-        max_iterations: None,
-        role_config: RoleConfig::default(),
+        prompt_appendix: None,
+        model_override: None,
+        max_turns: None,
+        tool_permissions: BTreeMap::new(),
+        default_subagent: None,
         sort_order: 0,
         created_at: now.clone(),
         updated_at: now.clone(),
@@ -68,13 +69,8 @@ pub fn builtin_software_dev() -> (IntentDomainRecord, Vec<IntentRecord>) {
                 "分几步做比较好".to_string(),
                 "先把思路理一下再动手".to_string(),
             ],
-            workflow: "planning".to_string(),
-            allowed_tools: vec!["read".to_string(), "search".to_string(), "list".to_string()],
-            default_agent: "thinker".to_string(),
-            path: "deep".to_string(),
-            auto_escalate: true,
-            confidence_threshold: 0.75,
-            fallback_intent: "builtin.software_dev.spec".to_string(),
+            tool_permissions: allow_tool_list(&["read".to_string(), "search".to_string(), "list".to_string()]),
+            default_subagent: Some("thinker".to_string()),
             sort_order: 0,
             ..base.clone()
         },
@@ -89,13 +85,8 @@ pub fn builtin_software_dev() -> (IntentDomainRecord, Vec<IntentRecord>) {
                 "生成需求文档存到 docs 下".to_string(),
                 "把刚才讨论的写成 spec".to_string(),
             ],
-            workflow: "spec_generation".to_string(),
-            allowed_tools: vec!["read".to_string(), "search".to_string(), "list".to_string()],
-            default_agent: "thinker".to_string(),
-            path: "deep".to_string(),
-            auto_escalate: true,
-            confidence_threshold: 0.75,
-            fallback_intent: "builtin.software_dev.plan".to_string(),
+            tool_permissions: allow_tool_list(&["read".to_string(), "search".to_string(), "list".to_string()]),
+            default_subagent: Some("thinker".to_string()),
             sort_order: 10,
             ..base.clone()
         },
@@ -110,13 +101,8 @@ pub fn builtin_software_dev() -> (IntentDomainRecord, Vec<IntentRecord>) {
                 "给设置页加个开关".to_string(),
                 "按这个设计写代码".to_string(),
             ],
-            workflow: "code_change".to_string(),
-            allowed_tools: vec!["read".to_string(), "write".to_string(), "edit".to_string(), "search".to_string(), "list".to_string(), "delete".to_string(), "move".to_string(), "shell".to_string()],
-            default_agent: "code_editor".to_string(),
-            path: "deep".to_string(),
-            auto_escalate: true,
-            confidence_threshold: 0.7,
-            fallback_intent: "builtin.software_dev.plan".to_string(),
+            tool_permissions: allow_tool_list(&["read".to_string(), "write".to_string(), "edit".to_string(), "search".to_string(), "list".to_string(), "delete".to_string(), "move".to_string(), "shell".to_string()]),
+            default_subagent: Some("code_editor".to_string()),
             sort_order: 20,
             ..base.clone()
         },
@@ -131,13 +117,8 @@ pub fn builtin_software_dev() -> (IntentDomainRecord, Vec<IntentRecord>) {
                 "这里偶尔 panic".to_string(),
                 "同样的输入两次结果不一样".to_string(),
             ],
-            workflow: "bug_fix".to_string(),
-            allowed_tools: vec!["read".to_string(), "write".to_string(), "edit".to_string(), "search".to_string(), "list".to_string(), "delete".to_string(), "move".to_string(), "shell".to_string()],
-            default_agent: "code_explorer".to_string(),
-            path: "deep".to_string(),
-            auto_escalate: true,
-            confidence_threshold: 0.75,
-            fallback_intent: "builtin.software_dev.implement".to_string(),
+            tool_permissions: allow_tool_list(&["read".to_string(), "write".to_string(), "edit".to_string(), "search".to_string(), "list".to_string(), "delete".to_string(), "move".to_string(), "shell".to_string()]),
+            default_subagent: Some("code_explorer".to_string()),
             sort_order: 30,
             ..base.clone()
         },
@@ -152,13 +133,8 @@ pub fn builtin_software_dev() -> (IntentDomainRecord, Vec<IntentRecord>) {
                 "补一下边界情况".to_string(),
                 "覆盖率现在多少".to_string(),
             ],
-            workflow: "testing".to_string(),
-            allowed_tools: vec!["read".to_string(), "write".to_string(), "edit".to_string(), "search".to_string(), "list".to_string(), "delete".to_string(), "move".to_string(), "shell".to_string()],
-            default_agent: "code_editor".to_string(),
-            path: "deep".to_string(),
-            auto_escalate: true,
-            confidence_threshold: 0.7,
-            fallback_intent: "builtin.software_dev.implement".to_string(),
+            tool_permissions: allow_tool_list(&["read".to_string(), "write".to_string(), "edit".to_string(), "search".to_string(), "list".to_string(), "delete".to_string(), "move".to_string(), "shell".to_string()]),
+            default_subagent: Some("code_editor".to_string()),
             sort_order: 40,
             ..base.clone()
         },
@@ -173,13 +149,8 @@ pub fn builtin_software_dev() -> (IntentDomainRecord, Vec<IntentRecord>) {
                 "看看有没有隐患".to_string(),
                 "这么写符合项目规范吗".to_string(),
             ],
-            workflow: "review".to_string(),
-            allowed_tools: vec!["read".to_string(), "search".to_string(), "list".to_string()],
-            default_agent: "code_explorer".to_string(),
-            path: "deep".to_string(),
-            auto_escalate: true,
-            confidence_threshold: 0.75,
-            fallback_intent: "builtin.software_dev.explain".to_string(),
+            tool_permissions: allow_tool_list(&["read".to_string(), "search".to_string(), "list".to_string()]),
+            default_subagent: Some("code_explorer".to_string()),
             sort_order: 50,
             ..base.clone()
         },
@@ -194,13 +165,8 @@ pub fn builtin_software_dev() -> (IntentDomainRecord, Vec<IntentRecord>) {
                 "去掉重复代码".to_string(),
                 "换个更清楚的组织方式".to_string(),
             ],
-            workflow: "refactor".to_string(),
-            allowed_tools: vec!["read".to_string(), "write".to_string(), "edit".to_string(), "search".to_string(), "list".to_string(), "delete".to_string(), "move".to_string(), "shell".to_string()],
-            default_agent: "code_editor".to_string(),
-            path: "deep".to_string(),
-            auto_escalate: true,
-            confidence_threshold: 0.7,
-            fallback_intent: "builtin.software_dev.implement".to_string(),
+            tool_permissions: allow_tool_list(&["read".to_string(), "write".to_string(), "edit".to_string(), "search".to_string(), "list".to_string(), "delete".to_string(), "move".to_string(), "shell".to_string()]),
+            default_subagent: Some("code_editor".to_string()),
             sort_order: 60,
             ..base.clone()
         },
@@ -215,13 +181,8 @@ pub fn builtin_software_dev() -> (IntentDomainRecord, Vec<IntentRecord>) {
                 "解释一下这个函数".to_string(),
                 "这个设计为什么这么做".to_string(),
             ],
-            workflow: "explain".to_string(),
-            allowed_tools: vec!["read".to_string(), "search".to_string(), "list".to_string()],
-            default_agent: "thinker".to_string(),
-            path: "fast".to_string(),
-            auto_escalate: false,
-            confidence_threshold: 0.65,
-            fallback_intent: "builtin.software_dev.lookup".to_string(),
+            tool_permissions: allow_tool_list(&["read".to_string(), "search".to_string(), "list".to_string()]),
+            default_subagent: Some("thinker".to_string()),
             sort_order: 70,
             ..base.clone()
         },
@@ -236,13 +197,8 @@ pub fn builtin_software_dev() -> (IntentDomainRecord, Vec<IntentRecord>) {
                 "之前有没有类似实现".to_string(),
                 "这个配置项在哪定义".to_string(),
             ],
-            workflow: "knowledge_query".to_string(),
-            allowed_tools: vec!["read".to_string(), "search".to_string(), "list".to_string()],
-            default_agent: "code_explorer".to_string(),
-            path: "fast".to_string(),
-            auto_escalate: false,
-            confidence_threshold: 0.65,
-            fallback_intent: "builtin.software_dev.explain".to_string(),
+            tool_permissions: allow_tool_list(&["read".to_string(), "search".to_string(), "list".to_string()]),
+            default_subagent: Some("code_explorer".to_string()),
             sort_order: 80,
             ..base.clone()
         },
@@ -257,13 +213,8 @@ pub fn builtin_software_dev() -> (IntentDomainRecord, Vec<IntentRecord>) {
                 "执行这个脚本".to_string(),
                 "跑一下 lint".to_string(),
             ],
-            workflow: "tool_execute".to_string(),
-            allowed_tools: vec!["read".to_string(), "write".to_string(), "edit".to_string(), "search".to_string(), "list".to_string(), "delete".to_string(), "move".to_string(), "shell".to_string()],
-            default_agent: "shell".to_string(),
-            path: "fast".to_string(),
-            auto_escalate: false,
-            confidence_threshold: 0.7,
-            fallback_intent: "builtin.software_dev.implement".to_string(),
+            tool_permissions: allow_tool_list(&["read".to_string(), "write".to_string(), "edit".to_string(), "search".to_string(), "list".to_string(), "delete".to_string(), "move".to_string(), "shell".to_string()]),
+            default_subagent: Some("shell".to_string()),
             sort_order: 90,
             ..base.clone()
         },
@@ -278,14 +229,8 @@ pub fn builtin_software_dev() -> (IntentDomainRecord, Vec<IntentRecord>) {
                 "这个有问题".to_string(),
                 "帮我处理一下".to_string(),
             ],
-            workflow: "clarify".to_string(),
-            allowed_tools: Vec::new(),
-            default_agent: String::new(),
-            path: "fast".to_string(),
-            auto_escalate: false,
-            confidence_threshold: 0.6,
-            // 空 fallback：终止意图，不会绕回自身。
-            fallback_intent: String::new(),
+            tool_permissions: BTreeMap::new(),
+            default_subagent: None,
             sort_order: 100,
             ..base.clone()
         },
@@ -300,14 +245,8 @@ pub fn builtin_software_dev() -> (IntentDomainRecord, Vec<IntentRecord>) {
                 "在吗".to_string(),
                 "随便聊聊".to_string(),
             ],
-            workflow: "chat".to_string(),
-            allowed_tools: Vec::new(),
-            default_agent: String::new(),
-            path: "fast".to_string(),
-            auto_escalate: false,
-            confidence_threshold: 0.6,
-            // 空 fallback：终止意图，不会绕回自身。
-            fallback_intent: String::new(),
+            tool_permissions: BTreeMap::new(),
+            default_subagent: None,
             sort_order: 110,
             ..base.clone()
         },
@@ -416,38 +355,6 @@ mod tests {
         "寒暄、感谢、与项目无关的日常对话。不需要工具，也不应触发任何工程动作。",
     ];
 
-    const EXPECTED_WORKFLOWS: [&str; 12] = [
-        "planning",
-        "spec_generation",
-        "code_change",
-        "bug_fix",
-        "testing",
-        "review",
-        "refactor",
-        "explain",
-        "knowledge_query",
-        "tool_execute",
-        "clarify",
-        "chat",
-    ];
-
-    /// (id 后缀, path, auto_escalate, confidence_threshold, fallback 后缀)
-    /// 直接来自设计文档 §6.3。
-    const EXPECTED_ROUTING: [(&str, &str, bool, f64, &str); 12] = [
-        ("plan", "deep", true, 0.75, "spec"),
-        ("spec", "deep", true, 0.75, "plan"),
-        ("implement", "deep", true, 0.7, "plan"),
-        ("debug", "deep", true, 0.75, "implement"),
-        ("test", "deep", true, 0.7, "implement"),
-        ("review", "deep", true, 0.75, "explain"),
-        ("refactor", "deep", true, 0.7, "implement"),
-        ("explain", "fast", false, 0.65, "lookup"),
-        ("lookup", "fast", false, 0.65, "explain"),
-        ("execute", "fast", false, 0.7, "implement"),
-        ("clarify", "fast", false, 0.6, ""),
-        ("chat", "fast", false, 0.6, ""),
-    ];
-
     /// 构造一条最小的启用意图，id 与领域由调用方指定。
     fn mk_intent(id: &str, domain_id: &str) -> IntentRecord {
         let ts = Utc::now().to_rfc3339();
@@ -457,20 +364,13 @@ mod tests {
             name: id.to_string(),
             description: String::new(),
             examples: Vec::new(),
-            workflow: "chat".to_string(),
-            allowed_tools: Vec::new(),
-            default_agent: String::new(),
-            scope: "global".to_string(),
+            tool_permissions: BTreeMap::new(),
+            default_subagent: None,
             enabled: true,
             version: 1,
-            confidence_threshold: 0.5,
-            fallback_intent: String::new(),
-            path: "fast".to_string(),
-            auto_escalate: false,
-            system_prompt_appendix: String::new(),
-            model_id: String::new(),
-            max_iterations: None,
-            role_config: RoleConfig::default(),
+            prompt_appendix: None,
+            model_override: None,
+            max_turns: None,
             sort_order: 0,
             created_at: ts.clone(),
             updated_at: ts,
@@ -676,7 +576,7 @@ mod tests {
     }
 
     #[test]
-    fn seed_matches_design_document() {
+    fn seed_matches_expected_catalog() {
         let db = Database::new_test().unwrap();
         seed_builtin_intents(&db).unwrap();
 
@@ -685,7 +585,7 @@ mod tests {
         assert_eq!(
             ids,
             EXPECTED_IDS.to_vec(),
-            "意图顺序与数量必须与设计文档 §6.3 一致"
+            "意图顺序与数量必须与种子定义一致"
         );
 
         let expected: BTreeSet<&str> = EXPECTED_IDS.iter().copied().collect();
@@ -695,15 +595,7 @@ mod tests {
         assert_eq!(
             intents.iter().map(|i| i.name.as_str()).collect::<Vec<_>>(),
             EXPECTED_NAMES.to_vec(),
-            "意图名字必须按 §6.3 顺序逐一对应"
-        );
-        assert_eq!(
-            intents
-                .iter()
-                .map(|i| i.workflow.as_str())
-                .collect::<Vec<_>>(),
-            EXPECTED_WORKFLOWS.to_vec(),
-            "workflow 必须按 §6.3 顺序逐一对应"
+            "意图名字必须按种子定义顺序逐一对应"
         );
         assert_eq!(
             intents
@@ -711,7 +603,7 @@ mod tests {
                 .map(|i| i.description.as_str())
                 .collect::<Vec<_>>(),
             EXPECTED_DESCRIPTIONS.to_vec(),
-            "描述是分类提示词的来源，必须按 §6.3 顺序逐字对应"
+            "描述是意图识别的依据，必须按种子定义顺序逐字对应"
         );
 
         for intent in &intents {
@@ -723,11 +615,10 @@ mod tests {
             );
             assert_eq!(intent.examples.len(), 5, "{} 必须有 5 个示例", intent.id);
             assert_eq!(intent.domain_id, DOMAIN, "{} 领域归属错误", intent.id);
-            assert_eq!(intent.scope, "global", "{} scope 错误", intent.id);
             assert!(intent.enabled, "{} 必须启用", intent.id);
             assert_eq!(intent.version, 1, "{} 初始版本应为 1", intent.id);
 
-            for tool in &intent.allowed_tools {
+            for tool in intent.tool_permissions.keys() {
                 assert!(
                     KNOWN_TOOLS.contains(&tool.as_str()),
                     "{} 引用了不存在的工具 {}",
@@ -736,10 +627,10 @@ mod tests {
                 );
             }
             assert!(
-                KNOWN_AGENTS.contains(&intent.default_agent.as_str()),
+                KNOWN_AGENTS.contains(&intent.default_subagent.as_deref().unwrap_or("")),
                 "{} 引用了不存在的 worker {}",
                 intent.id,
-                intent.default_agent
+                intent.default_subagent.as_deref().unwrap_or("")
             );
         }
 
@@ -748,33 +639,5 @@ mod tests {
             intents.iter().map(|i| i.sort_order).collect::<Vec<_>>(),
             (0..12).map(|i| i * 10).collect::<Vec<_>>()
         );
-
-        // 路由字段必须与 §6.3 完全一致。
-        for (intent, (slug, path, auto_escalate, threshold, fallback)) in
-            intents.iter().zip(EXPECTED_ROUTING.iter())
-        {
-            assert_eq!(intent.id, format!("{DOMAIN}.{slug}"), "id 顺序错位");
-            let expected_fallback = if fallback.is_empty() {
-                String::new()
-            } else {
-                format!("{DOMAIN}.{fallback}")
-            };
-            assert_eq!(
-                (
-                    intent.path.as_str(),
-                    intent.auto_escalate,
-                    intent.confidence_threshold,
-                    intent.fallback_intent.as_str(),
-                ),
-                (
-                    *path,
-                    *auto_escalate,
-                    *threshold,
-                    expected_fallback.as_str()
-                ),
-                "{} 的路由字段与 §6.3 不一致",
-                intent.id
-            );
-        }
     }
 }

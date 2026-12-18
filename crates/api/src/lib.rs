@@ -10,6 +10,7 @@ pub mod clarification;
 pub mod config;
 pub mod dag_runner;
 pub mod intent;
+pub mod intent_resolver;
 pub mod lifecycle;
 pub mod mcp;
 pub mod memory;

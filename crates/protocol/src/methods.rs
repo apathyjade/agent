@@ -344,10 +344,6 @@ pub const INTENT_SET_ENABLED: &str = "intent.set_intent_enabled";
 pub const INTENT_IMPORT_DOMAIN: &str = "intent.import_intent_domain";
 /// 导出意图领域。
 pub const INTENT_EXPORT_DOMAIN: &str = "intent.export_intent_domain";
-/// 读取意图路由配置。
-pub const INTENT_GET_ROUTING_CONFIG: &str = "intent.get_routing_config";
-/// 更新意图路由配置。
-pub const INTENT_SET_ROUTING_CONFIG: &str = "intent.set_routing_config";
 /// 读取会话待答澄清。
 pub const INTENT_GET_PENDING_CLARIFICATION: &str = "intent.get_pending_clarification";
 

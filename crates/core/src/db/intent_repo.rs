@@ -5,16 +5,7 @@
 
 use rusqlite::{params, OptionalExtension};
 
-use crate::db::models::{IntentDomainRecord, IntentRecord, RoleConfig};
-
-/// 把角色配置序列化为 JSON；空配置存空串，避免库里出现无意义的默认对象。
-fn role_config_json(config: &RoleConfig) -> Result<String> {
-    if *config == RoleConfig::default() {
-        Ok(String::new())
-    } else {
-        Ok(serde_json::to_string(config)?)
-    }
-}
+use crate::db::models::{IntentDomainRecord, IntentRecord};
 use crate::db::repository::Database;
 use crate::error::{AppError, Result};
 
@@ -121,6 +112,16 @@ impl Database {
             Some(_) => {}
         }
 
+        // 级联清理 resource_scopes：先清该领域下各意图的绑定，再清领域自身绑定。
+        tx.execute(
+            "DELETE FROM resource_scopes WHERE owner_kind = 'intent' \
+             AND owner_id IN (SELECT id FROM intents WHERE domain_id = ?1)",
+            params![id],
+        )?;
+        tx.execute(
+            "DELETE FROM resource_scopes WHERE owner_kind = 'domain' AND owner_id = ?1",
+            params![id],
+        )?;
         tx.execute("DELETE FROM intents WHERE domain_id = ?1", params![id])?;
         // 会话按 id 引用领域，而外键是关闭的，因此引用清理必须与删除处于同一事务。
         Self::clear_intent_domain_references_on(&tx, id)?;
@@ -168,17 +169,17 @@ impl Database {
     }
 
     const INTENT_COLUMNS: &str =
-        "id, domain_id, name, description, examples, workflow, allowed_tools, \
-         default_agent, scope, enabled, version, confidence_threshold, fallback_intent, \
-         path, auto_escalate, system_prompt_appendix, model_id, max_iterations, \
-         sort_order, created_at, updated_at, role_config";
+        "id, domain_id, name, description, examples, enabled, version, \
+         system_prompt_appendix, model_id, max_iterations, tool_permissions, \
+         default_subagent, sort_order, created_at, updated_at";
 
     fn map_intent_row(row: &rusqlite::Row) -> rusqlite::Result<IntentRecord> {
         let examples: String = row.get(4)?;
-        let allowed_tools: String = row.get(6)?;
-        let max_iterations: Option<i64> = row.get(17)?;
-        // 空串与损坏的 JSON 都退化为默认配置，读取方再按旧列回落。
-        let role_config: String = row.get(21)?;
+        let appendix: String = row.get(7)?;
+        let model_override: String = row.get(8)?;
+        let max_turns: Option<i64> = row.get(9)?;
+        let tool_permissions: String = row.get(10)?;
+        let default_subagent: String = row.get(11)?;
         Ok(IntentRecord {
             id: row.get(0)?,
             domain_id: row.get(1)?,
@@ -186,25 +187,19 @@ impl Database {
             description: row.get(3)?,
             // 损坏的 JSON 退化为空列表，而不是 panic。
             examples: serde_json::from_str(&examples).unwrap_or_default(),
-            workflow: row.get(5)?,
-            allowed_tools: serde_json::from_str(&allowed_tools).unwrap_or_default(),
-            default_agent: row.get(7)?,
-            scope: row.get(8)?,
-            enabled: row.get::<_, i64>(9)? != 0,
-            version: row.get(10)?,
-            confidence_threshold: row.get(11)?,
-            fallback_intent: row.get(12)?,
-            path: row.get(13)?,
-            auto_escalate: row.get::<_, i64>(14)? != 0,
-            system_prompt_appendix: row.get(15)?,
-            model_id: row.get(16)?,
-            max_iterations: max_iterations.map(|v| v as usize),
-            role_config: serde_json::from_str(&role_config).unwrap_or_default(),
-            sort_order: row.get(18)?,
-            created_at: row.get(19)?,
-            updated_at: row.get(20)?,
+            enabled: row.get::<_, i64>(5)? != 0,
+            version: row.get(6)?,
+            prompt_appendix: (!appendix.is_empty()).then_some(appendix),
+            model_override: (!model_override.is_empty()).then_some(model_override),
+            max_turns: max_turns.map(|v| v as usize),
+            tool_permissions: serde_json::from_str(&tool_permissions).unwrap_or_default(),
+            default_subagent: (!default_subagent.is_empty()).then_some(default_subagent),
+            sort_order: row.get(12)?,
+            created_at: row.get(13)?,
+            updated_at: row.get(14)?,
         })
     }
+
 
     /// 取领域的全部意图，按 `sort_order` 升序、再按 `name` 升序。
     /// 取领域的全部意图，按 `sort_order` 升序、再按 `name` 升序。
@@ -262,43 +257,35 @@ impl Database {
         Ok(intent)
     }
 
-    /// 插入意图。`examples` 与 `allowed_tools` 序列化为 JSON 文本；
-    /// `name` 在同一领域内唯一，冲突会返回数据库错误。
+    /// 插入意图。示例与工具权限表序列化为 JSON 文本；
+    /// 名称在同一领域内唯一，冲突会返回数据库错误。
     pub fn insert_intent(&self, i: &IntentRecord) -> Result<()> {
         self.conn.execute(
-            "INSERT INTO intents (id, domain_id, name, description, examples, workflow,
-                 allowed_tools, default_agent, scope, enabled, version, confidence_threshold,
-                 fallback_intent, path, auto_escalate, system_prompt_appendix, model_id,
-                 max_iterations, sort_order, created_at, updated_at, role_config)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
-                 ?17, ?18, ?19, ?20, ?21, ?22)",
+            "INSERT INTO intents (id, domain_id, name, description, examples, enabled, version,
+                 system_prompt_appendix, model_id, max_iterations, tool_permissions,
+                 default_subagent, sort_order, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
             params![
                 i.id,
                 i.domain_id,
                 i.name,
                 i.description,
                 serde_json::to_string(&i.examples)?,
-                i.workflow,
-                serde_json::to_string(&i.allowed_tools)?,
-                i.default_agent,
-                i.scope,
                 i.enabled as i32,
                 i.version,
-                i.confidence_threshold,
-                i.fallback_intent,
-                i.path,
-                i.auto_escalate as i32,
-                i.system_prompt_appendix,
-                i.model_id,
-                i.max_iterations.map(|v| v as i64),
+                i.prompt_appendix.as_deref().unwrap_or(""),
+                i.model_override.as_deref().unwrap_or(""),
+                i.max_turns.map(|v| v as i64),
+                serde_json::to_string(&i.tool_permissions)?,
+                i.default_subagent.as_deref().unwrap_or(""),
                 i.sort_order,
                 i.created_at,
                 i.updated_at,
-                role_config_json(&i.role_config)?,
             ],
         )?;
         Ok(())
     }
+
 
     /// 在一个事务内播种领域：写入领域与意图、激活领域，并记录一个标记设置。
     ///
@@ -336,35 +323,26 @@ impl Database {
 
         for i in intents {
             tx.execute(
-                "INSERT INTO intents (id, domain_id, name, description, examples, workflow,
-                     allowed_tools, default_agent, scope, enabled, version, confidence_threshold,
-                     fallback_intent, path, auto_escalate, system_prompt_appendix, model_id,
-                     max_iterations, sort_order, created_at, updated_at, role_config)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
-                     ?17, ?18, ?19, ?20, ?21, ?22)",
+                "INSERT INTO intents (id, domain_id, name, description, examples, enabled, version,
+                     system_prompt_appendix, model_id, max_iterations, tool_permissions,
+                     default_subagent, sort_order, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
                 params![
                     i.id,
                     i.domain_id,
                     i.name,
                     i.description,
                     serde_json::to_string(&i.examples)?,
-                    i.workflow,
-                    serde_json::to_string(&i.allowed_tools)?,
-                    i.default_agent,
-                    i.scope,
                     i.enabled as i32,
                     i.version,
-                    i.confidence_threshold,
-                    i.fallback_intent,
-                    i.path,
-                    i.auto_escalate as i32,
-                    i.system_prompt_appendix,
-                    i.model_id,
-                    i.max_iterations.map(|v| v as i64),
+                    i.prompt_appendix.as_deref().unwrap_or(""),
+                    i.model_override.as_deref().unwrap_or(""),
+                    i.max_turns.map(|v| v as i64),
+                    serde_json::to_string(&i.tool_permissions)?,
+                    i.default_subagent.as_deref().unwrap_or(""),
                     i.sort_order,
                     i.created_at,
                     i.updated_at,
-                    role_config_json(&i.role_config)?,
                 ],
             )?;
         }
@@ -410,35 +388,26 @@ impl Database {
 
         for i in intents {
             tx.execute(
-                "INSERT INTO intents (id, domain_id, name, description, examples, workflow,
-                     allowed_tools, default_agent, scope, enabled, version, confidence_threshold,
-                     fallback_intent, path, auto_escalate, system_prompt_appendix, model_id,
-                     max_iterations, sort_order, created_at, updated_at, role_config)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
-                     ?17, ?18, ?19, ?20, ?21, ?22)",
+                "INSERT INTO intents (id, domain_id, name, description, examples, enabled, version,
+                     system_prompt_appendix, model_id, max_iterations, tool_permissions,
+                     default_subagent, sort_order, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
                 params![
                     i.id,
                     i.domain_id,
                     i.name,
                     i.description,
                     serde_json::to_string(&i.examples)?,
-                    i.workflow,
-                    serde_json::to_string(&i.allowed_tools)?,
-                    i.default_agent,
-                    i.scope,
                     i.enabled as i32,
                     i.version,
-                    i.confidence_threshold,
-                    i.fallback_intent,
-                    i.path,
-                    i.auto_escalate as i32,
-                    i.system_prompt_appendix,
-                    i.model_id,
-                    i.max_iterations.map(|v| v as i64),
+                    i.prompt_appendix.as_deref().unwrap_or(""),
+                    i.model_override.as_deref().unwrap_or(""),
+                    i.max_turns.map(|v| v as i64),
+                    serde_json::to_string(&i.tool_permissions)?,
+                    i.default_subagent.as_deref().unwrap_or(""),
                     i.sort_order,
                     i.created_at,
                     i.updated_at,
-                    role_config_json(&i.role_config)?,
                 ],
             )?;
         }
@@ -471,34 +440,25 @@ impl Database {
         }
 
         let changed = self.conn.execute(
-            "UPDATE intents SET name = ?2, description = ?3, examples = ?4, workflow = ?5,
-                 allowed_tools = ?6, default_agent = ?7, scope = ?8, enabled = ?9,
-                 version = ?10, confidence_threshold = ?11, fallback_intent = ?12, path = ?13,
-                 auto_escalate = ?14, system_prompt_appendix = ?15, model_id = ?16,
-                 max_iterations = ?17, sort_order = ?18, updated_at = ?19,
-                 role_config = ?20
+            "UPDATE intents SET name = ?2, description = ?3, examples = ?4, enabled = ?5,
+                 version = ?6, system_prompt_appendix = ?7, model_id = ?8, max_iterations = ?9,
+                 tool_permissions = ?10, default_subagent = ?11, sort_order = ?12,
+                 updated_at = ?13
              WHERE id = ?1",
             params![
                 i.id,
                 i.name,
                 i.description,
                 serde_json::to_string(&i.examples)?,
-                i.workflow,
-                serde_json::to_string(&i.allowed_tools)?,
-                i.default_agent,
-                i.scope,
                 i.enabled as i32,
                 old_version + 1,
-                i.confidence_threshold,
-                i.fallback_intent,
-                i.path,
-                i.auto_escalate as i32,
-                i.system_prompt_appendix,
-                i.model_id,
-                i.max_iterations.map(|v| v as i64),
+                i.prompt_appendix.as_deref().unwrap_or(""),
+                i.model_override.as_deref().unwrap_or(""),
+                i.max_turns.map(|v| v as i64),
+                serde_json::to_string(&i.tool_permissions)?,
+                i.default_subagent.as_deref().unwrap_or(""),
                 i.sort_order,
                 i.updated_at,
-                role_config_json(&i.role_config)?,
             ],
         )?;
         if changed == 0 {
@@ -508,7 +468,6 @@ impl Database {
     }
 
     /// 删除意图；不允许删除领域内最后一个启用的意图。
-    /// 同一事务内会清空指向它的 `fallback_intent` 引用。
     pub fn delete_intent(&self, id: &str) -> Result<()> {
         let tx = self.conn.unchecked_transaction()?;
 
@@ -530,13 +489,11 @@ impl Database {
             ));
         }
 
-        // 在同一事务内清理入站引用：`fallback_intent` 存的是 id，
-        // 悬空 id 会静默退化为 `clarify`，并在之后无关的编辑中触发命令层校验失败。
+        // 级联清理该意图在 resource_scopes 中的绑定，避免留下孤儿行。
         tx.execute(
-            "UPDATE intents SET fallback_intent = '' WHERE domain_id = ?1 AND fallback_intent = ?2",
-            params![domain_id, id],
+            "DELETE FROM resource_scopes WHERE owner_kind = 'intent' AND owner_id = ?1",
+            params![id],
         )?;
-
         tx.execute("DELETE FROM intents WHERE id = ?1", params![id])?;
         tx.commit()?;
         Ok(())
@@ -611,6 +568,8 @@ impl Database {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::db::models::ToolPermission;
+    use std::collections::BTreeMap;
     use crate::db::models::Session;
 
     /// 固定时间戳，确保测试校验的正是调用方传入的值。
@@ -655,7 +614,7 @@ mod tests {
         let domains = db.count_columns("intent_domains");
         let intents = db.count_columns("intents");
         assert_eq!(domains, 8, "intent_domains 列数不符");
-        assert_eq!(intents, 22, "intents 列数不符");
+        assert_eq!(intents, 24, "intents 列数不符");
     }
 
     #[test]
@@ -743,20 +702,16 @@ mod tests {
             name: name.to_string(),
             description: "测试意图".to_string(),
             examples: vec!["示例一".to_string()],
-            workflow: String::new(),
-            allowed_tools: vec!["read_file".to_string()],
-            default_agent: String::new(),
-            scope: "global".to_string(),
             enabled: true,
             version: 1,
-            confidence_threshold: 0.7,
-            fallback_intent: String::new(),
-            path: "fast".to_string(),
-            auto_escalate: false,
-            system_prompt_appendix: String::new(),
-            model_id: String::new(),
-            max_iterations: None,
-            role_config: RoleConfig::default(),
+            prompt_appendix: None,
+            model_override: None,
+            max_turns: None,
+            tool_permissions: BTreeMap::from([(
+                "read_file".to_string(),
+                ToolPermission::Allow,
+            )]),
+            default_subagent: None,
             sort_order: 0,
             created_at: TEST_TS.to_string(),
             updated_at: TEST_TS.to_string(),
@@ -788,75 +743,6 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec!["intent-b"]
         );
-    }
-
-    #[test]
-    fn deleting_intent_clears_inbound_fallback_references() {
-        let db = Database::new_test().unwrap();
-        db.insert_intent_domain(&mk_domain("ref-domain", "引用领域"))
-            .unwrap();
-
-        let target = mk_intent("target-intent", "ref-domain", "目标意图");
-        let mut referencing = mk_intent("referencing-intent", "ref-domain", "引用意图");
-        referencing.fallback_intent = "target-intent".to_string();
-        let mut unrelated = mk_intent("unrelated-intent", "ref-domain", "无关意图");
-        unrelated.fallback_intent = "referencing-intent".to_string();
-
-        db.insert_intent(&target).unwrap();
-        db.insert_intent(&referencing).unwrap();
-        db.insert_intent(&unrelated).unwrap();
-
-        db.delete_intent("target-intent").unwrap();
-
-        assert!(db.get_intent("target-intent").unwrap().is_none());
-        assert_eq!(
-            db.get_intent("referencing-intent")
-                .unwrap()
-                .unwrap()
-                .fallback_intent,
-            "",
-            "指向被删意图的 fallback 必须被清空"
-        );
-        assert_eq!(
-            db.get_intent("unrelated-intent")
-                .unwrap()
-                .unwrap()
-                .fallback_intent,
-            "referencing-intent",
-            "不指向被删意图的行必须保持不变"
-        );
-    }
-
-    #[test]
-    fn deleting_unreferenced_intent_leaves_other_rows_unchanged() {
-        let db = Database::new_test().unwrap();
-        db.insert_intent_domain(&mk_domain("keep-domain", "保留领域"))
-            .unwrap();
-
-        let spare = mk_intent("spare-intent", "keep-domain", "备用意图");
-        let keeper = mk_intent("keeper-intent", "keep-domain", "保留意图");
-        let mut holder = mk_intent("holder-intent", "keep-domain", "持有意图");
-        holder.fallback_intent = "keeper-intent".to_string();
-
-        db.insert_intent(&spare).unwrap();
-        db.insert_intent(&keeper).unwrap();
-        db.insert_intent(&holder).unwrap();
-
-        db.delete_intent("spare-intent").unwrap();
-
-        let stored_holder = db.get_intent("holder-intent").unwrap().unwrap();
-        assert_eq!(
-            stored_holder.fallback_intent, "keeper-intent",
-            "删除无人引用的意图不得清空其他行的 fallback"
-        );
-        assert_eq!(stored_holder.version, 1, "无关行不得被更新");
-        assert_eq!(stored_holder.updated_at, TEST_TS, "无关行不得被更新");
-        assert!(db
-            .get_intent("keeper-intent")
-            .unwrap()
-            .unwrap()
-            .fallback_intent
-            .is_empty());
     }
 
     #[test]
@@ -994,7 +880,10 @@ mod tests {
         assert_eq!(stored.version, 2, "update_intent 必须写入旧版本 + 1");
         assert_eq!(stored.name, "改名意图");
         assert_eq!(stored.examples, vec!["示例一".to_string()]);
-        assert_eq!(stored.allowed_tools, vec!["read_file".to_string()]);
+        assert_eq!(
+            stored.tool_permissions.get("read_file"),
+            Some(&ToolPermission::Allow)
+        );
     }
 
     #[test]
@@ -1005,7 +894,7 @@ mod tests {
         db.conn
             .execute(
                 "INSERT INTO intents
-                     (id, domain_id, name, examples, allowed_tools, created_at, updated_at)
+                     (id, domain_id, name, examples, tool_permissions, created_at, updated_at)
                  VALUES (?1, ?2, ?3, 'not-json', 'not-json', ?4, ?5)",
                 rusqlite::params![
                     "broken-intent",
@@ -1020,7 +909,7 @@ mod tests {
         let intents = db.list_intents("json-domain").unwrap();
         assert_eq!(intents.len(), 1);
         assert!(intents[0].examples.is_empty());
-        assert!(intents[0].allowed_tools.is_empty());
+        assert!(intents[0].tool_permissions.is_empty());
     }
 
     #[test]
@@ -1151,46 +1040,57 @@ mod tests {
     }
 
     #[test]
-    fn role_config_round_trips_and_defaults_stay_empty() {
+    fn tool_permissions_and_capability_fields_round_trip() {
         let db = Database::new_test().unwrap();
-        db.insert_intent_domain(&mk_domain("role-domain", "角色领域"))
+        db.insert_intent_domain(&mk_domain("cap-domain", "能力领域"))
             .unwrap();
 
-        let mut configured = mk_intent("role-intent", "role-domain", "角色意图");
-        configured.role_config = RoleConfig {
-            preferred_roles: vec!["explorer".to_string()],
-            model_override: "model-x".to_string(),
-            budget_cap: Some(4),
-            task_appendix: "补充".to_string(),
-            escalation_policy: "auto".to_string(),
-            ..RoleConfig::default()
-        };
+        let mut configured = mk_intent("cap-intent", "cap-domain", "能力意图");
+        configured
+            .tool_permissions
+            .insert("read".to_string(), ToolPermission::Allow);
+        configured
+            .tool_permissions
+            .insert("shell".to_string(), ToolPermission::Ask);
+        configured
+            .tool_permissions
+            .insert("delete".to_string(), ToolPermission::Deny);
+        configured.default_subagent = Some("code_editor".to_string());
+        configured.prompt_appendix = Some("补充说明".to_string());
+        configured.model_override = Some("model-x".to_string());
+        configured.max_turns = Some(6);
         db.insert_intent(&configured).unwrap();
 
-        let stored = db.get_intent("role-intent").unwrap().unwrap();
-        assert_eq!(stored.role_config, configured.role_config);
+        let stored = db.get_intent("cap-intent").unwrap().unwrap();
+        assert_eq!(stored.tool_permissions, configured.tool_permissions);
+        assert_eq!(stored.default_subagent.as_deref(), Some("code_editor"));
+        assert_eq!(stored.prompt_appendix.as_deref(), Some("补充说明"));
+        assert_eq!(stored.model_override.as_deref(), Some("model-x"));
+        assert_eq!(stored.max_turns, Some(6));
 
-        // 默认配置必须存空串，读回归零，旧列回落不受影响。
-        let legacy = mk_intent("legacy-intent", "role-domain", "旧意图");
-        db.insert_intent(&legacy).unwrap();
-        let stored = db.get_intent("legacy-intent").unwrap().unwrap();
-        assert_eq!(stored.role_config, RoleConfig::default());
-
-        let raw: String = db
-            .conn
-            .query_row(
-                "SELECT role_config FROM intents WHERE id = ?1",
-                rusqlite::params!["legacy-intent"],
-                |row| row.get(0),
-            )
-            .unwrap();
-        assert!(raw.is_empty(), "默认角色配置必须存空串");
-
-        // 更新路径也要写入角色配置，否则编辑后配置会被丢弃。
         let mut edited = stored.clone();
-        edited.role_config.budget_cap = Some(9);
+        edited
+            .tool_permissions
+            .insert("shell".to_string(), ToolPermission::Deny);
+        edited.tool_permissions.remove("read");
+        edited.default_subagent = None;
+        edited.max_turns = Some(3);
         db.update_intent(&edited).unwrap();
-        let stored = db.get_intent("legacy-intent").unwrap().unwrap();
-        assert_eq!(stored.role_config.budget_cap, Some(9));
+
+        let stored = db.get_intent("cap-intent").unwrap().unwrap();
+        assert_eq!(
+            stored.tool_permissions.get("shell"),
+            Some(&ToolPermission::Deny)
+        );
+        assert!(stored.tool_permissions.get("read").is_none());
+        assert!(stored.default_subagent.is_none());
+        assert_eq!(stored.max_turns, Some(3));
+
+        let mut plain = mk_intent("plain-intent", "cap-domain", "普通意图");
+        plain.tool_permissions.clear();
+        db.insert_intent(&plain).unwrap();
+        let stored = db.get_intent("plain-intent").unwrap().unwrap();
+        assert!(stored.tool_permissions.is_empty());
+        assert!(stored.default_subagent.is_none());
     }
 }

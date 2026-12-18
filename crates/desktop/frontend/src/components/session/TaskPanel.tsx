@@ -1,5 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
+import { listIntentDomains, listIntents } from '../../api/intent';
 import { useStore } from '../../store';
 import type { DagNodeStatus, TaskState, TodoItem } from '../../types';
 
@@ -34,8 +35,47 @@ const DAG_STATUS_CLASS: Record<DagNodeStatus, string> = {
   skipped: 'text-gray-400 dark:text-gray-500 line-through',
 };
 
+/** 解析意图 id 到显示名称；找不到时回退原始 id。 */
+function intentLabel(id: string, names: Record<string, string>): string {
+  return names[id] ?? id;
+}
+
+/** 加载所有领域的意图名称映射；失败时返回空映射，由调用方回退 id。 */
+function useIntentNames(): Record<string, string> {
+  const [names, setNames] = useState<Record<string, string>>({});
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      try {
+        const domains = await listIntentDomains();
+        const groups = await Promise.all(
+          domains.map((domain) => listIntents(domain.id).catch(() => [])),
+        );
+        if (!alive) return;
+        const next: Record<string, string> = {};
+        for (const intents of groups) {
+          for (const intent of intents) next[intent.id] = intent.name;
+        }
+        setNames(next);
+      } catch {
+        // 名称解析失败只影响展示，保留原始 intent_id 回退。
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, []);
+  return names;
+}
+
 /** 线性清单：按数组顺序即执行顺序。 */
-function TodoList({ todos }: { todos: TodoItem[] }) {
+function TodoList({
+  todos,
+  intentNames,
+}: {
+  todos: TodoItem[];
+  intentNames: Record<string, string>;
+}) {
   return (
     <ul className="space-y-1">
       {todos.map((item) => (
@@ -46,7 +86,7 @@ function TodoList({ todos }: { todos: TodoItem[] }) {
           <span className={`text-xs ${STATUS_CLASS[item.status]}`}>{item.content}</span>
           {item.intent_id && (
             <span className="rounded bg-purple-100 dark:bg-purple-900/40 px-1 text-[10px] text-purple-700 dark:text-purple-300 flex-shrink-0">
-              {item.intent_id}
+              {intentLabel(item.intent_id, intentNames)}
             </span>
           )}
         </li>
@@ -55,14 +95,26 @@ function TodoList({ todos }: { todos: TodoItem[] }) {
   );
 }
 
-function TodoView({ todos }: { todos: TodoItem[] }) {
-  return <TodoList todos={todos} />;
+function TodoView({
+  todos,
+  intentNames,
+}: {
+  todos: TodoItem[];
+  intentNames: Record<string, string>;
+}) {
+  return <TodoList todos={todos} intentNames={intentNames} />;
 }
 
 type DagTaskState = Extract<TaskState, { kind: 'dag' }>;
 
 /** 任务图：按依赖关系展示节点状态与输出摘要。 */
-function DagView({ task }: { task: DagTaskState }) {
+function DagView({
+  task,
+  intentNames,
+}: {
+  task: DagTaskState;
+  intentNames: Record<string, string>;
+}) {
   const nodes = task.nodes ?? [];
   const edges = task.edges ?? [];
   return (
@@ -97,7 +149,7 @@ function DagView({ task }: { task: DagTaskState }) {
                 </span>
                 {node.intent_id && (
                   <span className="rounded bg-purple-100 dark:bg-purple-900/40 px-1 text-[10px] text-purple-700 dark:text-purple-300">
-                    {node.intent_id}
+                    {intentLabel(node.intent_id, intentNames)}
                   </span>
                 )}
                 <span className={`text-[11px] break-words ${DAG_STATUS_CLASS[status]}`}>
@@ -135,6 +187,7 @@ function DagView({ task }: { task: DagTaskState }) {
  */
 export function TaskPanel() {
   const task = useStore((s) => s.taskState);
+  const intentNames = useIntentNames();
   const [collapsed, setCollapsed] = useState(false);
   if (!task) return null;
 
@@ -167,9 +220,9 @@ export function TaskPanel() {
           className={`${MAX_BODY_HEIGHT} overflow-y-auto pr-1`}
         >
           {isDag ? (
-            <DagView task={task} />
+            <DagView task={task} intentNames={intentNames} />
           ) : (
-            <TodoView todos={task.todos ?? []} />
+            <TodoView todos={task.todos ?? []} intentNames={intentNames} />
           )}
         </div>
       )}

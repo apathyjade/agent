@@ -3,7 +3,6 @@ import {
   AlertTriangle,
   Check,
   Download,
-  Info,
   Loader2,
   Pencil,
   Plus,
@@ -14,8 +13,11 @@ import {
   X,
 } from 'lucide-react';
 import * as api from '../../api/intent';
-import type { IntentDomainInfo, IntentInfo, IntentInput, RoutingConfig } from '../../api/intent';
+import type { IntentDomainInfo, IntentInfo, IntentInput } from '../../api/intent';
+import type { ToolPermission } from '../../types';
+import { listAgents } from '../../api/agents';
 import { listInstalledSkills, listMcpConnections } from '../../api/management';
+import type { AgentSummary } from '../../types';
 import { ManagerPageLayout } from '../common/ManagerPageLayout';
 
 // ── Constants ──
@@ -28,26 +30,13 @@ const TOOL_OPTIONS = [
   { value: 'run_workflow', label: '运行工作流' },
 ];
 
-const PATH_OPTIONS = [
-  { value: 'fast', label: '快速' },
-  { value: 'deep', label: '深度' },
+/** 工具三态权限选项；空值表示不覆盖，跟随系统默认。 */
+const TOOL_PERMISSION_OPTIONS = [
+  { value: '', label: '跟随系统默认' },
+  { value: 'allow', label: '允许' },
+  { value: 'ask', label: '询问' },
+  { value: 'deny', label: '拒绝' },
 ];
-
-/** 内置角色名必须与 `workers::profile::BUILTIN_PROFILES` 一致。 */
-const ROLE_OPTIONS = [
-  { value: 'planner', label: '规划' },
-  { value: 'explorer', label: '探查' },
-  { value: 'editor', label: '编辑' },
-  { value: 'runner', label: '执行' },
-  { value: 'reviewer', label: '评审' },
-  { value: 'researcher', label: '研究' },
-];
-
-const PATH_LABELS: Record<string, string> = {
-  fast: '快速',
-  deep: '深度',
-  orchestrate: '编排',
-};
 
 // ── Helpers ──
 
@@ -73,6 +62,16 @@ function sameSet(a: string[], b: string[]): boolean {
   if (a.length !== b.length) return false;
   const values = new Set(a);
   return b.every((value) => values.has(value));
+}
+
+/** 比较工具权限表，顺序无关。 */
+function samePermissions(
+  a: Record<string, ToolPermission>,
+  b: Record<string, ToolPermission>,
+): boolean {
+  const keys = Object.keys(a);
+  if (keys.length !== Object.keys(b).length) return false;
+  return keys.every((key) => a[key] === b[key]);
 }
 
 /** Returns false only when the legacy execCommand fallback reports failure. */
@@ -347,12 +346,18 @@ type EditorState = { mode: 'create' } | { mode: 'edit'; intent: IntentInfo };
 function IntentEditorDrawer({
   state,
   domainId,
+  availableSkills,
+  availableServers,
+  agents,
   onClose,
   onSaved,
   onDeleted,
 }: {
   state: EditorState;
   domainId: string;
+  availableSkills: string[];
+  availableServers: string[];
+  agents: AgentSummary[];
   onClose: () => void;
   onSaved: () => Promise<void>;
   onDeleted: () => Promise<void>;
@@ -362,87 +367,61 @@ function IntentEditorDrawer({
   const [name, setName] = useState(editing?.name ?? '');
   const [description, setDescription] = useState(editing?.description ?? '');
   const [examplesText, setExamplesText] = useState((editing?.examples ?? []).join('\n'));
-  const [selectedTools, setSelectedTools] = useState<string[]>(editing?.allowed_tools ?? []);
+  const [enabled, setEnabled] = useState(editing?.enabled ?? true);
+  const [sortOrder, setSortOrder] = useState(String(editing?.sort_order ?? 0));
+  const [toolPermissions, setToolPermissions] = useState<Record<string, ToolPermission>>(
+    editing?.tool_permissions ?? {},
+  );
   const [boundSkills, setBoundSkills] = useState<string[]>(editing?.skills ?? []);
   const [boundServers, setBoundServers] = useState<string[]>(editing?.mcp_servers ?? []);
-  const [installedSkills, setInstalledSkills] = useState<string[]>([]);
-  const [mcpServers, setMcpServers] = useState<string[]>([]);
-  const [path, setPath] = useState(editing?.path === 'deep' ? 'deep' : 'fast');
-  const [threshold, setThreshold] = useState(editing?.confidence_threshold ?? 0.7);
-  const [appendix, setAppendix] = useState(editing?.system_prompt_appendix ?? '');
-  const [preferredRoles, setPreferredRoles] = useState<string[]>(
-    editing?.preferred_roles ?? [],
-  );
+  const [appendix, setAppendix] = useState(editing?.prompt_appendix ?? '');
+  const [defaultSubagent, setDefaultSubagent] = useState(editing?.default_subagent ?? '');
   const [modelOverride, setModelOverride] = useState(editing?.model_override ?? '');
-  const [budgetCap, setBudgetCap] = useState(
-    editing?.budget_cap == null ? '' : String(editing.budget_cap),
+  const [maxTurns, setMaxTurns] = useState(
+    editing?.max_turns == null ? '' : String(editing.max_turns),
   );
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
 
-  // Keep tool names that came in through import even though the picker only
-  // labels the five built-in tools. Unknown values stay visible and removable.
+  // 导入的未知工具名也要保留，避免保存时静默丢掉权限配置。
   const toolOptions = useMemo(() => {
     const known = TOOL_OPTIONS.map((option) => ({ ...option }));
-    const extras = (editing?.allowed_tools ?? [])
+    const extras = Object.keys(editing?.tool_permissions ?? {})
       .filter((value) => !TOOL_OPTIONS.some((option) => option.value === value))
       .map((value) => ({ value, label: value }));
     return [...known, ...extras];
   }, [editing]);
 
-  const toggleTool = (value: string) => {
-    setSelectedTools((prev) =>
-      prev.includes(value) ? prev.filter((item) => item !== value) : [...prev, value],
-    );
+  const setToolPermission = (tool: string, value: string) => {
+    setToolPermissions((prev) => {
+      const next = { ...prev };
+      if (value === 'allow' || value === 'ask' || value === 'deny') {
+        next[tool] = value;
+      } else {
+        delete next[tool];
+      }
+      return next;
+    });
   };
-
-  // Imported role names outside the built-in set stay visible so saving the
-  // form never silently drops them.
-  const roleOptions = useMemo(() => {
-    const known = ROLE_OPTIONS.map((option) => ({ ...option }));
-    const extras = (editing?.preferred_roles ?? [])
-      .filter((value) => !ROLE_OPTIONS.some((option) => option.value === value))
-      .map((value) => ({ value, label: value }));
-    return [...known, ...extras];
-  }, [editing]);
-
-  const toggleRole = (value: string) => {
-    setPreferredRoles((prev) =>
-      prev.includes(value) ? prev.filter((item) => item !== value) : [...prev, value],
-    );
-  };
-
-  // 只有带 SKILL.md 的已安装技能可绑定；被卸载的绑定会在执行期跳过并告警，
-  // 所以这里加载失败只意味着选项为空，不影响保存。
-  useEffect(() => {
-    let alive = true;
-    listInstalledSkills('global')
-      .then((skills) => {
-        if (alive) {
-          setInstalledSkills(skills.filter((skill) => skill.has_skill_md).map((skill) => skill.name));
-        }
-      })
-      .catch(() => undefined);
-    listMcpConnections()
-      .then((connections) => {
-        if (alive) setMcpServers(connections.map((connection) => connection.name));
-      })
-      .catch(() => undefined);
-    return () => {
-      alive = false;
-    };
-  }, []);
 
   // 已绑定但已卸载的技能 / 已移除的服务器仍显示出来，便于取消绑定。
   const skillChoices = useMemo(
-    () => Array.from(new Set([...installedSkills, ...boundSkills])).sort(),
-    [installedSkills, boundSkills],
+    () => Array.from(new Set([...availableSkills, ...boundSkills])).sort(),
+    [availableSkills, boundSkills],
   );
   const serverChoices = useMemo(
-    () => Array.from(new Set([...mcpServers, ...boundServers])).sort(),
-    [mcpServers, boundServers],
+    () => Array.from(new Set([...availableServers, ...boundServers])).sort(),
+    [availableServers, boundServers],
   );
+  const subagentChoices = useMemo(() => {
+    const ids = new Set(agents.map((agent) => agent.id));
+    const choices = agents.map((agent) => ({ id: agent.id, description: agent.description }));
+    if (defaultSubagent && !ids.has(defaultSubagent)) {
+      choices.unshift({ id: defaultSubagent, description: '未找到' });
+    }
+    return choices;
+  }, [agents, defaultSubagent]);
 
   const toggleSkill = (value: string) => {
     setBoundSkills((prev) =>
@@ -461,45 +440,43 @@ function IntentEditorDrawer({
       setFormError('名称不能为空');
       return;
     }
-    const normalizedThreshold = Number.isFinite(threshold)
-      ? Math.min(1, Math.max(0, threshold))
-      : 0.7;
+    const trimmedOrder = sortOrder.trim();
+    const parsedOrder = Number(trimmedOrder === '' ? '0' : trimmedOrder);
+    if (!Number.isInteger(parsedOrder)) {
+      setFormError('排序必须是整数');
+      return;
+    }
     const trimmedModel = modelOverride.trim();
-    const trimmedBudget = budgetCap.trim();
-    const parsedBudget = trimmedBudget === '' ? null : Number(trimmedBudget);
-    if (parsedBudget !== null && (!Number.isInteger(parsedBudget) || parsedBudget < 1)) {
+    const trimmedMaxTurns = maxTurns.trim();
+    const parsedMaxTurns = trimmedMaxTurns === '' ? null : Number(trimmedMaxTurns);
+    if (parsedMaxTurns !== null && (!Number.isInteger(parsedMaxTurns) || parsedMaxTurns < 1)) {
       setFormError('轮数上限必须是正整数');
       return;
     }
     const examples = parseExamples(examplesText);
-    const allowedTools = toolOptions
-      .map((option) => option.value)
-      .filter((value) => selectedTools.includes(value));
-    const roles = roleOptions
-      .map((option) => option.value)
-      .filter((value) => preferredRoles.includes(value));
+    const trimmedSubagent = defaultSubagent.trim();
     setSaving(true);
     setFormError('');
     try {
       if (editing) {
-        // Sparse update: only send the fields the user actually changed.
+        // 稀疏更新：只发送用户真正改动过的字段。
         const patch: IntentInput = {};
         if (name.trim() !== editing.name) patch.name = name.trim();
         if (description !== editing.description) patch.description = description;
         if (!sameList(examples, editing.examples)) patch.examples = examples;
-        if (!sameSet(allowedTools, editing.allowed_tools)) patch.allowed_tools = allowedTools;
+        if (enabled !== editing.enabled) patch.enabled = enabled;
+        if (parsedOrder !== editing.sort_order) patch.sort_order = parsedOrder;
+        if (!samePermissions(toolPermissions, editing.tool_permissions)) {
+          patch.tool_permissions = toolPermissions;
+        }
         if (!sameSet(boundSkills, editing.skills)) patch.skills = boundSkills;
         if (!sameSet(boundServers, editing.mcp_servers)) patch.mcp_servers = boundServers;
-        if (path !== editing.path) patch.path = path;
-        if (normalizedThreshold !== editing.confidence_threshold) {
-          patch.confidence_threshold = normalizedThreshold;
+        if (appendix !== (editing.prompt_appendix ?? '')) patch.prompt_appendix = appendix;
+        if (trimmedSubagent !== (editing.default_subagent ?? '')) {
+          patch.default_subagent = trimmedSubagent;
         }
-        if (appendix !== editing.system_prompt_appendix) {
-          patch.system_prompt_appendix = appendix;
-        }
-        if (!sameSet(roles, editing.preferred_roles)) patch.preferred_roles = roles;
-        if (trimmedModel !== editing.model_override) patch.model_override = trimmedModel;
-        if (parsedBudget !== editing.budget_cap) patch.budget_cap = parsedBudget;
+        if (trimmedModel !== (editing.model_override ?? '')) patch.model_override = trimmedModel;
+        if (parsedMaxTurns !== (editing.max_turns ?? null)) patch.max_turns = parsedMaxTurns;
         if (Object.keys(patch).length > 0) {
           await api.updateIntent(editing.id, patch);
           await onSaved();
@@ -509,15 +486,15 @@ function IntentEditorDrawer({
           name: name.trim(),
           description,
           examples,
-          allowed_tools: allowedTools,
+          enabled,
+          sort_order: parsedOrder,
+          tool_permissions: toolPermissions,
           skills: boundSkills,
           mcp_servers: boundServers,
-          path,
-          confidence_threshold: normalizedThreshold,
-          system_prompt_appendix: appendix,
-          preferred_roles: roles,
+          prompt_appendix: appendix,
+          default_subagent: trimmedSubagent,
           model_override: trimmedModel,
-          budget_cap: parsedBudget,
+          max_turns: parsedMaxTurns,
         });
         await onSaved();
       }
@@ -569,296 +546,268 @@ function IntentEditorDrawer({
         </button>
       </div>
 
-      <div className="flex-1 overflow-y-auto p-5 space-y-4">
+      <div className="flex-1 overflow-y-auto p-5 space-y-5">
         {formError && (
           <div className="flex items-start gap-2 p-3 text-sm text-red-600 bg-red-50 dark:bg-red-900/20 dark:text-red-400 rounded-lg">
             <AlertTriangle size={14} className="flex-shrink-0 mt-0.5" /> <span>{formError}</span>
           </div>
         )}
 
-        <div>
-          <label className={labelClass}>名称 *</label>
-          <input
-            value={name}
-            aria-label="名称"
-            onChange={(e) => setName(e.target.value)}
-            className={inputClass}
-          />
-        </div>
-
-        <div>
-          <label className={labelClass}>描述</label>
-          <textarea
-            value={description}
-            aria-label="描述"
-            onChange={(e) => setDescription(e.target.value)}
-            rows={3}
-            placeholder="分类器的主要依据，写清与相邻意图的区别"
-            className={`${inputClass} resize-none`}
-          />
-        </div>
-
-        <div>
-          <label className={labelClass}>示例（每行一条）</label>
-          <textarea
-            value={examplesText}
-            aria-label="示例"
-            onChange={(e) => setExamplesText(e.target.value)}
-            rows={4}
-            placeholder={'帮我做个登录页\n把这个需求拆一下'}
-            className={`${inputClass} resize-none`}
-          />
-        </div>
-
-        <div>
-          <label className={labelClass}>工具权限（勾选免确认，未勾选需确认）</label>
-          <div className="grid grid-cols-2 gap-2">
-            {toolOptions.map((option) => {
-              const checked = selectedTools.includes(option.value);
-              return (
-                <label
-                  key={option.value}
-                  className={`flex items-center gap-2 px-2.5 py-1.5 rounded-lg border cursor-pointer transition-colors ${
-                    checked
-                      ? 'border-purple-200 dark:border-purple-800 bg-purple-50 dark:bg-purple-900/20'
-                      : 'border-gray-200 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-700/50'
-                  }`}
-                >
-                  <input
-                    type="checkbox"
-                    checked={checked}
-                    aria-label={`工具 ${option.label}`}
-                    onChange={() => toggleTool(option.value)}
-                    className="rounded border-gray-300 dark:border-gray-600"
-                  />
-                  <span className="text-xs text-gray-700 dark:text-gray-200 truncate">
-                    {option.label}
-                  </span>
-                  <code className="text-[10px] text-gray-400 dark:text-gray-500 ml-auto">
-                    {option.value}
-                  </code>
-                </label>
-              );
-            })}
+        <section className="space-y-3">
+          <div className="flex items-center gap-2 text-xs font-semibold text-gray-700 dark:text-gray-200">
+            <span className="w-5 h-5 rounded-md bg-purple-100 dark:bg-purple-900/40 text-purple-600 dark:text-purple-300 flex items-center justify-center text-[10px]">
+              1
+            </span>
+            识别
           </div>
-        </div>
-
-        <div>
-          <label className={labelClass}>绑定技能（执行时注入 SKILL.md）</label>
-          {skillChoices.length === 0 ? (
-            <p className="text-[11px] text-gray-400 dark:text-gray-500">
-              暂无已安装技能；先在「技能管理」里安装后再绑定。
-            </p>
-          ) : (
-            <div className="grid grid-cols-2 gap-2">
-              {skillChoices.map((value) => {
-                const checked = boundSkills.includes(value);
-                return (
-                  <label
-                    key={value}
-                    className={`flex items-center gap-2 px-2.5 py-1.5 rounded-lg border cursor-pointer transition-colors ${
-                      checked
-                        ? 'border-purple-200 dark:border-purple-800 bg-purple-50 dark:bg-purple-900/20'
-                        : 'border-gray-200 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-700/50'
-                    }`}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={checked}
-                      aria-label={`技能 ${value}`}
-                      onChange={() => toggleSkill(value)}
-                      className="rounded border-gray-300 dark:border-gray-600"
-                    />
-                    <span className="text-xs text-gray-700 dark:text-gray-200 truncate">
-                      {value}
-                    </span>
-                  </label>
-                );
-              })}
-            </div>
-          )}
-          <p className="text-[11px] text-gray-400 dark:text-gray-500 mt-1">
-            只绑定已安装技能；绑定后若被卸载，执行时跳过并告警，不阻断任务。
+          <p className="text-[11px] text-gray-400 dark:text-gray-500">
+            模型只根据名称、描述、示例与本领域其他意图区分归类；提示词附录命中后才注入执行。
           </p>
-        </div>
 
-        <div>
-          <label className={labelClass}>MCP 服务器</label>
-          {serverChoices.length === 0 ? (
-            <p className="text-[11px] text-gray-400 dark:text-gray-500">
-              暂无 MCP 服务器；先在「MCP 管理」里连接。
-            </p>
-          ) : (
-            <div className="grid grid-cols-2 gap-2">
-              {serverChoices.map((value) => {
-                const checked = boundServers.includes(value);
-                return (
-                  <label
-                    key={value}
-                    className={`flex items-center gap-2 px-2.5 py-1.5 rounded-lg border cursor-pointer transition-colors ${
-                      checked
-                        ? 'border-purple-200 dark:border-purple-800 bg-purple-50 dark:bg-purple-900/20'
-                        : 'border-gray-200 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-700/50'
-                    }`}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={checked}
-                      aria-label={`服务器 ${value}`}
-                      onChange={() => toggleServer(value)}
-                      className="rounded border-gray-300 dark:border-gray-600"
-                    />
-                    <span className="text-xs text-gray-700 dark:text-gray-200 truncate">
-                      {value}
-                    </span>
-                  </label>
-                );
-              })}
-            </div>
-          )}
-          <p className="text-[11px] text-gray-400 dark:text-gray-500 mt-1">
-            空表示不按服务器收窄；作用域只收窄工具，不放宽。
-          </p>
-        </div>
-
-        <div>
-          <label className={labelClass}>角色（按职责收窄工具与轮数）</label>
-          <div className="grid grid-cols-3 gap-2">
-            {roleOptions.map((option) => {
-              const checked = preferredRoles.includes(option.value);
-              return (
-                <label
-                  key={option.value}
-                  className={`flex items-center gap-2 px-2.5 py-1.5 rounded-lg border cursor-pointer transition-colors ${
-                    checked
-                      ? 'border-purple-200 dark:border-purple-800 bg-purple-50 dark:bg-purple-900/20'
-                      : 'border-gray-200 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-700/50'
-                  }`}
-                >
-                  <input
-                    type="checkbox"
-                    checked={checked}
-                    aria-label={`角色 ${option.label}`}
-                    onChange={() => toggleRole(option.value)}
-                    className="rounded border-gray-300 dark:border-gray-600"
-                  />
-                  <span className="text-xs text-gray-700 dark:text-gray-200 truncate">
-                    {option.label}
-                  </span>
-                  <code className="text-[10px] text-gray-400 dark:text-gray-500 ml-auto">
-                    {option.value}
-                  </code>
-                </label>
-              );
-            })}
-          </div>
-          <p className="text-[11px] text-gray-400 dark:text-gray-500 mt-1">
-            角色工具集与意图、会话上限取交集；空交集按「无工具」执行并记警告。
-          </p>
-          {editing && (editing.model_id !== '' || editing.max_iterations !== null) && (
-            <p className="text-[11px] text-amber-600 dark:text-amber-400 mt-1">
-              旧字段仍生效：model_id={editing.model_id || '—'} · max_iterations=
-              {editing.max_iterations ?? '—'}；填写新字段后以新值为准。
-            </p>
-          )}
-        </div>
-
-        <div className="grid grid-cols-2 gap-4">
           <div>
-            <label className={labelClass}>路径</label>
+            <label className={labelClass}>名称 *</label>
+            <input
+              value={name}
+              aria-label="名称"
+              onChange={(e) => setName(e.target.value)}
+              className={inputClass}
+            />
+          </div>
+
+          <div>
+            <label className={labelClass}>描述</label>
+            <textarea
+              value={description}
+              aria-label="描述"
+              onChange={(e) => setDescription(e.target.value)}
+              rows={3}
+              placeholder="分类器的主要依据，写清与相邻意图的区别"
+              className={`${inputClass} resize-none`}
+            />
+          </div>
+
+          <div>
+            <label className={labelClass}>示例（每行一条）</label>
+            <textarea
+              value={examplesText}
+              aria-label="示例"
+              onChange={(e) => setExamplesText(e.target.value)}
+              rows={4}
+              placeholder={'帮我做个登录页\n把这个需求拆一下'}
+              className={`${inputClass} resize-none`}
+            />
+          </div>
+
+          <div className="grid grid-cols-2 gap-4 items-end">
+            <label className="flex items-center gap-2 px-2.5 py-2 rounded-lg border border-gray-200 dark:border-gray-600 text-xs text-gray-700 dark:text-gray-200 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={enabled}
+                aria-label="启用"
+                onChange={(e) => setEnabled(e.target.checked)}
+                className="rounded border-gray-300 dark:border-gray-600"
+              />
+              启用
+            </label>
+            <div>
+              <label className={labelClass}>排序</label>
+              <input
+                type="number"
+                step={1}
+                value={sortOrder}
+                aria-label="排序"
+                onChange={(e) => setSortOrder(e.target.value)}
+                className={inputClass}
+              />
+            </div>
+          </div>
+        </section>
+
+        <section className="space-y-4 border-t border-gray-100 dark:border-gray-700 pt-4">
+          <div className="flex items-center gap-2 text-xs font-semibold text-gray-700 dark:text-gray-200">
+            <span className="w-5 h-5 rounded-md bg-purple-100 dark:bg-purple-900/40 text-purple-600 dark:text-purple-300 flex items-center justify-center text-[10px]">
+              2
+            </span>
+            能力包
+          </div>
+
+          <div>
+            <label className={labelClass}>工具权限（未配置时跟随系统默认）</label>
+            <div className="space-y-2">
+              {toolOptions.map((option) => (
+                <div
+                  key={option.value}
+                  className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg border border-gray-200 dark:border-gray-600"
+                >
+                  <span className="flex-1 min-w-0 text-xs text-gray-700 dark:text-gray-200 truncate">
+                    {option.label}
+                    <code className="text-[10px] text-gray-400 dark:text-gray-500 ml-1.5">
+                      {option.value}
+                    </code>
+                  </span>
+                  <select
+                    aria-label={`工具 ${option.label}`}
+                    value={toolPermissions[option.value] ?? ''}
+                    onChange={(e) => setToolPermission(option.value, e.target.value)}
+                    className={`${inputClass} w-36 flex-shrink-0`}
+                  >
+                    {TOOL_PERMISSION_OPTIONS.map((permission) => (
+                      <option key={permission.value} value={permission.value}>
+                        {permission.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              ))}
+            </div>
+            <p className="text-[11px] text-gray-400 dark:text-gray-500 mt-1">
+              未配置即不覆盖系统默认；仅显式选择「允许 / 询问 / 拒绝」时按意图收窄。
+            </p>
+          </div>
+
+          <div>
+            <label className={labelClass}>绑定技能（命中后只注入已勾选技能）</label>
+            {skillChoices.length === 0 ? (
+              <p className="text-[11px] text-gray-400 dark:text-gray-500">
+                暂无已安装技能；先在「技能管理」里安装后再绑定。
+              </p>
+            ) : (
+              <div className="grid grid-cols-2 gap-2">
+                {skillChoices.map((value) => {
+                  const checked = boundSkills.includes(value);
+                  return (
+                    <label
+                      key={value}
+                      className={`flex items-center gap-2 px-2.5 py-1.5 rounded-lg border cursor-pointer transition-colors ${
+                        checked
+                          ? 'border-purple-200 dark:border-purple-800 bg-purple-50 dark:bg-purple-900/20'
+                          : 'border-gray-200 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-700/50'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        aria-label={`技能 ${value}`}
+                        onChange={() => toggleSkill(value)}
+                        className="rounded border-gray-300 dark:border-gray-600"
+                      />
+                      <span className="text-xs text-gray-700 dark:text-gray-200 truncate">
+                        {value}
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+            )}
+            <p className="text-[11px] text-gray-400 dark:text-gray-500 mt-1">
+              未绑定技能时沿用默认行为；绑定后若被卸载，执行时跳过并告警，不阻断任务。
+            </p>
+          </div>
+
+          <div>
+            <label className={labelClass}>MCP 服务器</label>
+            {serverChoices.length === 0 ? (
+              <p className="text-[11px] text-gray-400 dark:text-gray-500">
+                暂无 MCP 服务器；先在「MCP 管理」里连接。
+              </p>
+            ) : (
+              <div className="grid grid-cols-2 gap-2">
+                {serverChoices.map((value) => {
+                  const checked = boundServers.includes(value);
+                  return (
+                    <label
+                      key={value}
+                      className={`flex items-center gap-2 px-2.5 py-1.5 rounded-lg border cursor-pointer transition-colors ${
+                        checked
+                          ? 'border-purple-200 dark:border-purple-800 bg-purple-50 dark:bg-purple-900/20'
+                          : 'border-gray-200 dark:border-gray-600 hover:bg-gray-50 dark:hover:bg-gray-700/50'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        aria-label={`服务器 ${value}`}
+                        onChange={() => toggleServer(value)}
+                        className="rounded border-gray-300 dark:border-gray-600"
+                      />
+                      <span className="text-xs text-gray-700 dark:text-gray-200 truncate">
+                        {value}
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+            )}
+            <p className="text-[11px] text-gray-400 dark:text-gray-500 mt-1">
+              空表示不按服务器收窄；作用域只收窄工具，不放宽。
+            </p>
+          </div>
+
+          <div>
+            <label className={labelClass}>提示词附录</label>
+            <textarea
+              value={appendix}
+              aria-label="提示词附录"
+              onChange={(e) => setAppendix(e.target.value)}
+              rows={3}
+              placeholder="命中该意图后追加到执行提示词末尾的内容"
+              className={`${inputClass} resize-none font-mono text-xs`}
+            />
+          </div>
+
+          <div>
+            <label className={labelClass}>默认执行子 agent</label>
             <select
-              value={path}
-              aria-label="路径"
-              onChange={(e) => setPath(e.target.value)}
+              aria-label="默认执行子 agent"
+              value={defaultSubagent}
+              onChange={(e) => setDefaultSubagent(e.target.value)}
               className={inputClass}
             >
-              {PATH_OPTIONS.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.label}（{option.value}）
+              <option value="">沿用现有选择（不覆盖）</option>
+              {subagentChoices.map((agent) => (
+                <option key={agent.id} value={agent.id}>
+                  {agent.id}
+                  {agent.description ? ` — ${agent.description}` : ''}
                 </option>
               ))}
             </select>
-          </div>
-          <div>
-            <label className={labelClass}>LLM 置信度阈值（0–1）</label>
-            <input
-              type="number"
-              min={0}
-              max={1}
-              step={0.05}
-              value={threshold}
-              aria-label="LLM 置信度阈值"
-              onChange={(e) => setThreshold(Number(e.target.value))}
-              className={inputClass}
-            />
             <p className="text-[11px] text-gray-400 dark:text-gray-500 mt-1">
-              LLM 重排给出意图时，置信度低于该值视为不确定。
+              留空表示沿用现有子 agent 选择；仅对需要默认执行子 agent 的路径生效。
             </p>
           </div>
-        </div>
 
-        <div className="grid grid-cols-2 gap-4">
-          <div>
-            <label className={labelClass}>模型覆盖</label>
-            <input
-              value={modelOverride}
-              aria-label="模型覆盖"
-              onChange={(e) => setModelOverride(e.target.value)}
-              placeholder={editing?.model_id || '沿用会话模型'}
-              className={`${inputClass} font-mono text-xs`}
-            />
-            <p className="text-[11px] text-gray-400 dark:text-gray-500 mt-1">
-              留空时回落到旧 model_id 或会话模型。
-            </p>
+          <div className="grid grid-cols-2 gap-4">
+            <div>
+              <label className={labelClass}>模型覆盖</label>
+              <input
+                value={modelOverride}
+                aria-label="模型覆盖"
+                onChange={(e) => setModelOverride(e.target.value)}
+                placeholder="沿用会话模型"
+                className={`${inputClass} font-mono text-xs`}
+              />
+              <p className="text-[11px] text-gray-400 dark:text-gray-500 mt-1">
+                留空时沿用会话模型。
+              </p>
+            </div>
+            <div>
+              <label className={labelClass}>轮数上限</label>
+              <input
+                type="number"
+                min={1}
+                step={1}
+                value={maxTurns}
+                aria-label="轮数上限"
+                onChange={(e) => setMaxTurns(e.target.value)}
+                placeholder="沿用默认"
+                className={inputClass}
+              />
+              <p className="text-[11px] text-gray-400 dark:text-gray-500 mt-1">
+                留空时沿用默认轮数上限。
+              </p>
+            </div>
           </div>
-          <div>
-            <label className={labelClass}>轮数上限</label>
-            <input
-              type="number"
-              min={1}
-              step={1}
-              value={budgetCap}
-              aria-label="轮数上限"
-              onChange={(e) => setBudgetCap(e.target.value)}
-              placeholder={editing?.max_iterations == null ? '默认' : String(editing.max_iterations)}
-              className={inputClass}
-            />
-            <p className="text-[11px] text-gray-400 dark:text-gray-500 mt-1">
-              与所选角色的轮数上限取较小值。
-            </p>
-          </div>
-        </div>
-
-        <div>
-          <label className={labelClass}>系统提示词附录</label>
-          <textarea
-            value={appendix}
-            aria-label="系统提示词附录"
-            onChange={(e) => setAppendix(e.target.value)}
-            rows={3}
-            placeholder="追加到该意图系统提示词末尾的内容"
-            className={`${inputClass} resize-none font-mono text-xs`}
-          />
-        </div>
-
-        <div className="rounded-lg border border-dashed border-gray-200 dark:border-gray-700 p-3 space-y-2">
-          <div className="flex items-center gap-1.5 text-xs font-medium text-gray-500 dark:text-gray-400">
-            <Info size={12} /> 仅存储字段（暂不参与路由）
-          </div>
-          <dl className="grid grid-cols-[90px_1fr] gap-x-2 gap-y-1 text-xs">
-            <dt className="text-gray-400 dark:text-gray-500">default_agent</dt>
-            <dd className="font-mono text-gray-600 dark:text-gray-300 truncate">
-              {editing?.default_agent || '—'}
-            </dd>
-            <dt className="text-gray-400 dark:text-gray-500">scope</dt>
-            <dd className="font-mono text-gray-600 dark:text-gray-300 truncate">
-              {editing?.scope || '—'}
-            </dd>
-          </dl>
-          <p className="text-[11px] text-gray-400 dark:text-gray-500">
-            `workflow` 已进入路由与计划步骤；这两个字段本次仅存储，驱动子 agent 与资源收窄留到后续版本。
-          </p>
-        </div>
+        </section>
       </div>
 
       <div className="px-5 py-3 border-t border-gray-100 dark:border-gray-700 flex items-center justify-between gap-3">
@@ -914,6 +863,7 @@ function IntentEditorDrawer({
   );
 }
 
+
 // ── Main page ──
 
 export function IntentManagerPage() {
@@ -928,8 +878,9 @@ export function IntentManagerPage() {
   const [deleteTarget, setDeleteTarget] = useState<IntentDomainInfo | null>(null);
   const [editor, setEditor] = useState<EditorState | null>(null);
   const [copied, setCopied] = useState(false);
-  const [routing, setRouting] = useState<RoutingConfig | null>(null);
-  const [routingSaving, setRoutingSaving] = useState(false);
+  const [availableSkills, setAvailableSkills] = useState<string[]>([]);
+  const [availableServers, setAvailableServers] = useState<string[]>([]);
+  const [agents, setAgents] = useState<AgentSummary[]>([]);
 
   const loadDomainIntents = useCallback(async (domainId: string) => {
     const rows = await api.listIntents(domainId);
@@ -939,19 +890,27 @@ export function IntentManagerPage() {
   const refresh = useCallback(async () => {
     setLoading(true);
     try {
-      const [nextDomains, nextActive] = await Promise.all([
-        api.listIntentDomains(),
-        api.getActiveIntentDomain(),
-      ]);
+      const [nextDomains, nextActive, globalSkills, projectSkills, connections, agentList] =
+        await Promise.all([
+          api.listIntentDomains(),
+          api.getActiveIntentDomain(),
+          listInstalledSkills('global').catch(() => []),
+          listInstalledSkills('project').catch(() => []),
+          listMcpConnections().catch(() => []),
+          listAgents().catch(() => []),
+        ]);
       setDomains(nextDomains);
       setActiveDomain(nextActive);
-      try {
-        const nextRouting = await api.getRoutingConfig();
-        setRouting(nextRouting);
-      } catch (err) {
-        // 路由配置读取失败不阻塞领域/意图加载。
-        console.error('Failed to load routing config:', err);
-      }
+      setAvailableSkills(
+        Array.from(
+          new Set([
+            ...globalSkills.map((skill) => skill.name),
+            ...projectSkills.map((skill) => skill.name),
+          ]),
+        ),
+      );
+      setAvailableServers(connections.map((connection) => connection.name));
+      setAgents(agentList);
       if (nextActive) {
         await loadDomainIntents(nextActive.id);
       } else {
@@ -1040,20 +999,6 @@ export function IntentManagerPage() {
     }
   };
 
-  const handleSaveRouting = async () => {
-    if (!routing) return;
-    setRoutingSaving(true);
-    setError('');
-    try {
-      const next = await api.setRoutingConfig(routing);
-      setRouting(next);
-    } catch (err) {
-      setError(`保存路由配置失败：${errText(err)}`);
-    } finally {
-      setRoutingSaving(false);
-    }
-  };
-
   const sortedIntents = useMemo(
     () => [...intents].sort((a, b) => a.sort_order - b.sort_order),
     [intents],
@@ -1098,86 +1043,6 @@ export function IntentManagerPage() {
             >
               <X size={14} />
             </button>
-          </div>
-        )}
-
-        {routing && (
-          <div className="flex-shrink-0 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 px-4 py-3">
-            <div className="flex items-center gap-2 mb-2">
-              <span className="text-sm font-semibold text-gray-800 dark:text-gray-100">路由模式</span>
-              <span className="text-[11px] text-gray-400 dark:text-gray-500">
-                控制每轮消息的意图识别行为
-              </span>
-            </div>
-            <div className="flex flex-wrap items-end gap-4">
-              <label className="flex items-center gap-2 text-xs text-gray-600 dark:text-gray-300">
-                <input
-                  type="checkbox"
-                  aria-label="每轮自动路由"
-                  checked={routing.per_turn_routing}
-                  onChange={(e) =>
-                    setRouting({ ...routing, per_turn_routing: e.target.checked })
-                  }
-                  className="rounded border-gray-300 text-purple-500 focus:ring-purple-500"
-                />
-                每轮自动路由
-              </label>
-              <label className="flex items-center gap-2 text-xs text-gray-600 dark:text-gray-300">
-                <input
-                  type="checkbox"
-                  aria-label="编排模式"
-                  checked={routing.orchestrate}
-                  onChange={(e) =>
-                    setRouting({ ...routing, orchestrate: e.target.checked })
-                  }
-                  className="rounded border-gray-300 text-purple-500 focus:ring-purple-500"
-                />
-                编排模式
-              </label>
-              <div className="w-36">
-                <label className={labelClass} htmlFor="routing-clarify-rounds">
-                  澄清最大轮次
-                </label>
-                <input
-                  id="routing-clarify-rounds"
-                  type="number"
-                  min={1}
-                  max={10}
-                  aria-label="澄清最大轮次"
-                  value={routing.clarify_max_rounds}
-                  onChange={(e) =>
-                    setRouting({ ...routing, clarify_max_rounds: Number(e.target.value) })
-                  }
-                  className={inputClass}
-                />
-              </div>
-              <div className="w-40">
-                <label className={labelClass} htmlFor="routing-timeout">
-                  路由超时（毫秒）
-                </label>
-                <input
-                  id="routing-timeout"
-                  type="number"
-                  min={100}
-                  max={60000}
-                  step={100}
-                  aria-label="路由超时（毫秒）"
-                  value={routing.route_timeout_ms}
-                  onChange={(e) =>
-                    setRouting({ ...routing, route_timeout_ms: Number(e.target.value) })
-                  }
-                  className={inputClass}
-                />
-              </div>
-              <button
-                onClick={handleSaveRouting}
-                disabled={routingSaving}
-                className="flex items-center gap-1.5 px-3 py-2 text-xs text-white bg-purple-500 hover:bg-purple-600 rounded-lg disabled:opacity-50"
-              >
-                {routingSaving && <Loader2 size={12} className="animate-spin" />}
-                保存路由配置
-              </button>
-            </div>
           </div>
         )}
 
@@ -1318,6 +1183,29 @@ export function IntentManagerPage() {
                       : intent.enabled
                         ? '停用这个意图'
                         : '启用这个意图';
+                    const toolCount = Object.keys(intent.tool_permissions).length;
+                    const summaryParts = [
+                      toolCount > 0 ? `${toolCount} 项工具权限` : '',
+                      intent.skills.length > 0 ? `${intent.skills.length} 个技能` : '',
+                      intent.mcp_servers.length > 0 ? `${intent.mcp_servers.length} 个 MCP` : '',
+                    ].filter(Boolean);
+                    const summary = summaryParts.join(' · ') || '未配置能力包';
+                    const danglingSkills = intent.skills.filter(
+                      (value) => !availableSkills.includes(value),
+                    );
+                    const danglingServers = intent.mcp_servers.filter(
+                      (value) => !availableServers.includes(value),
+                    );
+                    const danglingSubagent =
+                      intent.default_subagent &&
+                      !agents.some((agent) => agent.id === intent.default_subagent)
+                        ? intent.default_subagent
+                        : null;
+                    const danglingHints = [
+                      danglingSkills.length > 0 ? `技能缺失：${danglingSkills.join('、')}` : '',
+                      danglingServers.length > 0 ? `MCP 缺失：${danglingServers.join('、')}` : '',
+                      danglingSubagent ? `子 agent 缺失：${danglingSubagent}` : '',
+                    ].filter(Boolean);
                     return (
                       <div
                         key={intent.id}
@@ -1341,16 +1229,18 @@ export function IntentManagerPage() {
                           >
                             {intent.name}
                           </span>
-                          <span
-                            title={intent.path}
-                            className={`text-[10px] px-1.5 py-0.5 rounded-full flex-shrink-0 ${
-                              intent.path === 'deep'
-                                ? 'bg-purple-50 dark:bg-purple-900/30 text-purple-600 dark:text-purple-300'
-                                : 'bg-sky-50 dark:bg-sky-900/30 text-sky-600 dark:text-sky-300'
-                            }`}
-                          >
-                            {PATH_LABELS[intent.path] ?? intent.path}
+                          <span className="text-[10px] px-1.5 py-0.5 rounded-full flex-shrink-0 bg-gray-100 dark:bg-gray-700 text-gray-500 dark:text-gray-300">
+                            {summary}
                           </span>
+                          {danglingHints.length > 0 && (
+                            <span
+                              title={danglingHints.join('；')}
+                              className="flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-full flex-shrink-0 bg-amber-50 dark:bg-amber-900/30 text-amber-600 dark:text-amber-400"
+                            >
+                              <AlertTriangle size={10} />
+                              {danglingHints.join('；')}
+                            </span>
+                          )}
                           {intent.description && (
                             <span className="hidden md:inline text-[11px] text-gray-400 dark:text-gray-500 truncate">
                               {intent.description}
@@ -1466,6 +1356,9 @@ export function IntentManagerPage() {
           key={editor.mode === 'edit' ? editor.intent.id : 'create'}
           state={editor}
           domainId={activeDomain.id}
+          availableSkills={availableSkills}
+          availableServers={availableServers}
+          agents={agents}
           onClose={() => setEditor(null)}
           onSaved={async () => {
             await loadDomainIntents(activeDomain.id);

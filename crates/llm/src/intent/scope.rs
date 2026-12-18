@@ -1268,7 +1268,22 @@ mod tests {
 
     #[test]
     fn resolve_matches_intersect_tools_semantics() {
-        use crate::intent::router::intersect_tools;
+        fn intersect_tools(
+            session_tools: Option<Vec<String>>,
+            intent_tools: Option<&Vec<String>>,
+        ) -> Option<Vec<String>> {
+            match (session_tools, intent_tools) {
+                (Some(session), Some(intent)) => Some(
+                    session
+                        .into_iter()
+                        .filter(|tool| intent.contains(tool))
+                        .collect(),
+                ),
+                (None, Some(intent)) => Some(intent.clone()),
+                (Some(session), None) => Some(session),
+                (None, None) => None,
+            }
+        }
 
         let session = vec!["read".to_string(), "write".to_string()];
         let intent = vec!["read".to_string()];

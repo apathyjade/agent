@@ -198,15 +198,7 @@ impl AppState {
             Arc::new(Mutex::new(registry))
         };
 
-        let embedding =
-            build_embedding_service(
-                &models,
-                config
-                    .intent
-                    .embedding_model_id
-                    .as_ref()
-                    .map(|reference| reference.model_id.as_str()),
-            );
+        let embedding = build_embedding_service(&models, None);
         let memory = MemoryManager::new(db_arc.clone(), Some(embedding.clone()));
 
         let persona = PersonaManager::new(db_arc.clone());
@@ -966,8 +958,8 @@ fn embedding_api_key(models: &[ModelConfig]) -> Option<String> {
 /// 构造共享的 embedding 客户端。
 ///
 /// 优先用配置里第一个启用且带 key 的 OpenAI 模型，其次读环境变量。都没有时
-/// 仍然返回一个客户端：记忆召回与意图召回会优雅降级（跳过向量路径），而不是
-/// 让整个应用起不来。
+/// 仍然返回一个客户端：记忆召回会优雅降级（跳过向量路径），而不是让整个应用
+/// 起不来。
 fn build_embedding_service(
     models: &[ModelConfig],
     model_id: Option<&str>,

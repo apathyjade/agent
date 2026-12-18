@@ -63,11 +63,11 @@ describe('intent api', () => {
   });
 
   it('updateIntent keeps explicit nulls so the backend clears a value', async () => {
-    await updateIntent('intent-1', { max_iterations: null, examples: [] });
+    await updateIntent('intent-1', { max_turns: null, examples: [] });
 
     expect(invokeMock).toHaveBeenCalledWith('rpc', {
       method: 'intent.update_intent',
-      params: { id: 'intent-1', intent: { max_iterations: null, examples: [] } },
+      params: { id: 'intent-1', intent: { max_turns: null, examples: [] } },
     });
   });
 

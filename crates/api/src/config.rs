@@ -103,26 +103,6 @@ fn default_enabled() -> bool {
     true
 }
 
-/// 反序列化 `Option<ModelRef>`，兼容旧版裸字符串。
-///
-/// 旧配置里 `classifier_model_id` / `embedding_model_id` 是纯字符串，无法确定
-/// provider；这里转成 `provider` 为空的 `ModelRef`，运行时按模型缓存推断。
-fn de_opt_model_ref<'de, D>(deserializer: D) -> std::result::Result<Option<ModelRef>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    let value = Option::<serde_json::Value>::deserialize(deserializer)?;
-    Ok(match value {
-        None | Some(serde_json::Value::Null) => None,
-        Some(serde_json::Value::String(text)) if !text.trim().is_empty() => Some(ModelRef {
-            provider: String::new(),
-            model_id: text,
-        }),
-        Some(serde_json::Value::String(_)) => None,
-        Some(other) => serde_json::from_value(other).ok(),
-    })
-}
-
 /// 反序列化旧版按模型存储的 `models` 列表。
 ///
 /// v1 配置里的模型条目没有 `client` / `headers` 字段；按 provider id 查预设
@@ -205,9 +185,6 @@ pub struct AppConfig {
     /// Key = 运行时类型字符串（如 "node"），Value = 精确版本（如 "20.18.3"）。
     #[serde(default)]
     pub runtime_defaults: std::collections::HashMap<String, String>,
-    /// 应用级意图路由开关。单个意图的配置存在 `intents` 表里，不在配置文件中。
-    #[serde(default)]
-    pub intent: IntentAppConfig,
     /// 统一回合执行器（TurnHarness）的预算配置。
     #[serde(default)]
     pub harness: HarnessAppConfig,
@@ -219,160 +196,10 @@ pub struct AppConfig {
     pub config_dir: Option<PathBuf>,
 }
 
-/// 应用级意图路由开关。
-///
-/// 这里的值对所有意图生效；单意图覆盖（模型、工具白名单等）在数据库里。
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct IntentAppConfig {
-    /// 总开关：关闭时所有消息都按普通聊天处理，路由完全跳过。
-    #[serde(default = "default_true")]
-    pub enabled: bool,
-    /// 分类使用的模型；`None` 表示沿用默认模型。
-    #[serde(default, deserialize_with = "de_opt_model_ref")]
-    pub classifier_model_id: Option<ModelRef>,
-    /// 意图召回使用的 embedding 模型。`None` 表示
-    /// `text-embedding-3-small`。
-    #[serde(default, deserialize_with = "de_opt_model_ref")]
-    pub embedding_model_id: Option<ModelRef>,
-    /// 已退役：embedding 双阈值不再参与拆解；仅为兼容旧 `config.json` 保留。
-    #[serde(default = "default_embedding_floor")]
-    pub embedding_floor: f32,
-    /// 已退役：仅为兼容旧 `config.json` 保留。
-    #[serde(default = "default_embedding_margin")]
-    pub embedding_margin: f32,
-    /// 已退役：`auto` 模式与领域先验排序加成已移除；仅为兼容旧配置保留。
-    #[serde(default = "default_prior_boost")]
-    pub prior_boost: f32,
-    /// 是否启用意图拆解（沿用原名，默认开启）。
-    #[serde(default = "default_true")]
-    pub llm_rerank_enabled: bool,
-    /// LLM 重排的硬超时（毫秒）。
-    #[serde(default = "default_llm_timeout_ms")]
-    pub llm_timeout_ms: u64,
-    /// LLM 结果置信度偏低时，是否允许执行只读探针。
-    #[serde(default = "default_true")]
-    pub probe_enabled: bool,
-    /// 只读探针的硬超时（毫秒）。
-    #[serde(default = "default_probe_timeout_ms")]
-    pub probe_timeout_ms: u64,
-    /// 已退役：探针不再做二次重排；仅为兼容旧 `config.json` 保留。
-    #[serde(default = "default_second_rerank_min_budget_ms")]
-    pub second_rerank_min_budget_ms: u64,
-    /// 单次路由决策的墙钟总预算（毫秒）。
-    #[serde(default = "default_routing_budget_ms")]
-    pub routing_budget_ms: u64,
-    /// 单回合路由的硬超时（毫秒）；超时按 `Unavailable` 处理。
-    #[serde(default = "default_route_timeout_ms")]
-    pub route_timeout_ms: u64,
-    /// 是否按回合路由（灰度开关）。关闭时不产出回合意图事件，也不生成计划预览。
-    #[serde(default)]
-    pub per_turn_routing: bool,
-    /// 是否启用三级路由中的 `orchestrate`（默认关闭，关闭时行为不变）。
-    #[serde(default)]
-    pub orchestrate: bool,
-    /// 单回合最多允许的澄清轮数。
-    #[serde(default = "default_clarify_max_rounds")]
-    pub clarify_max_rounds: u32,
-}
-
 /// 追加一个不重复的工具名。
 fn push_unique(list: &mut Vec<String>, name: &str) {
     if !list.iter().any(|item| item == name) {
         list.push(name.to_string());
-    }
-}
-
-fn default_embedding_floor() -> f32 {
-    0.55
-}
-
-fn default_embedding_margin() -> f32 {
-    0.05
-}
-
-fn default_prior_boost() -> f32 {
-    0.04
-}
-
-/// 单次 LLM 拆解的默认超时。
-///
-/// 实测慢模型（如 deepseek-v4-pro）的拆解往返在 4s 左右，8s 及以下会周期性
-/// 撞超时并把结果吞成零意图。这里留出足够余量，避免把「模型慢」误判成
-/// 「模型说没有意图」。
-fn default_llm_timeout_ms() -> u64 {
-    20000
-}
-
-fn default_probe_timeout_ms() -> u64 {
-    1500
-}
-
-fn default_second_rerank_min_budget_ms() -> u64 {
-    1200
-}
-
-/// 单次路由的总预算；必须大于 [`default_llm_timeout_ms`]，给探针留空间。
-fn default_routing_budget_ms() -> u64 {
-    25000
-}
-
-/// 单回合路由的硬超时：宁可退回普通聊天，也不要卡住发送。
-fn default_route_timeout_ms() -> u64 {
-    3000
-}
-
-/// 澄清最多问三轮；到上限就按现有信息继续。
-fn default_clarify_max_rounds() -> u32 {
-    3
-}
-
-/// 上一版默认超时：会被旧配置原样写进 `config.json`，加载时迁移掉。
-/// 2500 / 6000 是最早的一版，8000 / 12000 是上一版，都必须能迁移到当前值。
-const LEGACY_LLM_TIMEOUT_MS: [u64; 2] = [2500, 8000];
-const LEGACY_ROUTING_BUDGET_MS: [u64; 2] = [6000, 12000];
-
-impl IntentAppConfig {
-    /// 把历史默认超时迁移到当前默认值。
-    ///
-    /// 旧配置把 2500 / 8000 与 6000 / 12000 固化在文件里，只改 [`Default`] 对
-    /// 已有安装无效。只迁移恰好等于旧默认值的字段：用户显式改过的值保持
-    /// 不变。返回是否发生了迁移，调用方据此决定是否写回磁盘。
-    pub fn migrate_legacy_timeouts(&mut self) -> bool {
-        let mut migrated = false;
-
-        if LEGACY_LLM_TIMEOUT_MS.contains(&self.llm_timeout_ms) {
-            self.llm_timeout_ms = default_llm_timeout_ms();
-            migrated = true;
-        }
-        if LEGACY_ROUTING_BUDGET_MS.contains(&self.routing_budget_ms) {
-            self.routing_budget_ms = default_routing_budget_ms();
-            migrated = true;
-        }
-
-        migrated
-    }
-}
-
-impl Default for IntentAppConfig {
-    fn default() -> Self {
-        Self {
-            enabled: true,
-            classifier_model_id: None,
-            embedding_model_id: None,
-            embedding_floor: default_embedding_floor(),
-            embedding_margin: default_embedding_margin(),
-            prior_boost: default_prior_boost(),
-            llm_rerank_enabled: true,
-            llm_timeout_ms: default_llm_timeout_ms(),
-            probe_enabled: true,
-            probe_timeout_ms: default_probe_timeout_ms(),
-            second_rerank_min_budget_ms: default_second_rerank_min_budget_ms(),
-            routing_budget_ms: default_routing_budget_ms(),
-            route_timeout_ms: default_route_timeout_ms(),
-            per_turn_routing: false,
-            orchestrate: false,
-            clarify_max_rounds: default_clarify_max_rounds(),
-        }
     }
 }
 
@@ -413,10 +240,6 @@ impl HarnessAppConfig {
             wall_time_limit_secs: self.wall_time_limit_secs,
         }
     }
-}
-
-fn default_true() -> bool {
-    true
 }
 
 impl Default for AppConfig {
@@ -475,7 +298,6 @@ impl Default for AppConfig {
             download_proxy: None,
             active_managers: std::collections::HashMap::new(),
             runtime_defaults: std::collections::HashMap::new(),
-            intent: IntentAppConfig::default(),
             harness: HarnessAppConfig::default(),
             config_dir: None,
         }
@@ -541,17 +363,6 @@ impl AppConfig {
                 .map_err(|e| AppError::InvalidInput(e.to_string()))?;
             // `config_dir` 不序列化，反序列化后必须重新注入，否则迁移写回会落到默认目录。
             config.config_dir = Some(config_dir.to_path_buf());
-            if config.intent.migrate_legacy_timeouts() {
-                log::info!(
-                    "config: migrated legacy intent timeouts to llm={}ms budget={}ms",
-                    config.intent.llm_timeout_ms,
-                    config.intent.routing_budget_ms
-                );
-                // 写回失败不影响启动：内存里已经是迁移后的值，下次启动会重试。
-                if let Err(error) = config.save() {
-                    log::warn!("config: failed to persist migrated intent timeouts: {error}");
-                }
-            }
             if config.migrate_legacy_tool_names() {
                 log::info!(
                     "config: migrated legacy tool names to rig-tools: {:?}",
@@ -876,18 +687,8 @@ impl AppConfig {
 
 #[cfg(test)]
 mod tests {
-    use super::{AppConfig, IntentAppConfig, ProviderConfig};
+    use super::{AppConfig, ProviderConfig};
     use agent_llm::catalog::ClientKind;
-
-    #[test]
-    fn intent_config_defaults_are_conservative() {
-        // 灰度默认关闭：升级后行为与旧版本一致，用户显式开启才按回合路由。
-        let cfg: IntentAppConfig = serde_json::from_str("{}").expect("空对象必须能反序列化");
-
-        assert!(!cfg.per_turn_routing);
-        assert_eq!(cfg.clarify_max_rounds, 3);
-        assert_eq!(cfg.route_timeout_ms, 3000);
-    }
 
     #[test]
     fn opencode_go_url_resolves_to_native_client() {
@@ -912,158 +713,25 @@ mod tests {
     }
 
     #[test]
-    fn old_config_json_with_intent_routing_still_loads() {
-        // `intent_routing` 已不存在；`AppConfig` 没有 `deny_unknown_fields`，
-        // 因此这个键必须被忽略，而不是让用户的配置变成启动错误。
-        let json = r#"{
-            "models": [],
-            "enabled_tools": [],
-            "intent_routing": {
-                "enabled": true,
-                "classifier_model_id": null,
-                "intents": { "code": { "auto_escalate": true } }
-            }
-        }"#;
-
-        let config: AppConfig = serde_json::from_str(json).expect("旧配置必须仍然能加载");
-
-        assert!(config.intent.enabled, "缺失的 intent 段必须默认开启");
-        assert_eq!(config.intent.classifier_model_id, None);
-    }
-
-    #[test]
-    fn legacy_routing_fields_are_tolerated_after_retirement() {
-        // embedding 双阈值、prior_boost 与二次重排预算已不再参与决策；
-        // 旧配置里的这些键必须被继续接受，不能让应用起不来。
+    fn legacy_intent_section_is_tolerated() {
+        // `intent` 配置段已随旧路由栈退役；`AppConfig` 没有 `deny_unknown_fields`，
+        // 旧配置里的路由字段必须被忽略，而不是让用户的配置变成启动错误。
         let json = r#"{
             "models": [],
             "enabled_tools": [],
             "intent": {
-                "embedding_floor": 0.2,
-                "embedding_margin": 0.9,
-                "prior_boost": 0.5,
-                "second_rerank_min_budget_ms": 5
-            }
+                "enabled": true,
+                "classifier_model_id": null,
+                "embedding_model_id": "text-embedding-3-small",
+                "per_turn_routing": true,
+                "orchestrate": false,
+                "route_timeout_ms": 3000
+            },
+            "intent_routing": { "enabled": true }
         }"#;
 
-        let config: AppConfig = serde_json::from_str(json).expect("含已退役字段的旧配置必须能加载");
-
-        assert!(config.intent.enabled);
-        assert_eq!(config.intent.classifier_model_id, None);
-        // 缺失的新字段保持默认值。
-        assert_eq!(config.intent.llm_timeout_ms, 20000);
-        assert_eq!(config.intent.routing_budget_ms, 25000);
-    }
-
-    #[test]
-    fn empty_intent_section_defaults_to_enabled() {
-        let json = r#"{
-            "models": [],
-            "enabled_tools": [],
-            "intent": {}
-        }"#;
-
-        let config: AppConfig = serde_json::from_str(json).expect("intent 段缺省字段必须可加载");
-
-        assert!(config.intent.enabled);
-        assert_eq!(config.intent.classifier_model_id, None);
-    }
-
-    #[test]
-    fn empty_intent_section_uses_routing_defaults() {
-        let json = r#"{
-            "models": [],
-            "enabled_tools": [],
-            "intent": {}
-        }"#;
-
-        let config: AppConfig = serde_json::from_str(json).expect("intent 段缺省字段必须可加载");
-        let intent = config.intent;
-
-        assert_eq!(intent.embedding_model_id, None);
-        assert!((intent.embedding_floor - 0.55).abs() < f32::EPSILON);
-        assert!((intent.embedding_margin - 0.05).abs() < f32::EPSILON);
-        assert!((intent.prior_boost - 0.04).abs() < f32::EPSILON);
-        assert!(intent.llm_rerank_enabled);
-        assert_eq!(intent.llm_timeout_ms, 20000);
-        assert!(intent.probe_enabled);
-        assert_eq!(intent.probe_timeout_ms, 1500);
-        assert_eq!(intent.second_rerank_min_budget_ms, 1200);
-        assert_eq!(intent.routing_budget_ms, 25000);
-    }
-
-    /// 实测慢模型（deepseek-v4-pro）的拆解往返会稳定撞上 8s 超时，被吞成
-    /// 零意图。默认超时必须留出足够余量；总预算还要大于超时，给探针留空间。
-    #[test]
-    fn routing_timeouts_cover_slow_classifier_latency() {
-        let intent = IntentAppConfig::default();
-
-        assert_eq!(intent.llm_timeout_ms, 20000);
-        assert_eq!(intent.routing_budget_ms, 25000);
-        assert!(intent.routing_budget_ms > intent.llm_timeout_ms);
-    }
-
-    #[test]
-    fn router_config_defaults_match_app_config() {
-        let app = IntentAppConfig::default();
-        let router = agent_llm::intent::RouterConfig::default();
-
-        assert_eq!(router.llm_timeout_ms, app.llm_timeout_ms);
-        assert_eq!(router.routing_budget_ms, app.routing_budget_ms);
-    }
-
-    #[test]
-    fn legacy_timeout_defaults_are_migrated() {
-        let mut intent = IntentAppConfig {
-            llm_timeout_ms: 2500,
-            routing_budget_ms: 6000,
-            ..IntentAppConfig::default()
-        };
-
-        assert!(intent.migrate_legacy_timeouts());
-        assert_eq!(intent.llm_timeout_ms, 20000);
-        assert_eq!(intent.routing_budget_ms, 25000);
-    }
-
-    /// 上一版默认值 8000 / 12000 同样会被写进旧 `config.json`，必须一起迁移。
-    #[test]
-    fn immediately_previous_timeout_defaults_are_migrated() {
-        let mut intent = IntentAppConfig {
-            llm_timeout_ms: 8000,
-            routing_budget_ms: 12000,
-            ..IntentAppConfig::default()
-        };
-
-        assert!(intent.migrate_legacy_timeouts());
-        assert_eq!(intent.llm_timeout_ms, 20000);
-        assert_eq!(intent.routing_budget_ms, 25000);
-    }
-
-    #[test]
-    fn custom_timeouts_are_not_migrated() {
-        let mut intent = IntentAppConfig {
-            llm_timeout_ms: 4000,
-            routing_budget_ms: 9000,
-            ..IntentAppConfig::default()
-        };
-
-        assert!(!intent.migrate_legacy_timeouts());
-        assert_eq!(intent.llm_timeout_ms, 4000);
-        assert_eq!(intent.routing_budget_ms, 9000);
-    }
-
-    /// 用户显式调大过超时（如 30000）时必须原样保留，迁移只认旧默认值。
-    #[test]
-    fn explicitly_increased_timeouts_are_preserved() {
-        let mut intent = IntentAppConfig {
-            llm_timeout_ms: 30000,
-            routing_budget_ms: 40000,
-            ..IntentAppConfig::default()
-        };
-
-        assert!(!intent.migrate_legacy_timeouts());
-        assert_eq!(intent.llm_timeout_ms, 30000);
-        assert_eq!(intent.routing_budget_ms, 40000);
+        let config: AppConfig = serde_json::from_str(json).expect("含已退役 intent 段的旧配置必须能加载");
+        assert!(config.default_model.is_none());
     }
 
     #[test]
@@ -1080,19 +748,6 @@ mod tests {
         assert_eq!(budget.max_segments, 5);
         assert_eq!(budget.total_turns, 200);
         assert_eq!(budget.wall_time_limit_secs, 0);
-    }
-
-    #[test]
-    fn timeouts_are_migrated_independently() {
-        let mut intent = IntentAppConfig {
-            llm_timeout_ms: 2500,
-            routing_budget_ms: 9000,
-            ..IntentAppConfig::default()
-        };
-
-        assert!(intent.migrate_legacy_timeouts());
-        assert_eq!(intent.llm_timeout_ms, 20000);
-        assert_eq!(intent.routing_budget_ms, 9000);
     }
 
     #[test]

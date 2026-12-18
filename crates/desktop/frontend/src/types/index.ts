@@ -100,6 +100,9 @@ export type ArchiveOutcome =
 /** 任务调度模式；缺失时按 auto 处理。 */
 export type TaskMode = 'auto' | 'todo' | 'dag';
 
+/** 意图能力包里的工具三态权限。 */
+export type ToolPermission = 'allow' | 'ask' | 'deny';
+
 /** DAG 节点状态。 */
 export type DagNodeStatus = 'pending' | 'running' | 'completed' | 'failed' | 'skipped';
 

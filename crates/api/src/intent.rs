@@ -6,15 +6,17 @@
 //! 都是可选的：**创建时缺省表示用 schema 默认值，更新时缺省表示「保留已
 //! 存储的值」**。`id`、`domain_id`、`version` 与时间戳始终由后端持有。
 
-use crate::config::IntentAppConfig;
+use std::collections::BTreeMap;
+
 use crate::state::AppState;
 use agent_core::db::clarification_repo::ClarificationSession;
-use agent_core::db::models::{IntentDomainRecord, IntentRecord};
+use agent_core::db::models::{IntentDomainRecord, IntentRecord, ToolPermission};
 use agent_core::db::repository::Database;
 use agent_core::db::scope_repo::OWNER_INTENT;
 use agent_core::error::{AppError, Result};
-use agent_engine::agents_catalog::profile::AgentProfile;
-use agent_features::intent_management::json::{parse_intent_array, to_json_array, to_records};
+use agent_features::intent_management::json::{
+    parse_intent_array, to_json_array_with_bindings, to_records,
+};
 use agent_llm::intent::scope::{IntentScopeV1, ScopeMode, SkillScope};
 
 // ── DTO（传输对象） ──
@@ -47,11 +49,10 @@ impl From<IntentDomainRecord> for IntentDomainInfo {
     }
 }
 
-/// 意图的传输形状，逐字段镜像 [`IntentRecord`]。
+/// 意图的传输形状，逐字段镜像 [`IntentRecord`] 的能力包字段。
 ///
-/// `examples` 与 `allowed_tools` 是真正的数组，前端不需要再解析 JSON 字符串；
-/// 角色配置字段（`preferred_roles` / `model_override` / `budget_cap`）平铺展开，
-/// 旧字段（`model_id` / `max_iterations`）同时保留，供前端双读展示。
+/// `examples` 是真正的数组；`tool_permissions` 是工具 → 三态权限的映射。
+/// `skills` / `mcp_servers` 来自 `resource_scopes(owner=intent)`，由 API 层拼装。
 #[derive(serde::Serialize)]
 pub struct IntentInfo {
     pub id: String,
@@ -59,31 +60,18 @@ pub struct IntentInfo {
     pub name: String,
     pub description: String,
     pub examples: Vec<String>,
-    pub workflow: String,
-    /// 工具上限的新名字，与 `allowed_tools` 同值（只读兼容，切写路径前不落新列）。
-    pub tool_ceiling: Vec<String>,
-    pub allowed_tools: Vec<String>,
+    /// 工具名到三态权限（allow / ask / deny）的映射。
+    pub tool_permissions: BTreeMap<String, ToolPermission>,
     /// 意图绑定的已安装 skill id；来自 `resource_scopes(owner=intent)`。
     pub skills: Vec<String>,
     /// 意图绑定的 MCP 服务器名；来自 `resource_scopes(owner=intent)`。
     pub mcp_servers: Vec<String>,
-    pub default_agent: String,
-    pub scope: String,
     pub enabled: bool,
     pub version: i64,
-    pub confidence_threshold: f64,
-    pub fallback_intent: String,
-    pub path: String,
-    pub auto_escalate: bool,
-    pub system_prompt_appendix: String,
-    pub model_id: String,
-    pub max_iterations: Option<usize>,
-    /// 偏好角色名；空表示不按角色收窄工具集与轮数。
-    pub preferred_roles: Vec<String>,
-    /// 角色配置里的模型覆盖；空表示沿用 `model_id`。
-    pub model_override: String,
-    /// 角色配置里的轮数上限；`None` 表示沿用 `max_iterations`。
-    pub budget_cap: Option<usize>,
+    pub prompt_appendix: Option<String>,
+    pub default_subagent: Option<String>,
+    pub model_override: Option<String>,
+    pub max_turns: Option<usize>,
     pub sort_order: i64,
     pub created_at: String,
     pub updated_at: String,
@@ -97,25 +85,15 @@ impl From<IntentRecord> for IntentInfo {
             name: record.name,
             description: record.description,
             examples: record.examples,
-            workflow: record.workflow,
-            tool_ceiling: record.allowed_tools.clone(),
-            allowed_tools: record.allowed_tools,
+            tool_permissions: record.tool_permissions,
             skills: Vec::new(),
             mcp_servers: Vec::new(),
-            default_agent: record.default_agent,
-            scope: record.scope,
             enabled: record.enabled,
             version: record.version,
-            confidence_threshold: record.confidence_threshold,
-            fallback_intent: record.fallback_intent,
-            path: record.path,
-            auto_escalate: record.auto_escalate,
-            system_prompt_appendix: record.system_prompt_appendix,
-            model_id: record.model_id,
-            max_iterations: record.max_iterations,
-            preferred_roles: record.role_config.preferred_roles,
-            model_override: record.role_config.model_override,
-            budget_cap: record.role_config.budget_cap,
+            prompt_appendix: record.prompt_appendix,
+            default_subagent: record.default_subagent,
+            model_override: record.model_override,
+            max_turns: record.max_turns,
             sort_order: record.sort_order,
             created_at: record.created_at,
             updated_at: record.updated_at,
@@ -134,17 +112,7 @@ pub struct SessionIntentState {
     pub mode: String,
 }
 
-// ── 路由配置与待答澄清 DTO ──
-
-/// 应用级路由配置的传输形状。
-#[derive(Debug, serde::Serialize)]
-pub struct RoutingConfigInfo {
-    pub per_turn_routing: bool,
-    /// 三级路由的编排开关，默认关闭。
-    pub orchestrate: bool,
-    pub clarify_max_rounds: u8,
-    pub route_timeout_ms: u64,
-}
+// ── 待答澄清 DTO ──
 
 /// 会话当前待答澄清的传输形状。
 #[derive(Debug, serde::Serialize)]
@@ -152,75 +120,6 @@ pub struct PendingClarificationInfo {
     pub question: String,
     pub round: u32,
     pub max_rounds: u32,
-}
-
-/// 从配置读出路由配置 DTO。
-fn routing_config_info(intent: &IntentAppConfig) -> RoutingConfigInfo {
-    RoutingConfigInfo {
-        per_turn_routing: intent.per_turn_routing,
-        orchestrate: intent.orchestrate,
-        clarify_max_rounds: u8::try_from(intent.clarify_max_rounds).unwrap_or(u8::MAX),
-        route_timeout_ms: intent.route_timeout_ms,
-    }
-}
-
-/// 把部分字段合并进配置；只校验本次实际提供的字段。
-fn apply_routing_patch(
-    intent: &mut IntentAppConfig,
-    per_turn_routing: Option<bool>,
-    orchestrate: Option<bool>,
-    clarify_max_rounds: Option<u32>,
-    route_timeout_ms: Option<u64>,
-) -> Result<()> {
-    if let Some(rounds) = clarify_max_rounds {
-        if !(1..=10).contains(&rounds) {
-            return Err(AppError::InvalidInput(
-                "clarify_max_rounds 必须在 1 到 10 之间".to_string(),
-            ));
-        }
-        intent.clarify_max_rounds = rounds;
-    }
-    if let Some(timeout) = route_timeout_ms {
-        if !(100..=60000).contains(&timeout) {
-            return Err(AppError::InvalidInput(
-                "route_timeout_ms 必须在 100 到 60000 之间".to_string(),
-            ));
-        }
-        intent.route_timeout_ms = timeout;
-    }
-    if let Some(value) = per_turn_routing {
-        intent.per_turn_routing = value;
-    }
-    if let Some(value) = orchestrate {
-        intent.orchestrate = value;
-    }
-    Ok(())
-}
-
-/// 读取应用级路由配置。
-pub async fn get_routing_config(state: &AppState) -> Result<RoutingConfigInfo> {
-    let config = state.config.lock().await;
-    Ok(routing_config_info(&config.intent))
-}
-
-/// 更新应用级路由配置并落盘，返回更新后的值。
-pub async fn set_routing_config(
-    state: &AppState,
-    per_turn_routing: Option<bool>,
-    orchestrate: Option<bool>,
-    clarify_max_rounds: Option<u32>,
-    route_timeout_ms: Option<u64>,
-) -> Result<RoutingConfigInfo> {
-    let mut config = state.config.lock().await;
-    apply_routing_patch(
-        &mut config.intent,
-        per_turn_routing,
-        orchestrate,
-        clarify_max_rounds,
-        route_timeout_ms,
-    )?;
-    config.save()?;
-    Ok(routing_config_info(&config.intent))
 }
 
 /// 从澄清记录提取待答问题：取 `answers_json` 最后一条的 `question`。
@@ -256,68 +155,37 @@ fn default_true() -> bool {
     true
 }
 
-fn default_threshold() -> f64 {
-    0.7
-}
-
-fn default_path() -> String {
-    "fast".to_string()
-}
-
-fn default_scope() -> String {
-    "global".to_string()
-}
-
-/// 把「存在」的字段反序列化成 `Some`，包括显式 JSON `null`，
-/// 这样 `Option<Option<T>>` 才能区分「缺省」与「存在但为 null」。
-fn deserialize_some<'de, T, D>(deserializer: D) -> std::result::Result<Option<T>, D::Error>
-where
-    T: serde::Deserialize<'de>,
-    D: serde::Deserializer<'de>,
-{
-    T::deserialize(deserializer).map(Some)
-}
-
 /// 前端提交的可编辑意图字段。
 ///
 /// 每个字段都是可选的：创建时缺省字段取 schema 默认值，更新时缺省字段
 /// 保留已存储值。`name` 是唯一在创建时必填、在更新时「存在才校验」的字段。
+/// 可选字符串字段发送 `""` 表示清空。
 #[derive(serde::Deserialize)]
 pub struct IntentInput {
     pub name: Option<String>,
     pub description: Option<String>,
     pub examples: Option<Vec<String>>,
-    pub workflow: Option<String>,
-    pub allowed_tools: Option<Vec<String>>,
+    /// 工具名到三态权限的映射；发送 `{}` 表示清空权限表。
+    pub tool_permissions: Option<BTreeMap<String, ToolPermission>>,
     /// 意图绑定的已安装 skill id；发送 `[]` 表示清空绑定。
     pub skills: Option<Vec<String>>,
     /// 意图绑定的 MCP 服务器名；发送 `[]` 表示清空。
     pub mcp_servers: Option<Vec<String>>,
-    pub default_agent: Option<String>,
-    pub scope: Option<String>,
     pub enabled: Option<bool>,
-    pub confidence_threshold: Option<f64>,
-    pub fallback_intent: Option<String>,
-    pub path: Option<String>,
-    pub auto_escalate: Option<bool>,
-    pub system_prompt_appendix: Option<String>,
-    pub model_id: Option<String>,
-    /// `Some(None)` 表示清空该值；`None` 表示保留已存储值。
-    #[serde(default, deserialize_with = "deserialize_some")]
-    pub max_iterations: Option<Option<usize>>,
-    /// 偏好角色名；发送 `[]` 表示清空。
-    pub preferred_roles: Option<Vec<String>>,
+    /// 提示词附录；发送 `""` 表示清空。
+    pub prompt_appendix: Option<String>,
+    /// 默认执行子代理；发送 `""` 表示清空。
+    pub default_subagent: Option<String>,
     /// 模型覆盖；发送 `""` 表示清空。
     pub model_override: Option<String>,
-    /// `Some(None)` 表示清空该值；`None` 表示保留已存储值。
-    #[serde(default, deserialize_with = "deserialize_some")]
-    pub budget_cap: Option<Option<usize>>,
+    /// 轮数上限；`None` 表示保留已存储值。
+    pub max_turns: Option<usize>,
     pub sort_order: Option<i64>,
 }
 
 impl IntentInput {
-    /// 校验路由器依赖的字段。错误消息会点名出问题的字段，而不是让一条坏
-    /// 数据写进 SQLite。
+    /// 校验意图的字段。错误消息会点名出问题的字段，而不是让一条坏数据
+    /// 写进 SQLite。
     ///
     /// `require_name` 在创建时为 true（无名称的意图非法），在更新时为
     /// false（缺省表示「保留已存储的名称」）。
@@ -332,47 +200,8 @@ impl IntentInput {
             _ => {}
         }
 
-        if let Some(path) = self.path.as_deref() {
-            let path = path.trim();
-            if !matches!(path, "fast" | "deep") {
-                return Err(AppError::InvalidInput(format!(
-                    "path 必须是 fast 或 deep，实际为「{path}」"
-                )));
-            }
-        }
-
-        // 深度路由的消息在 `resolve_tools` 之前就离开了本命令，因此空的工具
-        // 列表会被静默解释成「整个注册表都可用」。数据模型不能承诺一个运行
-        // 时根本施加不了的限制。
-        if self.path.as_deref().map(str::trim) == Some("deep")
-            && matches!(self.allowed_tools.as_deref(), Some([]))
-        {
-            return Err(AppError::InvalidInput(
-                "path 为 deep 的意图无法限制工具：allowed_tools 不能为空".to_string(),
-            ));
-        }
-
-        if let Some(threshold) = self.confidence_threshold {
-            if !threshold.is_finite() || !(0.0..=1.0).contains(&threshold) {
-                return Err(AppError::InvalidInput(format!(
-                    "confidence_threshold 必须在 [0.0, 1.0] 之间，实际为 {threshold}"
-                )));
-            }
-        }
-
-        // 角色名只接受内置角色；未知名称在运行时会静默保留上限，写库前就拦下。
-        if let Some(roles) = self.preferred_roles.as_deref() {
-            for role in roles {
-                if AgentProfile::by_name(role).is_none() {
-                    return Err(AppError::InvalidInput(format!(
-                        "未知角色「{role}」；可用角色：planner、explorer、editor、runner、reviewer、researcher"
-                    )));
-                }
-            }
-        }
-
-        if matches!(self.budget_cap, Some(Some(0))) {
-            return Err(AppError::InvalidInput("budget_cap 必须大于 0".to_string()));
+        if matches!(self.max_turns, Some(0)) {
+            return Err(AppError::InvalidInput("max_turns 必须大于 0".to_string()));
         }
 
         Ok(())
@@ -390,50 +219,26 @@ impl IntentInput {
         if let Some(examples) = self.examples {
             record.examples = examples;
         }
-        if let Some(workflow) = self.workflow {
-            record.workflow = workflow;
-        }
-        if let Some(allowed_tools) = self.allowed_tools {
-            record.allowed_tools = allowed_tools;
-        }
-        if let Some(default_agent) = self.default_agent {
-            record.default_agent = default_agent;
-        }
-        if let Some(scope) = self.scope {
-            record.scope = scope;
+        if let Some(tool_permissions) = self.tool_permissions {
+            record.tool_permissions = tool_permissions;
         }
         if let Some(enabled) = self.enabled {
             record.enabled = enabled;
         }
-        if let Some(confidence_threshold) = self.confidence_threshold {
-            record.confidence_threshold = confidence_threshold;
+        if let Some(prompt_appendix) = self.prompt_appendix {
+            let trimmed = prompt_appendix.trim();
+            record.prompt_appendix = (!trimmed.is_empty()).then(|| trimmed.to_string());
         }
-        if let Some(fallback_intent) = self.fallback_intent {
-            record.fallback_intent = fallback_intent.trim().to_string();
-        }
-        if let Some(path) = self.path {
-            record.path = path.trim().to_string();
-        }
-        if let Some(auto_escalate) = self.auto_escalate {
-            record.auto_escalate = auto_escalate;
-        }
-        if let Some(system_prompt_appendix) = self.system_prompt_appendix {
-            record.system_prompt_appendix = system_prompt_appendix;
-        }
-        if let Some(model_id) = self.model_id {
-            record.model_id = model_id;
-        }
-        if let Some(max_iterations) = self.max_iterations {
-            record.max_iterations = max_iterations;
-        }
-        if let Some(preferred_roles) = self.preferred_roles {
-            record.role_config.preferred_roles = preferred_roles;
+        if let Some(default_subagent) = self.default_subagent {
+            let trimmed = default_subagent.trim();
+            record.default_subagent = (!trimmed.is_empty()).then(|| trimmed.to_string());
         }
         if let Some(model_override) = self.model_override {
-            record.role_config.model_override = model_override;
+            let trimmed = model_override.trim();
+            record.model_override = (!trimmed.is_empty()).then(|| trimmed.to_string());
         }
-        if let Some(budget_cap) = self.budget_cap {
-            record.role_config.budget_cap = budget_cap;
+        if let Some(max_turns) = self.max_turns {
+            record.max_turns = Some(max_turns);
         }
         if let Some(sort_order) = self.sort_order {
             record.sort_order = sort_order;
@@ -448,20 +253,13 @@ impl IntentInput {
             name: String::new(),
             description: String::new(),
             examples: Vec::new(),
-            workflow: String::new(),
-            allowed_tools: Vec::new(),
-            default_agent: String::new(),
-            scope: default_scope(),
             enabled: default_true(),
             version: 1,
-            confidence_threshold: default_threshold(),
-            fallback_intent: String::new(),
-            path: default_path(),
-            auto_escalate: false,
-            system_prompt_appendix: String::new(),
-            model_id: String::new(),
-            max_iterations: None,
-            role_config: Default::default(),
+            prompt_appendix: None,
+            model_override: None,
+            max_turns: None,
+            tool_permissions: Default::default(),
+            default_subagent: None,
             sort_order: 0,
             created_at: timestamp.clone(),
             updated_at: timestamp,
@@ -508,31 +306,6 @@ where
         return Err(AppError::InvalidInput(message));
     }
     Ok(())
-}
-
-/// 把非空的 `fallback_intent` 解析成目标意图的 id（支持按 id 或按名称）。
-/// 空值保持为空。`intents` 是已存储列表，`merged` 是即将写入的记录，因此
-/// 改名后可以指向自己的新名字。匹配不到任何意图时返回点名该值的
-/// `InvalidInput`。
-///
-/// 调用方必须把返回的 id 写回记录：分类器只用存储值去比对 `intent.id`，
-/// 原样存一个名称会静默退化成 `clarify`。
-fn resolve_fallback_target(intents: &[IntentRecord], merged: &IntentRecord) -> Result<String> {
-    let target = merged.fallback_intent.trim();
-    if target.is_empty() {
-        return Ok(String::new());
-    }
-
-    let found = std::iter::once(merged)
-        .chain(intents.iter().filter(|intent| intent.id != merged.id))
-        .find(|intent| intent.id == target || intent.name == target);
-
-    match found {
-        Some(intent) => Ok(intent.id.clone()),
-        None => Err(AppError::InvalidInput(format!(
-            "fallback_intent「{target}」在该领域中找不到对应意图"
-        ))),
-    }
 }
 
 fn now() -> String {
@@ -935,6 +708,16 @@ fn read_intent_bindings(db: &Database, intent_id: &str) -> (Vec<String>, Vec<Str
     (skills, scope.tools.mcp_servers)
 }
 
+/// 从记录的三态权限表提取 Allow 工具名，供 resource_scopes 工具轴做初始种子。
+fn allow_tools_of(record: &IntentRecord) -> Vec<String> {
+    record
+        .tool_permissions
+        .iter()
+        .filter(|(_, permission)| **permission == ToolPermission::Allow)
+        .map(|(tool, _)| tool.clone())
+        .collect()
+}
+
 /// 记录 + 绑定 → 传输对象。
 fn info_with_bindings(db: &Database, record: IntentRecord) -> IntentInfo {
     let mut info = IntentInfo::from(record);
@@ -979,13 +762,13 @@ pub async fn create_intent(
         format!("该领域内已存在名为「{name}」的意图"),
     )?;
 
-    let mut record = intent.into_new_record(uuid::Uuid::new_v4().to_string(), domain_id, timestamp);
-    record.fallback_intent = resolve_fallback_target(&intents, &record)?;
+    let record = intent.into_new_record(uuid::Uuid::new_v4().to_string(), domain_id, timestamp);
+    let allow_tools = allow_tools_of(&record);
     db.insert_intent(&record)?;
     write_intent_bindings(
         &db,
         &record.id,
-        &record.allowed_tools,
+        &allow_tools,
         Some(&bound_skills),
         Some(&bound_servers),
         &record.created_at,
@@ -1025,13 +808,13 @@ pub async fn update_intent(
 
     intent.apply_to(&mut existing);
     existing.updated_at = now();
-    existing.fallback_intent = resolve_fallback_target(&intents, &existing)?;
+    let allow_tools = allow_tools_of(&existing);
     db.update_intent(&existing)?;
     // `apply_to` 消耗输入，绑定轴要在它之前取走。
     write_intent_bindings(
         &db,
         &id,
-        &existing.allowed_tools,
+        &allow_tools,
         bound_skills.as_deref(),
         bound_servers.as_deref(),
         &existing.updated_at,
@@ -1107,18 +890,38 @@ pub async fn import_intent_domain(
         updated_at: timestamp,
     };
     db.insert_intent_domain_atomic(&domain, &intents)?;
+    // 导入后按条目顺序恢复 skills / MCP 绑定（resource_scopes, owner=intent）。
+    for (record, input) in intents.iter().zip(inputs.iter()) {
+        if input.skills.is_empty() && input.mcp_servers.is_empty() {
+            continue;
+        }
+        let allow_tools = allow_tools_of(record);
+        write_intent_bindings(
+            &db,
+            &record.id,
+            &allow_tools,
+            Some(&input.skills),
+            Some(&input.mcp_servers),
+            &record.created_at,
+        )?;
+    }
     drop(db);
     Ok(domain.into())
 }
 
-/// 把一个领域及其意图导出为 JSON 数组字符串（不含领域元数据）。
+/// 把一个领域及其意图导出为 JSON 数组字符串（不含领域元数据），
+/// 并附带每条意图的 skills / MCP 绑定。
 pub async fn export_intent_domain(state: &AppState, domain_id: String) -> Result<String> {
     let db = state.db.lock().await;
     if db.get_intent_domain(&domain_id)?.is_none() {
         return Err(not_found_domain(&domain_id));
     }
     let intents = db.list_intents(&domain_id)?;
-    to_json_array(&intents)
+    let bindings: Vec<(Vec<String>, Vec<String>)> = intents
+        .iter()
+        .map(|record| read_intent_bindings(&db, &record.id))
+        .collect();
+    to_json_array_with_bindings(&intents, &bindings)
 }
 
 #[cfg(test)]
@@ -1134,20 +937,20 @@ mod tests {
             name: "意图甲".to_string(),
             description: "旧描述".to_string(),
             examples: vec!["旧示例".to_string()],
-            workflow: String::new(),
-            allowed_tools: vec!["read_file".to_string()],
-            default_agent: String::new(),
-            scope: "global".to_string(),
             enabled: false,
             version: 1,
-            confidence_threshold: 0.5,
-            fallback_intent: String::new(),
-            path: "deep".to_string(),
-            auto_escalate: false,
-            system_prompt_appendix: String::new(),
-            model_id: String::new(),
-            max_iterations: Some(7),
-            role_config: Default::default(),
+            prompt_appendix: None,
+            model_override: None,
+            max_turns: Some(7),
+            tool_permissions: [
+                (
+                    "read_file".to_string(),
+                    agent_core::db::models::ToolPermission::Allow,
+                ),
+            ]
+            .into_iter()
+            .collect(),
+            default_subagent: None,
             sort_order: 42,
             created_at: TEST_TS.to_string(),
             updated_at: TEST_TS.to_string(),
@@ -1159,109 +962,29 @@ mod tests {
             name: None,
             description: None,
             examples: None,
-            workflow: None,
-            allowed_tools: None,
+            tool_permissions: None,
             skills: None,
             mcp_servers: None,
-            default_agent: None,
-            scope: None,
             enabled: None,
-            confidence_threshold: None,
-            fallback_intent: None,
-            path: None,
-            auto_escalate: None,
-            system_prompt_appendix: None,
-            model_id: None,
-            max_iterations: None,
-            preferred_roles: None,
+            prompt_appendix: None,
+            default_subagent: None,
             model_override: None,
-            budget_cap: None,
+            max_turns: None,
             sort_order: None,
         }
     }
 
     #[test]
-    fn deep_intent_with_empty_tool_list_is_rejected() {
-        let input = IntentInput {
-            name: Some("深度意图".to_string()),
-            path: Some("deep".to_string()),
-            allowed_tools: Some(Vec::new()),
-            ..blank_input()
-        };
-
-        let err = input.validate(true).unwrap_err();
-        match err {
-            AppError::InvalidInput(message) => {
-                assert!(message.contains("deep"), "错误必须点名 path：{message}");
-                assert!(
-                    message.contains("allowed_tools"),
-                    "错误必须点名 allowed_tools：{message}"
-                );
-            }
-            other => panic!("expected InvalidInput, got {other:?}"),
-        }
-    }
-
-    #[test]
-    fn deep_intent_with_tools_and_fast_intent_without_tools_pass() {
-        let deep_with_tools = IntentInput {
-            name: Some("深度意图".to_string()),
-            path: Some("deep".to_string()),
-            allowed_tools: Some(vec!["file_system".to_string()]),
-            ..blank_input()
-        };
-        assert!(deep_with_tools.validate(true).is_ok());
-
-        let fast_without_tools = IntentInput {
-            name: Some("快速意图".to_string()),
-            path: Some("fast".to_string()),
-            allowed_tools: Some(Vec::new()),
-            ..blank_input()
-        };
-        assert!(fast_without_tools.validate(true).is_ok());
-
-        // 缺省的工具列表并未对运行时契约做出任何承诺，因此 schema 默认值
-        // （同样是空列表）不应在校验阶段被拦截。
-        let deep_without_tools_field = IntentInput {
-            name: Some("深度意图".to_string()),
-            path: Some("deep".to_string()),
-            ..blank_input()
-        };
-        assert!(deep_without_tools_field.validate(true).is_ok());
-    }
-
-    #[test]
-    fn role_name_must_be_a_builtin_role() {
-        let unknown = IntentInput {
-            preferred_roles: Some(vec!["nobody".to_string()]),
-            ..blank_input()
-        };
-        let err = unknown.validate(false).unwrap_err();
-        match err {
-            AppError::InvalidInput(message) => {
-                assert!(message.contains("nobody"), "错误必须点名未知角色：{message}")
-            }
-            other => panic!("expected InvalidInput, got {other:?}"),
-        }
-
-        let known = IntentInput {
-            preferred_roles: Some(vec!["explorer".to_string(), "editor".to_string()]),
-            ..blank_input()
-        };
-        assert!(known.validate(false).is_ok());
-    }
-
-    #[test]
-    fn zero_budget_cap_is_rejected_but_null_clears_it() {
+    fn zero_max_turns_is_rejected() {
         assert!(IntentInput {
-            budget_cap: Some(Some(0)),
+            max_turns: Some(0),
             ..blank_input()
         }
         .validate(false)
         .is_err());
-        // 显式 null 表示清空，不应被当成非法值。
+
         assert!(IntentInput {
-            budget_cap: Some(None),
+            max_turns: Some(3),
             ..blank_input()
         }
         .validate(false)
@@ -1317,9 +1040,7 @@ mod tests {
             "未提供 description 时不得清空"
         );
         assert_eq!(record.examples, vec!["旧示例".to_string()]);
-        assert_eq!(record.path, "deep");
-        assert_eq!(record.confidence_threshold, 0.5);
-        assert_eq!(record.max_iterations, Some(7));
+        assert_eq!(record.max_turns, Some(7));
         assert_eq!(record.sort_order, 42);
     }
 
@@ -1337,165 +1058,75 @@ mod tests {
         );
 
         assert_eq!(record.name, "新意图");
-        assert_eq!(record.path, "fast");
         assert!(record.enabled);
-        assert_eq!(record.confidence_threshold, 0.7);
-        assert_eq!(record.scope, "global");
         assert_eq!(record.version, 1);
         assert_eq!(record.sort_order, 0);
-        assert!(record.max_iterations.is_none());
+        assert!(record.max_turns.is_none());
         assert!(record.description.is_empty());
         assert!(record.examples.is_empty());
     }
 
     #[test]
-    fn explicit_null_clears_max_iterations() {
-        let explicit: IntentInput = serde_json::from_str(r#"{"max_iterations": null}"#).unwrap();
-        assert_eq!(explicit.max_iterations, Some(None));
-
-        let absent: IntentInput = serde_json::from_str("{}").unwrap();
-        assert_eq!(absent.max_iterations, None);
-    }
-
-    #[test]
-    fn budget_cap_follows_the_same_null_semantics_as_max_iterations() {
-        let explicit: IntentInput = serde_json::from_str(r#"{"budget_cap": null}"#).unwrap();
-        assert_eq!(explicit.budget_cap, Some(None));
-
-        let value: IntentInput = serde_json::from_str(r#"{"budget_cap": 3}"#).unwrap();
-        assert_eq!(value.budget_cap, Some(Some(3)));
-
-        let absent: IntentInput = serde_json::from_str("{}").unwrap();
-        assert_eq!(absent.budget_cap, None);
-    }
-
-    #[test]
-    fn role_fields_only_touch_the_record_when_present() {
+    fn capability_fields_only_touch_the_record_when_present() {
         let mut record = mk_record();
-        record.role_config.preferred_roles = vec!["editor".to_string()];
-        record.role_config.model_override = "old-model".to_string();
-        record.role_config.budget_cap = Some(2);
+        record.model_override = Some("old-model".to_string());
+        record.max_turns = Some(2);
 
         // 缺省字段保留已存储值。
         let untouched: IntentInput = serde_json::from_str("{}").unwrap();
         untouched.apply_to(&mut record);
-        assert_eq!(
-            record.role_config.preferred_roles,
-            vec!["editor".to_string()]
-        );
-        assert_eq!(record.role_config.model_override, "old-model");
-        assert_eq!(record.role_config.budget_cap, Some(2));
+        assert_eq!(record.model_override.as_deref(), Some("old-model"));
+        assert_eq!(record.max_turns, Some(2));
 
-        // 显式值覆盖，显式 null / 空数组清空。
-        let patch: IntentInput = serde_json::from_str(
-            r#"{"preferred_roles": ["explorer"], "model_override": "new-model", "budget_cap": null}"#,
+        // 显式值覆盖；空串清空可选字符串字段。
+        let patch: IntentInput =
+            serde_json::from_str(r#"{"model_override": "new-model", "max_turns": 5}"#).unwrap();
+        patch.apply_to(&mut record);
+        assert_eq!(record.model_override.as_deref(), Some("new-model"));
+        assert_eq!(record.max_turns, Some(5));
+
+        let clear: IntentInput = serde_json::from_str(r#"{"model_override": ""}"#).unwrap();
+        clear.apply_to(&mut record);
+        assert!(record.model_override.is_none());
+    }
+
+    #[test]
+    fn tri_state_tool_permissions_and_default_subagent_round_trip() {
+        let input: IntentInput = serde_json::from_str(
+            r#"{
+                "name": "评审",
+                "tool_permissions": {
+                    "read_file": "allow",
+                    "shell": "ask",
+                    "write_file": "deny"
+                },
+                "default_subagent": "reviewer"
+            }"#,
         )
         .unwrap();
-        patch.apply_to(&mut record);
-        assert_eq!(
-            record.role_config.preferred_roles,
-            vec!["explorer".to_string()]
-        );
-        assert_eq!(record.role_config.model_override, "new-model");
-        assert_eq!(record.role_config.budget_cap, None);
-    }
 
-    #[test]
-    fn fallback_resolves_by_name_and_by_id() {
-        let mut target = mk_record();
-        target.id = "target".to_string();
-        target.name = "目标意图".to_string();
-
-        let mut referencing = mk_record();
-        referencing.id = "referencing".to_string();
-        referencing.fallback_intent = "目标意图".to_string();
-        assert_eq!(
-            resolve_fallback_target(&[target.clone()], &referencing).unwrap(),
-            "target"
-        );
-
-        referencing.fallback_intent = "target".to_string();
-        assert_eq!(
-            resolve_fallback_target(&[target.clone()], &referencing).unwrap(),
-            "target"
-        );
-
-        referencing.fallback_intent = "不存在的意图".to_string();
-        let err = resolve_fallback_target(&[target], &referencing).unwrap_err();
-        match err {
-            AppError::InvalidInput(message) => {
-                assert!(
-                    message.contains("不存在的意图"),
-                    "错误必须点名该值：{message}"
-                );
-            }
-            other => panic!("expected InvalidInput, got {other:?}"),
-        }
-    }
-
-    #[test]
-    fn empty_fallback_stays_empty() {
-        let mut record = mk_record();
-        record.fallback_intent = "   ".to_string();
-
-        assert_eq!(resolve_fallback_target(&[], &record).unwrap(), "");
-    }
-
-    #[test]
-    fn create_resolves_named_fallback_to_target_id() {
-        let target = mk_record(); // id intent-a, name 意图甲
-        let input = IntentInput {
-            name: Some("新意图".to_string()),
-            fallback_intent: Some("意图甲".to_string()),
-            ..blank_input()
-        };
-
-        let mut record = input.into_new_record(
+        let record = input.into_new_record(
             "new-id".to_string(),
             "domain-a".to_string(),
             TEST_TS.to_string(),
         );
-        record.fallback_intent = resolve_fallback_target(&[target], &record).unwrap();
-
+        assert_eq!(record.default_subagent.as_deref(), Some("reviewer"));
         assert_eq!(
-            record.fallback_intent, "intent-a",
-            "名称形式的 fallback 必须落库为目标 id"
+            record.tool_permissions,
+            BTreeMap::from([
+                ("read_file".to_string(), ToolPermission::Allow),
+                ("shell".to_string(), ToolPermission::Ask),
+                ("write_file".to_string(), ToolPermission::Deny),
+            ])
         );
-    }
 
-    #[test]
-    fn update_resolves_named_fallback_to_target_id() {
-        let target = mk_record();
-        let mut existing = mk_record();
-        existing.id = "referencing".to_string();
-        existing.name = "引用者".to_string();
-        existing.fallback_intent = String::new();
-
-        let input = IntentInput {
-            fallback_intent: Some("意图甲".to_string()),
-            ..blank_input()
-        };
-        input.apply_to(&mut existing);
-        existing.fallback_intent = resolve_fallback_target(&[target], &existing).unwrap();
-
-        assert_eq!(
-            existing.fallback_intent, "intent-a",
-            "名称形式的 fallback 必须落库为目标 id"
-        );
-    }
-
-    #[test]
-    fn fallback_can_target_the_merged_name_of_itself() {
-        let stored = mk_record(); // stored name is 意图甲
-        let mut merged = stored.clone();
-        merged.name = "改名后的意图".to_string();
-        merged.fallback_intent = "改名后的意图".to_string();
-
-        assert_eq!(
-            resolve_fallback_target(&[stored], &merged).unwrap(),
-            merged.id,
-            "合并后的新名称必须解析为自身 id"
-        );
+        let info = IntentInfo::from(record);
+        let json = serde_json::to_value(&info).unwrap();
+        assert_eq!(json["tool_permissions"]["read_file"], "allow");
+        assert_eq!(json["tool_permissions"]["shell"], "ask");
+        assert_eq!(json["tool_permissions"]["write_file"], "deny");
+        assert_eq!(json["default_subagent"], "reviewer");
+        assert!(json.get("allowed_tools").is_none(), "旧字段必须移除");
     }
 
     #[test]
@@ -1669,41 +1300,7 @@ mod tests {
         assert!(json.get("domainName").is_none(), "DTO 必须是 snake_case");
     }
 
-    // ── 路由配置与待答澄清 ──
-
-    #[test]
-    fn routing_config_applies_partial_update() {
-        let mut intent = IntentAppConfig {
-            per_turn_routing: false,
-            clarify_max_rounds: 3,
-            route_timeout_ms: 5000,
-            ..serde_json::from_str("{}").expect("默认配置必须能反序列化")
-        };
-
-        apply_routing_patch(&mut intent, Some(true), Some(true), Some(7), None).expect("合法更新必须通过");
-
-        assert!(intent.per_turn_routing);
-        assert!(intent.orchestrate);
-        assert_eq!(intent.clarify_max_rounds, 7);
-        assert_eq!(intent.route_timeout_ms, 5000, "未提供的字段必须保持不变");
-    }
-
-    #[test]
-    fn routing_config_rejects_out_of_range_values() {
-        let mut intent: IntentAppConfig = serde_json::from_str("{}").expect("默认配置必须能反序列化");
-        let original_rounds = intent.clarify_max_rounds;
-        let original_timeout = intent.route_timeout_ms;
-
-        let rounds_err =
-            apply_routing_patch(&mut intent, None, None, Some(0), None).expect_err("轮数下限必须校验");
-        assert!(matches!(rounds_err, AppError::InvalidInput(_)));
-        assert_eq!(intent.clarify_max_rounds, original_rounds, "校验失败不得写入");
-
-        let timeout_err = apply_routing_patch(&mut intent, None, None, None, Some(99))
-            .expect_err("超时下限必须校验");
-        assert!(matches!(timeout_err, AppError::InvalidInput(_)));
-        assert_eq!(intent.route_timeout_ms, original_timeout, "校验失败不得写入");
-    }
+    // ── 待答澄清 ──
 
     #[test]
     fn pending_clarification_extracts_latest_question() {
@@ -1750,8 +1347,10 @@ mod tests {
     fn bound_input(skills: Option<Vec<String>>, mcp: Option<Vec<String>>) -> IntentInput {
         IntentInput {
             name: Some("评审".to_string()),
-            path: Some("fast".to_string()),
-            allowed_tools: Some(vec!["read_file".to_string()]),
+            tool_permissions: Some(BTreeMap::from([(
+                "read_file".to_string(),
+                ToolPermission::Allow,
+            )])),
             skills,
             mcp_servers: mcp,
             ..blank_input()
@@ -1858,5 +1457,82 @@ mod tests {
         assert_eq!(listed.len(), 1);
         assert!(listed[0].skills.is_empty(), "无 scope 行时技能为空");
         assert!(listed[0].mcp_servers.is_empty(), "无 scope 行时 MCP 为空");
+    }
+
+    #[tokio::test]
+    async fn export_then_import_preserves_bindings() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = bound_state(dir.path());
+        let domain = create_intent_domain(&state, "导出域".to_string(), String::new())
+            .await
+            .unwrap();
+        let created = create_intent(
+            &state,
+            domain.id.clone(),
+            bound_input(
+                Some(vec!["review".to_string()]),
+                Some(vec!["linear".to_string()]),
+            ),
+        )
+        .await
+        .unwrap();
+
+        let json = export_intent_domain(&state, domain.id.clone()).await.unwrap();
+        let imported = import_intent_domain(&state, json, "导入域".to_string())
+            .await
+            .unwrap();
+        let listed = list_intents(&state, imported.id.clone()).await.unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].skills, vec!["review".to_string()]);
+        assert_eq!(listed[0].mcp_servers, vec!["linear".to_string()]);
+        assert_eq!(
+            listed[0].tool_permissions, created.tool_permissions,
+            "三态权限必须无损往返"
+        );
+    }
+
+    #[tokio::test]
+    async fn deleting_intent_and_domain_cascades_resource_scopes() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = bound_state(dir.path());
+        let domain = create_intent_domain(&state, "删除域".to_string(), String::new())
+            .await
+            .unwrap();
+        let first = create_intent(
+            &state,
+            domain.id.clone(),
+            bound_input(Some(vec!["review".to_string()]), None),
+        )
+        .await
+        .unwrap();
+        let second = create_intent(
+            &state,
+            domain.id.clone(),
+            IntentInput {
+                name: Some("第二个".to_string()),
+                skills: Some(vec!["other".to_string()]),
+                ..blank_input()
+            },
+        )
+        .await
+        .unwrap();
+
+        delete_intent(&state, first.id.clone()).await.unwrap();
+        {
+            let db = state.db.lock().await;
+            assert!(
+                db.get_scope(OWNER_INTENT, &first.id).unwrap().is_none(),
+                "删除意图后不得留下 resource_scopes 孤儿行"
+            );
+        }
+
+        delete_intent_domain(&state, domain.id.clone()).await.unwrap();
+        {
+            let db = state.db.lock().await;
+            assert!(
+                db.get_scope(OWNER_INTENT, &second.id).unwrap().is_none(),
+                "删除领域后不得留下意图的 resource_scopes 孤儿行"
+            );
+        }
     }
 }

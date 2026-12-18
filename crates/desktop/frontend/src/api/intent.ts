@@ -1,4 +1,7 @@
+import type { ToolPermission } from '../types';
 import { rpc } from './rpc';
+
+export type { ToolPermission };
 
 // ── Intent Types ──
 
@@ -14,35 +17,29 @@ export interface IntentDomainInfo {
   updated_at: string;
 }
 
-/** An intent. Wire shape mirrors the backend `IntentInfo`; arrays are real. */
+/** 意图能力包 DTO；字段逐项对齐后端 `IntentInfo`。 */
 export interface IntentInfo {
   id: string;
   domain_id: string;
   name: string;
   description: string;
   examples: string[];
-  workflow: string;
-  allowed_tools: string[];
+  /** 工具名到三态权限的映射；未出现的工具跟随系统默认。 */
+  tool_permissions: Record<string, ToolPermission>;
   /** Intent-bound installed skill ids; sourced from `resource_scopes(owner=intent)`. */
   skills: string[];
   /** Intent-bound MCP server names; sourced from `resource_scopes(owner=intent)`. */
   mcp_servers: string[];
-  default_agent: string;
-  scope: string;
   enabled: boolean;
   version: number;
-  confidence_threshold: number;
-  fallback_intent: string;
-  path: string;
-  system_prompt_appendix: string;
-  model_id: string;
-  max_iterations: number | null;
-  /** 偏好角色名；空数组表示不按角色收窄工具与轮数。 */
-  preferred_roles: string[];
-  /** 角色配置的模型覆盖；空字符串表示沿用 `model_id`。 */
-  model_override: string;
-  /** 角色配置的轮数上限；`null` 表示沿用 `max_iterations`。 */
-  budget_cap: number | null;
+  /** 提示词附录；命中意图后才注入执行提示词。 */
+  prompt_appendix: string | null;
+  /** 默认执行子 agent；`null` 表示沿用现有选择。 */
+  default_subagent: string | null;
+  /** 模型覆盖；`null` 表示沿用会话模型。 */
+  model_override: string | null;
+  /** 轮数上限；`null` 表示沿用默认。 */
+  max_turns: number | null;
   sort_order: number;
   created_at: string;
   updated_at: string;
@@ -122,8 +119,7 @@ export interface RouteTrace {
 /**
  * Editable intent fields. Every field is optional: absent on create means the
  * schema default, absent on update means "keep the stored value". To clear a
- * string send `""`, to clear a list send `[]`, to clear `max_iterations` or
- * `budget_cap` send `null`.
+ * string send `""`, to clear a list send `[]`, to clear `max_turns` send `null`.
  */
 export type IntentInput = Partial<
   Omit<IntentInfo, 'id' | 'domain_id' | 'version' | 'created_at' | 'updated_at'>
@@ -240,31 +236,7 @@ export interface ToolUsage {
   suggested_removal: boolean;
 }
 
-// ── 路由配置 / 待答澄清 ──
-
-/** 每轮意图路由的全局配置。 */
-export interface RoutingConfig {
-  /** 是否按每轮消息自动路由意图。 */
-  per_turn_routing: boolean;
-  /** 是否启用三级路由中的编排（默认关闭，关闭时行为不变）。 */
-  orchestrate: boolean;
-  /** 单次澄清最多追问轮数（1–10）。 */
-  clarify_max_rounds: number;
-  /** 路由超时毫秒数（100–60000）。 */
-  route_timeout_ms: number;
-}
-
-/** 读取路由配置。 */
-export async function getRoutingConfig(): Promise<RoutingConfig> {
-  return rpc('intent.get_routing_config');
-}
-
-/** 保存路由配置的部分字段，返回更新后的完整配置。 */
-export async function setRoutingConfig(
-  config: Partial<RoutingConfig>,
-): Promise<RoutingConfig> {
-  return rpc('intent.set_routing_config', config);
-}
+// ── 待答澄清 ──
 
 /** 待回答的澄清问题。 */
 export interface PendingClarification {

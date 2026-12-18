@@ -66,7 +66,7 @@ pub async fn render_skill_appendix(
     selectors: &[String],
     project_path: Option<&str>,
 ) -> String {
-    let mut out = String::new();
+    let mut contents: Vec<(String, String)> = Vec::new();
     for name in selectors {
         let content = match state.skills.content(name, "global", project_path).await {
             Ok(text) => Some(text),
@@ -75,10 +75,26 @@ pub async fn render_skill_appendix(
             }
             Err(_) => None,
         };
-        match content {
-            Some(text) if !text.trim().is_empty() => {
-                out.push_str(&format_skill_block(name, &text));
-            }
+        if let Some(text) = content {
+            contents.push((name.clone(), text));
+        }
+    }
+    render_skill_blocks(selectors, &contents)
+}
+
+/// 只渲染勾选清单中的技能块；缺失或空白项跳过并记告警，不阻断执行。
+pub(crate) fn render_skill_blocks(
+    selectors: &[String],
+    contents: &[(String, String)],
+) -> String {
+    let mut out = String::new();
+    for name in selectors {
+        let text = contents
+            .iter()
+            .find(|(candidate, _)| candidate == name)
+            .map(|(_, text)| text.as_str());
+        match text {
+            Some(text) if !text.trim().is_empty() => out.push_str(&format_skill_block(name, text)),
             _ => log::warn!(
                 "intent-bound skill '{}' is not installed or unreadable; skipping",
                 name
