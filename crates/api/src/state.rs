@@ -297,6 +297,19 @@ impl AppState {
         catalog
     }
 
+    /// 重新加载 agent 目录并替换快照（写盘后立即生效，无需等待监听线程）。
+    pub fn reload_agents(&self) -> Arc<agent_engine::agents_catalog::agent_def::AgentCatalog> {
+        let catalog = Arc::new(agent_features::agents::discovery::load_catalog(
+            &self.agents_project_root,
+            &self.agents_global_root,
+        ));
+        match self.agents.write() {
+            Ok(mut guard) => *guard = catalog.clone(),
+            Err(_) => log::warn!("agent catalog lock is poisoned; reload skipped"),
+        }
+        catalog
+    }
+
     /// 广播提示词目录已更新。
     pub fn notify_prompts_updated(&self) {
         self.events

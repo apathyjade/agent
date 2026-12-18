@@ -93,10 +93,8 @@ pub fn write_agent_file(root: &Path, id: &str, raw: &str) -> Result<PathBuf, Str
         ));
     }
 
-    let mut last_error = None;
-    if let Err(error) = std::fs::rename(&temp, &path) {
+    if let Err(first_error) = std::fs::rename(&temp, &path) {
         // Windows 下 rename 不能直接覆盖已存在的目标：先删再试一次。
-        last_error = Some(error);
         if path.exists() {
             if let Err(remove_error) = std::fs::remove_file(&path) {
                 let _ = std::fs::remove_file(&temp);
@@ -106,16 +104,16 @@ pub fn write_agent_file(root: &Path, id: &str, raw: &str) -> Result<PathBuf, Str
                 ));
             }
             if let Err(error) = std::fs::rename(&temp, &path) {
-                last_error = Some(error);
-            } else {
-                last_error = None;
+                let _ = std::fs::remove_file(&temp);
+                return Err(format!(
+                    "cannot move agent file into place `{}`: {error}",
+                    path.display()
+                ));
             }
-        }
-        if last_error.is_some() {
+        } else {
             let _ = std::fs::remove_file(&temp);
-            let error = last_error.map(|e| e.to_string()).unwrap_or_default();
             return Err(format!(
-                "cannot move agent file into place `{}`: {error}",
+                "cannot move agent file into place `{}`: {first_error}",
                 path.display()
             ));
         }
