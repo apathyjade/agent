@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Bot, Loader2, Plus } from 'lucide-react';
 import { Button, Popconfirm, message, Table, Tag } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
@@ -51,24 +51,25 @@ export function AgentsPanel() {
     setDrawerOpen(true);
   };
 
-  const openEdit = useCallback(
-    async (id: string) => {
-      if (detailLoading) return;
-      setDetailLoading(true);
-      try {
-        const detail = await getAgent(id);
-        setDrawerDetail(detail);
-        setDrawerMode('edit');
-        setDrawerOpen(true);
-      } catch (error: unknown) {
-        const text = error instanceof Error ? error.message : String(error);
-        message.error(`读取 agent 详情失败：${text}`);
-      } finally {
-        setDetailLoading(false);
-      }
-    },
-    [detailLoading],
-  );
+  const detailRequest = useRef(0);
+
+  const openEdit = useCallback(async (id: string) => {
+    const requestId = ++detailRequest.current;
+    setDetailLoading(true);
+    try {
+      const detail = await getAgent(id);
+      if (requestId !== detailRequest.current) return;
+      setDrawerDetail(detail);
+      setDrawerMode('edit');
+      setDrawerOpen(true);
+    } catch (error: unknown) {
+      if (requestId !== detailRequest.current) return;
+      const text = error instanceof Error ? error.message : String(error);
+      message.error(`读取 agent 详情失败：${text}`);
+    } finally {
+      if (requestId === detailRequest.current) setDetailLoading(false);
+    }
+  }, []);
 
   const handleDelete = async (row: AgentSummary) => {
     try {

@@ -168,7 +168,7 @@ pub fn get_agent(state: &AppState, id: &str) -> Result<AgentDetail, AppError> {
     };
     let raw = match root {
         Some(root) => store::read_agent_file(root, &def.id).map_err(invalid)?,
-        None => document::render_markdown(&fields).unwrap_or_default(),
+        None => document::render_markdown(&fields).map_err(invalid)?,
     };
 
     Ok(AgentDetail {
@@ -203,7 +203,10 @@ pub fn save_agent(state: &AppState, input: SaveAgentInput) -> Result<AgentDetail
                 .fields
                 .as_ref()
                 .ok_or_else(|| invalid("fields is required when mode is `fields`".to_string()))?;
-            document::render_markdown(fields).map_err(invalid)?
+            let raw = document::render_markdown(fields).map_err(invalid)?;
+            // 往返自检：渲染结果必须能被解析，避免写出不可读的定义。
+            document::parse_markdown(&raw).map_err(invalid)?;
+            raw
         }
         "raw" => {
             let raw = input
