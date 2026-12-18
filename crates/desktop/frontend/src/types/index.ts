@@ -900,3 +900,52 @@ export interface AgentSummary {
   hidden: boolean;
   disabled: boolean;
 }
+
+/** agent 的模型覆盖配置。 */
+export interface AgentModelSpec {
+  provider: string;
+  model: string;
+  variant?: string | null;
+}
+
+/** agent 权限规则。 */
+export interface AgentPermissionRule {
+  action: string;
+  resource: string;
+  effect: 'allow' | 'ask' | 'deny';
+}
+
+/** agent 定义的结构化字段（表单与源码互转的核心模型）。 */
+export interface AgentFields {
+  description: string;
+  mode: string;
+  model: AgentModelSpec | null;
+  tools: string[];
+  skills: string[];
+  mcp_servers: string[];
+  permissions: AgentPermissionRule[];
+  steps: number | null;
+  hidden: boolean;
+  color: string | null;
+  disabled: boolean;
+  system: string;
+}
+
+/** 管理抽屉使用的完整 agent 信息。 */
+export interface AgentDetail extends AgentFields {
+  id: string;
+  source: string;
+  path?: string | null;
+  editable: boolean;
+  raw: string;
+}
+
+/** 保存 agent 定义的输入。 */
+export type AgentSaveInput = {
+  source: 'global' | 'project';
+  id: string;
+  original_id?: string;
+  mode: 'fields' | 'raw';
+  fields?: AgentFields;
+  raw?: string;
+};
