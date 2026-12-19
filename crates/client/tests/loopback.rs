@@ -172,3 +172,54 @@ async fn error_response_maps_to_rpc_error() {
     assert!(matches!(err, ClientError::Rpc(_)));
     assert_eq!(err.code(), 1001);
 }
+
+/// 连接关闭时所有在途请求都必须被唤醒并返回 `Closed`，之后的新请求立即失败。
+#[tokio::test]
+async fn close_wakes_all_pending_requests_without_hanging() {
+    let (client_half, server_half) = duplex(64 * 1024);
+    tokio::spawn(async move {
+        let (read, write) = tokio::io::split(server_half);
+        let mut reader = BufReader::new(read);
+        let mut buf = String::new();
+        let mut seen = 0usize;
+        while seen < 16 {
+            buf.clear();
+            match reader.read_line(&mut buf).await {
+                Ok(0) | Err(_) => return,
+                Ok(_) => seen += 1,
+            }
+        }
+        // 收齐请求后直接断开，不发送任何响应。
+        drop(write);
+        drop(reader);
+    });
+
+    let client = std::sync::Arc::new(Client::spawn(TestTransport(client_half)));
+    let mut handles = Vec::new();
+    for _ in 0..16 {
+        let client = client.clone();
+        handles.push(tokio::spawn(async move {
+            client.request("slow.call", json!({})).await
+        }));
+    }
+
+    for handle in handles {
+        let result = tokio::time::timeout(Duration::from_secs(5), handle)
+            .await
+            .expect("pending request must not hang")
+            .expect("request task should not panic");
+        assert!(
+            matches!(result, Err(ClientError::Closed)),
+            "expected Closed, got {result:?}"
+        );
+    }
+
+    let late = tokio::time::timeout(
+        Duration::from_secs(1),
+        client.request("late.call", json!({})),
+    )
+    .await
+    .expect("late request must return immediately")
+    .unwrap_err();
+    assert!(matches!(late, ClientError::Closed));
+}

@@ -14,7 +14,8 @@ use crate::sink::LineWriter;
 
 /// 在一条连接上服务直到对端关闭。
 ///
-/// 关闭时等所有已派发的请求落地，避免丢掉最后一条响应。
+/// 读侧关闭后立即返回，不等待已派发的请求完成；未完成任务随 `JoinSet`
+/// 一起中止，连接层可立刻摘除 hub 订阅。
 pub async fn serve_stream<R>(
     server: Arc<Server>,
     mut reader: R,
@@ -54,6 +55,7 @@ where
         }
     }
 
+    tasks.abort_all();
     while tasks.join_next().await.is_some() {}
     Ok(())
 }

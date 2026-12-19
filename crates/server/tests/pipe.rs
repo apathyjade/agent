@@ -102,6 +102,52 @@ async fn two_clients_share_one_daemon() {
     let _ = daemon.kill().await;
 }
 
+/// 停机信号到达后监听循环退出并释放管道名。
+#[tokio::test]
+async fn listener_shutdown_exits_and_releases_pipe() {
+    use std::sync::Arc;
+
+    use agent_api::state::{AppState, Paths};
+    use agent_server::dispatch::Server;
+    use agent_server::pipe;
+    use agent_server::sink::{BroadcastWriter, LineWriter, ProtocolEventSink};
+
+    let dir = tempfile::tempdir().unwrap();
+    let name = unique_pipe_name();
+    let listener = pipe::listen(name.clone()).expect("pipe should listen");
+
+    let hub = BroadcastWriter::new();
+    let out: Arc<dyn LineWriter> = hub.clone();
+    let sink = Arc::new(ProtocolEventSink::new(out, 10));
+    let paths = Paths {
+        data_dir: dir.path().join("data"),
+        config_dir: dir.path().join("config"),
+        resource_dir: dir.path().join("resource"),
+    };
+    let state = Arc::new(AppState::new(sink.clone(), paths).expect("AppState should build"));
+    let server = Arc::new(Server::new(state, sink));
+
+    let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+    let task = tokio::spawn(async move {
+        listener
+            .serve_with_shutdown(server, hub, async {
+                let _ = rx.await;
+            })
+            .await
+    });
+
+    tx.send(()).expect("send shutdown signal");
+    let result = tokio::time::timeout(Duration::from_secs(5), task)
+        .await
+        .expect("listener must stop on shutdown")
+        .expect("listener task should not panic");
+    assert!(result.is_ok(), "listener shutdown should succeed");
+
+    // 管道名已释放，可再次抢占。
+    let relisten = pipe::listen(name).expect("pipe name should be released after shutdown");
+    drop(relisten);
+}
+
 /// 客户端断开后 daemon 不应崩溃：断开全部连接后再连一次仍可用。
 #[tokio::test]
 async fn daemon_survives_client_disconnect() {

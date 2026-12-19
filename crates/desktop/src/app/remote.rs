@@ -72,22 +72,52 @@ impl RemoteState {
 /// 触发补发，而不是只记日志。
 pub fn spawn_event_pump(app: AppHandle, client: Arc<Client>) {
     tauri::async_runtime::spawn(async move {
+        // 先订阅，再用握手返回的游标补发握手→订阅窗口内的事件，按 seq 去重。
         let mut events = client.subscribe();
-        let mut last_seq = 0u64;
+        let mut cursor = EventCursor::new(client.last_seq());
+        match handshake(&client, env!("CARGO_PKG_VERSION"), Some(cursor.last_seq())).await {
+            Ok(result) => {
+                if result.last_seq > cursor.last_seq() {
+                    log::debug!(
+                        "event replay requested after seq {} up to {}",
+                        cursor.last_seq(),
+                        result.last_seq
+                    );
+                }
+            }
+            Err(error) => log::error!("initial event replay failed: {error}"),
+        }
         loop {
             match events.recv().await {
                 Ok(frame) => {
-                    last_seq = last_seq.max(frame.seq);
+                    if !cursor.accept(frame.seq) {
+                        continue;
+                    }
                     if let Err(error) = app.emit(&frame.topic, &frame.payload) {
                         log::warn!("emit `{}` failed: {error}", frame.topic);
                     }
                 }
                 Err(RecvError::Lagged(skipped)) => {
                     log::warn!(
-                        "event pump lagged {skipped} frames; replaying after seq {last_seq}"
+                        "event pump lagged {skipped} frames; replaying after seq {}",
+                        cursor.last_seq()
                     );
-                    match handshake(&client, env!("CARGO_PKG_VERSION"), Some(last_seq)).await {
-                        Ok(result) => last_seq = last_seq.max(result.last_seq),
+                    match handshake(
+                        &client,
+                        env!("CARGO_PKG_VERSION"),
+                        Some(cursor.last_seq()),
+                    )
+                    .await
+                    {
+                        Ok(result) => {
+                            if result.last_seq > cursor.last_seq() {
+                                log::debug!(
+                                    "event replay requested after seq {} up to {}",
+                                    cursor.last_seq(),
+                                    result.last_seq
+                                );
+                            }
+                        }
                         Err(error) => log::error!("event replay failed: {error}"),
                     }
                 }
@@ -98,6 +128,33 @@ pub fn spawn_event_pump(app: AppHandle, client: Arc<Client>) {
             }
         }
     });
+}
+
+/// 事件序号游标：按 seq 单调接收并跳过补发的重复帧。
+struct EventCursor {
+    last_seq: u64,
+}
+
+impl EventCursor {
+    fn new(last_seq: u64) -> Self {
+        Self { last_seq }
+    }
+
+    fn last_seq(&self) -> u64 {
+        self.last_seq
+    }
+
+    /// 接受一帧并推进游标；序号不大于已收游标时返回 `false`（去重）。
+    fn accept(&mut self, seq: u64) -> bool {
+        if seq <= self.last_seq {
+            return false;
+        }
+        if self.last_seq > 0 && seq > self.last_seq + 1 {
+            log::warn!("event gap: expected seq {} got {seq}", self.last_seq + 1);
+        }
+        self.last_seq = seq;
+        true
+    }
 }
 
 /// 把客户端错误转成前端可读字符串。
@@ -333,5 +390,16 @@ mod tests {
     fn rpc_error_keeps_message() {
         let error = ClientError::Rpc(agent_protocol::jsonrpc::RpcError::new(1001, "busy"));
         assert_eq!(map_client_error(error), "busy");
+    }
+
+    #[test]
+    fn event_cursor_drops_replayed_duplicates_and_keeps_order() {
+        let mut cursor = EventCursor::new(3);
+        assert!(!cursor.accept(2));
+        assert!(!cursor.accept(3));
+        assert!(cursor.accept(4));
+        assert!(!cursor.accept(4));
+        assert!(cursor.accept(5));
+        assert_eq!(cursor.last_seq(), 5);
     }
 }

@@ -5,10 +5,10 @@
 
 use std::collections::VecDeque;
 use std::io::Write;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 
 use agent_core::events::EventSink;
 use agent_protocol::jsonrpc::{self, EventFrame, Message};
@@ -49,6 +49,9 @@ impl LineWriter for StdoutLineWriter {
 
 /// 事件历史默认保留条数。断线重连时最多补发这么多条。
 pub const HISTORY_CAPACITY: usize = 2000;
+
+/// 每条连接发送队列上限；超过视为慢客户端并断开。
+pub const OUTBOX_CAPACITY: usize = 1024;
 
 /// 把业务事件编码成协议事件帧，并保留最近若干帧供补发。
 pub struct ProtocolEventSink {
@@ -191,24 +194,103 @@ impl LineWriter for BroadcastWriter {
     }
 }
 
-/// 把行塞进无界通道的出口，供单条连接的写任务消费。
+/// 把行塞进有界通道的出口，供单条连接的写任务消费。
 ///
-/// `send` 不阻塞事件泵；接收端消失后静默丢弃。
+/// `write_line` 不阻塞事件泵；队列满时标记溢出并通过 watch 通知连接摘除，
+/// 由连接层断开慢客户端而不是静默丢帧。
 pub struct ChannelWriter {
-    tx: mpsc::UnboundedSender<String>,
+    tx: mpsc::Sender<String>,
+    overflow: watch::Sender<bool>,
+    overflowed: AtomicBool,
 }
 
 impl ChannelWriter {
-    /// 构造出口与对应的接收端。
-    pub fn new() -> (Arc<Self>, mpsc::UnboundedReceiver<String>) {
-        let (tx, rx) = mpsc::unbounded_channel();
-        (Arc::new(Self { tx }), rx)
+    /// 构造出口、对应的接收端与溢出通知接收端。
+    pub fn new() -> (Arc<Self>, mpsc::Receiver<String>, watch::Receiver<bool>) {
+        let (tx, rx) = mpsc::channel(OUTBOX_CAPACITY);
+        let (overflow_tx, overflow_rx) = watch::channel(false);
+        (
+            Arc::new(Self {
+                tx,
+                overflow: overflow_tx,
+                overflowed: AtomicBool::new(false),
+            }),
+            rx,
+            overflow_rx,
+        )
+    }
+
+    /// 是否已因队列满判定为慢连接。
+    pub fn overflowed(&self) -> bool {
+        self.overflowed.load(Ordering::SeqCst)
     }
 }
 
 impl LineWriter for ChannelWriter {
     fn write_line(&self, line: String) {
-        // 连接已断开时无人接收，丢弃即可，不影响其他订阅者。
-        let _ = self.tx.send(line);
+        match self.tx.try_send(line) {
+            Ok(()) => {}
+            Err(mpsc::error::TrySendError::Full(_)) => {
+                if !self.overflowed.swap(true, Ordering::SeqCst) {
+                    log::warn!(
+                        "connection outbox full ({OUTBOX_CAPACITY} lines); disconnecting slow client"
+                    );
+                    let _ = self.overflow.send(true);
+                }
+            }
+            Err(mpsc::error::TrySendError::Closed(_)) => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Clone, Default)]
+    struct MemoryWriter {
+        lines: Arc<Mutex<Vec<String>>>,
+    }
+
+    impl MemoryWriter {
+        fn lines(&self) -> Vec<String> {
+            self.lines
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .clone()
+        }
+    }
+
+    impl LineWriter for MemoryWriter {
+        fn write_line(&self, line: String) {
+            self.lines
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .push(line);
+        }
+    }
+
+    #[test]
+    fn bounded_outbox_flags_slow_client_without_blocking_others() {
+        let hub = BroadcastWriter::new();
+        let (slow, _slow_rx, overflow) = ChannelWriter::new();
+        let slow_id = hub.add(slow.clone());
+        let fast = MemoryWriter::default();
+        hub.add(Arc::new(fast.clone()));
+
+        for i in 0..=OUTBOX_CAPACITY {
+            hub.write_line(format!("line-{i}"));
+        }
+
+        assert!(slow.overflowed());
+        assert!(overflow.has_changed().unwrap_or(false));
+        assert_eq!(fast.lines().len(), OUTBOX_CAPACITY + 1);
+
+        // 慢连接断开后从广播中摘除，不再影响其他订阅者。
+        hub.remove(slow_id);
+        hub.write_line("after-remove".into());
+        let lines = fast.lines();
+        assert_eq!(lines.len(), OUTBOX_CAPACITY + 2);
+        assert_eq!(lines.last().map(String::as_str), Some("after-remove"));
     }
 }

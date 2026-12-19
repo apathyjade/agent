@@ -5,7 +5,7 @@
 //! 响应按 id 交还，把事件推给广播频道。
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use tokio::sync::{broadcast, mpsc, oneshot, Mutex};
@@ -43,15 +43,24 @@ impl ClientError {
     }
 }
 
-type Pending = Arc<Mutex<HashMap<u64, oneshot::Sender<Result<serde_json::Value, RpcError>>>>>;
+/// 单个请求的等待结果。
+type PendingResult = Result<serde_json::Value, ClientError>;
+
+/// 连接状态：未完成请求与关闭标志放在同一临界区，避免关闭竞态。
+struct ConnectionState {
+    pending: HashMap<u64, oneshot::Sender<PendingResult>>,
+    closed: bool,
+}
+
+type SharedState = Arc<Mutex<ConnectionState>>;
 
 /// 与单个服务端进程/管道通信的客户端。
 pub struct Client {
     tx: mpsc::Sender<String>,
-    pending: Pending,
+    state: SharedState,
     events: broadcast::Sender<EventFrame>,
     next_id: AtomicU64,
-    closed: Arc<AtomicBool>,
+    last_seq: AtomicU64,
 }
 
 impl Client {
@@ -64,23 +73,20 @@ impl Client {
     fn spawn_halves(read: Box<dyn TransportRead>, write: Box<dyn TransportWrite>) -> Self {
         let (tx, rx) = mpsc::channel::<String>(64);
         let (events, _) = broadcast::channel(256);
-        let pending: Pending = Arc::new(Mutex::new(HashMap::new()));
-        let closed = Arc::new(AtomicBool::new(false));
+        let state: SharedState = Arc::new(Mutex::new(ConnectionState {
+            pending: HashMap::new(),
+            closed: false,
+        }));
 
-        tokio::spawn(write_loop(write, rx, closed.clone()));
-        tokio::spawn(read_loop(
-            read,
-            pending.clone(),
-            events.clone(),
-            closed.clone(),
-        ));
+        tokio::spawn(write_loop(write, rx, state.clone()));
+        tokio::spawn(read_loop(read, state.clone(), events.clone()));
 
         Self {
             tx,
-            pending,
+            state,
             events,
             next_id: AtomicU64::new(1),
-            closed,
+            last_seq: AtomicU64::new(0),
         }
     }
 
@@ -99,8 +105,16 @@ impl Client {
         let params = serde_json::to_value(params)
             .map_err(|error| ClientError::Protocol(format!("encode initialize params: {error}")))?;
         let result = self.request(methods::INITIALIZE, params).await?;
-        serde_json::from_value(result)
-            .map_err(|error| ClientError::Protocol(format!("decode initialize result: {error}")))
+        let result: InitializeResult = serde_json::from_value(result)
+            .map_err(|error| ClientError::Protocol(format!("decode initialize result: {error}")))?;
+        // 记录服务端事件流末尾序号，供事件泵衔接订阅窗口。
+        self.last_seq.store(result.last_seq, Ordering::SeqCst);
+        Ok(result)
+    }
+
+    /// 最近一次握手报告的事件流末尾序号。
+    pub fn last_seq(&self) -> u64 {
+        self.last_seq.load(Ordering::SeqCst)
     }
 
     /// 订阅服务端推送的事件。
@@ -114,13 +128,15 @@ impl Client {
         method: &str,
         params: serde_json::Value,
     ) -> Result<serde_json::Value, ClientError> {
-        if self.closed.load(Ordering::SeqCst) {
-            return Err(ClientError::Closed);
-        }
-
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let (response_tx, response_rx) = oneshot::channel();
-        self.pending.lock().await.insert(id, response_tx);
+        {
+            let mut state = self.state.lock().await;
+            if state.closed {
+                return Err(ClientError::Closed);
+            }
+            state.pending.insert(id, response_tx);
+        }
 
         let frame = Message::Request(Request {
             id,
@@ -129,43 +145,61 @@ impl Client {
         });
 
         if self.tx.send(jsonrpc::encode(&frame)).await.is_err() {
-            self.pending.lock().await.remove(&id);
+            close(&self.state).await;
             return Err(ClientError::Closed);
         }
 
         match response_rx.await {
-            Ok(Ok(value)) => Ok(value),
-            Ok(Err(error)) => Err(ClientError::Rpc(error)),
+            Ok(result) => result,
             Err(_) => Err(ClientError::Closed),
         }
+    }
+}
+
+/// 统一的关闭路径：置位关闭标志并唤醒全部 pending 请求，幂等。
+async fn close(state: &SharedState) {
+    let pending = {
+        let mut guard = state.lock().await;
+        if guard.closed {
+            return;
+        }
+        guard.closed = true;
+        std::mem::take(&mut guard.pending)
+    };
+    for (_, tx) in pending {
+        let _ = tx.send(Err(ClientError::Closed));
     }
 }
 
 async fn write_loop(
     mut write: Box<dyn TransportWrite>,
     mut rx: mpsc::Receiver<String>,
-    closed: Arc<AtomicBool>,
+    state: SharedState,
 ) {
     while let Some(line) = rx.recv().await {
         if let Err(e) = write.send_line(line).await {
             log::warn!("client write half failed: {e}");
-            closed.store(true, Ordering::SeqCst);
-            break;
+            close(&state).await;
+            return;
         }
     }
+    close(&state).await;
 }
 
 async fn read_loop(
     mut read: Box<dyn TransportRead>,
-    pending: Pending,
+    state: SharedState,
     events: broadcast::Sender<EventFrame>,
-    closed: Arc<AtomicBool>,
 ) {
     loop {
         match read.recv_line().await {
             Ok(Some(line)) => match jsonrpc::decode(&line) {
-                Ok(Message::Response { id, result }) => resolve(&pending, id, Ok(result)).await,
-                Ok(Message::Error { id, error }) => resolve(&pending, id, Err(error)).await,
+                Ok(Message::Response { id, result }) => {
+                    resolve(&state, id, Ok(result)).await;
+                }
+                Ok(Message::Error { id, error }) => {
+                    resolve(&state, id, Err(error)).await;
+                }
                 Ok(Message::Event(frame)) => {
                     let _ = events.send(frame);
                 }
@@ -185,14 +219,14 @@ async fn read_loop(
         }
     }
 
-    closed.store(true, Ordering::SeqCst);
-    // 丢弃未完成的响应通道，等待方会收到 `Closed`。
-    pending.lock().await.clear();
+    // 读端结束也走统一关闭路径，唤醒全部未完成请求。
+    close(&state).await;
 }
 
-async fn resolve(pending: &Pending, id: u64, outcome: Result<serde_json::Value, RpcError>) {
-    if let Some(tx) = pending.lock().await.remove(&id) {
-        let _ = tx.send(outcome);
+async fn resolve(state: &SharedState, id: u64, outcome: Result<serde_json::Value, RpcError>) {
+    let tx = state.lock().await.pending.remove(&id);
+    if let Some(tx) = tx {
+        let _ = tx.send(outcome.map_err(ClientError::Rpc));
     } else {
         log::warn!("response for unknown request id {id}");
     }

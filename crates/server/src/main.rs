@@ -147,9 +147,16 @@ async fn run_pipe(
     let server = Arc::new(Server::new(state, sink));
 
     log::info!("agent-server listening on {name}");
-    listener.serve(server, hub).await?;
+    let shutdown = async {
+        match tokio::signal::ctrl_c().await {
+            Ok(()) => log::info!("received shutdown signal"),
+            Err(error) => log::warn!("failed to listen for shutdown signal: {error}"),
+        }
+    };
+    listener.serve_with_shutdown(server, hub, shutdown).await?;
     background.cancel_all();
     shell_processes.kill_all().await;
+    log::info!("agent-server stopped");
     Ok(ExitCode::SUCCESS)
 }
 

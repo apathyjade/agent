@@ -19,6 +19,19 @@ fn pipe_name_is_sanitized() {
 }
 
 #[test]
+fn initialize_result_tolerates_missing_optional_fields() {
+    let result: InitializeResult = serde_json::from_value(json!({
+        "protocol_version": PROTOCOL_VERSION,
+        "server_version": "x",
+        "busy": false,
+        "last_seq": 7
+    }))
+    .unwrap();
+    assert_eq!(result.pid, 0);
+    assert_eq!(result.last_seq, 7);
+}
+
+#[test]
 fn compatibility_checks_protocol_version() {
     let mut result = InitializeResult {
         protocol_version: PROTOCOL_VERSION,

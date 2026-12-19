@@ -96,6 +96,38 @@ async fn initialize_reports_busy_when_a_turn_is_open() {
 }
 
 #[tokio::test]
+async fn handshake_window_replays_events_emitted_before_subscribe() {
+    let dir = tempfile::tempdir().unwrap();
+    let (server, sink, _state) = test_server(dir.path());
+
+    // 第一次握手只建立游标，不补发历史。
+    let first = server
+        .handle(request("initialize", json!({ "client_version": "t" })))
+        .await;
+    let first_result: InitializeResult = serde_json::from_value(result_of(&first)).unwrap();
+    assert_eq!(first_result.last_seq, 0);
+    assert!(first.replay.is_empty());
+
+    // 握手完成后到订阅补发前广播的事件落在窗口内。
+    for i in 1..=3 {
+        sink.emit("stream_chunk", None, None, json!({ "i": i }));
+    }
+
+    let second = server
+        .handle(request(
+            "initialize",
+            json!({ "client_version": "t", "since_seq": first_result.last_seq }),
+        ))
+        .await;
+    let second_result: InitializeResult = serde_json::from_value(result_of(&second)).unwrap();
+    assert_eq!(second_result.last_seq, 3);
+    assert_eq!(
+        second.replay.iter().map(|f| f.seq).collect::<Vec<_>>(),
+        vec![1, 2, 3]
+    );
+}
+
+#[tokio::test]
 async fn initialize_rejects_bad_params() {
     let dir = tempfile::tempdir().unwrap();
     let (server, _sink, _state) = test_server(dir.path());

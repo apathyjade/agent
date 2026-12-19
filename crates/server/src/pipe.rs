@@ -7,10 +7,12 @@
 //! 单例由 `first_pipe_instance(true)` 保证——同名的第二个 daemon 在创建首个
 //! 实例时就会失败，不必另做锁文件。
 
+use std::future::Future;
 use std::sync::Arc;
 
 use tokio::io::{AsyncWriteExt, BufReader};
 use tokio::net::windows::named_pipe::{NamedPipeServer, ServerOptions};
+use tokio::task::JoinSet;
 
 use crate::connection::serve_stream;
 use crate::dispatch::Server;
@@ -41,43 +43,92 @@ pub fn listen(name: String) -> std::io::Result<Listener> {
 impl Listener {
     /// 循环接受连接，直到进程退出。
     pub async fn serve(
-        mut self,
+        self,
         server: Arc<Server>,
         hub: Arc<BroadcastWriter>,
     ) -> std::io::Result<()> {
-        loop {
-            self.pending.connect().await?;
+        self.serve_with_shutdown(server, hub, std::future::pending::<()>())
+            .await
+    }
+
+    /// 循环接受连接，直到关闭信号触发；退出时中止并回收全部连接任务。
+    pub async fn serve_with_shutdown<F>(
+        mut self,
+        server: Arc<Server>,
+        hub: Arc<BroadcastWriter>,
+        shutdown: F,
+    ) -> std::io::Result<()>
+    where
+        F: Future<Output = ()>,
+    {
+        tokio::pin!(shutdown);
+        let mut connections = JoinSet::new();
+        let result = loop {
+            let connected = tokio::select! {
+                connected = self.pending.connect() => connected,
+                _ = &mut shutdown => break Ok(()),
+                Some(_) = connections.join_next(), if !connections.is_empty() => continue,
+            };
+            if let Err(error) = connected {
+                break Err(error);
+            }
             // 先补一个待连实例再处理当前连接，客户端重连时不会踩到空档。
-            let next = ServerOptions::new().create(&self.name)?;
+            let next = match ServerOptions::new().create(&self.name) {
+                Ok(next) => next,
+                Err(error) => break Err(error),
+            };
             let connected = std::mem::replace(&mut self.pending, next);
-            spawn_connection(connected, server.clone(), hub.clone());
-        }
+            connections.spawn(run_connection(connected, server.clone(), hub.clone()));
+        };
+
+        // 关闭信号或监听失败：中止所有连接任务，释放管道名。
+        connections.abort_all();
+        while connections.join_next().await.is_some() {}
+        result
     }
 }
 
 /// 一条连接的读循环与写任务。
-fn spawn_connection(conn: NamedPipeServer, server: Arc<Server>, hub: Arc<BroadcastWriter>) {
-    tokio::spawn(async move {
-        let (writer, mut outbox) = ChannelWriter::new();
-        let id = hub.add(writer.clone());
+///
+/// 读侧退出或写侧失败（含 outbox 溢出）都会立刻结束该任务并从 hub 摘除订阅。
+async fn run_connection(conn: NamedPipeServer, server: Arc<Server>, hub: Arc<BroadcastWriter>) {
+    let (writer, mut outbox, mut overflow) = ChannelWriter::new();
+    let id = hub.add(writer.clone());
 
-        let (reader, mut write_half) = tokio::io::split(conn);
-        // 写任务独占写半边；读循环只往 outbox 里塞行，两边互不阻塞。
-        let write_task = tokio::spawn(async move {
-            while let Some(line) = outbox.recv().await {
-                if write_all(&mut write_half, &line).await.is_err() {
-                    break;
+    let (reader, mut write_half) = tokio::io::split(conn);
+    {
+        // 写侧独占写半边；读循环只往 outbox 里塞行，两边互不阻塞。
+        let write_loop = async {
+            loop {
+                tokio::select! {
+                    changed = overflow.changed() => {
+                        if changed.is_err() || *overflow.borrow() {
+                            break;
+                        }
+                    }
+                    line = outbox.recv() => match line {
+                        Some(line) => {
+                            if write_all(&mut write_half, &line).await.is_err() {
+                                break;
+                            }
+                        }
+                        None => break,
+                    },
                 }
             }
-        });
+        };
+        let serve = serve_stream(server, BufReader::new(reader), writer.clone());
+        tokio::pin!(write_loop);
+        tokio::pin!(serve);
+        tokio::select! {
+            _ = &mut serve => {}
+            _ = &mut write_loop => {}
+        }
+    }
 
-        let _ = serve_stream(server, BufReader::new(reader), writer.clone()).await;
-
-        // 先摘订阅再放掉最后一个 ChannelWriter，写任务才会收到通道关闭。
-        hub.remove(id);
-        drop(writer);
-        let _ = write_task.await;
-    });
+    // 无论哪一侧先结束，都立即摘除广播订阅并清理连接任务。
+    hub.remove(id);
+    drop(writer);
 }
 
 /// 写一行并补 `\n`。
