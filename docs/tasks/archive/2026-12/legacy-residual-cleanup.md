@@ -1,6 +1,8 @@
 ---
 type: task
-status: 进行中
+status: 已归档
+verified: 58282ba
+completed: 2026-12-20
 req: "[[prd/architecture-optimization]]"
 id: architecture-optimization#14
 change: legacy-residual-cleanup
