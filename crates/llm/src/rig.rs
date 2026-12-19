@@ -225,7 +225,7 @@ impl ProviderBox for RigProvider {
             .options(generation_options(session_id))
             .run()
             .await
-            .map_err(|e| AppError::Provider(format!("Rig agent error: {}", e)))?;
+            .map_err(map_agent_error)?;
 
         Ok(turn_outcome(response, &state))
     }
@@ -254,7 +254,7 @@ impl ProviderBox for RigProvider {
             .options(generation_options(session_id))
             .run()
             .await
-            .map_err(|e| AppError::Provider(format!("Rig agent error: {}", e)))?;
+            .map_err(map_agent_error)?;
 
         Ok(turn_outcome(response, &state))
     }
@@ -313,6 +313,16 @@ const TOOL_CONCURRENCY: usize = 4;
 const INVALID_CALL_RETRIES: usize = 2;
 /// 连续多少轮参数畸形后放弃。
 const MALFORMED_CALL_LIMIT: Option<usize> = Some(3);
+
+/// 把 Rig agent 错误映射为项目错误；max turns 单独成类型化变体。
+fn map_agent_error(error: rig::completion::PromptError) -> AppError {
+    match &error {
+        rig::completion::PromptError::MaxTurns { .. } => {
+            AppError::TurnLimitReached(error.to_string())
+        }
+        _ => AppError::Provider(format!("Rig agent error: {}", error)),
+    }
+}
 
 /// 把 Rig 的响应与本轮策略状态合成 [`TurnOutcome`]。
 pub(crate) fn turn_outcome(

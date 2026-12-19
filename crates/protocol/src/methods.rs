@@ -20,8 +20,6 @@ pub const SESSION_GET: &str = "session.get_session";
 pub const SESSION_DELETE: &str = "session.delete_session";
 /// 归档会话。
 pub const SESSION_ARCHIVE: &str = "session.archive_session";
-/// 取消归档。
-pub const SESSION_UNARCHIVE: &str = "session.unarchive_session";
 /// 查询会话 worktree 的 Git 状态。
 pub const SESSION_GIT_STATUS: &str = "session.git_status";
 /// 删除会话前的风险预检。

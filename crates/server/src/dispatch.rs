@@ -16,12 +16,10 @@ use agent_protocol::methods;
 use crate::methods::session as session_methods;
 use crate::methods::{
     agents as agents_methods, clarification as clarification_methods,
-    lifecycle as lifecycle_methods,
-    mcp as mcp_methods,
-    memory as memory_methods, model as model_methods, persona as persona_methods,
-    project as project_methods, project_env as project_env_methods,
-    prompt as prompt_methods, provider as provider_methods, settings as settings_methods,
-    workflow as workflow_methods,
+    lifecycle as lifecycle_methods, mcp as mcp_methods, memory as memory_methods,
+    model as model_methods, persona as persona_methods, project as project_methods,
+    project_env as project_env_methods, prompt as prompt_methods, provider as provider_methods,
+    settings as settings_methods, workflow as workflow_methods,
 };
 use crate::methods::{
     skills as skills_methods, subagent as subagent_methods, tool as tool_methods,
@@ -89,6 +87,9 @@ impl Server {
             methods::SESSION_SEND => {
                 session_methods::send_message_stream(&self.state, &request.params).await
             }
+            methods::SESSION_CANCEL => {
+                session_methods::cancel_session(&self.state, &request.params).await
+            }
             methods::SESSION_GET => {
                 session_methods::get_session(&self.state, &request.params).await
             }
@@ -97,9 +98,6 @@ impl Server {
             }
             methods::SESSION_ARCHIVE => {
                 session_methods::archive_session(&self.state, &request.params).await
-            }
-            methods::SESSION_UNARCHIVE => {
-                session_methods::unarchive_session(&self.state, &request.params).await
             }
             methods::SESSION_GIT_STATUS => {
                 session_methods::session_git_status(&self.state, &request.params).await
@@ -334,15 +332,9 @@ impl Server {
             methods::PROJECT_ENV_SYNC => {
                 project_env_methods::sync_project(&self.state, &request.params).await
             }
-            methods::AGENTS_LIST => {
-                agents_methods::list_agents(&self.state, &request.params).await
-            }
-            methods::AGENTS_GET => {
-                agents_methods::get_agent(&self.state, &request.params).await
-            }
-            methods::AGENTS_SAVE => {
-                agents_methods::save_agent(&self.state, &request.params).await
-            }
+            methods::AGENTS_LIST => agents_methods::list_agents(&self.state, &request.params).await,
+            methods::AGENTS_GET => agents_methods::get_agent(&self.state, &request.params).await,
+            methods::AGENTS_SAVE => agents_methods::save_agent(&self.state, &request.params).await,
             methods::AGENTS_DELETE => {
                 agents_methods::delete_agent(&self.state, &request.params).await
             }

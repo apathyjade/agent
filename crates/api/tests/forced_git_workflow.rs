@@ -12,7 +12,7 @@ use agent_api::project::{
 };
 use agent_api::session::{
     archive_session, create_session, delete_session, send_message, session_delete_risk,
-    unarchive_session, ArchiveOutcome,
+    ArchiveOutcome,
 };
 use agent_api::state::{AppState, Paths};
 use agent_core::db::models::Session as DbSession;
@@ -542,18 +542,13 @@ async fn archive_session_conflict_keeps_worktree_and_session() {
 }
 
 #[tokio::test]
-async fn archived_session_is_read_only_and_unarchive_always_fails() {
+async fn archived_session_is_read_only() {
     let env = test_env();
     let (project_id, _repo) = project_with_repo(&env, "repo").await;
     let session = new_session(&env.state, &project_id, "会话").await;
     archive_session(&env.state, session.id.clone(), None)
         .await
         .expect("archive");
-
-    let err = unarchive_session(&env.state, session.id.clone())
-        .await
-        .expect_err("归档是终态");
-    assert!(err.to_string().contains("read-only"), "err={err}");
 
     let err = send_message(&env.state, session.id.clone(), "hi".into(), None, None)
         .await

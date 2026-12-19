@@ -4,6 +4,7 @@
 //! 封装成 [`StreamEvent`] 推给上层。
 
 use serde::{Deserialize, Serialize};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use tokio::sync::{mpsc, Mutex};
 
@@ -12,9 +13,53 @@ use rig::agent::MultiTurnStreamItem;
 use rig::completion::Message;
 
 use crate::tools::registry::ToolRegistry;
-use agent_core::error::Result;
+use agent_core::error::{AppError, Result};
 use agent_core::llm_trace::TraceCtx;
-use agent_llm::provider::{is_max_turns_error, ProviderRegistry, ToolRuntime, TurnOutcome};
+use agent_llm::provider::{ProviderRegistry, ToolRuntime, TurnOutcome};
+
+/// 回合取消令牌：可克隆，任意持有者调用 [`Self::cancel`] 后所有克隆立即感知。
+#[derive(Clone, Default)]
+pub struct CancelToken {
+    cancelled: Arc<AtomicBool>,
+    notify: Arc<tokio::sync::Notify>,
+}
+
+impl CancelToken {
+    /// 创建一个未取消的令牌。
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// 触发取消并唤醒所有等待者。
+    pub fn cancel(&self) {
+        self.cancelled.store(true, Ordering::SeqCst);
+        self.notify.notify_waiters();
+    }
+
+    /// 是否已请求取消。
+    pub fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::SeqCst)
+    }
+
+    /// 等待取消发生；已取消时立即返回。
+    pub async fn cancelled(&self) {
+        if self.is_cancelled() {
+            return;
+        }
+        loop {
+            let notified = self.notify.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            if self.is_cancelled() {
+                return;
+            }
+            notified.await;
+            if self.is_cancelled() {
+                return;
+            }
+        }
+    }
+}
 
 // ================================================================
 // IPC 类型 —— 结构保持不变以兼容 Tauri 前端。
@@ -57,12 +102,11 @@ pub struct SegmentResult {
     pub end: SegmentEnd,
 }
 
-/// 把工具循环错误文本归类为段结束原因。
-fn classify_loop_error(message: &str) -> SegmentEnd {
-    if is_max_turns_error(message) {
-        SegmentEnd::HitTurnLimit
-    } else {
-        SegmentEnd::Failed(message.to_string())
+/// 把工具循环错误归类为段结束原因；达到轮次上限由类型化错误变体表达。
+fn classify_loop_error(error: &AppError) -> SegmentEnd {
+    match error {
+        AppError::TurnLimitReached(_) => SegmentEnd::HitTurnLimit,
+        other => SegmentEnd::Failed(other.to_string()),
     }
 }
 
@@ -130,7 +174,6 @@ impl ToolFailureStreak {
     }
 }
 
-
 /// 把对话历史序列化成留痕里的 JSON；序列化失败时退化为空数组。
 fn history_json(history: &[Message]) -> serde_json::Value {
     serde_json::to_value(history).unwrap_or(serde_json::Value::Null)
@@ -175,7 +218,13 @@ fn flush_round(
     });
 
     if let Some(ctx) = trace {
-        ctx.record_round(index, Some(model_id), chrono::Utc::now(), &request, &response);
+        ctx.record_round(
+            index,
+            Some(model_id),
+            chrono::Utc::now(),
+            &request,
+            &response,
+        );
     }
 
     transcript.push(serde_json::json!({
@@ -214,6 +263,8 @@ pub struct ToolLoop {
     subagent_agents: Option<Vec<(String, String)>>,
     /// 本回合的任务工具（`todo_write`）；`None` 表示不暴露。
     task_extras: Option<Vec<crate::tools::convert::ToolEntry>>,
+    /// 本回合取消令牌；触发后尽快停止启动新的模型/工具轮次。
+    cancel: CancelToken,
 }
 
 impl ToolLoop {
@@ -229,7 +280,14 @@ impl ToolLoop {
             policy: None,
             subagent_agents: None,
             task_extras: None,
+            cancel: CancelToken::new(),
         }
+    }
+
+    /// 绑定本回合取消令牌。
+    pub fn with_cancel(mut self, cancel: CancelToken) -> Self {
+        self.cancel = cancel;
+        self
     }
 
     /// 绑定原文留痕出口：每次工具轮次都会投递一条重建记录。
@@ -331,7 +389,9 @@ impl ToolLoop {
         };
 
         let (preamble, prompt, history) = extract_chat_params(messages);
-        let tools = self.build_runtime(tools_enabled, allowed_tools.as_deref()).await;
+        let tools = self
+            .build_runtime(tools_enabled, allowed_tools.as_deref())
+            .await;
         let max_turns = self.max_iterations.max(1);
 
         // 非流式入口拿不到逐轮事件，只能记一条整体调用（标注非重建）。
@@ -414,7 +474,7 @@ impl ToolLoop {
             },
             Err(error) => SegmentResult {
                 output: String::new(),
-                end: classify_loop_error(&error.to_string()),
+                end: classify_loop_error(&error),
             },
         }
     }
@@ -439,51 +499,64 @@ impl ToolLoop {
         };
         let (preamble, prompt, history) = extract_chat_params(messages);
         let preamble = merge_preamble(preamble, skill_appendix.as_deref());
-        let tools = self.build_runtime(tools_enabled, allowed_tools.as_deref()).await;
+        let tools = self
+            .build_runtime(tools_enabled, allowed_tools.as_deref())
+            .await;
         let max_turns = self.max_iterations.max(1);
         let trace = self.trace.clone();
         // 后台任务要求 `'static`：模型 id 与会话 id 先转成自有字符串。
         let model_id = model_id.to_string();
         let session_id = self.session_id.clone();
 
+        let cancel = self.cancel.clone();
         tokio::spawn(async move {
-            let mut stream = match provider
-                .stream_with_tools(
+            // 取消信号到达时立即停止启动新的模型轮次。
+            let mut stream = tokio::select! {
+                biased;
+                _ = cancel.cancelled() => {
+                    let _ = tx
+                        .send(StreamEvent::Error("turn cancelled".to_string()))
+                        .await;
+                    let _ = tx.send(StreamEvent::Done).await;
+                    return;
+                }
+                result = provider.stream_with_tools(
                     &preamble,
                     &prompt,
                     &history,
                     tools,
                     max_turns,
                     session_id.as_deref(),
-                )
-                .await
-            {
-                Ok(stream) => stream,
-                Err(e) => {
-                    if let Some(ctx) = trace.as_ref() {
-                        ctx.record_err(
-                            Some(&model_id),
-                            chrono::Utc::now(),
-                            0,
-                            &serde_json::json!({
-                                "kind": "execute",
-                                "system": preamble,
-                                "user": prompt,
-                                "history": history_json(&history),
-                                "reconstructed": false,
-                            }),
-                            &e.to_string(),
-                        );
+                ) => match result {
+                    Ok(stream) => stream,
+                    Err(e) => {
+                        if let Some(ctx) = trace.as_ref() {
+                            ctx.record_err(
+                                Some(&model_id),
+                                chrono::Utc::now(),
+                                0,
+                                &serde_json::json!({
+                                    "kind": "execute",
+                                    "system": preamble,
+                                    "user": prompt,
+                                    "history": history_json(&history),
+                                    "reconstructed": false,
+                                }),
+                                &e.to_string(),
+                            );
+                        }
+                        let message = e.to_string();
+                        if matches!(e, AppError::TurnLimitReached(_)) {
+                            if tx.send(StreamEvent::TurnLimitReached).await.is_err() {
+                                return;
+                            }
+                        } else if tx.send(StreamEvent::Error(message)).await.is_err() {
+                            return;
+                        }
+                        let _ = tx.send(StreamEvent::Done).await;
+                        return;
                     }
-                    let message = e.to_string();
-                    if is_max_turns_error(&message) {
-                        let _ = tx.send(StreamEvent::TurnLimitReached).await;
-                    } else {
-                        let _ = tx.send(StreamEvent::Error(message)).await;
-                    }
-                    let _ = tx.send(StreamEvent::Done).await;
-                    return;
-                }
+                },
             };
 
             // 逐轮重建：Rig 把内部多轮工具往返封装起来，拿不到原始字节，
@@ -493,16 +566,29 @@ impl ToolLoop {
             let mut text = String::new();
             let mut calls: Vec<serde_json::Value> = Vec::new();
             let mut results: Vec<serde_json::Value> = Vec::new();
+            let mut cancelled = false;
 
-            while let Some(item) = stream.next().await {
+            loop {
+                let next = tokio::select! {
+                    biased;
+                    _ = cancel.cancelled() => {
+                        cancelled = true;
+                        break;
+                    }
+                    item = stream.next() => item,
+                };
+                let Some(item) = next else { break; };
                 let item = match item {
                     Ok(item) => item,
                     Err(e) => {
                         let message = e.to_string();
-                        if is_max_turns_error(&message) {
-                            let _ = tx.send(StreamEvent::TurnLimitReached).await;
-                        } else {
-                            let _ = tx.send(StreamEvent::Error(message)).await;
+                        // Rig 流内错误类型为 PromptError：max turns 由类型化变体判定。
+                        if matches!(&e, rig::completion::PromptError::MaxTurns { .. }) {
+                            if tx.send(StreamEvent::TurnLimitReached).await.is_err() {
+                                return;
+                            }
+                        } else if tx.send(StreamEvent::Error(message)).await.is_err() {
+                            return;
                         }
                         break;
                     }
@@ -532,7 +618,9 @@ impl ToolLoop {
                             );
                         }
                         text.push_str(&delta);
-                        let _ = tx.send(StreamEvent::Content(delta)).await;
+                        if tx.send(StreamEvent::Content(delta)).await.is_err() {
+                            return;
+                        }
                     }
                     MultiTurnStreamItem::StreamAssistantItem(rig::streaming::Item::Unknown(_)) => {}
                     MultiTurnStreamItem::ToolCall { tool_call } => {
@@ -556,13 +644,17 @@ impl ToolLoop {
                             "name": tool_call.function.name.to_string(),
                             "arguments": arguments,
                         }));
-                        let _ = tx
+                        if tx
                             .send(StreamEvent::ToolCall(ToolCallInfo {
                                 id: tool_call.id.to_string(),
                                 name: tool_call.function.name.to_string(),
                                 arguments,
                             }))
-                            .await;
+                            .await
+                            .is_err()
+                        {
+                            return;
+                        }
                     }
                     MultiTurnStreamItem::ToolResult { tool_result } => {
                         let result = tool_result
@@ -577,14 +669,18 @@ impl ToolLoop {
                             "result": result,
                             "is_error": tool_result.is_error,
                         }));
-                        let _ = tx
+                        if tx
                             .send(StreamEvent::ToolResult(ToolResultInfo {
                                 call_id: tool_result.call.to_string(),
                                 name: tool_result.name.to_string(),
                                 result,
                                 is_error: tool_result.is_error,
                             }))
-                            .await;
+                            .await
+                            .is_err()
+                        {
+                            return;
+                        }
                     }
                     _ => {}
                 }
@@ -603,6 +699,12 @@ impl ToolLoop {
                 &mut calls,
                 &mut results,
             );
+
+            if cancelled {
+                let _ = tx
+                    .send(StreamEvent::Error("turn cancelled".to_string()))
+                    .await;
+            }
 
             // 所有正常/异常退出路径都恰好发一次 Done。
             let _ = tx.send(StreamEvent::Done).await;
@@ -848,14 +950,292 @@ mod tests {
     }
 
     #[test]
-    fn classify_loop_error_maps_max_turns_to_hit_turn_limit() {
+    fn classify_loop_error_maps_turn_limit_variant_to_hit_turn_limit() {
         assert_eq!(
-            classify_loop_error("Rig agent error: reached the max turns limit of 10"),
+            classify_loop_error(&AppError::TurnLimitReached("10".to_string())),
             SegmentEnd::HitTurnLimit
         );
+        assert!(matches!(
+            classify_loop_error(&AppError::Provider("connection refused".to_string())),
+            SegmentEnd::Failed(_)
+        ));
+    }
+}
+
+#[cfg(test)]
+mod cancel_stream_tests {
+    use std::collections::HashMap;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::time::Duration;
+
+    use futures::stream::BoxStream;
+    use rig::agent::StreamingResult;
+    use rig::completion::PromptError;
+
+    use super::*;
+    use crate::tools::registry::ToolRegistry;
+    use agent_llm::provider::ProviderBox;
+
+    /// 底层流被丢弃时置位的守卫，用于证明取消/断开后模型流已释放。
+    struct DropGuard(Arc<AtomicBool>);
+
+    impl Drop for DropGuard {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::SeqCst);
+        }
+    }
+
+    /// 可控慢流 provider：每 20ms 产出一个文本增量，记录调用次数与产出条数。
+    struct SlowStreamProvider {
+        calls: Arc<AtomicUsize>,
+        produced: Arc<AtomicUsize>,
+        stream_dropped: Arc<AtomicBool>,
+    }
+
+    fn text_item(delta: &str) -> MultiTurnStreamItem {
+        MultiTurnStreamItem::StreamAssistantItem(rig::streaming::Item::Event(
+            rig::streaming::StreamEvent::Text {
+                part: rig::streaming::Part::new(0),
+                text: delta.to_string(),
+            },
+        ))
+    }
+
+    #[async_trait::async_trait]
+    impl ProviderBox for SlowStreamProvider {
+        fn model_id(&self) -> &str {
+            "slow-stream-model"
+        }
+
+        async fn prompt(
+            &self,
+            _preamble: &str,
+            _prompt: &str,
+            _session_id: Option<&str>,
+        ) -> Result<String> {
+            Err(AppError::Provider("not used in test".to_string()))
+        }
+
+        async fn call_tool(
+            &self,
+            _preamble: &str,
+            _prompt: &str,
+            _tool_name: &str,
+            _parameters: serde_json::Value,
+            _force: bool,
+            _session_id: Option<&str>,
+        ) -> Result<serde_json::Value> {
+            Err(AppError::Provider("not used in test".to_string()))
+        }
+
+        async fn chat(
+            &self,
+            _preamble: &str,
+            _prompt: &str,
+            _history: &mut Vec<Message>,
+            _session_id: Option<&str>,
+        ) -> Result<String> {
+            Err(AppError::Provider("not used in test".to_string()))
+        }
+
+        async fn prompt_with_tools(
+            &self,
+            _preamble: &str,
+            _prompt: &str,
+            _tools: ToolRuntime,
+            _max_turns: usize,
+            _session_id: Option<&str>,
+        ) -> Result<TurnOutcome> {
+            Err(AppError::Provider("not used in test".to_string()))
+        }
+
+        async fn chat_with_tools(
+            &self,
+            _preamble: &str,
+            _prompt: &str,
+            _history: &[Message],
+            _tools: ToolRuntime,
+            _max_turns: usize,
+            _session_id: Option<&str>,
+        ) -> Result<TurnOutcome> {
+            Err(AppError::Provider("not used in test".to_string()))
+        }
+
+        async fn stream_prompt(
+            &self,
+            _preamble: &str,
+            _prompt: &str,
+            _session_id: Option<&str>,
+        ) -> Result<BoxStream<'static, Result<String>>> {
+            Err(AppError::Provider("not used in test".to_string()))
+        }
+
+        async fn stream_with_tools(
+            &self,
+            _preamble: &str,
+            _prompt: &str,
+            _history: &[Message],
+            _tools: ToolRuntime,
+            _max_turns: usize,
+            _session_id: Option<&str>,
+        ) -> Result<StreamingResult> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            let produced = self.produced.clone();
+            let guard = DropGuard(self.stream_dropped.clone());
+            let stream = futures::stream::unfold(
+                (produced, guard, 0usize),
+                |(produced, guard, seq)| async move {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                    produced.fetch_add(1, Ordering::SeqCst);
+                    let delta = format!("chunk-{seq}");
+                    let item: std::result::Result<MultiTurnStreamItem, PromptError> =
+                        Ok(text_item(&delta));
+                    Some((item, (produced, guard, seq + 1)))
+                },
+            );
+            Ok(Box::pin(stream))
+        }
+    }
+
+    struct Harness {
+        tool_loop: ToolLoop,
+        calls: Arc<AtomicUsize>,
+        produced: Arc<AtomicUsize>,
+        stream_dropped: Arc<AtomicBool>,
+    }
+
+    fn slow_harness() -> Harness {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let produced = Arc::new(AtomicUsize::new(0));
+        let stream_dropped = Arc::new(AtomicBool::new(false));
+        let provider = Arc::new(SlowStreamProvider {
+            calls: calls.clone(),
+            produced: produced.clone(),
+            stream_dropped: stream_dropped.clone(),
+        });
+        let mut map: HashMap<String, Arc<dyn ProviderBox>> = HashMap::new();
+        map.insert("slow-stream-model".to_string(), provider);
+        let registry = ProviderRegistry::from_providers(map, None);
+        let tool_loop = ToolLoop::new(
+            Arc::new(Mutex::new(registry)),
+            Arc::new(Mutex::new(ToolRegistry::new())),
+        );
+        Harness {
+            tool_loop,
+            calls,
+            produced,
+            stream_dropped,
+        }
+    }
+
+    async fn wait_until(flag: &AtomicBool) -> bool {
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while !flag.load(Ordering::SeqCst) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .is_ok()
+    }
+
+    /// 取消令牌触发后：流在有限时间内停止并释放，不再继续产出模型轮次。
+    #[tokio::test]
+    async fn run_stream_stops_when_cancel_token_fires() {
+        let mut harness = slow_harness();
+        let cancel = CancelToken::new();
+        harness.tool_loop = harness.tool_loop.with_cancel(cancel.clone());
+        let mut rx = harness
+            .tool_loop
+            .run_stream(
+                "slow-stream-model",
+                vec![Message::user("hi")],
+                false,
+                None,
+                None,
+            )
+            .await
+            .expect("stream should start");
+
+        // 等到首个文本增量，证明模型流确实在运行。
+        let first = tokio::time::timeout(Duration::from_secs(2), rx.recv())
+            .await
+            .expect("first event in time")
+            .expect("channel open");
+        assert!(matches!(first, StreamEvent::Content(_)));
+
+        cancel.cancel();
+
+        let finished = tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                match rx.recv().await {
+                    Some(StreamEvent::Done) | None => break true,
+                    Some(_) => continue,
+                }
+            }
+        })
+        .await
+        .expect("stream should finish after cancel");
+        assert!(finished);
+
+        assert!(
+            wait_until(&harness.stream_dropped).await,
+            "underlying provider stream must be dropped after cancel"
+        );
+        let snapshot = harness.produced.load(Ordering::SeqCst);
+        tokio::time::sleep(Duration::from_millis(100)).await;
         assert_eq!(
-            classify_loop_error("connection refused"),
-            SegmentEnd::Failed("connection refused".to_string())
+            harness.produced.load(Ordering::SeqCst),
+            snapshot,
+            "no new model rounds after cancel"
+        );
+        assert_eq!(
+            harness.calls.load(Ordering::SeqCst),
+            1,
+            "provider stream must be started only once"
+        );
+    }
+
+    /// 接收端断开后：发送失败让流任务退出并释放底层模型流，不再继续产出。
+    #[tokio::test]
+    async fn run_stream_stops_when_receiver_is_dropped() {
+        let harness = slow_harness();
+        let rx = harness
+            .tool_loop
+            .run_stream(
+                "slow-stream-model",
+                vec![Message::user("hi")],
+                false,
+                None,
+                None,
+            )
+            .await
+            .expect("stream should start");
+
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while harness.calls.load(Ordering::SeqCst) == 0 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("provider should be called");
+
+        drop(rx);
+
+        assert!(
+            wait_until(&harness.stream_dropped).await,
+            "run_stream task must exit and drop the provider stream after receiver drop"
+        );
+        let snapshot = harness.produced.load(Ordering::SeqCst);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(
+            harness.produced.load(Ordering::SeqCst),
+            snapshot,
+            "no new model rounds after receiver drop"
+        );
+        assert_eq!(
+            harness.calls.load(Ordering::SeqCst),
+            1,
+            "provider stream must be started only once"
         );
     }
 }

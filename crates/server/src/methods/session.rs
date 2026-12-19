@@ -113,14 +113,6 @@ pub async fn session_delete_preflight(state: &AppState, params: &Value) -> Resul
     serde_json::to_value(risk).map_err(|error| serialization_failure(&error))
 }
 
-/// 取消归档。
-pub async fn unarchive_session(state: &AppState, params: &Value) -> Result<Value, RpcError> {
-    agent_api::session::unarchive_session(state, required_str(params, "id")?)
-        .await
-        .map_err(internal)?;
-    Ok(Value::Null)
-}
-
 /// 修改会话标题。
 pub async fn update_session_title(state: &AppState, params: &Value) -> Result<Value, RpcError> {
     agent_api::session::update_session_title(
@@ -182,6 +174,18 @@ pub async fn get_session_task_state(state: &AppState, params: &Value) -> Result<
 /// 清空会话消息。
 pub async fn clear_session(state: &AppState, params: &Value) -> Result<Value, RpcError> {
     agent_api::session::clear_session(state, required_str(params, "session_id")?)
+        .await
+        .map_err(internal)?;
+    Ok(Value::Null)
+}
+
+/// 取消会话正在运行的回合。
+pub async fn cancel_session(state: &AppState, params: &Value) -> Result<Value, RpcError> {
+    let id = match optional_str(params, "id")? {
+        Some(id) => id,
+        None => required_str(params, "session_id")?,
+    };
+    agent_api::session::cancel_session(state, &id)
         .await
         .map_err(internal)?;
     Ok(Value::Null)

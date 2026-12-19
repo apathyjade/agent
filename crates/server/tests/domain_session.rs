@@ -161,6 +161,20 @@ async fn session_crud_roundtrip() {
 }
 
 #[tokio::test]
+async fn session_cancel_without_active_turn_is_noop() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = test_server(dir.path());
+
+    let outcome = server
+        .handle(request(
+            "session.cancel",
+            json!({ "id": "no-such-session" }),
+        ))
+        .await;
+    assert_eq!(result_of(&outcome), Value::Null);
+}
+
+#[tokio::test]
 async fn create_session_without_project_id_is_invalid_params() {
     let dir = tempfile::tempdir().unwrap();
     let server = test_server(dir.path());
@@ -189,10 +203,7 @@ async fn session_git_status_and_delete_preflight_roundtrip() {
     let id = result_of(&created)["id"].as_str().unwrap().to_string();
 
     let status = server
-        .handle(request(
-            "session.git_status",
-            json!({ "session_id": id }),
-        ))
+        .handle(request("session.git_status", json!({ "session_id": id })))
         .await;
     let status = result_of(&status);
     assert!(status["branch"].as_str().is_some());

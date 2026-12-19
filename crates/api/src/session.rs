@@ -15,7 +15,7 @@ use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::state::AppState;
+use crate::state::{AppState, TurnGuard};
 use crate::turn_harness::{
     build_continuation_briefing, next_segment_messages, HarnessBudget, HarnessDecision,
     HarnessTracker, SegmentSummary,
@@ -626,6 +626,11 @@ pub async fn archive_session(
     id: String,
     commit_message: Option<String>,
 ) -> Result<ArchiveOutcome> {
+    if let Some(active) = state.turn_logs.turn_for_session(&id) {
+        return Err(AppError::Busy(format!(
+            "session has an active turn ({active}); finish or cancel it before archiving"
+        )));
+    }
     let session = crate::blocking::run_db(&state.db, {
         let lookup_id = id.clone();
         move |db| {
@@ -763,12 +768,33 @@ pub async fn archive_session(
     }
 }
 
-/// 归档是终态：不允许取消归档，新工作必须从当前基线分支另开会话。
-pub async fn unarchive_session(_state: &AppState, _id: String) -> Result<()> {
-    Err(AppError::InvalidInput(
-        "archived sessions are read-only; start a new session from the current base branch"
-            .to_string(),
-    ))
+/// 取消会话当前正在运行的回合，并等待其收尾（超时兜底写取消终态）。
+pub async fn cancel_session(state: &AppState, session_id: &str) -> Result<()> {
+    if let Some(active) = state.turn_logs.turn_for_session(session_id) {
+        state.turn_logs.cancel_session(session_id);
+        for _ in 0..50 {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            if state.turn_logs.turn_for_session(session_id).as_deref() != Some(active.as_str()) {
+                return Ok(());
+            }
+        }
+        log_turn(
+            state,
+            Some(&active),
+            "notice",
+            "warn",
+            "回合已取消",
+            "取消超时，强制结束回合",
+            None,
+        );
+        state
+            .turn_logs
+            .finish(&state.db, &active, "cancelled", "cancelled")
+            .await;
+        return Ok(());
+    }
+    state.turn_logs.cancel_session(session_id);
+    Ok(())
 }
 
 /// 只列出已归档会话，供归档视图使用；不含子代理子会话。
@@ -821,6 +847,11 @@ pub async fn session_delete_risk(state: &AppState, id: &str) -> Result<SessionDe
 ///
 /// 删除前清理会话 worktree（失败时退回直接删目录）与分支。
 pub async fn delete_session(state: &AppState, id: String, force: bool) -> Result<()> {
+    if let Some(active) = state.turn_logs.turn_for_session(&id) {
+        return Err(AppError::Busy(format!(
+            "session has an active turn ({active}); finish or cancel it before deleting"
+        )));
+    }
     let session = crate::blocking::run_db(&state.db, {
         let lookup_id = id.clone();
         move |db| db.get_session(&lookup_id)
@@ -967,21 +998,33 @@ pub async fn send_message(
     tools_enabled: Option<bool>,
     active_persona_id: Option<String>,
 ) -> Result<DbMessage> {
-    if state.turn_logs.turn_for_session(&session_id).is_some() {
-        settle_stale_turn(state, &session_id).await;
-    }
-    if let Some(active) = state.turn_logs.turn_for_session(&session_id) {
-        return Err(AppError::Busy(format!(
-            "这个会话还有一条消息正在处理（回合 {active}）。请等它结束，或重启应用后再试。"
-        )));
-    }
+    // 原子准入必须先于首个 await，避免并发发送同时看到空闲。
+    let turn_id = match state.turn_logs.reserve(&session_id, None, &content, false) {
+        Ok(id) => id,
+        Err(_) => {
+            settle_stale_turn(state, &session_id).await;
+            state
+                .turn_logs
+                .reserve(&session_id, None, &content, false)
+                .map_err(|active| {
+                    AppError::Busy(format!(
+                        "这个会话还有一条消息正在处理（回合 {active}）。请等它结束，或重启应用后再试。"
+                    ))
+                })?
+        }
+    };
+    let guard = TurnGuard::new(
+        state.turn_logs.clone(),
+        state.db.clone(),
+        turn_id.clone(),
+    );
     let prepared = prepare_turn(
         state,
         &session_id,
         &content,
         tools_enabled,
         active_persona_id,
-        None,
+        Some(&turn_id),
         // 非流式入口（脚本）只落库，不推实时日志事件。
         false,
     )
@@ -990,12 +1033,7 @@ pub async fn send_message(
     let turn = match prepared {
         Ok(turn) => turn,
         Err(error) => {
-            if let Some(turn_id) = state.turn_logs.turn_for_session(&session_id) {
-                state
-                    .turn_logs
-                    .finish(&state.db, &turn_id, "failed", "unknown")
-                    .await;
-            }
+            guard.finish("failed", "unknown").await;
             return Err(error);
         }
     };
@@ -1022,25 +1060,24 @@ pub async fn send_message(
                     "preview": clip_text(&row.content, 200),
                 })),
             );
-            state
-                .turn_logs
-                .finish(&state.db, &turn.turn_id, "completed", "fast")
-                .await;
+            guard.finish("completed", "fast").await;
         }
         Err(e) => {
+            let cancelled = state.turn_logs.is_cancel_requested(&session_id);
             log_turn(
                 state,
                 Some(&turn.turn_id),
                 "notice",
-                "error",
-                "回合失败",
+                if cancelled { "warn" } else { "error" },
+                if cancelled { "回合取消" } else { "回合失败" },
                 e.to_string(),
                 Some(serde_json::json!({ "error": e.to_string() })),
             );
-            state
-                .turn_logs
-                .finish(&state.db, &turn.turn_id, "failed", "fast")
-                .await;
+            if cancelled {
+                guard.finish("cancelled", "cancelled").await;
+            } else {
+                guard.finish("failed", "fast").await;
+            }
         }
     }
 
@@ -1066,24 +1103,30 @@ pub async fn send_message_stream(
     turn_id: Option<String>,
 ) -> Result<String> {
     // 拆解（decompose_message）与随后的普通聊天是同一逻辑回合，前端复用
-    // 同一个 `turn_id`；只有确实不同的回合才视为并发发送。
-    if let Some(active) = state.turn_logs.turn_for_session(&session_id) {
-        if turn_id.as_deref() != Some(active.as_str()) {
-            settle_stale_turn(state, &session_id).await;
-        }
-    }
-    if let Some(active) = state.turn_logs.turn_for_session(&session_id) {
-        if turn_id.as_deref() != Some(active.as_str()) {
-            return Err(AppError::Busy(format!(
-                "这个会话还有一条消息正在处理（回合 {active}）。请等它结束，或重启应用后再试。"
-            )));
-        }
-    }
-    let ui = Ui::from_state(state);
-    // 外层持有回合 id：内部函数体返回 `Ok/Err` 时都能收尾（写库 + 推 done）。
-    let turn_id = state
+    // 同一个 `turn_id`；原子准入在同一把锁内检查并占位，先于首个 await。
+    let turn_id = match state
         .turn_logs
-        .begin(&session_id, turn_id.as_deref(), &content, true);
+        .reserve(&session_id, turn_id.as_deref(), &content, true)
+    {
+        Ok(id) => id,
+        Err(_) => {
+            settle_stale_turn(state, &session_id).await;
+            state
+                .turn_logs
+                .reserve(&session_id, turn_id.as_deref(), &content, true)
+                .map_err(|active| {
+                    AppError::Busy(format!(
+                        "这个会话还有一条消息正在处理（回合 {active}）。请等它结束，或重启应用后再试。"
+                    ))
+                })?
+        }
+    };
+    let guard = TurnGuard::new(
+        state.turn_logs.clone(),
+        state.db.clone(),
+        turn_id.clone(),
+    );
+    let ui = Ui::from_state(state);
 
     let result = run_stream_turn(
         state,
@@ -1098,26 +1141,25 @@ pub async fn send_message_stream(
 
     match result {
         Ok((full_content, path)) => {
-            state
-                .turn_logs
-                .finish(&state.db, &turn_id, "completed", &path)
-                .await;
+            guard.finish("completed", &path).await;
             Ok(full_content)
         }
         Err(e) => {
+            let cancelled = state.turn_logs.is_cancel_requested(&session_id);
             log_turn(
                 state,
                 Some(&turn_id),
                 "notice",
-                "error",
-                "回合失败",
+                if cancelled { "warn" } else { "error" },
+                if cancelled { "回合取消" } else { "回合失败" },
                 e.to_string(),
                 Some(serde_json::json!({ "error": e.to_string() })),
             );
-            state
-                .turn_logs
-                .finish(&state.db, &turn_id, "failed", "unknown")
-                .await;
+            if cancelled {
+                guard.finish("cancelled", "cancelled").await;
+            } else {
+                guard.finish("failed", "unknown").await;
+            }
             Err(e)
         }
     }
@@ -2216,6 +2258,7 @@ fn build_tool_loop(
         .with_policy(agent_policy)
         .with_subagent_agents(subagent_agents)
         .with_task_extras(task_tool_entries(state, turn, max_turns, total_turns))
+        .with_cancel(state.turn_logs.cancel_token(&turn.session.id))
         .with_max_iterations(max_turns);
     (loop_, max_turns)
 }
@@ -2624,6 +2667,10 @@ async fn execute_harness_streaming(
     let mut messages = turn.fast_messages.clone();
 
     loop {
+        if state.turn_logs.is_cancel_requested(&turn.session.id) {
+            emit_done(app_handle, &turn.session.id, String::new(), "cancelled");
+            return Err(AppError::Provider("turn cancelled".to_string()));
+        }
         let segment_turns = tracker.next_segment_turns().clamp(1, 100);
         let (agent, effective_turns) =
             build_tool_loop(state, turn, segment_turns, budget.total_turns);
@@ -2645,6 +2692,10 @@ async fn execute_harness_streaming(
                 failed_outcome(&error)
             }
         };
+        if state.turn_logs.is_cancel_requested(&turn.session.id) {
+            emit_done(app_handle, &turn.session.id, String::new(), "cancelled");
+            return Err(AppError::Provider("turn cancelled".to_string()));
+        }
         let pending = pending_todos(state, &turn.session.id).await;
         let summary = segment_summary(&outcome, pending);
         let decision = tracker.on_segment(&summary, started.elapsed().as_secs());
@@ -2705,6 +2756,9 @@ async fn execute_harness_non_streaming(state: &AppState, turn: &PreparedTurn) ->
     let mut messages = turn.fast_messages.clone();
 
     loop {
+        if state.turn_logs.is_cancel_requested(&turn.session.id) {
+            return Err(AppError::Provider("turn cancelled".to_string()));
+        }
         let segment_turns = tracker.next_segment_turns().clamp(1, 100);
         let (agent, effective_turns) =
             build_tool_loop(state, turn, segment_turns, budget.total_turns);
@@ -2724,6 +2778,9 @@ async fn execute_harness_non_streaming(state: &AppState, turn: &PreparedTurn) ->
                 failed_outcome(&error)
             }
         };
+        if state.turn_logs.is_cancel_requested(&turn.session.id) {
+            return Err(AppError::Provider("turn cancelled".to_string()));
+        }
         let pending = pending_todos(state, &turn.session.id).await;
         let summary = segment_summary(&outcome, pending);
         let decision = tracker.on_segment(&summary, started.elapsed().as_secs());

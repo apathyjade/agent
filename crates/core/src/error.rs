@@ -88,6 +88,10 @@ pub enum AppError {
     #[error("MCP error: {0}")]
     Mcp(String),
 
+    /// 工具循环触达最大回合上限（可续跑的预算边界，而非硬失败）。
+    #[error("Turn limit reached: {0}")]
+    TurnLimitReached(String),
+
     /// 目标会话已有一个进行中的回合（并发发送被拒绝）。
     ///
     /// 直接展示调用方给出的可读说明，不再加英文前缀。
@@ -144,6 +148,7 @@ impl AppError {
             AppError::Critic(_) => false,
             AppError::Workspace(_) => false,
             AppError::Mcp(_) => false,
+            AppError::TurnLimitReached(_) => false,
             AppError::Busy(_) => false,
         }
     }

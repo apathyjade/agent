@@ -377,7 +377,10 @@ pub fn build_continuation_briefing(
         .filter(|text| !text.is_empty())
     {
         Some(detail) if summary.failed_tools > 0 => {
-            format!("{detail}（本段累计 {} 次工具调用失败）", summary.failed_tools)
+            format!(
+                "{detail}（本段累计 {} 次工具调用失败）",
+                summary.failed_tools
+            )
         }
         Some(detail) => detail.to_string(),
         None if summary.failed_tools > 0 => {
@@ -523,7 +526,10 @@ mod tests {
             pending_todos: vec![],
             last_failure: None,
         };
-        assert!(matches!(t.on_segment(&summary, 1), HarnessDecision::Abort { .. }));
+        assert!(matches!(
+            t.on_segment(&summary, 1),
+            HarnessDecision::Abort { .. }
+        ));
     }
 
     #[test]
@@ -657,9 +663,15 @@ mod tests {
         ));
         assert!(is_transient_provider_error("error sending request"));
         assert!(is_transient_provider_error("request timed out"));
-        assert!(!is_transient_provider_error("Provider error: 401 Unauthorized"));
-        assert!(!is_transient_provider_error("Provider error: 403 Forbidden"));
-        assert!(!is_transient_provider_error("Provider error: invalid model id"));
+        assert!(!is_transient_provider_error(
+            "Provider error: 401 Unauthorized"
+        ));
+        assert!(!is_transient_provider_error(
+            "Provider error: 403 Forbidden"
+        ));
+        assert!(!is_transient_provider_error(
+            "Provider error: invalid model id"
+        ));
         assert!(!is_transient_provider_error("cancelled by user"));
         assert!(!is_transient_provider_error("exit code 5000"));
     }

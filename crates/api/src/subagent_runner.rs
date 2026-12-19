@@ -300,7 +300,13 @@ pub async fn cancel_task(state: &AppState, session_id: &str) -> bool {
     };
     let report = format!("[{}] 已取消", cancelled.agent_id);
     // 取消是用户主动操作：立刻回报，不排队等父回合空闲。
-    deliver_now(state, &cancelled.parent_session_id, &cancelled.session_id, &report).await;
+    deliver_now(
+        state,
+        &cancelled.parent_session_id,
+        &cancelled.session_id,
+        &report,
+    )
+    .await;
     true
 }
 
@@ -312,7 +318,11 @@ async fn deliver_report(
     report: &str,
 ) {
     for _ in 0..DELIVERY_ATTEMPTS {
-        if state.turn_logs.turn_for_session(parent_session_id).is_none() {
+        if state
+            .turn_logs
+            .turn_for_session(parent_session_id)
+            .is_none()
+        {
             break;
         }
         tokio::time::sleep(Duration::from_millis(200)).await;
@@ -368,7 +378,8 @@ mod tests {
             config_dir: dir.join("config"),
             resource_dir: dir.join("resource"),
         };
-        AppState::new_shared(Arc::new(RecordingSink::default()), paths).expect("AppState should build")
+        AppState::new_shared(Arc::new(RecordingSink::default()), paths)
+            .expect("AppState should build")
     }
 
     /// 在 `dir` 下建一个已初始化 Git 的项目，返回其 id（供 create_session 绑定）。
@@ -538,8 +549,15 @@ mod tests {
         .expect("create parent session");
         let child = {
             let db = state.db.lock().await;
-            db.create_subagent_session(&parent.id, "explorer", "子会话", "model-a", "provider-a", None)
-                .expect("create child session")
+            db.create_subagent_session(
+                &parent.id,
+                "explorer",
+                "子会话",
+                "model-a",
+                "provider-a",
+                None,
+            )
+            .expect("create child session")
         };
         let (tx, rx) = tokio::sync::oneshot::channel::<()>();
         let handle = tokio::spawn(async move {
@@ -593,8 +611,15 @@ mod tests {
         .expect("create parent session");
         let child = {
             let db = state.db.lock().await;
-            db.create_subagent_session(&parent.id, "explorer", "子会话", "model-a", "provider-a", None)
-                .expect("create child session")
+            db.create_subagent_session(
+                &parent.id,
+                "explorer",
+                "子会话",
+                "model-a",
+                "provider-a",
+                None,
+            )
+            .expect("create child session")
         };
         state.background.tasks.lock().unwrap().insert(
             "task-resume".to_string(),
@@ -636,4 +661,3 @@ mod tests {
         assert!(executed, "续跑必须把提示词送进原子会话");
     }
 }
-

@@ -15,6 +15,7 @@ use tokio::sync::Mutex;
 
 use crate::config::AppConfig;
 use agent_core::db::repository::Database;
+use agent_engine::fast_loop::CancelToken;
 use agent_engine::tools::registry::{ToolRegistry, ToolResolver};
 use agent_engine::tools::shell_process::ShellProcesses;
 use agent_features::mcp::config::on_demand_config;
@@ -485,6 +486,8 @@ pub struct TurnLogBook {
     /// 为 `None` 时（单测）不推事件。
     events: Option<Arc<dyn agent_core::events::EventSink>>,
     buffers: StdMutex<HashMap<String, TurnLogBuffer>>,
+    /// 会话取消令牌表：新回合占位时登记，`finish` 时移除。
+    cancels: StdMutex<HashMap<String, CancelToken>>,
     /// 同一回合的 LLM 原文留痕；与日志同生共死，`finish` 时一并落库。
     traces: Arc<TurnTraceBook>,
 }
@@ -495,6 +498,7 @@ impl TurnLogBook {
         Self {
             events: Some(events.clone()),
             buffers: StdMutex::new(HashMap::new()),
+            cancels: StdMutex::new(HashMap::new()),
             traces: Arc::new(TurnTraceBook::new(events)),
         }
     }
@@ -505,6 +509,7 @@ impl TurnLogBook {
         Self {
             events: None,
             buffers: StdMutex::new(HashMap::new()),
+            cancels: StdMutex::new(HashMap::new()),
             traces: Arc::new(TurnTraceBook::headless()),
         }
     }
@@ -569,6 +574,111 @@ impl TurnLogBook {
             Some(json!(question)),
         );
         id
+    }
+
+    /// 原子回合准入：把「检查会话是否忙」和「占用回合」放在同一把锁内。
+    ///
+    /// 同一 `turn_id` 复用（拆解 → 普通聊天）时视为同一逻辑回合直接放行；
+    /// 会话已有其它进行中回合时返回 `Err(active_turn_id)` 且不修改任何状态。
+    pub fn reserve(
+        &self,
+        session_id: &str,
+        turn_id: Option<&str>,
+        question: &str,
+        emit: bool,
+    ) -> std::result::Result<String, String> {
+        let mut buffers = self
+            .buffers
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let active = buffers
+            .iter()
+            .find(|(_, buffer)| buffer.session_id == session_id)
+            .map(|(id, _)| id.clone());
+        if let Some(active_id) = active {
+            if turn_id == Some(active_id.as_str()) {
+                drop(buffers);
+                self.cancels
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .entry(session_id.to_string())
+                    .or_default();
+                return Ok(active_id);
+            }
+            return Err(active_id);
+        }
+
+        let id = turn_id
+            .map(str::to_string)
+            .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+        buffers.insert(
+            id.clone(),
+            TurnLogBuffer {
+                session_id: session_id.to_string(),
+                question: truncate_chars(question, 200),
+                path: "unknown".to_string(),
+                model_id: None,
+                persona_name: None,
+                user_message_id: None,
+                started_at: Utc::now(),
+                emit,
+                entries: Vec::new(),
+            },
+        );
+        drop(buffers);
+
+        // 每个新回合注册全新取消令牌。
+        self.cancels
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(session_id.to_string(), CancelToken::new());
+        self.traces.begin(&id, session_id, emit);
+
+        // 回合的第一条永远是「收到提问」，完整正文只进 detail。
+        self.push(
+            &id,
+            "question",
+            "info",
+            "收到提问",
+            &truncate_chars(question, 60),
+            Some(json!(question)),
+        );
+        Ok(id)
+    }
+
+    /// 取（或懒创建）会话取消令牌。
+    pub fn cancel_token(&self, session_id: &str) -> CancelToken {
+        self.cancels
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .entry(session_id.to_string())
+            .or_default()
+            .clone()
+    }
+
+    /// 触发会话取消；返回是否存在令牌。
+    pub fn cancel_session(&self, session_id: &str) -> bool {
+        let cancels = self
+            .cancels
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        match cancels.get(session_id) {
+            Some(token) => {
+                token.cancel();
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// 本会话当前回合是否已请求取消。
+    pub fn is_cancel_requested(&self, session_id: &str) -> bool {
+        self.cancels
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(session_id)
+            .map(|token| token.is_cancelled())
+            .unwrap_or(false)
     }
 
     /// 追加一条日志；`detail` 会按 8KB 上限截断。
@@ -754,7 +864,15 @@ impl TurnLogBook {
                 .buffers
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
-            buffers.remove(turn_id)
+            let removed = buffers.remove(turn_id);
+            if let Some(buffer) = &removed {
+                let mut cancels = self
+                    .cancels
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                cancels.remove(&buffer.session_id);
+            }
+            removed
         };
 
         let Some(mut buffer) = removed else {
@@ -816,6 +934,71 @@ impl TurnLogBook {
         }
         TurnTraceBook::persist(&db, traces);
         true
+    }
+}
+
+impl TurnLogBook {
+    /// 同步移除回合缓冲（仅 Drop 兜底且无 Tokio 运行时可用时使用）。
+    fn release_sync(&self, turn_id: &str) {
+        let mut buffers = self
+            .buffers
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(buffer) = buffers.remove(turn_id) {
+            let mut cancels = self
+                .cancels
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            cancels.remove(&buffer.session_id);
+        }
+    }
+}
+
+/// 回合收尾守卫：持有者未显式收尾就退出时，Drop 兜底写失败终态并释放 busy。
+pub struct TurnGuard {
+    turn_logs: Arc<TurnLogBook>,
+    db: Arc<Mutex<Database>>,
+    turn_id: String,
+    finalized: bool,
+}
+
+impl TurnGuard {
+    /// 为一个已占用的回合创建守卫。
+    pub fn new(turn_logs: Arc<TurnLogBook>, db: Arc<Mutex<Database>>, turn_id: String) -> Self {
+        Self {
+            turn_logs,
+            db,
+            turn_id,
+            finalized: false,
+        }
+    }
+
+    /// 显式收尾（成功/失败/取消），并阻止 Drop 再次收尾。
+    pub async fn finish(mut self, status: &str, path: &str) -> bool {
+        self.finalized = true;
+        self.turn_logs
+            .finish(&self.db, &self.turn_id, status, path)
+            .await
+    }
+}
+
+impl Drop for TurnGuard {
+    fn drop(&mut self) {
+        if self.finalized {
+            return;
+        }
+        let turn_logs = self.turn_logs.clone();
+        let db = self.db.clone();
+        let turn_id = self.turn_id.clone();
+        // Drop 不能 await：有运行时则 spawn 兜底收尾；否则同步移除缓冲释放 busy。
+        match tokio::runtime::Handle::try_current() {
+            Ok(handle) => {
+                handle.spawn(async move {
+                    turn_logs.finish(&db, &turn_id, "failed", "unknown").await;
+                });
+            }
+            Err(_) => turn_logs.release_sync(&turn_id),
+        }
     }
 }
 
