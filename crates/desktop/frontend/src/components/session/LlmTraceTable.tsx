@@ -3,7 +3,7 @@ import { Button, Input, Select, Spin, Switch, Table, Tabs, Tag, Tooltip } from '
 import type { TableColumnsType } from 'antd';
 import { RefreshCw } from 'lucide-react';
 import { getSessionLlmTrace } from '../../api/session';
-import type { LlmTraceRecord, LlmTraceSummary } from '../../api/session';
+import type { LlmTraceRecord, LlmTraceSummary } from '../../types';
 import { useStore } from '../../store';
 import { formatDuration, formatTime } from './SessionLogContent';
 import { RawPayloadViewer } from './RawPayloadViewer';

@@ -46,14 +46,6 @@ import type {
   ProjectFileContent,
 } from '../types';
 
-export type {
-  ProjectFileChange,
-  ProjectFilePair,
-  ProjectTreeNode,
-  ProjectFileMatch,
-  ProjectFileContent,
-} from '../types';
-
 // ── Skill Commands ──
 
 export async function getSkillsEnv(): Promise<CliStatus> {

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import type { ProjectFilePair } from '../../../api/management';
+import type { ProjectFilePair } from '../../../types';
 
 const getProjectChanges = vi.fn();
 const getProjectFilePair = vi.fn();

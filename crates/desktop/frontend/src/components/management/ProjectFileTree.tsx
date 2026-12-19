@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { ChevronDown, ChevronRight, File, Folder, FolderOpen } from 'lucide-react';
 import { useStore } from '../../store';
 import * as mgmt from '../../api/management';
+import type { ProjectTreeNode, ProjectFileContent, ProjectFileMatch } from '../../types';
 
 /** 递归渲染单个树节点，目录可展开/折叠，文件点击预览。 */
 function TreeNodeRow({
@@ -12,7 +13,7 @@ function TreeNodeRow({
   onToggle,
   onSelect,
 }: {
-  node: mgmt.ProjectTreeNode;
+  node: ProjectTreeNode;
   depth: number;
   expanded: Set<string>;
   selectedPath: string | null;
@@ -73,19 +74,19 @@ function TreeNodeRow({
 export function ProjectFileTree() {
   const activeProjectId = useStore((s) => s.activeProjectId);
 
-  const [tree, setTree] = useState<mgmt.ProjectTreeNode[]>([]);
+  const [tree, setTree] = useState<ProjectTreeNode[]>([]);
   const [treeLoading, setTreeLoading] = useState(false);
   const [treeError, setTreeError] = useState<string | null>(null);
 
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
 
-  const [content, setContent] = useState<mgmt.ProjectFileContent | null>(null);
+  const [content, setContent] = useState<ProjectFileContent | null>(null);
   const [contentLoading, setContentLoading] = useState(false);
   const [contentError, setContentError] = useState<string | null>(null);
 
   const [query, setQuery] = useState('');
-  const [results, setResults] = useState<mgmt.ProjectFileMatch[] | null>(null);
+  const [results, setResults] = useState<ProjectFileMatch[] | null>(null);
   const [searching, setSearching] = useState(false);
 
   // 项目切换或挂载时拉取文件树，默认展开一层目录

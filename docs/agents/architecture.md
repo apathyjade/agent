@@ -170,3 +170,11 @@ schemars = "1.2"    # JSON Schema derive（匹配 Rig 内部版本）
 - **位置**：`dirs::data_dir()/agent/agent.db`
 - **迁移**：`migrate_tables()` 增量执行（加列 / 重命名）
 - **表**：`bound_projects`、`execution_plan_steps`、`execution_plans`、`memories`、`messages`、`persona_memories`、`persona_projects`、`personas`、`projects`、`runtime_version_cache`、`session_summaries`、`session_turn_logs`、`sessions`、`settings`、`system_prompts`、`workflow_runs`
+
+## 服务端连接与取消语义
+
+- **握手补发**：事件泵先 `subscribe()`，再带 `since_seq` 补发握手窗口内事件，客户端按 `EventCursor` 去重。
+- **慢客户端保护**：outbox 有界（1024），溢出即断开慢客户端，避免阻塞其他连接；`close()` 幂等并唤醒全部 pending 请求。
+- **读侧 EOF**：服务端读侧断开时直接中止已派发的请求任务（不等待其自然完成），用于尽快回收慢/已断开客户端的后台工作；连接关闭采用短超时回收。若未来需要“排空运行中任务再退出”，应在此处增加可配置宽限超时。
+- **优雅退出**：daemon 收到 Ctrl-C 后取消后台任务并终止托管 shell 进程；`serve_with_shutdown` 负责回收连接与 pipe 状态。
+- **回合生命周期**：`TurnLogBook::reserve` 在首个 `await` 前原子占位（同 `turn_id` 复用），`TurnGuard` 在未显式收尾时 Drop 兜底 `finish`；`session.cancel` 通过取消令牌停止 `fast_loop::run_stream` 与 harness 轮次；活动回合期间归档/删除被拒绝。

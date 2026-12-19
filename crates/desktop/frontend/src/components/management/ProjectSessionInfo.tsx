@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { useStore } from '../../store';
-import type { TurnLogSummary } from '../../api/session';
+import type { TurnLogSummary } from '../../types';
 import { formatDuration } from '../session/SessionLogContent';
 
 const modeLabels: Record<string, string> = {

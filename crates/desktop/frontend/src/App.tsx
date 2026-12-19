@@ -21,7 +21,7 @@ import { ToastContainer } from './components/common/Toast';
 import { useStore } from './store';
 import { setWindowPosition } from './api/tauri';
 import type { ExecutionLogEntry, TaskMode, TaskState } from './types';
-import type { LlmTraceEvent, SessionLogEvent, SessionLogDoneEvent } from './api/session';
+import type { LlmTraceEvent, SessionLogEvent, SessionLogDoneEvent } from './types';
 import './styles/global.css';
 
 function App() {

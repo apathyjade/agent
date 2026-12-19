@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ChevronDown, ChevronRight, RefreshCw } from 'lucide-react';
 import { useStore } from '../../store';
 import * as mgmt from '../../api/management';
+import type { ProjectFileChange, ProjectFilePair } from '../../types';
 import { DiffViewer } from './DiffViewer';
 
 /** 文件状态徽标样式：新增绿 / 修改琥珀 / 删除红 / 重命名蓝 / 未跟踪与类型变更灰。 */
@@ -36,7 +37,7 @@ interface FileNode {
   type: 'file';
   name: string;
   path: string;
-  change: mgmt.ProjectFileChange;
+  change: ProjectFileChange;
 }
 
 interface DirNode {
@@ -59,7 +60,7 @@ interface InternalDir {
 }
 
 /** 把扁平的 path 列表按 `/` 分段构造成嵌套目录树。 */
-function buildFileTree(changes: mgmt.ProjectFileChange[]): TreeNode[] {
+function buildFileTree(changes: ProjectFileChange[]): TreeNode[] {
   const root: InternalDir = { name: '', path: '', dirs: new Map(), files: [] };
 
   for (const change of changes) {
@@ -120,12 +121,12 @@ function buildFileTree(changes: mgmt.ProjectFileChange[]): TreeNode[] {
 /** 右侧区块：项目改动文件目录树与按需展开的行内 diff。 */
 export function ProjectChangesSection() {
   const activeProjectId = useStore((s) => s.activeProjectId);
-  const [changes, setChanges] = useState<mgmt.ProjectFileChange[]>([]);
+  const [changes, setChanges] = useState<ProjectFileChange[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [expandedPath, setExpandedPath] = useState<string | null>(null);
   const [collapsedDirs, setCollapsedDirs] = useState<Set<string>>(new Set());
-  const [pairCache, setPairCache] = useState<Record<string, mgmt.ProjectFilePair>>({});
+  const [pairCache, setPairCache] = useState<Record<string, ProjectFilePair>>({});
   const [diffLoading, setDiffLoading] = useState<string | null>(null);
   const [diffError, setDiffError] = useState<{ path: string; message: string } | null>(null);
 

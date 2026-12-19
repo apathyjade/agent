@@ -15,3 +15,4 @@ pub mod task_mode;
 pub mod tool_names;
 pub mod util;
 pub mod workflow_models;
+pub mod workflow_scanner;

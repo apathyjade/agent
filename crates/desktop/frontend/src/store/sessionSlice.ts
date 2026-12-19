@@ -9,14 +9,12 @@ import type {
   SystemPrompt,
   TaskMode,
   TaskState,
-} from '../types';
-import type {
   LlmTraceEvent,
   LlmTraceSummary,
   SessionLogEvent,
   TurnLogEntry,
   TurnLogSummary,
-} from '../api/session';
+} from '../types';
 import { cancelSubagent } from '../api/agents';
 import * as api from '../api/tauri';
 import { parseTaskState } from '../types';

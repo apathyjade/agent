@@ -3,7 +3,7 @@ import { Button, Empty, Table, Tabs, Tag } from 'antd';
 import type { TableColumnsType } from 'antd';
 import { History, RefreshCw, X } from 'lucide-react';
 import { getSessionTurnLog } from '../../api/session';
-import type { TurnLogRecord, TurnLogSummary } from '../../api/session';
+import type { TurnLogRecord, TurnLogSummary } from '../../types';
 import { useStore } from '../../store';
 import { EntryTimeline, formatDuration, formatStartedAt, getTurnPathLabel } from './SessionLogContent';
 import { LlmTraceTable } from './LlmTraceTable';

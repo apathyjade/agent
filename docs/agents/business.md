@@ -71,7 +71,7 @@ OpenSpec 管「做什么」（需求→实施），branch-per-session 管「如�
 - `small`：单 crate、不改 IPC 契约、不改 DB schema、不加依赖 → 只要 `tasks.md`。
 - `standard`：跨 ≥2 crate / 改 IPC / 改 DB 迁移 / 加依赖 → 加 `specs/**/spec.md`。
 - `large`：改分层、协议、数据模型或跨 change → 加 `design.md`（≥10 行）。
-- 既有 24 个 change 在 `openspec/flow-legacy.txt` 一次性豁免（只减不增；清单不进库，只服务本机）。
+- 历史遗留 change 已全部归档，`openspec/flow-legacy.txt` 不再保留豁免项；新 change 一律走分级校验，不再新增豁免。
 - 未挂卡的 change 只警告不判错：探索期的 change 不拦提交，卡上写 `change:` 后才严格校验。
 
 ## 任务看板

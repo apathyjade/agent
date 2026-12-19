@@ -11,7 +11,7 @@ vi.mock('../../../api/session', async (importOriginal) => ({
 import { getSessionLlmTrace, getSessionTurnLog } from '../../../api/session';
 import { SessionLogPanel } from '../SessionLogPanel';
 import { useStore } from '../../../store';
-import type { LlmTraceRecord, LlmTraceSummary, TurnLogRecord, TurnLogSummary } from '../../../api/session';
+import type { LlmTraceRecord, LlmTraceSummary, TurnLogRecord, TurnLogSummary } from '../../../types';
 
 const getTraceMock = vi.mocked(getSessionLlmTrace);
 

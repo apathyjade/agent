@@ -9,8 +9,8 @@ vi.mock('../../api/tauri', () => ({
 import * as api from '../../api/tauri';
 import { createSessionSlice } from '../sessionSlice';
 import type { SessionSlice } from '../sessionSlice';
-import type { SessionLogEvent, TurnLogEntry } from '../../api/session';
-import type { LlmTraceEvent, LlmTraceSummary } from '../../api/session';
+import type { SessionLogEvent, TurnLogEntry } from '../../types';
+import type { LlmTraceEvent, LlmTraceSummary } from '../../types';
 
 const apiMock = vi.mocked(api);
 

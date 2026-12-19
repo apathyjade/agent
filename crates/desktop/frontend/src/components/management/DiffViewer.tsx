@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import ReactDiffViewer, { DiffMethod } from 'react-diff-viewer-continued';
-import type * as mgmt from '../../api/management';
+import type { ProjectFilePair } from '../../types';
 
 /** 读取当前主题是否为暗色（由 <html class="dark"> 决定）。 */
 function isDarkTheme(): boolean {
@@ -11,7 +11,7 @@ function isDarkTheme(): boolean {
  * 文件改动阅读器：直接把后端返回的前后完整内容交给 react-diff-viewer-continued，
  * 行内 diff、着色与折叠全部由该组件负责，这里只处理主题同步与边界提示。
  */
-export function DiffViewer({ path, pair }: { path: string; pair: mgmt.ProjectFilePair }) {
+export function DiffViewer({ path, pair }: { path: string; pair: ProjectFilePair }) {
   const [dark, setDark] = useState(isDarkTheme);
 
   // 监听 <html> 的 class 变化，跟随应用主题切换。

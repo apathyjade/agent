@@ -1,4 +1,4 @@
-import type { TurnLogEntry, TurnLogStage, TurnLogSummary } from '../../api/session';
+import type { TurnLogEntry, TurnLogStage, TurnLogSummary } from '../../types';
 
 const stageLabels: Record<TurnLogStage, string> = {
   question: '提问', understand: '理解', plan: '计划', confirm: '确认',

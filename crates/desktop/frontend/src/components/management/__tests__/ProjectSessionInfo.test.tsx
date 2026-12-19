@@ -3,7 +3,7 @@ import { render, screen } from '@testing-library/react';
 
 import { ProjectSessionInfo } from '../ProjectSessionInfo';
 import { useStore } from '../../../store';
-import type { TurnLogSummary } from '../../../api/session';
+import type { TurnLogSummary } from '../../../types';
 
 function log(overrides: Partial<TurnLogSummary> = {}): TurnLogSummary {
   return {

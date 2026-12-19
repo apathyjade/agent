@@ -7,7 +7,8 @@ import { ProjectFileTree } from './ProjectFileTree';
 import { ProjectSessionInfo } from './ProjectSessionInfo';
 import { ProjectOutputSection } from './ProjectOutputSection';
 import * as mgmt from '../../api/management';
-import { getSessionTurnLogs, type TurnLogSummary } from '../../api/session';
+import { getSessionTurnLogs } from '../../api/session';
+import type { TurnLogSummary } from '../../types';
 import type { Project, Session } from '../../types';
 
 /** 右侧面板的标签页。 */

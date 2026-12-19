@@ -13,7 +13,7 @@ vi.mock('react-diff-viewer-continued', () => ({
 }));
 
 import { DiffViewer } from '../DiffViewer';
-import type { ProjectFilePair } from '../../../api/management';
+import type { ProjectFilePair } from '../../../types';
 
 /** 构造一个默认的内容对，按需覆盖字段。 */
 function makePair(overrides: Partial<ProjectFilePair> = {}): ProjectFilePair {
