@@ -63,5 +63,8 @@ fn watcher_reloads_after_override_write() {
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
         }
     }
-    assert!(seen, "watcher did not deliver the overridden body within 10s");
+    assert!(
+        seen,
+        "watcher did not deliver the overridden body within 10s"
+    );
 }

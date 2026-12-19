@@ -269,10 +269,7 @@ impl PromptCatalog {
                     self.effective.insert(doc.id.clone(), doc);
                 }
                 None => {
-                    log::warn!(
-                        "prompt override '{}' is malformed; ignored",
-                        path.display()
-                    );
+                    log::warn!("prompt override '{}' is malformed; ignored", path.display());
                     self.invalid.insert(stem);
                 }
             }

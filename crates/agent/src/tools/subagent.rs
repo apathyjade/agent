@@ -48,10 +48,7 @@ pub struct SubagentSpawn {
 #[async_trait]
 pub trait SubagentRunner: Send + Sync {
     /// 启动（或续跑）一个子代理任务，立即返回句柄，不等待执行完成。
-    async fn run(
-        &self,
-        request: SubagentRequest,
-    ) -> agent_core::error::Result<SubagentSpawn>;
+    async fn run(&self, request: SubagentRequest) -> agent_core::error::Result<SubagentSpawn>;
 }
 
 /// `subagent` 工具参数。
@@ -153,15 +150,11 @@ impl Tool for Subagent {
     ) -> Result<Self::Output, Self::Error> {
         let agent_id = self.resolve(&args.agent)?.to_string();
         if args.prompt.trim().is_empty() {
-            return Err(ToolExecutionError::other(
-                "prompt 不能为空".to_string(),
-            ));
+            return Err(ToolExecutionError::other("prompt 不能为空".to_string()));
         }
         if let Some(brief) = &args.brief {
             if brief.goal.trim().is_empty() {
-                return Err(ToolExecutionError::other(
-                    "brief.goal 不能为空".to_string(),
-                ));
+                return Err(ToolExecutionError::other("brief.goal 不能为空".to_string()));
             }
         }
 
@@ -177,9 +170,8 @@ impl Tool for Subagent {
             .await
             .map_err(|error| ToolExecutionError::other(error.to_string()))?;
 
-        serde_json::to_string(&spawn).map_err(|error| {
-            ToolExecutionError::other(format!("序列化子代理句柄失败：{error}"))
-        })
+        serde_json::to_string(&spawn)
+            .map_err(|error| ToolExecutionError::other(format!("序列化子代理句柄失败：{error}")))
     }
 }
 
@@ -196,10 +188,7 @@ mod tests {
 
     #[async_trait]
     impl SubagentRunner for StubRunner {
-        async fn run(
-            &self,
-            request: SubagentRequest,
-        ) -> agent_core::error::Result<SubagentSpawn> {
+        async fn run(&self, request: SubagentRequest) -> agent_core::error::Result<SubagentSpawn> {
             self.calls.lock().expect("lock").push(request);
             Ok(SubagentSpawn {
                 task_id: "task-1".to_string(),

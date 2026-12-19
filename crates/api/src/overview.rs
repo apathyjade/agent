@@ -242,10 +242,13 @@ impl ProjectOverviewProvider for OverviewService {
                         &request.section,
                     ));
                 }
-                let trigger = if request.refresh { "refresh" } else { "initial" };
+                let trigger = if request.refresh {
+                    "refresh"
+                } else {
+                    "initial"
+                };
                 let ctx = self.context();
-                return match run_generate(&ctx, &root, &branch, &current, None, trigger, "").await
-                {
+                return match run_generate(&ctx, &root, &branch, &current, None, trigger, "").await {
                     Ok(profile) => Ok(profile_response(
                         &profile,
                         false,
@@ -554,10 +557,7 @@ fn project_sections(
         None => {
             let mut map = BTreeMap::new();
             for name in SECTION_NAMES {
-                map.insert(
-                    name.to_string(),
-                    all.get(name).cloned().unwrap_or_default(),
-                );
+                map.insert(name.to_string(), all.get(name).cloned().unwrap_or_default());
             }
             map
         }

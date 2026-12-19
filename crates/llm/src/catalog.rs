@@ -84,7 +84,8 @@ pub const PROVIDER_SPECS: &[ProviderSpec] = &[
     ProviderSpec {
         id: "google",
         label: "Google (Gemini)",
-        default_base_url: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+        default_base_url:
+            "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
         default_model: "gemini-2.5-flash",
         models: &[
             "gemini-2.5-pro",

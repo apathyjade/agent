@@ -44,10 +44,7 @@ impl PipelineAdapter {
             status: PlanStatus::Pending,
             created_at: Utc::now().to_rfc3339(),
             finished_at: None,
-            rationale: Some(format!(
-                "compiled from plan template '{}'",
-                workflow.name
-            )),
+            rationale: Some(format!("compiled from plan template '{}'", workflow.name)),
             // 模板按 YAML 顺序执行：不声明依赖边，保持现有顺序语义。
             edges: Vec::new(),
         }

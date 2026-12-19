@@ -91,9 +91,7 @@ impl OverviewStore {
         std::fs::create_dir_all(&self.base_dir)?;
         let path = self.file_path(root);
         let content = serde_json::to_string_pretty(profiles)?;
-        let tmp = self
-            .base_dir
-            .join(format!("{}.tmp", uuid::Uuid::new_v4()));
+        let tmp = self.base_dir.join(format!("{}.tmp", uuid::Uuid::new_v4()));
         if let Err(err) = std::fs::write(&tmp, content) {
             let _ = std::fs::remove_file(&tmp);
             return Err(err.into());
@@ -146,9 +144,7 @@ impl OverviewStore {
             promoted.trigger = "promoted".to_string();
             promoted.stale_marked = false;
             promoted.change_signal = None;
-            profiles
-                .branches
-                .insert(to_branch.to_string(), promoted);
+            profiles.branches.insert(to_branch.to_string(), promoted);
             if from_branch != to_branch {
                 profiles.branches.remove(from_branch);
             }
@@ -221,7 +217,10 @@ mod tests {
             .get(&workspace, "main")
             .expect("get")
             .expect("profile exists");
-        assert_eq!(got.sections.get("overview").map(String::as_str), Some("body"));
+        assert_eq!(
+            got.sections.get("overview").map(String::as_str),
+            Some("body")
+        );
         assert_eq!(got.fingerprints, fp);
 
         let _ = std::fs::remove_dir_all(&data);
@@ -235,14 +234,26 @@ mod tests {
         let ws_b = temp_dir("ws-b");
         let store = OverviewStore::new(&data);
         let fp = Fingerprints::default();
-        store.put(&ws_a, "main", &profile(fp.clone(), "a")).expect("put a");
-        store.put(&ws_b, "main", &profile(fp.clone(), "b")).expect("put b");
+        store
+            .put(&ws_a, "main", &profile(fp.clone(), "a"))
+            .expect("put a");
+        store
+            .put(&ws_b, "main", &profile(fp.clone(), "b"))
+            .expect("put b");
         assert_eq!(
-            store.get(&ws_a, "main").expect("get a").expect("a").sections["overview"],
+            store
+                .get(&ws_a, "main")
+                .expect("get a")
+                .expect("a")
+                .sections["overview"],
             "a"
         );
         assert_eq!(
-            store.get(&ws_b, "main").expect("get b").expect("b").sections["overview"],
+            store
+                .get(&ws_b, "main")
+                .expect("get b")
+                .expect("b")
+                .sections["overview"],
             "b"
         );
 
@@ -258,11 +269,7 @@ mod tests {
         let store = OverviewStore::new(&data);
         let current = fingerprint::compute(&workspace).expect("fp");
         store
-            .put(
-                &workspace,
-                "feat",
-                &profile(current.clone(), "from-feat"),
-            )
+            .put(&workspace, "feat", &profile(current.clone(), "from-feat"))
             .expect("put feat");
 
         let promoted = store

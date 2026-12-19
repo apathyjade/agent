@@ -6,13 +6,13 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex as StdMutex, MutexGuard};
 use std::time::Duration;
 
-use async_trait::async_trait;
 use agent_api::overview::{OverviewModel, OverviewService};
 use agent_core::db::repository::Database;
 use agent_engine::overview::{OverviewRequest, ProjectOverviewProvider};
 use agent_features::overview::fingerprint;
 use agent_features::overview::store::{OverviewProfile, OverviewStore};
 use agent_llm::provider::{ApprovalGate, ToolPolicy};
+use async_trait::async_trait;
 use tokio::sync::Mutex;
 
 fn lock<T>(mutex: &StdMutex<T>) -> MutexGuard<'_, T> {
@@ -218,7 +218,10 @@ async fn overview_first_time_approved_generates_and_persists() {
 
     assert!(!resp.stale);
     assert_eq!(resp.sections.len(), 5);
-    assert_eq!(resp.sections.get("overview").map(String::as_str), Some("项目概述"));
+    assert_eq!(
+        resp.sections.get("overview").map(String::as_str),
+        Some("项目概述")
+    );
     let calls = model.calls_snapshot();
     assert_eq!(calls.len(), 1);
     assert_eq!(calls[0].0, "overview.generate");
@@ -289,7 +292,10 @@ async fn overview_updates_in_background_after_change() {
     }
 
     let calls = model.calls_snapshot();
-    assert_eq!(calls.last().map(|(id, _)| id.as_str()), Some("overview.update"));
+    assert_eq!(
+        calls.last().map(|(id, _)| id.as_str()),
+        Some("overview.update")
+    );
 }
 
 #[tokio::test]
@@ -332,7 +338,10 @@ async fn overview_single_flight_prevents_duplicate_background_refresh() {
     let start_deadline = tokio::time::Instant::now() + Duration::from_secs(2);
     while model.call_count() < 2 {
         tokio::time::sleep(Duration::from_millis(10)).await;
-        assert!(tokio::time::Instant::now() < start_deadline, "background task did not start");
+        assert!(
+            tokio::time::Instant::now() < start_deadline,
+            "background task did not start"
+        );
     }
 
     let third = service
@@ -362,9 +371,16 @@ async fn overview_single_flight_prevents_duplicate_background_refresh() {
         if !current.stale {
             break;
         }
-        assert!(tokio::time::Instant::now() < deadline, "background refresh did not finish");
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "background refresh did not finish"
+        );
     }
-    assert_eq!(model.call_count(), 2, "单飞期间模型只应被调用两次（首次+一次后台刷新）");
+    assert_eq!(
+        model.call_count(),
+        2,
+        "单飞期间模型只应被调用两次（首次+一次后台刷新）"
+    );
 }
 
 #[tokio::test]
@@ -413,7 +429,10 @@ async fn overview_failure_cooldown_skips_same_fingerprint_and_retries_after_chan
         {
             break;
         }
-        assert!(tokio::time::Instant::now() < deadline, "failure was not recorded");
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "failure was not recorded"
+        );
     }
 
     let gate_calls_after_failure = gate.calls();
@@ -433,8 +452,16 @@ async fn overview_failure_cooldown_skips_same_fingerprint_and_retries_after_chan
         .as_deref()
         .map(|text| text.contains("冷却中"))
         .unwrap_or(false));
-    assert_eq!(gate.calls(), gate_calls_after_failure, "冷却中不应再请求审批");
-    assert_eq!(model.call_count(), model_calls_after_failure, "冷却中不应再调用模型");
+    assert_eq!(
+        gate.calls(),
+        gate_calls_after_failure,
+        "冷却中不应再请求审批"
+    );
+    assert_eq!(
+        model.call_count(),
+        model_calls_after_failure,
+        "冷却中不应再调用模型"
+    );
 
     // 指纹再变后立即重试并成功。
     std::fs::write(root.join("src/extra.rs"), "pub fn e() {}\n").expect("write extra");
@@ -465,7 +492,10 @@ async fn overview_failure_cooldown_skips_same_fingerprint_and_retries_after_chan
         if !current.stale {
             break;
         }
-        assert!(tokio::time::Instant::now() < deadline, "retry did not finish");
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "retry did not finish"
+        );
     }
     let profile = branch_profile(&store, &root).expect("profile persisted");
     assert_eq!(profile.failed_attempts, 0);
@@ -546,7 +576,10 @@ async fn overview_section_filter_returns_only_requested_section() {
         .expect("section overview");
     assert!(!section.stale);
     assert_eq!(section.sections.len(), 1);
-    assert_eq!(section.sections.get("structure").map(String::as_str), Some("架构"));
+    assert_eq!(
+        section.sections.get("structure").map(String::as_str),
+        Some("架构")
+    );
 }
 
 #[tokio::test]
@@ -581,7 +614,10 @@ async fn overview_on_branch_merged_promotes_or_marks_stale() {
         .expect("get main")
         .expect("main exists");
     assert_eq!(target.trigger, "promoted");
-    assert_eq!(target.sections.get("overview").map(String::as_str), Some("feat-body"));
+    assert_eq!(
+        target.sections.get("overview").map(String::as_str),
+        Some("feat-body")
+    );
 
     // 指纹不一致时标 stale 并保留基线 sections。
     let mut stale_fp = current.clone();
@@ -596,7 +632,9 @@ async fn overview_on_branch_merged_promotes_or_marks_stale() {
         fingerprints: stale_fp,
         ..Default::default()
     };
-    store.put(&root, "feature-x", &stale_feat).expect("put feature-x");
+    store
+        .put(&root, "feature-x", &stale_feat)
+        .expect("put feature-x");
 
     let mut base_sections = BTreeMap::new();
     base_sections.insert("overview".to_string(), "base-body".to_string());
@@ -611,7 +649,12 @@ async fn overview_on_branch_merged_promotes_or_marks_stale() {
     store.put(&root, "dev", &base).expect("put dev");
 
     let promoted = service
-        .on_branch_merged(&root, "dev", "feature-x", Some("merged-changes".to_string()))
+        .on_branch_merged(
+            &root,
+            "dev",
+            "feature-x",
+            Some("merged-changes".to_string()),
+        )
         .expect("on_branch_merged mismatch");
     assert!(!promoted);
     let baseline = store
@@ -620,5 +663,8 @@ async fn overview_on_branch_merged_promotes_or_marks_stale() {
         .expect("dev exists");
     assert!(baseline.stale_marked);
     assert_eq!(baseline.change_signal.as_deref(), Some("merged-changes"));
-    assert_eq!(baseline.sections.get("overview").map(String::as_str), Some("base-body"));
+    assert_eq!(
+        baseline.sections.get("overview").map(String::as_str),
+        Some("base-body")
+    );
 }

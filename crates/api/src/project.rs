@@ -240,10 +240,7 @@ pub async fn init_project_git(state: &AppState, project_id: &str) -> Result<GitS
 }
 
 /// 列出项目本地与远端分支。
-pub async fn project_git_branches(
-    state: &AppState,
-    project_id: &str,
-) -> Result<Vec<BranchInfo>> {
+pub async fn project_git_branches(state: &AppState, project_id: &str) -> Result<Vec<BranchInfo>> {
     let git = open_project_git(state, project_id).await?;
     git.list_branches()
 }
@@ -292,8 +289,7 @@ pub async fn project_git_switch_branch(
     let git = open_project_git(state, project_id).await?;
     if git.is_dirty()? && git.current_branch()?.as_deref() != Some(name.as_str()) {
         return Err(AppError::Workspace(
-            "working tree has uncommitted changes; commit or stash them manually first"
-                .to_string(),
+            "working tree has uncommitted changes; commit or stash them manually first".to_string(),
         ));
     }
     git.switch_branch(&name)
@@ -340,9 +336,7 @@ fn count_unmerged_commits(worktree: &Path, base_commit: &str) -> usize {
 /// 读取会话 worktree 的脏文件列表、未合并提交数以及是否存在 worktree 目录。
 ///
 /// 无 worktree 字段或目录不存在时返回空列表、0 与 `false`。
-pub(crate) fn session_worktree_parts(
-    session: &DbSession,
-) -> Result<(Vec<String>, usize, bool)> {
+pub(crate) fn session_worktree_parts(session: &DbSession) -> Result<(Vec<String>, usize, bool)> {
     let Some(worktree) = session.worktree_path.as_deref() else {
         return Ok((Vec::new(), 0, false));
     };

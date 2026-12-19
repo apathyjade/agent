@@ -135,11 +135,7 @@ fn relative_path(root: &Path, path: &Path) -> String {
 }
 
 /// 递归收集 `(相对路径, 绝对路径)`，跳过忽略目录与符号链接。
-fn walk_files(
-    root: &Path,
-    dir: &Path,
-    out: &mut Vec<(String, PathBuf)>,
-) -> Result<(), AppError> {
+fn walk_files(root: &Path, dir: &Path, out: &mut Vec<(String, PathBuf)>) -> Result<(), AppError> {
     let read_dir = std::fs::read_dir(dir)?;
     for entry in read_dir {
         let entry = entry?;

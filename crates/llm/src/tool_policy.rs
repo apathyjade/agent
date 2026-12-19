@@ -204,9 +204,7 @@ impl AgentHook for ToolPolicyHook {
                     if let Some(footprint) = footprint {
                         if !reserve_or_wait(&state, &call_id, footprint).await {
                             record(&state, &call_id, ToolCallStatus::PolicyDenied);
-                            return DispatchAction::skip(
-                                "本轮中另一个工具调用占用了同一目标过久",
-                            );
+                            return DispatchAction::skip("本轮中另一个工具调用占用了同一目标过久");
                         }
                     }
                     DispatchAction::Proceed
@@ -218,9 +216,7 @@ impl AgentHook for ToolPolicyHook {
                     if let Some(footprint) = &footprint {
                         if !reserve_or_wait(&state, &call_id, footprint.clone()).await {
                             record(&state, &call_id, ToolCallStatus::PolicyDenied);
-                            return DispatchAction::skip(
-                                "本轮中另一个工具调用占用了同一目标过久",
-                            );
+                            return DispatchAction::skip("本轮中另一个工具调用占用了同一目标过久");
                         }
                     }
 
@@ -254,9 +250,7 @@ impl AgentHook for ToolPolicyHook {
                             }
                         }
                         record(&state, &call_id, ToolCallStatus::Rejected);
-                        DispatchAction::skip(
-                            "用户拒绝了这次工具调用；不要重试，换一种做法。",
-                        )
+                        DispatchAction::skip("用户拒绝了这次工具调用；不要重试，换一种做法。")
                     }
                 }
             }
@@ -376,9 +370,7 @@ fn build_invalid_call_feedback(event: &InvalidToolCallContext) -> String {
         rig::run::policy::InvalidToolCallReason::MalformedArguments { error } => {
             format!("参数不是 JSON 对象（{}）", error)
         }
-        rig::run::policy::InvalidToolCallReason::UnknownTool => {
-            "工具名未注册".to_string()
-        }
+        rig::run::policy::InvalidToolCallReason::UnknownTool => "工具名未注册".to_string(),
         rig::run::policy::InvalidToolCallReason::DisallowedByToolChoice => {
             "当前工具选择策略不允许调用该工具".to_string()
         }

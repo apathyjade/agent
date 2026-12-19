@@ -161,7 +161,13 @@ impl AgentCatalog {
                 let tools = if profile.tools.is_empty() {
                     None
                 } else {
-                    Some(profile.tools.iter().map(|name| (*name).to_string()).collect())
+                    Some(
+                        profile
+                            .tools
+                            .iter()
+                            .map(|name| (*name).to_string())
+                            .collect(),
+                    )
                 };
                 AgentDef {
                     id: profile.name.to_string(),

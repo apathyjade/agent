@@ -38,10 +38,7 @@ pub fn list_catalog(state: &AppState) -> Vec<PromptCatalogItem> {
             category: doc.category.as_str().to_string(),
             description: doc.description.clone(),
             source: doc.source.as_str().to_string(),
-            path: doc
-                .source
-                .path()
-                .map(|path| path.display().to_string()),
+            path: doc.source.path().map(|path| path.display().to_string()),
             body: doc.body.clone(),
             invalid: catalog.is_invalid(&doc.id),
         })
@@ -85,10 +82,7 @@ pub fn reset_override(
 }
 
 /// 清空一层覆盖；返回删除数量。
-pub fn reset_all_overrides(
-    state: &AppState,
-    scope: OverrideScope,
-) -> Result<usize, PromptError> {
+pub fn reset_all_overrides(state: &AppState, scope: OverrideScope) -> Result<usize, PromptError> {
     let removed = prompts::reset_all(
         &state.prompts_global_root,
         &state.prompts_project_root,

@@ -137,10 +137,7 @@ fn validate(args: &PlanDagArgs) -> Result<(), String> {
     for node in &args.nodes {
         for need in &node.needs {
             if !ids.contains(need.as_str()) {
-                return Err(format!(
-                    "节点 '{}' 依赖了未知节点 '{}'",
-                    node.id, need
-                ));
+                return Err(format!("节点 '{}' 依赖了未知节点 '{}'", node.id, need));
             }
             if need == &node.id {
                 return Err(format!("节点 '{}' 不能依赖自身", node.id));
@@ -149,10 +146,7 @@ fn validate(args: &PlanDagArgs) -> Result<(), String> {
     }
     for edge in &args.edges {
         if !ids.contains(edge.from.as_str()) || !ids.contains(edge.to.as_str()) {
-            return Err(format!(
-                "边 {} -> {} 引用了未知节点",
-                edge.from, edge.to
-            ));
+            return Err(format!("边 {} -> {} 引用了未知节点", edge.from, edge.to));
         }
         if edge.from == edge.to {
             return Err(format!("边 {} -> {} 是自环", edge.from, edge.to));
@@ -249,18 +243,16 @@ impl Tool for PlanDag {
         _context: &mut ToolContext,
         args: Self::Args,
     ) -> Result<Self::Output, Self::Error> {
-        self.apply(args)
-            .await
-            .map_err(ToolExecutionError::other)
+        self.apply(args).await.map_err(ToolExecutionError::other)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use async_trait::async_trait;
     use crate::tools::task_executor::TaskRunOutcome;
     use crate::tools::todo_write::{TodoWrite, TodoWriteArgs};
+    use async_trait::async_trait;
     use std::sync::Mutex as StdMutex;
 
     #[derive(Default)]
@@ -270,11 +262,17 @@ mod tests {
 
     #[async_trait]
     impl TaskStateStore for MockStore {
-        async fn save(&self, session_id: &str, mode: TaskMode, payload: &str) -> Result<(), String> {
-            self.calls
-                .lock()
-                .expect("lock")
-                .push((session_id.to_string(), mode, payload.to_string()));
+        async fn save(
+            &self,
+            session_id: &str,
+            mode: TaskMode,
+            payload: &str,
+        ) -> Result<(), String> {
+            self.calls.lock().expect("lock").push((
+                session_id.to_string(),
+                mode,
+                payload.to_string(),
+            ));
             Ok(())
         }
     }
@@ -327,7 +325,9 @@ mod tests {
 
     #[test]
     fn validate_rejects_invalid_graphs() {
-        assert!(validate(&args(vec![], vec![])).expect_err("empty").contains("至少需要一个节点"));
+        assert!(validate(&args(vec![], vec![]))
+            .expect_err("empty")
+            .contains("至少需要一个节点"));
         assert!(validate(&args(vec![node("", &[])], vec![]))
             .expect_err("empty id")
             .contains("id 不能为空"));
@@ -336,36 +336,31 @@ mod tests {
                 .expect_err("duplicate")
                 .contains("重复")
         );
-        assert!(
-            validate(&args(vec![node("a", &["missing"])], vec![]))
-                .expect_err("unknown need")
-                .contains("未知节点")
-        );
+        assert!(validate(&args(vec![node("a", &["missing"])], vec![]))
+            .expect_err("unknown need")
+            .contains("未知节点"));
         assert!(validate(&args(vec![node("a", &["a"])], vec![]))
             .expect_err("self need")
             .contains("不能依赖自身"));
-        assert!(validate(&args(vec![node("a", &[])], vec![edge("a", "missing")]))
-            .expect_err("unknown edge")
-            .contains("未知节点"));
+        assert!(
+            validate(&args(vec![node("a", &[])], vec![edge("a", "missing")]))
+                .expect_err("unknown edge")
+                .contains("未知节点")
+        );
         assert!(validate(&args(vec![node("a", &[])], vec![edge("a", "a")]))
             .expect_err("self edge")
             .contains("自环"));
         assert!(
-            validate(&args(
-                vec![node("a", &["b"]), node("b", &["a"])],
-                vec![]
-            ))
-            .expect_err("two cycle")
-            .contains("DAG 中存在依赖循环")
+            validate(&args(vec![node("a", &["b"]), node("b", &["a"])], vec![]))
+                .expect_err("two cycle")
+                .contains("DAG 中存在依赖循环")
         );
-        assert!(
-            validate(&args(
-                vec![node("a", &[]), node("b", &["a"]), node("c", &["b"])],
-                vec![edge("c", "a")]
-            ))
-            .expect_err("three cycle")
-            .contains("DAG 中存在依赖循环")
-        );
+        assert!(validate(&args(
+            vec![node("a", &[]), node("b", &["a"]), node("c", &["b"])],
+            vec![edge("c", "a")]
+        ))
+        .expect_err("three cycle")
+        .contains("DAG 中存在依赖循环"));
     }
 
     #[test]

@@ -227,7 +227,9 @@ mod tests {
 
         let catalog = load_catalog(&project, &global);
         assert_eq!(
-            catalog.get("reviewer").map(|agent| agent.def.description.as_str()),
+            catalog
+                .get("reviewer")
+                .map(|agent| agent.def.description.as_str()),
             Some("project")
         );
         let _ = std::fs::remove_dir_all(&global);

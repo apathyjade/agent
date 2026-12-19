@@ -44,8 +44,15 @@ async fn main_lists_and_project_sessions_hide_subagent_sessions() {
 
     let child = {
         let db = state.db.lock().await;
-        db.create_subagent_session(&parent.id, "explorer", "子会话", "model-a", "provider-a", None)
-            .expect("child session")
+        db.create_subagent_session(
+            &parent.id,
+            "explorer",
+            "子会话",
+            "model-a",
+            "provider-a",
+            None,
+        )
+        .expect("child session")
     };
 
     let all = agent_api::session::list_sessions(&state, Some(true), None)
@@ -57,13 +64,10 @@ async fn main_lists_and_project_sessions_hide_subagent_sessions() {
         "主列表不得包含子代理会话"
     );
 
-    let by_project = agent_api::session::list_sessions(
-        &state,
-        Some(true),
-        Some(project.id.clone()),
-    )
-    .await
-    .expect("list by project");
+    let by_project =
+        agent_api::session::list_sessions(&state, Some(true), Some(project.id.clone()))
+            .await
+            .expect("list by project");
     assert!(by_project.iter().any(|s| s.id == parent.id));
     assert!(
         by_project.iter().all(|s| s.id != child.id),

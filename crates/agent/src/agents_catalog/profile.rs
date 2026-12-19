@@ -87,7 +87,11 @@ pub const EDITOR: AgentProfile = AgentProfile {
     tools: &["read", "write", "edit", "move", "delete"],
     output_schema: "files_changed[{path,kind,summary}]",
     concurrency: ConcurrencyClass::WriteSerial,
-    review_rubric: &["diff 是否最小", "是否只动计划允许的文件", "是否破坏既有行为"],
+    review_rubric: &[
+        "diff 是否最小",
+        "是否只动计划允许的文件",
+        "是否破坏既有行为",
+    ],
     model_tier: ModelTier::Fast,
     max_rounds: 2,
 };
@@ -132,9 +136,8 @@ pub const RESEARCHER: AgentProfile = AgentProfile {
 };
 
 /// 全部内置角色。
-pub const BUILTIN_PROFILES: &[AgentProfile] = &[
-    PLANNER, EXPLORER, EDITOR, RUNNER, REVIEWER, RESEARCHER,
-];
+pub const BUILTIN_PROFILES: &[AgentProfile] =
+    &[PLANNER, EXPLORER, EDITOR, RUNNER, REVIEWER, RESEARCHER];
 
 /// 计算节点真正可用的工具：角色边界与会话上限的交集。
 ///
@@ -147,7 +150,11 @@ pub fn effective_tools(
     profile: &AgentProfile,
     session_ceiling: Option<&[String]>,
 ) -> Option<Vec<String>> {
-    let role: Vec<String> = profile.tools.iter().map(|name| (*name).to_string()).collect();
+    let role: Vec<String> = profile
+        .tools
+        .iter()
+        .map(|name| (*name).to_string())
+        .collect();
 
     let mut effective = match session_ceiling {
         Some(list) => list.to_vec(),
@@ -241,10 +248,7 @@ mod tests {
         assert!(REVIEWER.tools.contains(&"read"));
         assert!(!REVIEWER.tools.contains(&"write"));
 
-        assert_eq!(
-            RESEARCHER.kinds,
-            &[WorkerKind::Web, WorkerKind::Memory][..]
-        );
+        assert_eq!(RESEARCHER.kinds, &[WorkerKind::Web, WorkerKind::Memory][..]);
     }
 
     #[test]

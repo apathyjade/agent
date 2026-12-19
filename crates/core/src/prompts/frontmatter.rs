@@ -43,7 +43,8 @@ mod tests {
 
     #[test]
     fn parses_fields_and_body() {
-        let (fields, body) = parse("---\nid: a.b\ntitle: 标题\n---\n正文\n第二行\n").expect("parse");
+        let (fields, body) =
+            parse("---\nid: a.b\ntitle: 标题\n---\n正文\n第二行\n").expect("parse");
         assert_eq!(fields.get("id").map(String::as_str), Some("a.b"));
         assert_eq!(body, "正文\n第二行");
     }

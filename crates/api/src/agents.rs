@@ -50,10 +50,9 @@ pub fn summarize(catalog: &AgentCatalog) -> Vec<AgentSummary> {
             let (source, path) = match &def.source {
                 AgentSource::Builtin => ("builtin".to_string(), None),
                 AgentSource::Global => ("global".to_string(), None),
-                AgentSource::Project(dir) => (
-                    "project".to_string(),
-                    Some(dir.display().to_string()),
-                ),
+                AgentSource::Project(dir) => {
+                    ("project".to_string(), Some(dir.display().to_string()))
+                }
             };
             AgentSummary {
                 id: def.id.clone(),

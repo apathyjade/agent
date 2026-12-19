@@ -74,7 +74,10 @@ fn blank_override_is_rejected_without_touching_catalog() {
     let dir = tempfile::tempdir().expect("tempdir");
     let state = build_state(dir.path());
 
-    let before = state.prompt_catalog().get(prompts::ids::TASK_PROTOCOL_TODO).to_string();
+    let before = state
+        .prompt_catalog()
+        .get(prompts::ids::TASK_PROTOCOL_TODO)
+        .to_string();
     let result = prompt_registry::save_override(
         &state,
         prompts::ids::TASK_PROTOCOL_TODO,
@@ -101,7 +104,9 @@ fn reset_override_falls_back_to_builtin() {
     )
     .expect("save override");
     assert_eq!(
-        state.prompt_catalog().get(prompts::ids::SESSION_CONTINUATION),
+        state
+            .prompt_catalog()
+            .get(prompts::ids::SESSION_CONTINUATION),
         "TEMP CONTINUATION BODY"
     );
 

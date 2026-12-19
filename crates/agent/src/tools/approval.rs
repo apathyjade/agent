@@ -246,7 +246,8 @@ mod tests {
         let gate = Arc::new(SessionApprovalGate::new(service.clone(), "child-1"));
 
         let pending = tokio::spawn(async move {
-            gate.request("call-1", "write", &Value::Null, "需要确认").await
+            gate.request("call-1", "write", &Value::Null, "需要确认")
+                .await
         });
 
         let payload = until_event(&sink).await;

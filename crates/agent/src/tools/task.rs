@@ -33,7 +33,11 @@ impl TaskTurn {
     }
 
     /// 以指定模式预置锁定（手动模式使用）。
-    pub fn pinned(session_id: impl Into<String>, mode: TaskMode, store: Arc<dyn TaskStateStore>) -> Self {
+    pub fn pinned(
+        session_id: impl Into<String>,
+        mode: TaskMode,
+        store: Arc<dyn TaskStateStore>,
+    ) -> Self {
         Self {
             session_id: session_id.into(),
             chosen: Arc::new(Mutex::new(Some(mode))),

@@ -64,12 +64,7 @@ fn fields_input(
     }
 }
 
-fn raw_input(
-    source: &str,
-    id: &str,
-    original_id: Option<&str>,
-    raw: &str,
-) -> SaveAgentInput {
+fn raw_input(source: &str, id: &str, original_id: Option<&str>, raw: &str) -> SaveAgentInput {
     SaveAgentInput {
         source: source.to_string(),
         id: id.to_string(),
@@ -83,8 +78,11 @@ fn raw_input(
 #[test]
 fn save_fields_creates_file_and_reloads_catalog() {
     let (_dir, state) = tmp_state();
-    let detail = save_agent(&state, fields_input("project", "team/checker", None, "检查"))
-        .expect("save");
+    let detail = save_agent(
+        &state,
+        fields_input("project", "team/checker", None, "检查"),
+    )
+    .expect("save");
 
     assert_eq!(detail.id, "team/checker");
     assert_eq!(detail.source, "project");
@@ -94,10 +92,7 @@ fn save_fields_creates_file_and_reloads_catalog() {
     let parsed = parse_markdown(&detail.raw).expect("raw parse");
     assert_eq!(parsed.description, "检查");
 
-    let file = state
-        .agents_project_root
-        .join("team")
-        .join("checker.md");
+    let file = state.agents_project_root.join("team").join("checker.md");
     assert!(file.exists(), "file should exist at {}", file.display());
 
     let list = list_agents(&state);
@@ -141,8 +136,8 @@ fn rename_rejects_missing_source_or_existing_target() {
 
     save_agent(&state, fields_input("project", "old", None, "old")).expect("create old");
     save_agent(&state, fields_input("project", "taken", None, "taken")).expect("create taken");
-    let taken_before = std::fs::read_to_string(state.agents_project_root.join("taken.md"))
-        .expect("read taken");
+    let taken_before =
+        std::fs::read_to_string(state.agents_project_root.join("taken.md")).expect("read taken");
 
     let error = save_agent(&state, fields_input("project", "taken", Some("old"), "new"))
         .expect_err("existing target");
@@ -158,8 +153,11 @@ fn rename_rejects_missing_source_or_existing_target() {
 fn rename_moves_file_and_removes_old() {
     let (_dir, state) = tmp_state();
     save_agent(&state, fields_input("project", "old", None, "old")).expect("create old");
-    let moved = save_agent(&state, fields_input("project", "team/new", Some("old"), "new"))
-        .expect("rename");
+    let moved = save_agent(
+        &state,
+        fields_input("project", "team/new", Some("old"), "new"),
+    )
+    .expect("rename");
     assert_eq!(moved.id, "team/new");
 
     assert!(!state.agents_project_root.join("old.md").exists());
@@ -277,8 +275,7 @@ fn get_and_ops_reject_invalid_input() {
     let error = save_agent(&state, fields_input("builtin", "reviewer", None, "x"))
         .expect_err("builtin source");
     assert!(matches!(error, AppError::InvalidInput(_)));
-    let error = save_agent(&state, fields_input("project", "../x", None, "x"))
-        .expect_err("bad id");
+    let error = save_agent(&state, fields_input("project", "../x", None, "x")).expect_err("bad id");
     assert!(matches!(error, AppError::InvalidInput(_)));
     let error = delete_agent(&state, "builtin", "planner").expect_err("builtin delete");
     assert!(matches!(error, AppError::InvalidInput(_)));

@@ -7,9 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use tokio::sync::oneshot;
 
-use agent_core::clarify::{
-    ClarificationOutcome, ClarificationQuestion, ClarificationRequestEvent,
-};
+use agent_core::clarify::{ClarificationOutcome, ClarificationQuestion, ClarificationRequestEvent};
 use agent_core::events::{emit_serde, EventSink};
 
 /// 回调式澄清的结算回调；`respond` / `cancel_turn` 时被调用一次。
@@ -286,13 +284,9 @@ mod tests {
             // 等第二个澄清事件出现
             let mut found = None;
             for _ in 0..100 {
-                if let Some(event) = sink
-                    .events()
-                    .into_iter()
-                    .find(|event| {
-                        event.0 == "clarification_request" && event.3["id"] != first_id.as_str()
-                    })
-                {
+                if let Some(event) = sink.events().into_iter().find(|event| {
+                    event.0 == "clarification_request" && event.3["id"] != first_id.as_str()
+                }) {
                     found = Some(event.3["id"].as_str().expect("id").to_string());
                     break;
                 }
@@ -303,10 +297,7 @@ mod tests {
 
         // 乱序回复：先回复后发起的
         assert!(broker.respond(&second_id, answered_one("粗粒度")));
-        assert_eq!(
-            second.await.expect("不 panic"),
-            answered_one("粗粒度")
-        );
+        assert_eq!(second.await.expect("不 panic"), answered_one("粗粒度"));
         assert!(broker.respond(&first_id, answered_one("细粒度")));
         assert_eq!(first.await.expect("不 panic"), answered_one("细粒度"));
     }
@@ -329,13 +320,9 @@ mod tests {
         let second_id = {
             let mut found = None;
             for _ in 0..100 {
-                if let Some(event) = sink
-                    .events()
-                    .into_iter()
-                    .find(|event| {
-                        event.0 == "clarification_request" && event.3["session_id"] == "sess-2"
-                    })
-                {
+                if let Some(event) = sink.events().into_iter().find(|event| {
+                    event.0 == "clarification_request" && event.3["session_id"] == "sess-2"
+                }) {
                     found = Some(event.3["id"].as_str().expect("id").to_string());
                     break;
                 }
@@ -345,11 +332,17 @@ mod tests {
         };
 
         assert_eq!(broker.cancel_turn("sess-1"), 1);
-        assert_eq!(first.await.expect("不 panic"), ClarificationOutcome::Cancelled);
+        assert_eq!(
+            first.await.expect("不 panic"),
+            ClarificationOutcome::Cancelled
+        );
 
         // sess-2 仍可正常回复
         assert!(broker.respond(&second_id, ClarificationOutcome::Skipped));
-        assert_eq!(second.await.expect("不 panic"), ClarificationOutcome::Skipped);
+        assert_eq!(
+            second.await.expect("不 panic"),
+            ClarificationOutcome::Skipped
+        );
     }
 
     #[tokio::test]
@@ -396,14 +389,8 @@ mod tests {
     async fn pending_for_returns_matching_events_without_removing() {
         let sink = Arc::new(RecordingSink::default());
         let broker = ClarificationBroker::new(sink.clone());
-        let id_one = broker.ask_with(
-            prompt_one_question(Some("sess-1")),
-            Box::new(|_| {}),
-        );
-        let _id_two = broker.ask_with(
-            prompt_one_question(Some("sess-2")),
-            Box::new(|_| {}),
-        );
+        let id_one = broker.ask_with(prompt_one_question(Some("sess-1")), Box::new(|_| {}));
+        let _id_two = broker.ask_with(prompt_one_question(Some("sess-2")), Box::new(|_| {}));
 
         let replay = broker.pending_for("sess-1");
         assert_eq!(replay.len(), 1);

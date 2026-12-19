@@ -61,7 +61,10 @@ pub fn workspace_entry(name: &str, base: &Path) -> Option<ToolEntry> {
             base,
             ..Move::default()
         }),
-        "shell" => into_dynamic(Shell { base, ..Default::default() }),
+        "shell" => into_dynamic(Shell {
+            base,
+            ..Default::default()
+        }),
         _ => return None,
     })
 }

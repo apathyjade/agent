@@ -7,9 +7,7 @@ use agent_features::agents::document::AgentFields;
 use agent_protocol::jsonrpc::{codes, RpcError};
 use serde_json::Value;
 
-use super::params::{
-    internal, invalid_params, optional_str, required_str, serialization_failure,
-};
+use super::params::{internal, invalid_params, optional_str, required_str, serialization_failure};
 
 fn map_error(error: AppError) -> RpcError {
     match error {

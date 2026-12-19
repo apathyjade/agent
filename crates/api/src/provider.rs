@@ -72,16 +72,15 @@ pub struct ProviderModelInput {
 pub fn validate_provider_id(id: &str) -> Result<()> {
     let mut bytes = id.bytes();
     let Some(first) = bytes.next() else {
-        return Err(AppError::InvalidInput("provider id must not be empty".to_string()));
+        return Err(AppError::InvalidInput(
+            "provider id must not be empty".to_string(),
+        ));
     };
     let first_ok = first.is_ascii_lowercase() || first.is_ascii_digit();
-    let rest_ok = bytes.all(|b| {
-        b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-'
-    });
+    let rest_ok =
+        bytes.all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-');
     if id.len() > 64 || !first_ok || !rest_ok {
-        return Err(AppError::InvalidInput(format!(
-            "invalid provider id: {id}"
-        )));
+        return Err(AppError::InvalidInput(format!("invalid provider id: {id}")));
     }
     Ok(())
 }
@@ -522,10 +521,7 @@ mod key_tests {
             .into_iter()
             .find(|status| status.id == "ollama")
             .expect("ollama 预设状态");
-        assert!(
-            !ollama.configured,
-            "未持久化配置的本地预设不应显示为已配置"
-        );
+        assert!(!ollama.configured, "未持久化配置的本地预设不应显示为已配置");
 
         let mut stored = AppConfig::default();
         stored.upsert_provider(ProviderConfig {
@@ -615,10 +611,7 @@ mod key_tests {
             .iter()
             .find(|status| status.id == "openai")
             .expect("openai status");
-        assert!(
-            !openai.available_models.is_empty(),
-            "无缓存时回退内置目录"
-        );
+        assert!(!openai.available_models.is_empty(), "无缓存时回退内置目录");
         assert!(!openai.is_custom);
     }
 }

@@ -5,10 +5,10 @@
 //! 外部调用路径保持不变。
 
 pub mod clarification_repo;
+pub mod llm_trace_repo;
 pub mod memory_repo;
 pub mod models;
 pub mod persona_repo;
 pub mod repository;
-pub mod llm_trace_repo;
 pub mod session_repo;
 pub mod turn_log_repo;

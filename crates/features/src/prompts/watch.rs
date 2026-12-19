@@ -33,10 +33,7 @@ pub fn spawn_prompts_watcher(
             }
         };
 
-        let roots = [
-            global_root.join("prompts"),
-            project_root.join("prompts"),
-        ];
+        let roots = [global_root.join("prompts"), project_root.join("prompts")];
         // 已经递归监听成功的根：后续事件里不再重复挂载。
         let mut recursive: [bool; 2] = [false, false];
         for (index, root) in roots.iter().enumerate() {

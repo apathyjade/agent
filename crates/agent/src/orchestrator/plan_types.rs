@@ -659,7 +659,9 @@ mod tests {
         let budget = PlanBudget::default();
 
         assert!(budget.check(&plan_with_llm_steps(5, 1)).is_ok());
-        let error = budget.check(&plan_with_llm_steps(6, 1)).expect_err("超节点必须拒绝");
+        let error = budget
+            .check(&plan_with_llm_steps(6, 1))
+            .expect_err("超节点必须拒绝");
         assert!(error.contains("steps"), "{error}");
     }
 
@@ -694,7 +696,9 @@ mod tests {
         let verify = plan.steps.last().expect("应追加验证步骤");
         assert_eq!(verify.id, VERIFY_STEP_ID);
         match &verify.execution {
-            ExecStep::AgentTask { role, instruction, .. } => {
+            ExecStep::AgentTask {
+                role, instruction, ..
+            } => {
                 assert_eq!(role.as_deref(), Some("reviewer"));
                 assert!(instruction.contains("original goal: g"), "{instruction}");
             }

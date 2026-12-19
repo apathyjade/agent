@@ -120,7 +120,12 @@ impl ProviderBox for RigProvider {
         &self.model_id
     }
 
-    async fn prompt(&self, preamble: &str, prompt: &str, session_id: Option<&str>) -> Result<String> {
+    async fn prompt(
+        &self,
+        preamble: &str,
+        prompt: &str,
+        session_id: Option<&str>,
+    ) -> Result<String> {
         let agent = self.agent(preamble).build();
 
         agent
@@ -169,10 +174,7 @@ impl ProviderBox for RigProvider {
             .tool_calls()
             .find(|call| call.function.name.as_str() == tool_name)
             .ok_or_else(|| {
-                AppError::Provider(format!(
-                    "Rig tool call returned no call to '{}'",
-                    tool_name
-                ))
+                AppError::Provider(format!("Rig tool call returned no call to '{}'", tool_name))
             })?;
 
         Ok(Value::Object(call.function.arguments.clone()))

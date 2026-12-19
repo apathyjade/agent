@@ -72,11 +72,7 @@ pub async fn maybe_generate_summary(
         .map(|m| {
             format!(
                 "{}: {}",
-                if m.role == "user" {
-                    "用户"
-                } else {
-                    "助手"
-                },
+                if m.role == "user" { "用户" } else { "助手" },
                 m.content
             )
         })

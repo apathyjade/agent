@@ -53,7 +53,9 @@ pub fn effect_for(rules: &[PermissionRule], action: &str, resource: &str) -> Opt
     rules
         .iter()
         .rev()
-        .find(|rule| wildcard_match(&rule.action, action) && wildcard_match(&rule.resource, resource))
+        .find(|rule| {
+            wildcard_match(&rule.action, action) && wildcard_match(&rule.resource, resource)
+        })
         .map(|rule| rule.effect)
 }
 
@@ -110,8 +112,8 @@ impl ApprovalGate for ScopedGate {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tools::registry::ToolRegistry;
     use crate::agents_catalog::agent_def::AgentSource;
+    use crate::tools::registry::ToolRegistry;
 
     fn rule(action: &str, resource: &str, effect: Effect) -> PermissionRule {
         PermissionRule {
@@ -184,8 +186,16 @@ mod tests {
         let runtime = registry.tool_runtime_with_policy(None, None, &policy, None, None);
         assert!(runtime.meta.contains_key("shell"), "Deny 不得移除工具");
         let gate = runtime.approval.expect("scoped gate");
-        assert!(gate.policy().confirm_list.iter().any(|name| name == "shell"));
-        assert!(gate.policy().confirm_list.iter().any(|name| name == "fetch"));
+        assert!(gate
+            .policy()
+            .confirm_list
+            .iter()
+            .any(|name| name == "shell"));
+        assert!(gate
+            .policy()
+            .confirm_list
+            .iter()
+            .any(|name| name == "fetch"));
         assert!(!gate.policy().allow_list.iter().any(|name| name == "shell"));
     }
 
@@ -202,6 +212,10 @@ mod tests {
         assert!(runtime.meta.contains_key("shell"), "未勾选工具仍须可用");
         let gate = runtime.approval.expect("scoped gate");
         assert!(gate.policy().allow_list.iter().any(|name| name == "read"));
-        assert!(gate.policy().confirm_list.iter().any(|name| name == "shell"));
+        assert!(gate
+            .policy()
+            .confirm_list
+            .iter()
+            .any(|name| name == "shell"));
     }
 }

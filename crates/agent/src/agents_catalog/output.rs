@@ -224,7 +224,10 @@ mod tests {
 
     #[test]
     fn build_metadata_extracts_the_root_key() {
-        let metadata = build_metadata(&RUNNER, Some(json!({"commands": [{"cmd": "ls", "exit": 0}]})));
+        let metadata = build_metadata(
+            &RUNNER,
+            Some(json!({"commands": [{"cmd": "ls", "exit": 0}]})),
+        );
 
         assert_eq!(metadata["schema_version"], METADATA_SCHEMA_VERSION);
         assert_eq!(metadata["role"], "runner");

@@ -142,8 +142,7 @@ mod tests {
             ClientKind::OpenAiCompatible,
             Some("https://gw/v1/chat/completions"),
         );
-        m.headers
-            .insert("X-Org".into(), "a".into());
+        m.headers.insert("X-Org".into(), "a".into());
         assert_eq!(m.effective_base_url(), "https://gw/v1/chat/completions");
         assert!(m.is_compatible_with_openai_api());
         assert_eq!(m.default_base_url(), "");

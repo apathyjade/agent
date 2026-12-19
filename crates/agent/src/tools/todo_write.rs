@@ -157,9 +157,7 @@ impl Tool for TodoWrite {
         _context: &mut ToolContext,
         args: Self::Args,
     ) -> Result<Self::Output, Self::Error> {
-        self.apply(args)
-            .await
-            .map_err(ToolExecutionError::other)
+        self.apply(args).await.map_err(ToolExecutionError::other)
     }
 }
 
@@ -176,11 +174,17 @@ mod tests {
 
     #[async_trait]
     impl TaskStateStore for MockStore {
-        async fn save(&self, session_id: &str, mode: TaskMode, payload: &str) -> Result<(), String> {
-            self.calls
-                .lock()
-                .expect("lock")
-                .push((session_id.to_string(), mode, payload.to_string()));
+        async fn save(
+            &self,
+            session_id: &str,
+            mode: TaskMode,
+            payload: &str,
+        ) -> Result<(), String> {
+            self.calls.lock().expect("lock").push((
+                session_id.to_string(),
+                mode,
+                payload.to_string(),
+            ));
             Ok(())
         }
     }

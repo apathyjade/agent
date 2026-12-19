@@ -192,8 +192,7 @@ pub(crate) fn format_outcome(
                         } else {
                             answer.selected.join("、")
                         };
-                        let mut line =
-                            format!("{head}：{} → 选中：{selected}", question.prompt);
+                        let mut line = format!("{head}：{} → 选中：{selected}", question.prompt);
                         if let Some(freeform) = answer.freeform.as_deref() {
                             if !freeform.trim().is_empty() {
                                 line.push_str(&format!("；补充：{freeform}"));
@@ -312,7 +311,10 @@ mod tests {
     #[test]
     fn rejects_empty_questions() {
         let error = validate_args(&args(Vec::new())).expect_err("空问题列表必须被拒绝");
-        assert!(error.contains("至少一道题"), "错误信息应说明至少一道题：{error}");
+        assert!(
+            error.contains("至少一道题"),
+            "错误信息应说明至少一道题：{error}"
+        );
     }
 
     #[test]
@@ -433,15 +435,14 @@ mod tests {
         let sink = Arc::new(RecordingSink::default());
         let broker = Arc::new(ClarificationBroker::new(sink.clone()));
         let tool = AskUser::new(broker.clone(), Some("sess-1".to_string()));
-        let make_args = || {
-            args(vec![question("拆多细？", vec![opt("粗粒度")], true)])
-        };
+        let make_args = || args(vec![question("拆多细？", vec![opt("粗粒度")], true)]);
 
         for index in 0..3 {
             let calling = tool.clone();
-            let handle = tokio::spawn(async move {
-                calling.call(&mut ToolContext::new(), make_args()).await
-            });
+            let handle =
+                tokio::spawn(
+                    async move { calling.call(&mut ToolContext::new(), make_args()).await },
+                );
             let id = next_request_id(&sink, index).await;
             assert!(broker.respond(&id, answered_one()));
             let out = handle

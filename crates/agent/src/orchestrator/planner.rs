@@ -255,7 +255,10 @@ impl LlmPlanner {
         let started_at = Utc::now();
         let clock = Instant::now();
 
-        let content = match provider.prompt(&planner_system, &user_message, session_id).await {
+        let content = match provider
+            .prompt(&planner_system, &user_message, session_id)
+            .await
+        {
             Ok(content) => {
                 if let Some(ctx) = trace {
                     ctx.record_ok(

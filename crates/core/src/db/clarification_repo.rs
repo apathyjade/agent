@@ -312,7 +312,10 @@ mod tests {
         db.conn
             .execute(
                 "UPDATE clarification_sessions SET updated_at = ?2 WHERE id = ?1",
-                params![stale.id, (Utc::now() - chrono::Duration::hours(48)).to_rfc3339()],
+                params![
+                    stale.id,
+                    (Utc::now() - chrono::Duration::hours(48)).to_rfc3339()
+                ],
             )
             .expect("backdate");
 
@@ -349,10 +352,7 @@ mod tests {
         db.record_clarification_answer(&asked.id, "路由")
             .expect("answer");
 
-        let stored = db
-            .get_clarification(&asked.id)
-            .expect("get")
-            .expect("some");
+        let stored = db.get_clarification(&asked.id).expect("get").expect("some");
         assert_eq!(stored.round, 1, "回答不新增轮次");
         assert!(stored.answers_json.contains("想改哪个模块？"));
         assert!(stored.answers_json.contains("路由"));

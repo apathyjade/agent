@@ -184,7 +184,10 @@ mod tests {
     #[test]
     fn normalizes_anthropic_and_gemini_and_ollama() {
         let a: Value = serde_json::from_str(r#"{"data":[{"id":"claude-x"}]}"#).unwrap();
-        assert_eq!(normalize_models(ClientKind::Anthropic, &a)[0].id, "claude-x");
+        assert_eq!(
+            normalize_models(ClientKind::Anthropic, &a)[0].id,
+            "claude-x"
+        );
 
         let g: Value =
             serde_json::from_str(r#"{"models":[{"name":"models/gemini-2.5-flash"}]}"#).unwrap();

@@ -74,8 +74,8 @@ mod tests {
 
     #[test]
     fn stream_chunk_omits_session_id_when_absent() {
-        let value = serde_json::to_value(chunk_with_session(None))
-            .expect("StreamChunk 必须可序列化");
+        let value =
+            serde_json::to_value(chunk_with_session(None)).expect("StreamChunk 必须可序列化");
         assert!(value.get("session_id").is_none());
     }
 }

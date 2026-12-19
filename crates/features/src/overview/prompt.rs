@@ -17,11 +17,7 @@ pub fn parse_sections(markdown: &str) -> BTreeMap<String, String> {
     for line in markdown.lines() {
         let trimmed = line.trim_start();
         if let Some(rest) = trimmed.strip_prefix("## ") {
-            let title = rest
-                .trim()
-                .trim_end_matches('#')
-                .trim()
-                .to_lowercase();
+            let title = rest.trim().trim_end_matches('#').trim().to_lowercase();
             if SECTION_NAMES.contains(&title.as_str()) {
                 current = Some(title);
             } else {
@@ -115,10 +111,8 @@ mod tests {
 
     #[test]
     fn overview_prompt_update_contains_old_signal_and_new_facts() {
-        let root = std::env::temp_dir().join(format!(
-            "agent-overview-prompt-{}",
-            uuid::Uuid::new_v4()
-        ));
+        let root =
+            std::env::temp_dir().join(format!("agent-overview-prompt-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(root.join("src")).expect("mkdir");
         std::fs::write(root.join("src/lib.rs"), "pub fn a() {}\n").expect("write");
         let f = sample_facts(&root);

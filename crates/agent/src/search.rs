@@ -128,10 +128,7 @@ impl SearchEngine {
 
         let output = cmd.output().map_err(|e| {
             if e.kind() == std::io::ErrorKind::NotFound {
-                AppError::Workspace(
-                    "未安装 ripgrep (rg)，请先安装后再使用全文搜索。"
-                        .to_string(),
-                )
+                AppError::Workspace("未安装 ripgrep (rg)，请先安装后再使用全文搜索。".to_string())
             } else {
                 AppError::Workspace(format!("Failed to run ripgrep: {}", e))
             }

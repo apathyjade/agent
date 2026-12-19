@@ -162,11 +162,18 @@ mod tests {
     #[test]
     fn round_trip_preserves_raw() {
         let db = Database::new_test().unwrap();
-        db.insert_llm_trace(&record("t1", "turn-1", "s1", 1)).unwrap();
+        db.insert_llm_trace(&record("t1", "turn-1", "s1", 1))
+            .unwrap();
 
         let got = db.get_llm_trace("t1").unwrap().expect("must exist");
-        assert_eq!(got.request_json, record("t1", "turn-1", "s1", 1).request_json);
-        assert_eq!(got.response_json, record("t1", "turn-1", "s1", 1).response_json);
+        assert_eq!(
+            got.request_json,
+            record("t1", "turn-1", "s1", 1).request_json
+        );
+        assert_eq!(
+            got.response_json,
+            record("t1", "turn-1", "s1", 1).response_json
+        );
         assert!(!got.is_truncated);
         assert!(got.response_json.contains("你好！"));
     }
@@ -188,9 +195,12 @@ mod tests {
     #[test]
     fn list_orders_by_seq() {
         let db = Database::new_test().unwrap();
-        db.insert_llm_trace(&record("c", "turn-1", "s1", 3)).unwrap();
-        db.insert_llm_trace(&record("a", "turn-1", "s1", 1)).unwrap();
-        db.insert_llm_trace(&record("b", "turn-1", "s1", 2)).unwrap();
+        db.insert_llm_trace(&record("c", "turn-1", "s1", 3))
+            .unwrap();
+        db.insert_llm_trace(&record("a", "turn-1", "s1", 1))
+            .unwrap();
+        db.insert_llm_trace(&record("b", "turn-1", "s1", 2))
+            .unwrap();
 
         let list = db.list_llm_traces("turn-1").unwrap();
         assert_eq!(list.len(), 3);
@@ -208,7 +218,8 @@ mod tests {
     #[test]
     fn delete_session_cascades_traces() {
         let db = Database::new_test().unwrap();
-        db.insert_llm_trace(&record("t1", "turn-1", "s1", 1)).unwrap();
+        db.insert_llm_trace(&record("t1", "turn-1", "s1", 1))
+            .unwrap();
         db.delete_session("s1").unwrap();
         assert!(db.list_llm_traces("turn-1").unwrap().is_empty());
         assert!(db.get_llm_trace("t1").unwrap().is_none());

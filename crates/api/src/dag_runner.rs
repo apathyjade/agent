@@ -21,10 +21,10 @@ use agent_engine::agents_catalog::agent_def::{
 use agent_engine::agents_catalog::profile::{self, AgentProfile, ConcurrencyClass};
 use agent_engine::fast_loop::ToolLoop;
 use agent_engine::tools::plan_dag::{DagEdge, DagNode, DagRequest};
-use agent_engine::tools::task_executor::{TaskExecutor, TaskPlan, TaskRunOutcome};
 use agent_engine::tools::policy::{effect_for, RunPolicy};
 use agent_engine::tools::registry::ToolRegistry;
 use agent_engine::tools::task::TaskStateStore;
+use agent_engine::tools::task_executor::{TaskExecutor, TaskPlan, TaskRunOutcome};
 use agent_llm::provider::ProviderRegistry;
 
 /// 单节点持久化结果的最大字符数。
@@ -228,7 +228,10 @@ impl NodeExecutor for HarnessNodeExecutor {
         let appendix = crate::skills::render_skill_appendix_with(
             &self.context.skills,
             &role.skills,
-            self.context.workspace.as_ref().and_then(|path| path.to_str()),
+            self.context
+                .workspace
+                .as_ref()
+                .and_then(|path| path.to_str()),
         )
         .await;
         let runtime = node_runtime(&self.context, role, max_turns);
@@ -253,9 +256,7 @@ impl NodeExecutor for HarnessNodeExecutor {
             );
         }
         if let Some(allowed) = allowed_tools.as_mut() {
-            allowed.retain(|name| {
-                name != "todo_write" && name != "plan_dag" && name != "ask_user"
-            });
+            allowed.retain(|name| name != "todo_write" && name != "plan_dag" && name != "ask_user");
         }
         let run = ToolLoop::new(self.context.providers.clone(), self.context.tools.clone())
             .with_workspace(self.context.workspace.clone())
@@ -333,7 +334,13 @@ fn default_serial_role(prompts: &PromptCatalog) -> ResolvedRole {
     ResolvedRole {
         name: profile.name.to_string(),
         system_prompt: prompts.get(profile.prompt_id).to_string(),
-        tools: Some(profile.tools.iter().map(|name| (*name).to_string()).collect()),
+        tools: Some(
+            profile
+                .tools
+                .iter()
+                .map(|name| (*name).to_string())
+                .collect(),
+        ),
         concurrency: profile.concurrency,
         force_serial: true,
         model: None,
@@ -344,7 +351,11 @@ fn default_serial_role(prompts: &PromptCatalog) -> ResolvedRole {
 }
 
 /// 按请求解析角色：目录优先，其次角色配置，最后回退默认串行角色。
-pub(crate) fn resolve_role(catalog: &AgentCatalog, prompts: &PromptCatalog, role: &str) -> ResolvedRole {
+pub(crate) fn resolve_role(
+    catalog: &AgentCatalog,
+    prompts: &PromptCatalog,
+    role: &str,
+) -> ResolvedRole {
     if let Some(agent) = catalog.get(role) {
         let def = &agent.def;
         if def.mode == AgentMode::Primary {
@@ -374,7 +385,13 @@ pub(crate) fn resolve_role(catalog: &AgentCatalog, prompts: &PromptCatalog, role
         return ResolvedRole {
             name: profile.name.to_string(),
             system_prompt: prompts.get(profile.prompt_id).to_string(),
-            tools: Some(profile.tools.iter().map(|name| (*name).to_string()).collect()),
+            tools: Some(
+                profile
+                    .tools
+                    .iter()
+                    .map(|name| (*name).to_string())
+                    .collect(),
+            ),
             concurrency: profile.concurrency,
             force_serial: false,
             model: None,
@@ -391,7 +408,10 @@ pub(crate) fn resolve_role(catalog: &AgentCatalog, prompts: &PromptCatalog, role
 }
 
 /// 角色声明的工具边界与会话上限取交集。
-pub(crate) fn intersect_tools(role: &ResolvedRole, ceiling: Option<&[String]>) -> Option<Vec<String>> {
+pub(crate) fn intersect_tools(
+    role: &ResolvedRole,
+    ceiling: Option<&[String]>,
+) -> Option<Vec<String>> {
     match (&role.tools, ceiling) {
         (Some(role_tools), Some(ceiling)) => Some(
             role_tools
@@ -566,8 +586,8 @@ async fn persist_state(
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         *state = payload.clone();
     }
-    let json = serde_json::to_string(payload)
-        .map_err(|error| format!("序列化 DAG 状态失败：{error}"))?;
+    let json =
+        serde_json::to_string(payload).map_err(|error| format!("序列化 DAG 状态失败：{error}"))?;
     store.save(session_id, TaskMode::Dag, &json).await
 }
 
@@ -889,8 +909,7 @@ async fn run_dag(
             Some(Ok((idx, node_cap, Ok(output)))) => {
                 remaining_turns =
                     remaining_turns.saturating_sub(output.turns_used.clamp(1, node_cap));
-                let truncated =
-                    truncate_chars(&output.output, NODE_RESULT_MAX_CHARS).to_string();
+                let truncated = truncate_chars(&output.output, NODE_RESULT_MAX_CHARS).to_string();
                 results.insert(payload.nodes[idx].id.clone(), truncated.clone());
                 payload.nodes[idx].status = NodeStatus::Completed;
                 payload.nodes[idx].result = Some(truncated);
@@ -1097,9 +1116,9 @@ mod tests {
             tool_ceiling: None,
             policy: None,
             prompt_catalog: builtin_catalog(),
-            agents: Arc::new(std::sync::RwLock::new(Arc::new(
-                AgentCatalog::from_defs(AgentCatalog::builtin_seeds()),
-            ))),
+            agents: Arc::new(std::sync::RwLock::new(Arc::new(AgentCatalog::from_defs(
+                AgentCatalog::builtin_seeds(),
+            )))),
             providers: Arc::new(Mutex::new(ProviderRegistry::new(&[]))),
             tools: Arc::new(Mutex::new(tools)),
             skills: Arc::new(agent_features::skills::SkillsService::new()),
@@ -1238,9 +1257,8 @@ mod tests {
     #[tokio::test]
     async fn unknown_role_and_primary_role_fall_back_serial() {
         let store = Arc::new(RecordingStore::default());
-        let executor = FakeExecutor::new(|args| {
-            Box::pin(async move { Ok(format!("ok-{}", args.node.id)) })
-        });
+        let executor =
+            FakeExecutor::new(|args| Box::pin(async move { Ok(format!("ok-{}", args.node.id)) }));
         let req = request(
             "fallback-rationale",
             vec![
@@ -1322,9 +1340,8 @@ mod tests {
     #[tokio::test]
     async fn replan_overwrites_payload() {
         let store = Arc::new(RecordingStore::default());
-        let executor = FakeExecutor::new(|args| {
-            Box::pin(async move { Ok(format!("ok-{}", args.node.id)) })
-        });
+        let executor =
+            FakeExecutor::new(|args| Box::pin(async move { Ok(format!("ok-{}", args.node.id)) }));
         let context = test_context("s-replan");
         let first = request(
             "first-rationale",
@@ -1343,11 +1360,17 @@ mod tests {
         let out1 = run_dag(store.clone(), executor.clone(), context.clone(), first)
             .await
             .expect("首次执行成功");
-        assert!(out1.starts_with("dag completed: 1 of 1 steps"), "out={out1}");
+        assert!(
+            out1.starts_with("dag completed: 1 of 1 steps"),
+            "out={out1}"
+        );
         let out2 = run_dag(store.clone(), executor.clone(), context, second)
             .await
             .expect("重规划执行成功");
-        assert!(out2.starts_with("dag completed: 2 of 2 steps"), "out={out2}");
+        assert!(
+            out2.starts_with("dag completed: 2 of 2 steps"),
+            "out={out2}"
+        );
 
         let json = store.last_json();
         assert_eq!(json["rationale"], "second-rationale");
@@ -1359,11 +1382,7 @@ mod tests {
             .collect();
         assert_eq!(ids, vec!["second", "second-b"]);
 
-        let called: Vec<String> = executor
-            .calls()
-            .into_iter()
-            .map(|call| call.id)
-            .collect();
+        let called: Vec<String> = executor.calls().into_iter().map(|call| call.id).collect();
         assert_eq!(called, vec!["first", "second", "second-b"]);
     }
 
@@ -1393,7 +1412,10 @@ mod tests {
         let json = store.last_json();
         let result = json["nodes"][0]["result"].as_str().expect("应持久化结果");
         assert_eq!(result.chars().count(), NODE_RESULT_MAX_CHARS);
-        assert!(result.chars().all(|ch| ch == '汉'), "应按字符截断且不损坏 UTF-8");
+        assert!(
+            result.chars().all(|ch| ch == '汉'),
+            "应按字符截断且不损坏 UTF-8"
+        );
     }
 
     #[tokio::test]
@@ -1460,8 +1482,7 @@ mod tests {
         let sink = Arc::new(RecordingSink::default());
         let store = Arc::new(DbTaskStateStore::new(db.clone(), sink.clone()));
         let context = test_context("parent-session");
-        let executor: Arc<dyn NodeExecutor> =
-            Arc::new(HarnessNodeExecutor::new(context.clone()));
+        let executor: Arc<dyn NodeExecutor> = Arc::new(HarnessNodeExecutor::new(context.clone()));
         let runner = HarnessDagRunner::new(store, context, executor);
         let req = request(
             "silent-rationale",
@@ -1520,7 +1541,10 @@ mod tests {
             summary.chars().count() <= TOTAL_SUMMARY_MAX_CHARS,
             "失败摘要不应超过总长上限"
         );
-        assert!(summary.starts_with("dag failed at node '节点-0000'"), "summary={summary}");
+        assert!(
+            summary.starts_with("dag failed at node '节点-0000'"),
+            "summary={summary}"
+        );
     }
 
     #[tokio::test]
@@ -1590,9 +1614,8 @@ mod tests {
     #[tokio::test]
     async fn parallel_wave_splits_remaining_turns_fairly() {
         let store = Arc::new(RecordingStore::default());
-        let executor = FakeExecutor::new(|args| {
-            Box::pin(async move { Ok(format!("done-{}", args.node.id)) })
-        });
+        let executor =
+            FakeExecutor::new(|args| Box::pin(async move { Ok(format!("done-{}", args.node.id)) }));
         let mut context = test_context("s-split");
         context.total_turns = 10;
         context.max_iterations = 8;
@@ -1624,9 +1647,8 @@ mod tests {
     #[tokio::test]
     async fn node_allowance_uses_per_node_iteration_cap() {
         let store = Arc::new(RecordingStore::default());
-        let executor = FakeExecutor::new(|args| {
-            Box::pin(async move { Ok(format!("done-{}", args.node.id)) })
-        });
+        let executor =
+            FakeExecutor::new(|args| Box::pin(async move { Ok(format!("done-{}", args.node.id)) }));
         let mut context = test_context("s-cap");
         context.total_turns = 10;
         context.max_iterations = 2;
@@ -1733,7 +1755,10 @@ mod tests {
         let prompts = builtin_catalog();
         let role = resolve_role(&catalog, &prompts, "researcher");
         assert_eq!(role.name, "researcher");
-        assert_eq!(role.model.as_ref().map(|m| m.model.as_str()), Some("role-model"));
+        assert_eq!(
+            role.model.as_ref().map(|m| m.model.as_str()),
+            Some("role-model")
+        );
         assert_eq!(role.steps, Some(2));
         assert_eq!(role.permissions.len(), 1);
         assert_eq!(role.skills, vec!["skill-a".to_string()]);

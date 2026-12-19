@@ -220,11 +220,7 @@ impl ShellProcesses {
             let table = self.lock_table();
             match table.get(id) {
                 Some(info) => (info.status.clone(), PathBuf::from(&info.log_path)),
-                None => {
-                    return Err(ToolExecutionError::other(format!(
-                        "未找到后台进程：{id}"
-                    )))
-                }
+                None => return Err(ToolExecutionError::other(format!("未找到后台进程：{id}"))),
             }
         };
         let mut file = std::fs::File::open(&log_path)
@@ -553,10 +549,8 @@ mod tests {
     }
 
     fn temp_log_dir() -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "agent-shell-process-test-{}",
-            uuid::Uuid::new_v4()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("agent-shell-process-test-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).expect("创建临时日志目录");
         dir
     }

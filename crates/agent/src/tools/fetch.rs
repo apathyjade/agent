@@ -67,9 +67,7 @@ impl Tool for Fetch {
             .map_err(|e| ToolExecutionError::invalid_args(format!("无效的 URL：{e}")))?;
         let scheme = url.scheme();
         if scheme != "http" && scheme != "https" {
-            return Err(ToolExecutionError::other(
-                "仅支持 http/https URL",
-            ));
+            return Err(ToolExecutionError::other("仅支持 http/https URL"));
         }
 
         let client = reqwest::Client::builder()
@@ -235,7 +233,10 @@ mod tests {
     fn pagination_reports_next_start() {
         let text = "x".repeat(100);
         let page = paginate_text(&text, 0, 10);
-        assert!(page.contains("显示第 0..10 个字符，共 100 个字符"), "{page}");
+        assert!(
+            page.contains("显示第 0..10 个字符，共 100 个字符"),
+            "{page}"
+        );
         assert!(page.contains("start=10"), "{page}");
     }
 }

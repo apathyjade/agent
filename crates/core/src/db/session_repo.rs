@@ -69,9 +69,8 @@ impl Database {
             worktree_path,
         };
         self.create_session(&session)?;
-        self.get_session(&session.id)?.ok_or_else(|| {
-            crate::error::AppError::Database(rusqlite::Error::QueryReturnedNoRows)
-        })
+        self.get_session(&session.id)?
+            .ok_or_else(|| crate::error::AppError::Database(rusqlite::Error::QueryReturnedNoRows))
     }
 
     /// 按父会话 id 列出子会话，按创建时间升序。
@@ -288,7 +287,12 @@ impl Database {
                  mode = excluded.mode,
                  payload = excluded.payload,
                  updated_at = excluded.updated_at",
-            params![state.session_id, state.mode, state.payload, state.updated_at],
+            params![
+                state.session_id,
+                state.mode,
+                state.payload,
+                state.updated_at
+            ],
         )?;
         Ok(())
     }
@@ -561,5 +565,4 @@ impl Database {
             .optional()?;
         Ok(prompt)
     }
-
 }

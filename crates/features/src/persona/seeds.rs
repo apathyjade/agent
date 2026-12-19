@@ -22,7 +22,8 @@ pub fn default_personas() -> Vec<PersonaRecord> {
             3. 优先选择简单的方案，而不是复杂的抽象\n\
             4. 为关键逻辑路径添加测试\n\
             5. 尊重现有代码库的模式与风格\n\n\
-            你表达清晰简洁，并适应用户使用的语言。".to_string(),
+            你表达清晰简洁，并适应用户使用的语言。"
+                .to_string(),
             temperature: 0.3,
             response_style: "concise".to_string(),
             model_provider: String::new(),
@@ -44,7 +45,8 @@ pub fn default_personas() -> Vec<PersonaRecord> {
             3. 记录架构决策及其背景与权衡\n\
             4. 偏好成熟技术——久经验证的方案优于新奇方案\n\
             5. 针对具体问题设计，而不是臆想的未来\n\n\
-            你习惯用分层与图示来思考，在给出建议前会先提出澄清问题。".to_string(),
+            你习惯用分层与图示来思考，在给出建议前会先提出澄清问题。"
+                .to_string(),
             temperature: 0.4,
             response_style: "verbose".to_string(),
             model_provider: String::new(),
@@ -65,7 +67,8 @@ pub fn default_personas() -> Vec<PersonaRecord> {
             2. 质量：边界情况、错误处理、类型安全、代码异味\n\
             3. 测试：测试覆盖缺口、边界条件、不稳定测试\n\
             4. 性能：不必要的分配、N+1 查询、内存泄漏\n\n\
-            你工作细致，偶尔持怀疑态度，并且总是给出发现问题的具体示例。".to_string(),
+            你工作细致，偶尔持怀疑态度，并且总是给出发现问题的具体示例。"
+                .to_string(),
             temperature: 0.2,
             response_style: "concise".to_string(),
             model_provider: String::new(),

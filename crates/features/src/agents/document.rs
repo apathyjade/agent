@@ -89,7 +89,10 @@ pub fn render_markdown(fields: &AgentFields) -> Result<String, String> {
     validate_fields(fields)?;
 
     let mut map = Mapping::new();
-    map.insert(key("description"), Value::String(fields.description.clone()));
+    map.insert(
+        key("description"),
+        Value::String(fields.description.clone()),
+    );
     map.insert(key("mode"), Value::String(fields.mode.as_str().to_string()));
     if let Some(model) = &fields.model {
         map.insert(
@@ -127,7 +130,11 @@ pub fn render_markdown(fields: &AgentFields) -> Result<String, String> {
     if fields.hidden {
         map.insert(key("hidden"), Value::Bool(true));
     }
-    if let Some(color) = fields.color.as_deref().filter(|text| !text.trim().is_empty()) {
+    if let Some(color) = fields
+        .color
+        .as_deref()
+        .filter(|text| !text.trim().is_empty())
+    {
         map.insert(key("color"), Value::String(color.to_string()));
     }
     if fields.disabled {
@@ -220,7 +227,14 @@ mod tests {
         };
         let raw = render_markdown(&fields).expect("render");
         assert!(raw.starts_with("---\n"));
-        for key in ["name:", "skills:", "hidden:", "disabled:", "steps:", "model:"] {
+        for key in [
+            "name:",
+            "skills:",
+            "hidden:",
+            "disabled:",
+            "steps:",
+            "model:",
+        ] {
             assert!(!raw.contains(key), "raw should omit {key}: {raw}");
         }
         let parsed = parse_markdown(&raw).expect("parse");
