@@ -1,8 +1,10 @@
 ---
 type: task
-status: 待办
+status: 待验收
+verified: 42dcd07
 req: "[[prd/architecture-optimization]]"
 id: architecture-optimization#7
+change: store-type-subscriptions
 ---
 # store 类型/订阅/事件总线治理
 
