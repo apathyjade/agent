@@ -1,8 +1,10 @@
 ---
 type: task
-status: 待办
+status: 待验收
+verified: 2054412
 req: "[[prd/architecture-optimization]]"
 id: architecture-optimization#11
+change: settings-pages-consolidation
 ---
 # 设置/管理页面收敛与类型单一源
 
