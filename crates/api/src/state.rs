@@ -1,4 +1,4 @@
-﻿//! 应用全局状态（Tauri managed state）。
+//! 应用全局状态（Tauri managed state）。
 //!
 //! [`AppState`] 是每个 IPC command 拿到的唯一入口：数据库、配置、provider
 //! 注册表、工具注册表、各 feature manager 都在这里集中构造一次，避免各命令
@@ -148,10 +148,8 @@ impl AppState {
         // 提示词覆盖层：全局在 `<config_dir>/prompts`，项目在工作区 `prompts/`。
         let prompts_global_root = paths.config_dir.clone();
         let prompts_project_root = workspace_root.clone();
-        let prompts = agent_core::prompts::new_store(
-            Some(&prompts_global_root),
-            Some(&prompts_project_root),
-        );
+        let prompts =
+            agent_core::prompts::new_store(Some(&prompts_global_root), Some(&prompts_project_root));
         let background = Arc::new(crate::subagent_runner::BackgroundRuns::new());
         // 后台 shell 进程表：状态变化通过事件出口通知客户端；构造须早于工具注册表。
         let shell_processes = {
@@ -215,7 +213,8 @@ impl AppState {
 
         Ok(Self {
             paths,
-            events: events.clone(),            db: db_arc,
+            events: events.clone(),
+            db: db_arc,
             config,
             providers: providers_arc,
             tools: tools_arc,
@@ -390,12 +389,14 @@ impl TurnTraceBook {
             .buffers
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        buffers.entry(turn_id.to_string()).or_insert(LlmTraceBuffer {
-            session_id: session_id.to_string(),
-            emit,
-            seq: 0,
-            records: Vec::new(),
-        });
+        buffers
+            .entry(turn_id.to_string())
+            .or_insert(LlmTraceBuffer {
+                session_id: session_id.to_string(),
+                emit,
+                seq: 0,
+                records: Vec::new(),
+            });
     }
 
     /// 取出并清空某回合的全部记录，供 `finish` 批量落库。
@@ -714,7 +715,10 @@ impl TurnLogBook {
                     .and_then(|entry| chrono::DateTime::parse_from_rfc3339(&entry.at).ok())
                     .map(|at| at.with_timezone(&Utc))
                     .unwrap_or(buffer.started_at);
-                (now - last).to_std().map(|idle| idle > max_idle).unwrap_or(false)
+                (now - last)
+                    .to_std()
+                    .map(|idle| idle > max_idle)
+                    .unwrap_or(false)
             })
             .map(|(id, _)| id.clone())
     }
@@ -992,22 +996,24 @@ mod tests {
 
     #[test]
     fn plaintext_key_survives_resolution() {
-        let mut config = AppConfig::default();
-        config.providers = vec![ProviderConfig {
-            id: "test-provider-plain".to_string(),
-            name: String::new(),
-            client: None,
-            api_key: "plain".to_string(),
-            base_url: String::new(),
-            headers: BTreeMap::new(),
-            enabled: true,
-            models: vec![CachedModel {
-                id: "test-model-plain".to_string(),
-                name: "test-model-plain".to_string(),
-                context_window: None,
+        let config = AppConfig {
+            providers: vec![ProviderConfig {
+                id: "test-provider-plain".to_string(),
+                name: String::new(),
+                client: None,
+                api_key: "plain".to_string(),
+                base_url: String::new(),
+                headers: BTreeMap::new(),
+                enabled: true,
+                models: vec![CachedModel {
+                    id: "test-model-plain".to_string(),
+                    name: "test-model-plain".to_string(),
+                    context_window: None,
+                }],
+                models_fetched_at: None,
             }],
-            models_fetched_at: None,
-        }];
+            ..AppConfig::default()
+        };
 
         let models = config.resolved_model_configs();
 

@@ -1,9 +1,7 @@
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use agent_core::prompts::{
-    self, OverrideScope, PromptCatalog, PromptSource, PromptStore,
-};
+use agent_core::prompts::{self, OverrideScope, PromptCatalog, PromptSource, PromptStore};
 
 fn temp_root(name: &str) -> PathBuf {
     let root = std::env::temp_dir().join(format!(
@@ -15,14 +13,12 @@ fn temp_root(name: &str) -> PathBuf {
     root
 }
 
-fn write_override(root: &PathBuf, category: &str, id: &str, body: &str) {
+fn write_override(root: &Path, category: &str, id: &str, body: &str) {
     let dir = root.join("prompts").join(category);
     fs::create_dir_all(&dir).expect("create override dir");
     fs::write(
         dir.join(format!("{id}.md")),
-        format!(
-            "---\nid: {id}\ntitle: t\ncategory: {category}\ndescription: d\n---\n{body}\n"
-        ),
+        format!("---\nid: {id}\ntitle: t\ncategory: {category}\ndescription: d\n---\n{body}\n"),
     )
     .expect("write override");
 }
@@ -71,7 +67,9 @@ fn builtin_task_protocol_documents_parse() {
 fn every_known_id_has_a_builtin_document() {
     let catalog = prompts::builtin_catalog();
     for id in prompts::ids::ALL {
-        let doc = catalog.doc(id).unwrap_or_else(|| panic!("missing builtin doc: {id}"));
+        let doc = catalog
+            .doc(id)
+            .unwrap_or_else(|| panic!("missing builtin doc: {id}"));
         assert!(!doc.body.trim().is_empty(), "empty builtin body: {id}");
     }
 }
@@ -80,18 +78,33 @@ fn every_known_id_has_a_builtin_document() {
 fn placeholder_bodies_are_detected() {
     assert!(prompts::is_placeholder_body("  \n\t"));
     assert!(prompts::is_placeholder_body("{{system_prompt}}"));
-    assert!(!prompts::is_placeholder_body("[Task protocol: auto]\n选一种任务表示。"));
+    assert!(!prompts::is_placeholder_body(
+        "[Task protocol: auto]\n选一种任务表示。"
+    ));
 }
 
 #[test]
 fn project_override_wins_over_global() {
     let global = temp_root("global");
     let project = temp_root("project");
-    write_override(&global, "task_protocol", "task_protocol.auto", "GLOBAL BODY");
-    write_override(&project, "task_protocol", "task_protocol.auto", "PROJECT BODY");
+    write_override(
+        &global,
+        "task_protocol",
+        "task_protocol.auto",
+        "GLOBAL BODY",
+    );
+    write_override(
+        &project,
+        "task_protocol",
+        "task_protocol.auto",
+        "PROJECT BODY",
+    );
 
     let catalog = PromptCatalog::load(Some(&global), Some(&project));
-    assert_eq!(catalog.get(prompts::ids::TASK_PROTOCOL_AUTO), "PROJECT BODY");
+    assert_eq!(
+        catalog.get(prompts::ids::TASK_PROTOCOL_AUTO),
+        "PROJECT BODY"
+    );
     assert!(matches!(
         catalog.doc(prompts::ids::TASK_PROTOCOL_AUTO).map(|doc| &doc.source),
         Some(PromptSource::Project(path)) if path.starts_with(&project)
@@ -102,7 +115,12 @@ fn project_override_wins_over_global() {
 fn deleting_override_dirs_falls_back_to_builtin() {
     let global = temp_root("global-gone");
     let project = temp_root("project-gone");
-    write_override(&global, "task_protocol", "task_protocol.auto", "GLOBAL BODY");
+    write_override(
+        &global,
+        "task_protocol",
+        "task_protocol.auto",
+        "GLOBAL BODY",
+    );
 
     let before = PromptCatalog::load(Some(&global), Some(&project));
     assert_eq!(before.get(prompts::ids::TASK_PROTOCOL_AUTO), "GLOBAL BODY");
@@ -113,7 +131,9 @@ fn deleting_override_dirs_falls_back_to_builtin() {
         .get(prompts::ids::TASK_PROTOCOL_AUTO)
         .contains("todo_write"));
     assert_eq!(
-        after.doc(prompts::ids::TASK_PROTOCOL_AUTO).map(|doc| doc.source.clone()),
+        after
+            .doc(prompts::ids::TASK_PROTOCOL_AUTO)
+            .map(|doc| doc.source.clone()),
         Some(PromptSource::Builtin)
     );
 }
@@ -129,7 +149,9 @@ fn blank_override_is_marked_invalid_and_falls_back() {
         .get(prompts::ids::TASK_PROTOCOL_AUTO)
         .contains("todo_write"));
     assert_eq!(
-        catalog.doc(prompts::ids::TASK_PROTOCOL_AUTO).map(|doc| doc.source.clone()),
+        catalog
+            .doc(prompts::ids::TASK_PROTOCOL_AUTO)
+            .map(|doc| doc.source.clone()),
         Some(PromptSource::Builtin)
     );
 }
@@ -148,7 +170,10 @@ fn save_and_reset_round_trip() {
     )
     .expect("save override");
     let catalog = PromptCatalog::load(Some(&global), Some(&project));
-    assert_eq!(catalog.get(prompts::ids::TASK_PROTOCOL_TODO), "CUSTOM TODO BODY");
+    assert_eq!(
+        catalog.get(prompts::ids::TASK_PROTOCOL_TODO),
+        "CUSTOM TODO BODY"
+    );
 
     assert!(prompts::reset_override(
         &global,
@@ -159,7 +184,9 @@ fn save_and_reset_round_trip() {
     .expect("reset override"));
     assert!(!path.exists());
     let reset = PromptCatalog::load(Some(&global), Some(&project));
-    assert!(reset.get(prompts::ids::TASK_PROTOCOL_TODO).contains("todo_write"));
+    assert!(reset
+        .get(prompts::ids::TASK_PROTOCOL_TODO)
+        .contains("todo_write"));
 }
 
 #[test]

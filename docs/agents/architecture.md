@@ -132,7 +132,7 @@ schemars = "1.2"    # JSON Schema derive（匹配 Rig 内部版本）
 - MCP 工具以 `server__tool` 注册，启用状态由各自服务器配置决定。
 - **审批优先级**：拒绝名单 → 放行名单 → 确认名单 → 调用级 footprint（写需确认、只读直执行）→ 工具级 `destructive` 注解 → 放行；等待超 120 秒按拒绝。
 - **技能不在表中**：技能是 SKILL.md 指令包，由外部 `skills` CLI 装到各代理目录，**不**注册为本应用工具；技能管理页只调 `skills list --json`。
-- **测试**：`crates/desktop/tests/`（calculator、toolchain\*、project_detector、llm）。
+- **测试**：各 crate 的 `tests/` 目录（`api`、`server`、`protocol`、`client`、`features`、`core`、`desktop`），由 `cargo make rust-test` 统一跑整个 workspace。
 
 ## MCP
 

@@ -14,9 +14,7 @@ use agent_engine::tools::task::TaskStateStore;
 use agent_engine::tools::task_executor::{TaskExecutor, TaskPlan, TaskRunOutcome};
 use agent_engine::tools::todo_write::TodoItem;
 
-use crate::dag_runner::{
-    intersect_tools, resolve_role, role_max_turns, NodeExecutor, RunContext,
-};
+use crate::dag_runner::{intersect_tools, resolve_role, role_max_turns, NodeExecutor, RunContext};
 
 /// 单项输出在摘要里的最大字符数。
 const ITEM_SUMMARY_MAX_CHARS: usize = 200;
@@ -113,13 +111,7 @@ impl TaskExecutor for TodoExecutor {
 
             let result = self
                 .executor
-                .execute(
-                    &node,
-                    &input,
-                    &role,
-                    item_allowed,
-                    item_max_turns,
-                )
+                .execute(&node, &input, &role, item_allowed, item_max_turns)
                 .await;
 
             match result {
@@ -156,10 +148,7 @@ impl TaskExecutor for TodoExecutor {
             }
         }
 
-        outcome.summary = format!(
-            "清单 {total} 项全部执行完成：\n{}",
-            lines.join("\n")
-        );
+        outcome.summary = format!("清单 {total} 项全部执行完成：\n{}", lines.join("\n"));
         Ok(outcome)
     }
 }
@@ -186,10 +175,7 @@ mod tests {
 
     impl RecordingStore {
         fn saves(&self) -> Vec<String> {
-            self.saves
-                .lock()
-                .expect("lock")
-                .clone()
+            self.saves.lock().expect("lock").clone()
         }
 
         fn last_json(&self) -> serde_json::Value {
@@ -207,10 +193,7 @@ mod tests {
             _mode: TaskMode,
             payload: &str,
         ) -> Result<(), String> {
-            self.saves
-                .lock()
-                .expect("lock")
-                .push(payload.to_string());
+            self.saves.lock().expect("lock").push(payload.to_string());
             Ok(())
         }
     }
@@ -218,17 +201,12 @@ mod tests {
     /// 可编程节点执行器：记录调用顺序，可在指定项失败。
     struct MockNodeExecutor {
         calls: StdMutex<Vec<String>>,
-        details: StdMutex<Vec<(String, String, usize)>>,
         fail_on: Option<&'static str>,
     }
 
     impl MockNodeExecutor {
         fn calls(&self) -> Vec<String> {
             self.calls.lock().expect("lock").clone()
-        }
-
-        fn details(&self) -> Vec<(String, String, usize)> {
-            self.details.lock().expect("lock").clone()
         }
     }
 
@@ -238,16 +216,11 @@ mod tests {
             &self,
             node: &DagNode,
             _input: &str,
-            role: &ResolvedRole,
+            _role: &ResolvedRole,
             _allowed_tools: Option<Vec<String>>,
-            max_turns: usize,
+            _max_turns: usize,
         ) -> Result<NodeOutput, String> {
             self.calls.lock().expect("lock").push(node.id.clone());
-            self.details.lock().expect("lock").push((
-                node.id.clone(),
-                role.name.clone(),
-                max_turns,
-            ));
             if self.fail_on == Some(node.id.as_str()) {
                 return Err("节点失败".to_string());
             }
@@ -288,11 +261,14 @@ mod tests {
 
     fn make(
         fail_on: Option<&'static str>,
-    ) -> (Arc<TodoExecutor>, Arc<MockNodeExecutor>, Arc<RecordingStore>) {
+    ) -> (
+        Arc<TodoExecutor>,
+        Arc<MockNodeExecutor>,
+        Arc<RecordingStore>,
+    ) {
         let store = Arc::new(RecordingStore::default());
         let node = Arc::new(MockNodeExecutor {
             calls: StdMutex::new(Vec::new()),
-            details: StdMutex::new(Vec::new()),
             fail_on,
         });
         let executor = Arc::new(TodoExecutor::new(
@@ -318,7 +294,11 @@ mod tests {
         assert_eq!(node.calls(), vec!["t1", "t2", "t3"]);
         assert_eq!(outcome.completed, 3);
         assert_eq!(outcome.failed, 0);
-        assert!(outcome.summary.contains("清单 3 项全部执行完成"), "{}", outcome.summary);
+        assert!(
+            outcome.summary.contains("清单 3 项全部执行完成"),
+            "{}",
+            outcome.summary
+        );
 
         let last = store.last_json();
         let todos = last["todos"].as_array().expect("todos 数组");

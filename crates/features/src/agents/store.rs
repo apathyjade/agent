@@ -13,7 +13,9 @@ pub fn validate_id(id: &str) -> Result<(), String> {
         return Err("agent id must not be empty".to_string());
     }
     if id.chars().count() > MAX_ID_CHARS {
-        return Err(format!("agent id must be at most {MAX_ID_CHARS} characters"));
+        return Err(format!(
+            "agent id must be at most {MAX_ID_CHARS} characters"
+        ));
     }
     for segment in id.split('/') {
         if segment.is_empty() {
@@ -32,7 +34,10 @@ pub fn validate_id(id: &str) -> Result<(), String> {
                 "agent id `{id}` segment must not start or end with a space"
             ));
         }
-        if segment.chars().any(|c| ILLEGAL_CHARS.contains(&c) || c.is_control()) {
+        if segment
+            .chars()
+            .any(|c| ILLEGAL_CHARS.contains(&c) || c.is_control())
+        {
             return Err(format!("agent id `{id}` contains an illegal character"));
         }
     }
@@ -80,10 +85,7 @@ pub fn write_agent_file(root: &Path, id: &str, raw: &str) -> Result<PathBuf, Str
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
-    let temp = path.with_file_name(format!(
-        ".{file_name}.tmp-{}-{nanos}",
-        std::process::id()
-    ));
+    let temp = path.with_file_name(format!(".{file_name}.tmp-{}-{nanos}", std::process::id()));
 
     if let Err(error) = std::fs::write(&temp, raw) {
         let _ = std::fs::remove_file(&temp);
@@ -143,14 +145,20 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_nanos())
             .unwrap_or(0);
-        let dir = std::env::temp_dir().join(format!("agent_store_{name}_{}_{nanos}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("agent_store_{name}_{}_{nanos}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("create temp dir");
         dir
     }
 
     #[test]
     fn validate_id_accepts_nested_ascii_ids() {
-        for id in ["reviewer", "team/reviewer", "code-review_2", "team/sub/agent.v2"] {
+        for id in [
+            "reviewer",
+            "team/reviewer",
+            "code-review_2",
+            "team/sub/agent.v2",
+        ] {
             assert!(validate_id(id).is_ok(), "should accept {id}");
         }
     }
@@ -205,7 +213,10 @@ mod tests {
             .map(|entry| entry.file_name().to_string_lossy().to_string())
             .filter(|name| name != "reviewer.md")
             .collect();
-        assert!(leftovers.is_empty(), "temp files left behind: {leftovers:?}");
+        assert!(
+            leftovers.is_empty(),
+            "temp files left behind: {leftovers:?}"
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -213,11 +224,11 @@ mod tests {
     fn read_and_delete_round_trip() {
         let root = temp_dir("roundtrip");
         assert!(read_agent_file(&root, "ghost").is_err());
-        assert_eq!(delete_agent_file(&root, "ghost").expect("delete missing"), false);
+        assert!(!delete_agent_file(&root, "ghost").expect("delete missing"));
 
         write_agent_file(&root, "reviewer", "content").expect("write");
         assert_eq!(read_agent_file(&root, "reviewer").expect("read"), "content");
-        assert_eq!(delete_agent_file(&root, "reviewer").expect("delete"), true);
+        assert!(delete_agent_file(&root, "reviewer").expect("delete"));
         assert!(!root.join("reviewer.md").exists());
         let _ = std::fs::remove_dir_all(&root);
     }

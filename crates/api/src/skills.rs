@@ -92,10 +92,7 @@ pub async fn render_skill_appendix_with(
 }
 
 /// 只渲染勾选清单中的技能块；缺失或空白项跳过并记告警，不阻断执行。
-pub(crate) fn render_skill_blocks(
-    selectors: &[String],
-    contents: &[(String, String)],
-) -> String {
+pub(crate) fn render_skill_blocks(selectors: &[String], contents: &[(String, String)]) -> String {
     let mut out = String::new();
     for name in selectors {
         let text = contents
@@ -104,10 +101,7 @@ pub(crate) fn render_skill_blocks(
             .map(|(_, text)| text.as_str());
         match text {
             Some(text) if !text.trim().is_empty() => out.push_str(&format_skill_block(name, text)),
-            _ => log::warn!(
-                "skill '{}' is not installed or unreadable; skipping",
-                name
-            ),
+            _ => log::warn!("skill '{}' is not installed or unreadable; skipping", name),
         }
     }
     out
@@ -116,19 +110,6 @@ pub(crate) fn render_skill_blocks(
 /// 渲染单个技能块：`[skill: <id>]` 标题 + 去首尾空白的正文。
 fn format_skill_block(name: &str, content: &str) -> String {
     format!("\n[skill: {name}]\n{}", content.trim())
-}
-
-#[cfg(test)]
-mod skill_appendix_tests {
-    use super::format_skill_block;
-
-    #[test]
-    fn skill_block_has_id_header_and_trimmed_body() {
-        let block = format_skill_block("review", "  RULES  ");
-        assert!(block.contains("[skill: review]"));
-        assert!(block.contains("RULES"));
-        assert!(!block.contains("  RULES  "));
-    }
 }
 
 pub async fn preview_skill_source(state: &AppState, source: String) -> Result<RepoSkillPreview> {
@@ -222,4 +203,17 @@ pub async fn list_market_top_skills(limit: Option<i64>) -> Result<Vec<MarketSkil
 /// [`list_market_top_skills`]。
 pub async fn search_market_skills(query: String, limit: Option<i64>) -> Result<Vec<MarketSkill>> {
     agent_features::skills::market::search_skills(&query, limit).await
+}
+
+#[cfg(test)]
+mod skill_appendix_tests {
+    use super::format_skill_block;
+
+    #[test]
+    fn skill_block_has_id_header_and_trimmed_body() {
+        let block = format_skill_block("review", "  RULES  ");
+        assert!(block.contains("[skill: review]"));
+        assert!(block.contains("RULES"));
+        assert!(!block.contains("  RULES  "));
+    }
 }

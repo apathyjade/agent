@@ -127,9 +127,9 @@ impl GitIntegration {
             }),
             Err(_) => {
                 // 尚无提交（unborn）：从头引用的符号目标解析分支名。
-                let head_ref = repo.find_reference("HEAD").map_err(|e| {
-                    AppError::Workspace(format!("Git head error: {e}"))
-                })?;
+                let head_ref = repo
+                    .find_reference("HEAD")
+                    .map_err(|e| AppError::Workspace(format!("Git head error: {e}")))?;
                 Ok(head_ref
                     .symbolic_target()
                     .and_then(|target| target.strip_prefix("refs/heads/"))
@@ -211,8 +211,8 @@ impl GitIntegration {
             .branches(None)
             .map_err(|e| AppError::Workspace(format!("Git branches error: {e}")))?;
         for item in branches {
-            let (branch, branch_type) = item
-                .map_err(|e| AppError::Workspace(format!("Git branch error: {e}")))?;
+            let (branch, branch_type) =
+                item.map_err(|e| AppError::Workspace(format!("Git branch error: {e}")))?;
             let Some(name) = branch.name().ok().flatten().map(str::to_string) else {
                 continue;
             };
@@ -261,10 +261,7 @@ impl GitIntegration {
             .write_tree()
             .map_err(|e| AppError::Workspace(format!("Git write tree error: {e}")))?;
 
-        let head_commit = repo
-            .head()
-            .ok()
-            .and_then(|head| head.peel_to_commit().ok());
+        let head_commit = repo.head().ok().and_then(|head| head.peel_to_commit().ok());
 
         if let Some(parent) = &head_commit {
             // 与 HEAD 树一致时不做空提交。
@@ -277,12 +274,19 @@ impl GitIntegration {
             .find_tree(tree_id)
             .map_err(|e| AppError::Workspace(format!("Git find tree error: {e}")))?;
         Self::ensure_identity(repo)?;
-        let signature = repo.signature().map_err(|e| {
-            AppError::Workspace(format!("git identity not configured: {e}"))
-        })?;
+        let signature = repo
+            .signature()
+            .map_err(|e| AppError::Workspace(format!("git identity not configured: {e}")))?;
         let parents: Vec<&git2::Commit> = head_commit.iter().collect();
         let oid = repo
-            .commit(Some("HEAD"), &signature, &signature, message, &tree, &parents)
+            .commit(
+                Some("HEAD"),
+                &signature,
+                &signature,
+                message,
+                &tree,
+                &parents,
+            )
             .map_err(|e| AppError::Workspace(format!("Git commit error: {e}")))?;
         Ok(Some(oid.to_string()))
     }
@@ -330,9 +334,7 @@ impl GitIntegration {
 
         match Self::commit_all_in_repo(&repo, initial_message)? {
             Some(sha) => Ok(sha),
-            None => Err(AppError::Workspace(
-                "repository has no commits".to_string(),
-            )),
+            None => Err(AppError::Workspace("repository has no commits".to_string())),
         }
     }
 
@@ -1115,7 +1117,7 @@ mod tests {
             "hello\n"
         );
         let git = GitIntegration::open(dir.path()).unwrap();
-        assert!(git.log(5).unwrap().len() >= 1);
+        assert!(!git.log(5).unwrap().is_empty());
         assert!(!git.is_dirty().unwrap());
 
         let second = GitIntegration::init_repo(dir.path(), "init-again").unwrap();
@@ -1162,7 +1164,10 @@ mod tests {
 
         let wt_git = GitIntegration::open(&wt_path).unwrap();
         assert_eq!(wt_git.current_branch().unwrap().as_deref(), Some("ai/test"));
-        assert_eq!(wt_git.head().unwrap().as_deref(), Some(base_commit.as_str()));
+        assert_eq!(
+            wt_git.head().unwrap().as_deref(),
+            Some(base_commit.as_str())
+        );
         assert!(main_git
             .list_branches()
             .unwrap()
@@ -1241,9 +1246,6 @@ mod tests {
         let tip = git.commit_all("change").unwrap().unwrap();
 
         let paths = git.changed_paths_between(&base, &tip).unwrap();
-        assert_eq!(
-            paths,
-            vec!["added.txt".to_string(), "base.txt".to_string()]
-        );
+        assert_eq!(paths, vec!["added.txt".to_string(), "base.txt".to_string()]);
     }
 }

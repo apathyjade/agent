@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [master]
   pull_request:
-    branches: [main]
+    branches: [master]
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -46,13 +46,10 @@ jobs:
             target
           key: ${{ runner.os }}-cargo-${{ hashFiles('Cargo.lock') }}
 
-      - name: Check Rust formatting
-        working-directory: ./crates/desktop
-        run: cargo fmt --check
-
-      - name: Clippy
-        working-directory: ./crates/desktop
-        run: cargo clippy -- -D warnings
+      - name: Install cargo-make
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-make
 
       - name: Install pnpm
         uses: pnpm/action-setup@v4
@@ -68,17 +65,15 @@ jobs:
         working-directory: ./crates/desktop/frontend
         run: pnpm install --frozen-lockfile
 
-      - name: Lint frontend
-        working-directory: ./crates/desktop/frontend
-        run: npx tsc --noEmit
-        continue-on-error: true
+      - name: Quality gate (fmt + clippy + tsc + eslint + vitest + workspace tests + ui build)
+        run: cargo make ci
 
   test:
     name: Test
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macOS-latest]
+        os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -107,9 +102,10 @@ jobs:
             target
           key: ${{ runner.os }}-cargo-${{ hashFiles('Cargo.lock') }}
 
-      - name: Run Rust tests
-        working-directory: ./crates/desktop
-        run: cargo test
+      - name: Install cargo-make
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-make
 
       - name: Install pnpm
         uses: pnpm/action-setup@v4
@@ -125,11 +121,11 @@ jobs:
         working-directory: ./crates/desktop/frontend
         run: pnpm install --frozen-lockfile
 
-      - name: Build frontend
-        working-directory: ./crates/desktop/frontend
-        run: pnpm run build
+      - name: Run Rust tests (workspace)
+        run: cargo make rust-test
 
-      - name: Build Tauri (Linux)
-        if: matrix.os == 'ubuntu-latest'
-        working-directory: ./crates/desktop
-        run: cargo build
+      - name: Run frontend tests
+        run: cargo make ui-test
+
+      - name: Build frontend
+        run: cargo make ui-build

@@ -16,8 +16,8 @@ use agent_api::session::{
 };
 use agent_api::state::{AppState, Paths};
 use agent_core::db::models::Session as DbSession;
-use agent_core::events::RecordingSink;
 use agent_core::error::AppError;
+use agent_core::events::RecordingSink;
 use agent_features::workspace::git::GitIntegration;
 
 struct TestEnv {
@@ -186,12 +186,22 @@ async fn create_session_creates_branch_and_worktree() {
 
     let session = new_session(&env.state, &project_id, "会话").await;
 
-    assert_eq!(session.branch.as_deref(), Some(format!("ai/{}", session.id).as_str()));
+    assert_eq!(
+        session.branch.as_deref(),
+        Some(format!("ai/{}", session.id).as_str())
+    );
     assert_eq!(session.base_branch.as_deref(), Some("main"));
     assert_eq!(session.base_commit.as_deref(), Some(main_head.as_str()));
     let worktree = worktree_dir(&session);
-    assert!(worktree.is_dir(), "worktree 目录应存在: {}", worktree.display());
-    assert_eq!(git(&worktree, &["rev-parse", "--abbrev-ref", "HEAD"]), format!("ai/{}", session.id));
+    assert!(
+        worktree.is_dir(),
+        "worktree 目录应存在: {}",
+        worktree.display()
+    );
+    assert_eq!(
+        git(&worktree, &["rev-parse", "--abbrev-ref", "HEAD"]),
+        format!("ai/{}", session.id)
+    );
     assert_eq!(git(&worktree, &["rev-parse", "HEAD"]), main_head);
 }
 
@@ -356,9 +366,13 @@ async fn archive_session_merges_worktree_and_emits_event() {
     let worktree = worktree_dir(&session);
     std::fs::write(worktree.join("feature.txt"), "hello\n").expect("write feature");
 
-    let outcome = archive_session(&env.state, session.id.clone(), Some("feat: add feature".into()))
-        .await
-        .expect("archive");
+    let outcome = archive_session(
+        &env.state,
+        session.id.clone(),
+        Some("feat: add feature".into()),
+    )
+    .await
+    .expect("archive");
     match &outcome {
         ArchiveOutcome::Merged {
             target_branch,
@@ -374,7 +388,10 @@ async fn archive_session_merges_worktree_and_emits_event() {
         } => {
             assert_eq!(target_branch, "main");
             assert!(!merge_commit.is_empty());
-            assert!(changed_paths.iter().any(|p| p == "feature.txt"), "paths={changed_paths:?}");
+            assert!(
+                changed_paths.iter().any(|p| p == "feature.txt"),
+                "paths={changed_paths:?}"
+            );
         }
         other => panic!("期望 Merged/FastForwarded，实际 {other:?}"),
     }
@@ -388,7 +405,10 @@ async fn archive_session_merges_worktree_and_emits_event() {
         "hello",
         "合并后的文件内容应出现在主工作区"
     );
-    let status = GitIntegration::open(&repo).expect("open main").status_summary().expect("status");
+    let status = GitIntegration::open(&repo)
+        .expect("open main")
+        .status_summary()
+        .expect("status");
     assert_eq!(status.dirty_count, 0);
     // worktree 提交信息保留在历史中。
     assert!(git(&repo, &["log", "--format=%s"]).contains("feat: add feature"));
@@ -407,9 +427,17 @@ async fn archive_session_merges_worktree_and_emits_event() {
         .expect("应发出 branch_merged 事件");
     assert_eq!(merged.1, None, "事件无会话归属");
     assert_eq!(merged.3["target_branch"], serde_json::json!("main"));
-    assert_eq!(merged.3["source_branch"], serde_json::json!(format!("ai/{}", session.id)));
-    assert_eq!(merged.3["base_commit"], serde_json::json!(session.base_commit.clone()));
-    assert!(merged.3["merge_commit"].as_str().is_some_and(|s| !s.is_empty()));
+    assert_eq!(
+        merged.3["source_branch"],
+        serde_json::json!(format!("ai/{}", session.id))
+    );
+    assert_eq!(
+        merged.3["base_commit"],
+        serde_json::json!(session.base_commit.clone())
+    );
+    assert!(merged.3["merge_commit"]
+        .as_str()
+        .is_some_and(|s| !s.is_empty()));
     assert!(merged.3["changed_paths"]
         .as_array()
         .is_some_and(|items| items.iter().any(|v| v == "feature.txt")));
@@ -426,10 +454,17 @@ async fn archive_session_without_changes_is_nothing_to_merge() {
     let outcome = archive_session(&env.state, session.id.clone(), None)
         .await
         .expect("archive");
-    assert!(matches!(outcome, ArchiveOutcome::NothingToMerge { .. }), "{outcome:?}");
+    assert!(
+        matches!(outcome, ArchiveOutcome::NothingToMerge { .. }),
+        "{outcome:?}"
+    );
     assert!(session_archived(&env.state, &session.id).await);
     assert!(!worktree.exists());
-    assert_eq!(git(&repo, &["rev-parse", "HEAD"]), head_before, "不得产生新提交");
+    assert_eq!(
+        git(&repo, &["rev-parse", "HEAD"]),
+        head_before,
+        "不得产生新提交"
+    );
     assert!(git(&repo, &["branch", "--list", &format!("ai/{}", session.id)]).is_empty());
 }
 
@@ -496,7 +531,10 @@ async fn archive_session_conflict_keeps_worktree_and_session() {
 
     // 主工作区已回滚且干净、停在原分支。
     assert_eq!(git(&repo, &["rev-parse", "--abbrev-ref", "HEAD"]), "main");
-    let status = GitIntegration::open(&repo).expect("open main").status_summary().expect("status");
+    let status = GitIntegration::open(&repo)
+        .expect("open main")
+        .status_summary()
+        .expect("status");
     assert_eq!(status.dirty_count, 0);
     assert!(!session_archived(&env.state, &session.id).await);
     assert!(worktree.is_dir(), "冲突时 worktree 必须保留");
@@ -520,7 +558,11 @@ async fn archived_session_is_read_only_and_unarchive_always_fails() {
     let err = send_message(&env.state, session.id.clone(), "hi".into(), None, None)
         .await
         .expect_err("已归档会话只读");
-    assert!(err.to_string().contains("session is archived and read-only"), "err={err}");
+    assert!(
+        err.to_string()
+            .contains("session is archived and read-only"),
+        "err={err}"
+    );
 }
 
 #[tokio::test]
@@ -537,7 +579,10 @@ async fn archive_legacy_session_marks_archived_only() {
     let outcome = archive_session(&env.state, session.id.clone(), None)
         .await
         .expect("archive legacy");
-    assert!(matches!(outcome, ArchiveOutcome::Legacy { archived: true }), "{outcome:?}");
+    assert!(
+        matches!(outcome, ArchiveOutcome::Legacy { archived: true }),
+        "{outcome:?}"
+    );
     assert!(session_archived(&env.state, &session.id).await);
 }
 
@@ -562,13 +607,19 @@ async fn delete_session_guards_uncommitted_worktree_changes() {
         .await
         .expect_err("有未提交改动且未确认必须拒绝");
     assert!(matches!(err, AppError::InvalidInput(_)), "err={err}");
-    assert!(err.to_string().contains("confirmation required"), "err={err}");
+    assert!(
+        err.to_string().contains("confirmation required"),
+        "err={err}"
+    );
     assert!(worktree.is_dir(), "拒绝时不得删除 worktree");
     assert!(!git(&repo, &["branch", "--list", &format!("ai/{}", session.id)]).is_empty());
-    assert!(session_archived(&env.state, &session.id).await == false);
+    assert!(!session_archived(&env.state, &session.id).await);
     {
         let db = env.state.db.lock().await;
-        assert!(db.get_session(&session.id).expect("get").is_some(), "会话仍存在");
+        assert!(
+            db.get_session(&session.id).expect("get").is_some(),
+            "会话仍存在"
+        );
     }
 
     delete_session(&env.state, session.id.clone(), true)
@@ -603,7 +654,10 @@ async fn delete_session_guards_unmerged_commits() {
     let err = delete_session(&env.state, session.id.clone(), false)
         .await
         .expect_err("有未合并提交未确认必须拒绝");
-    assert!(err.to_string().contains("confirmation required"), "err={err}");
+    assert!(
+        err.to_string().contains("confirmation required"),
+        "err={err}"
+    );
     assert!(worktree.is_dir());
     assert!(!git(&repo, &["branch", "--list", &format!("ai/{}", session.id)]).is_empty());
 

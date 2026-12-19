@@ -37,7 +37,7 @@ client (agent-client)     → protocol
 | 目的 | 命令 |
 |------|------|
 | 查看全部任务 | `cargo make`（= `--list-all-steps`） |
-| 本地复现 CI | `cargo make ci`（fmt + clippy + tsc + rust test + ui build） |
+| 本地复现 CI | `cargo make ci`（fmt + clippy + tsc + eslint + vitest + workspace rust test + ui build） |
 | Rust 检查 / clippy | `cargo make rust-check` / `cargo make rust-clippy` |
 | Rust 测试 / 单个 | `cargo make rust-test` / `cargo make rust-test-one <test_name>` |
 | server 集成测试 | `cargo make server-test` |
@@ -51,8 +51,8 @@ client (agent-client)     → protocol
 
 - 前端包管理器是 **pnpm**（`pnpm-lock.yaml`，CI 用 `--frozen-lockfile`）；`tauri.conf.json` 直连 `npm run dev/build`，故 `npm run` 仍可用，但**安装依赖用 pnpm**，别产生 `package-lock.json`。
 - **`scripts/` 下的脚本只允许 Node 的 `.js` / `.mjs`**，不新增 PowerShell / Bash / Python 脚本；统一由 `Makefile.toml` 以 `node scripts/xxx.mjs` 调用。
-- `crates/desktop/clippy.toml` 禁止 `unwrap`/`expect`；CI 以 `-D warnings` 跑 clippy。CI 不跑 `docs-check` 和 `ui-lint`，提交前手动跑。
-- CI 只在 `main` 上触发（`.github/workflows/ci.yml`）。
+- `crates/desktop/clippy.toml` 禁止 `unwrap`/`expect`；CI 以 `-D warnings` 对全 workspace 跑 clippy。CI 不跑 `docs-check`，提交前手动跑。
+- CI 只在 `master` 上触发（`.github/workflows/ci.yml`）；Rust 任务与 CI 均覆盖整个 workspace（`crates/*`）。
 
 ### 关键版本约束
 

@@ -19,25 +19,22 @@ CARGO_TERM_COLOR = "always"
 # ─────────────────────────── Rust ───────────────────────────
 
 [tasks.rust-fmt]
-description = "检查 Rust 代码格式（cargo fmt --check）"
+description = "检查整个 workspace 的 Rust 代码格式（cargo fmt --all --check）"
 category = "rust"
 command = "cargo"
-args = ["fmt", "--check"]
-cwd = "${RUST_DIR}"
+args = ["fmt", "--all", "--check"]
 
 [tasks.rust-fmt-fix]
-description = "格式化 Rust 代码"
+description = "格式化整个 workspace 的 Rust 代码"
 category = "rust"
 command = "cargo"
-args = ["fmt"]
-cwd = "${RUST_DIR}"
+args = ["fmt", "--all"]
 
 [tasks.rust-check]
-description = "Rust 类型检查（cargo check）"
+description = "Rust 类型检查（cargo check --workspace）"
 category = "rust"
 command = "cargo"
-args = ["check"]
-cwd = "${RUST_DIR}"
+args = ["check", "--workspace"]
 
 [tasks.server-build]
 description = "构建 agent-server（不链接 tauri）"
@@ -52,39 +49,34 @@ command = "cargo"
 args = ["test", "-p", "agent-server"]
 
 [tasks.rust-clippy]
-description = "Clippy 静态检查，警告视为错误（与 CI 一致）"
+description = "Clippy 静态检查整个 workspace，警告视为错误（与 CI 一致）"
 category = "rust"
 command = "cargo"
-args = ["clippy", "--", "-D", "warnings"]
-cwd = "${RUST_DIR}"
+args = ["clippy", "--workspace", "--all-targets", "--", "-D", "warnings"]
 
 [tasks.rust-test]
-description = "运行 Rust 测试"
+description = "运行整个 workspace 的 Rust 测试"
 category = "rust"
 command = "cargo"
-args = ["test"]
-cwd = "${RUST_DIR}"
+args = ["test", "--workspace"]
 
 [tasks.rust-test-one]
-description = "运行单个 Rust 测试（cargo make rust-test-one <test_name>）"
+description = "运行整个 workspace 的单个 Rust 测试（cargo make rust-test-one <test_name>）"
 category = "rust"
 command = "cargo"
-args = ["test", "-p", "agent-engine", "${@}"]
-cwd = "${RUST_DIR}"
+args = ["test", "--workspace", "${@}"]
 
 [tasks.rust-test-one-pkg]
 description = "运行指定 crate 的单个 Rust 测试（cargo make rust-test-one-pkg <pkg> <test_name>）"
 category = "rust"
 command = "cargo"
 args = ["test", "-p", "${@}"]
-cwd = "${RUST_DIR}"
 
 [tasks.rust-build]
-description = "构建 Rust 二进制（debug）"
+description = "构建整个 workspace 的 Rust 产物（debug）"
 category = "rust"
 command = "cargo"
-args = ["build"]
-cwd = "${RUST_DIR}"
+args = ["build", "--workspace"]
 
 [tasks.rust-verify]
 description = "Rust 侧全部检查：fmt + clippy + test"
@@ -181,9 +173,9 @@ category = "composite"
 dependencies = ["tauri-build"]
 
 [tasks.ci]
-description = "本地复现 CI 质量门：fmt + clippy + typecheck + 测试 + 前端构建"
+description = "本地复现 CI 质量门：fmt + clippy + typecheck + eslint + 前端测试 + workspace 测试 + 前端构建"
 category = "composite"
-dependencies = ["rust-fmt", "rust-clippy", "ui-typecheck", "rust-test", "ui-build"]
+dependencies = ["rust-fmt", "rust-clippy", "ui-typecheck", "ui-lint", "ui-test", "rust-test", "ui-build"]
 
 [tasks.docs-check]
 description = "文档与注释规范检查（注释语言 + IPC 文档 + 提示词字面量 + 任务看板 + change 阶段门）"
