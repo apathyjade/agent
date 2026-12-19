@@ -1,8 +1,10 @@
 ---
 type: task
-status: 待办
+status: 待验收
+verified: f28501d
 req: "[[prd/architecture-optimization]]"
 id: architecture-optimization#12
+change: frontend-render-perf
 ---
 # 前端渲染性能
 
