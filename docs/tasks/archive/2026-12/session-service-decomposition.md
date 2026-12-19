@@ -1,7 +1,8 @@
 ---
 type: task
-status: 待验收
+status: 已归档
 verified: 2a5dfb9
+completed: 2026-12-20
 req: "[[prd/architecture-optimization]]"
 id: architecture-optimization#9
 change: session-service-decomposition

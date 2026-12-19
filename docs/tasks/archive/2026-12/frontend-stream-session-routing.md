@@ -1,7 +1,8 @@
 ---
 type: task
-status: 待验收
+status: 已归档
 verified: 976d95c
+completed: 2026-12-20
 req: "[[prd/architecture-optimization]]"
 id: architecture-optimization#5
 change: frontend-stream-session-routing

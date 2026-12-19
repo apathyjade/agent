@@ -1,7 +1,8 @@
 ---
 type: task
-status: 待验收
+status: 已归档
 verified: 9645418
+completed: 2026-12-20
 req: "[[prd/architecture-optimization]]"
 id: architecture-optimization#8
 change: workflow-tool-policy-layering

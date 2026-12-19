@@ -1,6 +1,8 @@
 ---
 type: task
-status: 进行中
+status: 已归档
+verified: e977077
+completed: 2026-12-20
 req: "[[prd/architecture-optimization]]"
 id: architecture-optimization#13
 change: docs-backlog-cleanup

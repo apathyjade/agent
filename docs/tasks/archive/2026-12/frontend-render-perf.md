@@ -1,7 +1,8 @@
 ---
 type: task
-status: 待验收
+status: 已归档
 verified: f28501d
+completed: 2026-12-20
 req: "[[prd/architecture-optimization]]"
 id: architecture-optimization#12
 change: frontend-render-perf

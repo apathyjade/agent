@@ -1,7 +1,8 @@
 ---
 type: task
-status: 待验收
+status: 已归档
 verified: b146651
+completed: 2026-12-20
 req: "[[prd/architecture-optimization]]"
 id: architecture-optimization#4
 change: daemon-connection-reliability

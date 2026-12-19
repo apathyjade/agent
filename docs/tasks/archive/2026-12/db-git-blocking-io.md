@@ -1,7 +1,8 @@
 ---
 type: task
-status: 待验收
+status: 已归档
 verified: 4a679cc
+completed: 2026-12-20
 req: "[[prd/architecture-optimization]]"
 id: architecture-optimization#3
 change: db-git-blocking-io
