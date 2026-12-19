@@ -18,7 +18,8 @@ use crate::tools::convert::{into_dynamic, ToolEntry};
 use crate::tools::rig_tools;
 use agent_core::error::{AppError, Result};
 use agent_llm::provider::{
-    apply_workspace_trust, decide, ApprovalDecision, ApprovalGate, ToolPolicy, ToolPolicyMeta, ToolRuntime,
+    apply_workspace_trust, decide, ApprovalDecision, ApprovalGate, ToolPolicy, ToolPolicyMeta,
+    ToolRuntime,
 };
 
 /// 工具别名表：把常见替代写法映射到已注册的工具名。
@@ -58,6 +59,9 @@ pub trait ToolResolver: Send + Sync {
 }
 
 /// 工具注册表，维护工具条目、启用状态、来源与别名。
+///
+/// 派生 `Clone` 用于在锁内取只读快照，放锁后再异步执行工具。
+#[derive(Clone)]
 pub struct ToolRegistry {
     tools: HashMap<String, ToolEntry>,
     enabled: HashMap<String, bool>,
@@ -213,10 +217,7 @@ impl ToolRegistry {
     }
 
     /// 注入后台 shell 进程表；shell 后台分支与 `shell_output` / `shell_kill` 依赖它。
-    pub fn set_shell_processes(
-        &mut self,
-        procs: Arc<crate::tools::shell_process::ShellProcesses>,
-    ) {
+    pub fn set_shell_processes(&mut self, procs: Arc<crate::tools::shell_process::ShellProcesses>) {
         self.shell_processes = Some(procs);
     }
 
@@ -251,10 +252,7 @@ impl ToolRegistry {
     }
 
     /// 注入子代理运行器；注入后运行期可按会话构造 `subagent` 工具。
-    pub fn set_subagent_runner(
-        &mut self,
-        runner: Arc<dyn crate::tools::subagent::SubagentRunner>,
-    ) {
+    pub fn set_subagent_runner(&mut self, runner: Arc<dyn crate::tools::subagent::SubagentRunner>) {
         self.subagent_runner = Some(runner);
     }
 
@@ -316,12 +314,7 @@ impl ToolRegistry {
         extra: Option<ToolEntry>,
         session_id: Option<&str>,
     ) -> ToolRuntime {
-        self.tool_runtime_with_extras(
-            allowed,
-            base,
-            extra.into_iter().collect(),
-            session_id,
-        )
+        self.tool_runtime_with_extras(allowed, base, extra.into_iter().collect(), session_id)
     }
 
     /// 同 [`Self::tool_runtime_with_extra`]，但允许附带多个运行期临时工具。
@@ -343,7 +336,9 @@ impl ToolRegistry {
         runtime.approval = match allowed {
             Some(selection) => {
                 let policy = self.selection_policy(&entries, selection);
-                Some(Arc::new(crate::tools::policy::ScopedGate::new(gate, policy)))
+                Some(Arc::new(crate::tools::policy::ScopedGate::new(
+                    gate, policy,
+                )))
             }
             None => gate,
         };
@@ -599,9 +594,9 @@ impl ToolRegistry {
     /// 勾选判断：已注册名字走别名归一，未注册的临时工具按原名比较。
     fn matches_selection(&self, name: &str, selection: &[String]) -> bool {
         match self.canonical_name(name) {
-            Some(canonical) => selection.iter().any(|item| {
-                self.canonical_name(item).as_deref() == Some(canonical.as_str())
-            }),
+            Some(canonical) => selection
+                .iter()
+                .any(|item| self.canonical_name(item).as_deref() == Some(canonical.as_str())),
             None => selection.iter().any(|item| item == name),
         }
     }
@@ -705,13 +700,8 @@ impl ToolRegistry {
                     let tool_name = self
                         .canonical_name(&name_owned)
                         .unwrap_or_else(|| name_owned.clone());
-                    let reason = format!(
-                        "工具 '{}' 未在当前勾选范围内，需要确认后执行",
-                        tool_name
-                    );
-                    let approved = gate
-                        .request(&call_id, &tool_name, &input, &reason)
-                        .await;
+                    let reason = format!("工具 '{}' 未在当前勾选范围内，需要确认后执行", tool_name);
+                    let approved = gate.request(&call_id, &tool_name, &input, &reason).await;
                     if approved {
                         return self
                             .run_entry(
@@ -1081,7 +1071,10 @@ mod tests {
             .execute_with_policy("write", json!({}), Some(&["read".to_string()]))
             .await
             .expect_err("用户拒绝后必须失败");
-        assert!(error.to_string().contains("用户拒绝了这次工具调用"), "{error}");
+        assert!(
+            error.to_string().contains("用户拒绝了这次工具调用"),
+            "{error}"
+        );
     }
 
     #[test]
@@ -1102,23 +1095,31 @@ mod tests {
             None,
         );
         let gate = runtime.approval.expect("scoped gate");
-        assert!(gate.policy().allow_list.iter().any(|name| name == "ask_user"));
-        assert!(!gate.policy().confirm_list.iter().any(|name| name == "ask_user"));
+        assert!(gate
+            .policy()
+            .allow_list
+            .iter()
+            .any(|name| name == "ask_user"));
+        assert!(!gate
+            .policy()
+            .confirm_list
+            .iter()
+            .any(|name| name == "ask_user"));
     }
 
     #[test]
     fn runtime_with_allowed_marks_unchecked_for_confirm() {
         let registry = fake_registry(&["read", "shell"]);
-        let runtime = registry.tool_runtime_with_extras(
-            Some(&["read".to_string()]),
-            None,
-            Vec::new(),
-            None,
-        );
+        let runtime =
+            registry.tool_runtime_with_extras(Some(&["read".to_string()]), None, Vec::new(), None);
         assert!(runtime.meta.contains_key("shell"), "未勾选工具仍须暴露");
         let gate = runtime.approval.expect("scoped gate");
         assert!(gate.policy().allow_list.iter().any(|name| name == "read"));
-        assert!(gate.policy().confirm_list.iter().any(|name| name == "shell"));
+        assert!(gate
+            .policy()
+            .confirm_list
+            .iter()
+            .any(|name| name == "shell"));
     }
 
     /// 固定答复的审批闸门。
@@ -1192,7 +1193,10 @@ mod tests {
             .await
             .expect_err("用户拒绝后必须失败");
 
-        assert!(error.to_string().contains("用户拒绝了这次工具调用"), "{error}");
+        assert!(
+            error.to_string().contains("用户拒绝了这次工具调用"),
+            "{error}"
+        );
     }
 
     #[tokio::test]
@@ -1250,10 +1254,7 @@ mod tests {
             true,
         );
         let error = registry
-            .execute(
-                "shell",
-                json!({ "command": "echo hi", "background": true }),
-            )
+            .execute("shell", json!({ "command": "echo hi", "background": true }))
             .await
             .expect_err("未注入进程表时后台运行必须报错");
         assert!(error.to_string().contains("后台运行未启用"), "{error}");

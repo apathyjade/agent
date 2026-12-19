@@ -135,8 +135,10 @@ impl PipelineEngine {
                                         resolver.resolve(&tool).await;
                                     }
                                 }
-                                let tools = tools.lock().await;
-                                tools
+                                // 锁内只取注册表快照，放锁后再 await 执行，避免
+                                // 慢工具期间阻塞其他注册表访问。
+                                let snapshot = { tools.lock().await.clone() };
+                                snapshot
                                     .execute_with_policy(&tool, params, allowed.as_deref())
                                     .await
                             }
@@ -188,19 +190,22 @@ impl PipelineEngine {
                             let sys = system_prompt.clone();
                             let m_id = model_id.clone();
                             async move {
-                                let providers = providers.lock().await;
-                                let mid = m_id
-                                    .as_deref()
-                                    .unwrap_or_else(|| providers.default_model_id());
-                                if mid.is_empty() {
-                                    return Err(AppError::Provider(
-                                        "No default model configured".to_string(),
-                                    ));
-                                }
-                                let provider = providers.get(mid)?;
-                                let system = sys.as_deref().unwrap_or("");
+                                // 锁内只解析 provider 句柄，放锁后再 await 网络调用。
+                                let (provider, system) = {
+                                    let providers = providers.lock().await;
+                                    let mid = m_id
+                                        .as_deref()
+                                        .unwrap_or_else(|| providers.default_model_id());
+                                    if mid.is_empty() {
+                                        return Err(AppError::Provider(
+                                            "No default model configured".to_string(),
+                                        ));
+                                    }
+                                    let provider = providers.get(mid)?;
+                                    (provider, sys.as_deref().unwrap_or("").to_string())
+                                };
                                 // 工作流引擎没有会话上下文，不设缓存路由键。
-                                let content = provider.prompt(system, &prompt, None).await?;
+                                let content = provider.prompt(&system, &prompt, None).await?;
                                 Ok(Value::String(content))
                             }
                         })
@@ -439,5 +444,253 @@ fn step_id_of(step: &StepDef) -> String {
         StepDef::ToolCall { id, .. } => id.clone(),
         StepDef::LlmCall { id, .. } => id.clone(),
         StepDef::Condition { id, .. } => id.clone(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+    use std::sync::Arc;
+
+    use futures::stream::BoxStream;
+    use rig::agent::StreamingResult;
+    use rig::completion::Message;
+    use rig::message::ToolName;
+    use rig::tool::{DynamicTool, ToolExecutionError, ToolOutput};
+    use serde_json::json;
+    use tokio::sync::mpsc;
+    use tokio::sync::Notify;
+
+    use agent_core::db::repository::Database;
+    use agent_engine::tools::convert::ToolEntry;
+    use agent_llm::provider::{ProviderBox, ToolRuntime, TurnOutcome};
+
+    /// 可控的慢 provider：prompt 发出 started 后等待 release 才返回。
+    struct SlowProvider {
+        started: Arc<Notify>,
+        release: Arc<Notify>,
+    }
+
+    #[async_trait::async_trait]
+    impl ProviderBox for SlowProvider {
+        fn model_id(&self) -> &str {
+            "slow-model"
+        }
+
+        async fn prompt(
+            &self,
+            _preamble: &str,
+            _prompt: &str,
+            _session_id: Option<&str>,
+        ) -> Result<String> {
+            self.started.notify_one();
+            self.release.notified().await;
+            Ok("slow".to_string())
+        }
+
+        async fn call_tool(
+            &self,
+            _preamble: &str,
+            _prompt: &str,
+            _tool_name: &str,
+            _parameters: Value,
+            _force: bool,
+            _session_id: Option<&str>,
+        ) -> Result<Value> {
+            Err(AppError::Provider("not used in test".to_string()))
+        }
+
+        async fn chat(
+            &self,
+            _preamble: &str,
+            _prompt: &str,
+            _history: &mut Vec<Message>,
+            _session_id: Option<&str>,
+        ) -> Result<String> {
+            Err(AppError::Provider("not used in test".to_string()))
+        }
+
+        async fn prompt_with_tools(
+            &self,
+            _preamble: &str,
+            _prompt: &str,
+            _tools: ToolRuntime,
+            _max_turns: usize,
+            _session_id: Option<&str>,
+        ) -> Result<TurnOutcome> {
+            Err(AppError::Provider("not used in test".to_string()))
+        }
+
+        async fn chat_with_tools(
+            &self,
+            _preamble: &str,
+            _prompt: &str,
+            _history: &[Message],
+            _tools: ToolRuntime,
+            _max_turns: usize,
+            _session_id: Option<&str>,
+        ) -> Result<TurnOutcome> {
+            Err(AppError::Provider("not used in test".to_string()))
+        }
+
+        async fn stream_prompt(
+            &self,
+            _preamble: &str,
+            _prompt: &str,
+            _session_id: Option<&str>,
+        ) -> Result<BoxStream<'static, Result<String>>> {
+            Err(AppError::Provider("not used in test".to_string()))
+        }
+
+        async fn stream_with_tools(
+            &self,
+            _preamble: &str,
+            _prompt: &str,
+            _history: &[Message],
+            _tools: ToolRuntime,
+            _max_turns: usize,
+            _session_id: Option<&str>,
+        ) -> Result<StreamingResult> {
+            Err(AppError::Provider("not used in test".to_string()))
+        }
+    }
+
+    /// 可控的慢工具：执行时发出 started 后等待 release 才返回。
+    fn slow_tool_entry(started: Arc<Notify>, release: Arc<Notify>) -> ToolEntry {
+        let Ok(tool_name) = ToolName::new("slow_tool") else {
+            panic!("invalid tool name");
+        };
+        let dynamic = DynamicTool::new(
+            tool_name,
+            "slow test tool",
+            json!({ "type": "object", "properties": {} }),
+            move |_args: Value| {
+                let started = started.clone();
+                let release = release.clone();
+                Box::pin(async move {
+                    started.notify_one();
+                    release.notified().await;
+                    Ok::<ToolOutput, ToolExecutionError>(ToolOutput::text("slow-ok"))
+                })
+            },
+        );
+        ToolEntry::from_dynamic(dynamic)
+    }
+
+    fn test_engine(
+        tools: Arc<Mutex<ToolRegistry>>,
+        providers: Arc<Mutex<ProviderRegistry>>,
+    ) -> PipelineEngine {
+        let db = match Database::new_test() {
+            Ok(db) => db,
+            Err(err) => panic!("in-memory db: {err}"),
+        };
+        let (tx, _rx) = mpsc::channel(16);
+        PipelineEngine::new(tools, Arc::new(Mutex::new(db)), providers, tx)
+    }
+
+    #[tokio::test]
+    async fn llm_step_releases_provider_lock_while_prompt_awaits() {
+        let started = Arc::new(Notify::new());
+        let release = Arc::new(Notify::new());
+        let mut map: HashMap<String, Arc<dyn ProviderBox>> = HashMap::new();
+        map.insert(
+            "slow-model".to_string(),
+            Arc::new(SlowProvider {
+                started: started.clone(),
+                release: release.clone(),
+            }),
+        );
+        let providers = Arc::new(Mutex::new(ProviderRegistry::from_providers(
+            map,
+            Some("slow-model".to_string()),
+        )));
+        let engine = test_engine(
+            Arc::new(Mutex::new(ToolRegistry::new())),
+            providers.clone(),
+        );
+        let workflow = WorkflowDef {
+            name: "llm-lock".to_string(),
+            description: String::new(),
+            trigger: TriggerDef::Manual,
+            steps: vec![StepDef::LlmCall {
+                id: "llm".to_string(),
+                prompt: "hi".to_string(),
+                model_id: None,
+                system_prompt: None,
+                max_tokens: None,
+                temperature: None,
+                retry: None,
+                on_error: "fail".to_string(),
+                timeout_seconds: None,
+            }],
+        };
+        let handle = tokio::spawn(async move { engine.run(&workflow).await });
+
+        tokio::time::timeout(Duration::from_secs(5), started.notified())
+            .await
+            .unwrap_or_else(|_| panic!("slow provider prompt never started"));
+
+        let acquired = tokio::time::timeout(Duration::from_millis(200), providers.lock()).await;
+        let lock_was_free = acquired.is_ok();
+        drop(acquired);
+        assert!(lock_was_free, "provider lock held during LLM prompt");
+
+        release.notify_one();
+        let joined = tokio::time::timeout(Duration::from_secs(5), handle)
+            .await
+            .unwrap_or_else(|_| panic!("workflow did not finish"));
+        let result = joined
+            .unwrap_or_else(|e| panic!("workflow join error: {e}"))
+            .unwrap_or_else(|e| panic!("workflow failed: {e}"));
+        assert_eq!(result.get("llm").and_then(Value::as_str), Some("slow"));
+    }
+
+    #[tokio::test]
+    async fn tool_step_releases_registry_lock_while_tool_awaits() {
+        let started = Arc::new(Notify::new());
+        let release = Arc::new(Notify::new());
+        let mut registry = ToolRegistry::new();
+        registry.register(
+            "slow_tool",
+            slow_tool_entry(started.clone(), release.clone()),
+            true,
+        );
+        let tools = Arc::new(Mutex::new(registry));
+        let providers = Arc::new(Mutex::new(ProviderRegistry::new(&[])));
+        let engine = test_engine(tools.clone(), providers);
+        let workflow = WorkflowDef {
+            name: "tool-lock".to_string(),
+            description: String::new(),
+            trigger: TriggerDef::Manual,
+            steps: vec![StepDef::ToolCall {
+                id: "tool".to_string(),
+                tool: "slow_tool".to_string(),
+                params: HashMap::new(),
+                retry: None,
+                on_error: "fail".to_string(),
+                timeout_seconds: None,
+            }],
+        };
+        let handle = tokio::spawn(async move { engine.run(&workflow).await });
+
+        tokio::time::timeout(Duration::from_secs(5), started.notified())
+            .await
+            .unwrap_or_else(|_| panic!("slow tool never started"));
+
+        let acquired = tokio::time::timeout(Duration::from_millis(200), tools.lock()).await;
+        let lock_was_free = acquired.is_ok();
+        drop(acquired);
+        assert!(lock_was_free, "tool registry lock held during tool execution");
+
+        release.notify_one();
+        let joined = tokio::time::timeout(Duration::from_secs(5), handle)
+            .await
+            .unwrap_or_else(|_| panic!("workflow did not finish"));
+        let result = joined
+            .unwrap_or_else(|e| panic!("workflow join error: {e}"))
+            .unwrap_or_else(|e| panic!("workflow failed: {e}"));
+        assert_eq!(result.get("tool").and_then(Value::as_str), Some("slow-ok"));
     }
 }

@@ -337,6 +337,20 @@ pub struct ProviderRegistry {
 }
 
 impl ProviderRegistry {
+    /// 用现成的 provider 映射构造注册表，供测试或自定义装配注入替身。
+    pub fn from_providers(
+        providers: HashMap<String, Arc<dyn ProviderBox>>,
+        default_model_id: Option<String>,
+    ) -> Self {
+        Self {
+            providers,
+            default_model_id: default_model_id
+                .map(|id| id.trim().to_string())
+                .filter(|id| !id.is_empty()),
+            approval: None,
+        }
+    }
+
     /// 按配置批量创建供应商（不启用人工确认）。
     pub fn new(models: &[ModelConfig]) -> Self {
         Self::new_with_approval(models, None)
@@ -412,8 +426,10 @@ impl ProviderRegistry {
         if let Some(existing) = self.providers.get(&target.id) {
             return Ok(existing.clone());
         }
-        let provider: Arc<dyn ProviderBox> =
-            Arc::from(create_rig_provider_with_approval(target, self.approval.clone())?);
+        let provider: Arc<dyn ProviderBox> = Arc::from(create_rig_provider_with_approval(
+            target,
+            self.approval.clone(),
+        )?);
         self.providers.insert(target.id.clone(), provider.clone());
         Ok(provider)
     }
@@ -513,7 +529,11 @@ mod tests {
     use super::*;
     use rig::__core::tool::{Scope, Touches};
 
-    fn provider_test_config(provider: &str, client: crate::catalog::ClientKind, name: &str) -> ModelConfig {
+    fn provider_test_config(
+        provider: &str,
+        client: crate::catalog::ClientKind,
+        name: &str,
+    ) -> ModelConfig {
         ModelConfig {
             id: format!("{provider}:{name}"),
             name: name.to_string(),

@@ -92,14 +92,26 @@ impl SkillsService {
     ///
     /// 成功探测结果缓存五分钟；失败结果不缓存，使环境修复后能立刻被发现。
     pub async fn env_status(&self) -> cli::CliStatus {
-        let mut cache = self.env_cache.lock().await;
-        if let Some((checked_at, status)) = cache.as_ref() {
-            if checked_at.elapsed() < ENV_CACHE_TTL {
-                return status.clone();
+        self.env_status_with(|| cli::probe(&self.cli)).await
+    }
+
+    /// 带可注入探测函数的环境检查：锁内只读/写缓存，探测在锁外进行。
+    async fn env_status_with<F, Fut>(&self, probe: F) -> cli::CliStatus
+    where
+        F: FnOnce() -> Fut,
+        Fut: std::future::Future<Output = cli::CliStatus>,
+    {
+        {
+            let cache = self.env_cache.lock().await;
+            if let Some((checked_at, status)) = cache.as_ref() {
+                if checked_at.elapsed() < ENV_CACHE_TTL {
+                    return status.clone();
+                }
             }
         }
 
-        let status = cli::probe(&self.cli).await;
+        let status = probe().await;
+        let mut cache = self.env_cache.lock().await;
         *cache = if status.available {
             Some((Instant::now(), status.clone()))
         } else {
@@ -1315,5 +1327,69 @@ Use --skill <name> to install specific skills
     fn treats_missing_exit_code_as_failure() {
         assert_eq!(interpret_check(None, "check timed out"), (false, true));
         assert_eq!(interpret_check(Some(2), "boom"), (false, true));
+    }
+}
+
+#[cfg(test)]
+mod env_status_tests {
+    use super::*;
+    use std::sync::Arc;
+
+    use tokio::sync::Notify;
+
+    fn done_status() -> cli::CliStatus {
+        cli::CliStatus {
+            available: true,
+            cli_version: Some("1.0.0".to_string()),
+            node_version: Some("v20.0.0".to_string()),
+            command: Some("skills".to_string()),
+            error: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn env_status_probes_outside_the_cache_lock() {
+        let service = Arc::new(SkillsService::new());
+        let started = Arc::new(Notify::new());
+        let release = Arc::new(Notify::new());
+        let task_service = service.clone();
+        let task_started = started.clone();
+        let task_release = release.clone();
+        let handle = tokio::spawn(async move {
+            task_service
+                .env_status_with(move || {
+                    let started = task_started.clone();
+                    let release = task_release.clone();
+                    async move {
+                        started.notify_one();
+                        release.notified().await;
+                        done_status()
+                    }
+                })
+                .await
+        });
+
+        tokio::time::timeout(Duration::from_secs(5), started.notified())
+            .await
+            .unwrap_or_else(|_| panic!("env probe never started"));
+
+        let acquired =
+            tokio::time::timeout(Duration::from_millis(200), service.env_cache.lock()).await;
+        let lock_was_free = acquired.is_ok();
+        drop(acquired);
+        assert!(lock_was_free, "env cache lock held during CLI probe");
+
+        release.notify_one();
+        let joined = tokio::time::timeout(Duration::from_secs(5), handle)
+            .await
+            .unwrap_or_else(|_| panic!("env_status did not finish"));
+        let status = joined.unwrap_or_else(|e| panic!("env_status join error: {e}"));
+        assert!(status.available);
+
+        // 成功结果缓存命中，不再触发探测。
+        let cached = service
+            .env_status_with(|| async { panic!("cache hit expected") })
+            .await;
+        assert!(cached.available);
     }
 }
