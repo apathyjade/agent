@@ -1,10 +1,11 @@
 ---
 type: task
-status: 待验收
+status: 已归档
 req: "[[prd/plan-execution-status-settle]]"
 id: plan-execution-status-settle#1
 change: plan-execution-status-settle
 verified: 31b7418
+completed: 2026-12-19
 ---
 # 计划执行结束后状态栏收尾
 

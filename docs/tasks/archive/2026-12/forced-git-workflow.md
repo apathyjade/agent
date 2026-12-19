@@ -1,11 +1,12 @@
 ---
 type: task
-status: 待验收
+status: 已归档
 req: "[[prd/forced-git-workflow]]"
 id: forced-git-workflow#1
 change: forced-git-workflow
 progress: 12/12
 verified: 0b903d5
+completed: 2026-12-19
 ---
 # 强制 Git 版本管理与会话分支工作流
 

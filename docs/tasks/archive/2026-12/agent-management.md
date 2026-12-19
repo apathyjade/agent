@@ -1,7 +1,8 @@
 ---
 type: task
-status: 待验收
+status: 已归档
 verified: 744e76b
+completed: 2026-12-19
 req: "[[prd/thinking-chain-and-multi-agent]]"
 id: agent-management#1
 change: agent-management

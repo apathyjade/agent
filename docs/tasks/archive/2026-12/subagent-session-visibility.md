@@ -1,11 +1,12 @@
 ---
 type: task
-status: 待验收
+status: 已归档
 req: "[[prd/thinking-chain-and-multi-agent]]"
 id: subagent-session-visibility#1
 change: hide-subagent-sessions
 progress: 12/12
 verified: 7466e3e
+completed: 2026-12-19
 ---
 # 子代理会话隐藏并在父会话内查看
 

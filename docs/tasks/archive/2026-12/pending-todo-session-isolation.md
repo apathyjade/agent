@@ -1,11 +1,12 @@
 ---
 type: task
-status: 待验收
+status: 已归档
 req: "[[prd/pending-todo-continue-session-isolation]]"
 id: pending-todo-session-isolation#1
 change: pending-todo-session-isolation
 progress: 3/3
 verified: 2da9640
+completed: 2026-12-19
 ---
 # 未完成任务清单自动续跑与新会话状态隔离
 

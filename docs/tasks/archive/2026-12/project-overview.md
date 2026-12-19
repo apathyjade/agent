@@ -1,11 +1,12 @@
 ---
 type: task
-status: 待验收
+status: 已归档
 req: "[[prd/project-overview]]"
 id: project-overview#1
 change: project-overview
 progress: 9/9
 verified: 0b903d5
+completed: 2026-12-19
 ---
 # 项目概况（内置工具 + 指纹懒刷新）
 
