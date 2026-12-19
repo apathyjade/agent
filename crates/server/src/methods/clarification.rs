@@ -20,28 +20,15 @@ pub async fn list_pending(state: &AppState, params: &Value) -> Result<Value, Rpc
 /// 其中 `question` 取最近一条问答的提问。
 pub async fn get_pending(state: &AppState, params: &Value) -> Result<Value, RpcError> {
     let session_id = required_str(params, "session_id")?;
-    let pending = {
-        let db = state.db.lock().await;
-        db.latest_pending_clarification(&session_id).map_err(internal)?
-    };
-    let Some(session) = pending else {
-        return Ok(Value::Null);
-    };
-    let question = serde_json::from_str::<Vec<serde_json::Value>>(&session.answers_json)
-        .ok()
-        .and_then(|entries| {
-            entries
-                .last()
-                .and_then(|entry| entry.get("question"))
-                .and_then(|value| value.as_str())
-                .map(str::to_string)
-        })
-        .unwrap_or_default();
-    Ok(serde_json::json!({
-        "question": question,
-        "round": session.round,
-        "max_rounds": session.max_rounds,
-    }))
+    let pending = agent_api::clarification::get_pending(state, &session_id)
+        .await
+        .map_err(internal)?;
+    match pending {
+        Some(pending) => {
+            serde_json::to_value(pending).map_err(|error| serialization_failure(&error))
+        }
+        None => Ok(Value::Null),
+    }
 }
 
 /// 回复一次澄清请求。

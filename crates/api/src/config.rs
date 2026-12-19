@@ -19,9 +19,7 @@ use agent_llm::model::ModelConfig;
 
 /// 该 base URL 是否指向 OpenCode 网关（Zen / Go）。
 fn is_opencode_url(url: &str) -> bool {
-    url.trim()
-        .to_ascii_lowercase()
-        .contains("opencode.ai")
+    url.trim().to_ascii_lowercase().contains("opencode.ai")
 }
 
 /// 系统默认模型 / 功能模型的引用：provider id + 发给 provider 的模型名。
@@ -314,6 +312,43 @@ pub fn default_config_dir() -> PathBuf {
 /// 指定目录下的配置文件位置。
 fn config_path_in(config_dir: &std::path::Path) -> PathBuf {
     config_dir.join("config.json")
+}
+
+/// 原子写文件：先写同目录唯一临时文件并刷盘，再 rename 覆盖目标。
+///
+/// 任何阶段的失败都会清理临时文件，已存在的目标文件保持原样（rename 成功前
+/// 不会被截断或部分写入）。
+fn write_atomic(path: &std::path::Path, content: &[u8]) -> Result<()> {
+    use std::io::Write;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static NEXT_TEMP_ID: AtomicU64 = AtomicU64::new(0);
+    let seq = NEXT_TEMP_ID.fetch_add(1, Ordering::Relaxed);
+    let file_name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("config.json");
+    let temp_path = path.with_file_name(format!(
+        ".{file_name}.tmp-{}-{seq}",
+        std::process::id()
+    ));
+
+    let write_result = (|| -> std::io::Result<()> {
+        let mut file = std::fs::File::create(&temp_path)?;
+        file.write_all(content)?;
+        file.sync_all()?;
+        Ok(())
+    })();
+    if let Err(error) = write_result {
+        let _ = std::fs::remove_file(&temp_path);
+        return Err(error.into());
+    }
+
+    if let Err(error) = std::fs::rename(&temp_path, path) {
+        let _ = std::fs::remove_file(&temp_path);
+        return Err(error.into());
+    }
+    Ok(())
 }
 
 /// 没有任何工作区设置时的兜底根目录：`<config_dir>/agent/workspace`，按需创建。
@@ -643,15 +678,15 @@ impl AppConfig {
             .any(|model| model.id == reference.model_id)
             .then(|| reference.model_id.clone())
     }
-    pub fn save(&self) -> Result<()> {        let config_path =
+    pub fn save(&self) -> Result<()> {
+        let config_path =
             config_path_in(self.config_dir.as_deref().unwrap_or(&default_config_dir()));
         if let Some(parent) = config_path.parent() {
             std::fs::create_dir_all(parent)?;
         }
         let content = serde_json::to_string_pretty(self)
             .map_err(|e| AppError::InvalidInput(e.to_string()))?;
-        std::fs::write(&config_path, content)?;
-        Ok(())
+        write_atomic(&config_path, content.as_bytes())
     }
 
     /// 按 `(provider, 模型名)` 设置默认模型；返回该模型是否在 provider 缓存中。
@@ -667,9 +702,7 @@ impl AppConfig {
         } else {
             self.providers
                 .iter()
-                .find(|entry| {
-                    entry.id == provider && entry.models.iter().any(|m| m.id == model_id)
-                })
+                .find(|entry| entry.id == provider && entry.models.iter().any(|m| m.id == model_id))
                 .map(|entry| entry.id.clone())
         };
         match resolved {
@@ -689,6 +722,51 @@ impl AppConfig {
 mod tests {
     use super::{AppConfig, ProviderConfig};
     use agent_llm::catalog::ClientKind;
+
+    #[test]
+    fn save_writes_config_atomically_without_leftover_temp_files() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut config = AppConfig {
+            config_dir: Some(dir.path().to_path_buf()),
+            ..AppConfig::default()
+        };
+        config.enabled_tools = vec!["read".to_string()];
+        config.save().expect("save config");
+
+        let loaded = AppConfig::load_from(dir.path()).expect("reload config");
+        assert_eq!(loaded.enabled_tools, vec!["read".to_string()]);
+        let names: Vec<String> = std::fs::read_dir(dir.path())
+            .expect("read config dir")
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| name != "config.json")
+            .collect();
+        assert!(names.is_empty(), "临时文件必须清理: {names:?}");
+    }
+
+    #[test]
+    fn save_failure_cleans_temp_and_preserves_existing_target() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        // 目标路径被同名目录占用，rename 必失败；用目录模拟不可覆盖的旧目标。
+        let target = dir.path().join("config.json");
+        std::fs::create_dir(&target).expect("create blocking directory");
+        let config = AppConfig {
+            config_dir: Some(dir.path().to_path_buf()),
+            ..AppConfig::default()
+        };
+        assert!(config.save().is_err(), "rename 到目录必须失败");
+        assert!(target.is_dir(), "失败时不得破坏已存在的目标");
+        let leftovers: Vec<String> = std::fs::read_dir(dir.path())
+            .expect("read config dir")
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.starts_with('.'))
+            .collect();
+        assert!(
+            leftovers.is_empty(),
+            "失败后临时文件必须清理: {leftovers:?}"
+        );
+    }
 
     #[test]
     fn opencode_go_url_resolves_to_native_client() {
@@ -730,7 +808,8 @@ mod tests {
             "intent_routing": { "enabled": true }
         }"#;
 
-        let config: AppConfig = serde_json::from_str(json).expect("含已退役 intent 段的旧配置必须能加载");
+        let config: AppConfig =
+            serde_json::from_str(json).expect("含已退役 intent 段的旧配置必须能加载");
         assert!(config.default_model.is_none());
     }
 
@@ -799,13 +878,19 @@ mod tests {
         config.schema_version = 4;
 
         assert!(config.migrate_project_overview_tool());
-        assert!(config.enabled_tools.contains(&"project_overview".to_string()));
+        assert!(config
+            .enabled_tools
+            .contains(&"project_overview".to_string()));
         assert_eq!(config.schema_version, 5);
 
         // 幂等：v5 后再跑不再追加，用户关掉也不会被重新打开。
-        config.enabled_tools.retain(|name| name != "project_overview");
+        config
+            .enabled_tools
+            .retain(|name| name != "project_overview");
         assert!(!config.migrate_project_overview_tool());
-        assert!(!config.enabled_tools.contains(&"project_overview".to_string()));
+        assert!(!config
+            .enabled_tools
+            .contains(&"project_overview".to_string()));
         assert_eq!(config.schema_version, 5);
     }
 
@@ -831,7 +916,9 @@ mod tests {
     #[test]
     fn default_config_enables_project_overview_at_schema_v5() {
         let config = AppConfig::default();
-        assert!(config.enabled_tools.contains(&"project_overview".to_string()));
+        assert!(config
+            .enabled_tools
+            .contains(&"project_overview".to_string()));
         assert_eq!(config.schema_version, 5);
     }
 }
@@ -868,8 +955,7 @@ mod decouple_tests {
 
     #[test]
     fn migration_is_idempotent() {
-        let json =
-            r#"{"models":[],"providers":[],"default_model":null,"enabled_tools":[],"schema_version":3,"intent":{}}"#;
+        let json = r#"{"models":[],"providers":[],"default_model":null,"enabled_tools":[],"schema_version":3,"intent":{}}"#;
         let mut cfg: AppConfig = serde_json::from_str(json).expect("v3 loads");
         cfg.migrate_config();
         assert_eq!(cfg.schema_version, 3);

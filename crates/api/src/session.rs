@@ -15,10 +15,6 @@ use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use agent_engine::fast_loop::{SegmentEnd, StreamEvent, ToolLoop};
-use agent_engine::agents_catalog::agent_def::{AgentCatalog, AgentDef};
-use agent_engine::tools::subagent::SubagentBrief;
-use agent_engine::orchestrator::plan_types::ExecutionLogEntry;
 use crate::state::AppState;
 use crate::turn_harness::{
     build_continuation_briefing, next_segment_messages, HarnessBudget, HarnessDecision,
@@ -30,6 +26,10 @@ use agent_core::error::{AppError, Result};
 use agent_core::ipc::{StreamChunk, ToolCallEvent};
 use agent_core::llm_trace::TraceCtx;
 use agent_core::task_mode::TaskMode;
+use agent_engine::agents_catalog::agent_def::{AgentCatalog, AgentDef};
+use agent_engine::fast_loop::{SegmentEnd, StreamEvent, ToolLoop};
+use agent_engine::orchestrator::plan_types::ExecutionLogEntry;
+use agent_engine::tools::subagent::SubagentBrief;
 use agent_features::persona::{PersonaInfo, PersonaResolution};
 use agent_features::workspace::git::{GitIntegration, MergeOutcome};
 use rig::completion::Message;
@@ -198,7 +198,9 @@ pub(crate) async fn settle_stale_turn(state: &AppState, session_id: &str) -> Opt
     /// 超过这个空闲时长就视为残留；正常执行中的回合会不断产生日志。
     const MAX_IDLE: std::time::Duration = std::time::Duration::from_secs(15 * 60);
 
-    let turn_id = state.turn_logs.stale_turn_for_session(session_id, MAX_IDLE)?;
+    let turn_id = state
+        .turn_logs
+        .stale_turn_for_session(session_id, MAX_IDLE)?;
     log_turn(
         state,
         Some(&turn_id),
@@ -437,7 +439,9 @@ struct BranchMergedPayload<'a> {
 
 /// 归档 Git 阶段的结果（同步阶段内创建并释放 git 句柄，不跨 await 持有）。
 enum ArchiveGitStep {
-    Conflict { paths: Vec<String> },
+    Conflict {
+        paths: Vec<String>,
+    },
     NothingToMerge,
     Merged {
         merge_commit: String,
@@ -487,7 +491,9 @@ fn prepare_archive_git(
     }
 
     // 3) 判断会话分支是否确有新提交。
-    let worktree_head = worktree_git.head()?.unwrap_or_else(|| base_commit.to_string());
+    let worktree_head = worktree_git
+        .head()?
+        .unwrap_or_else(|| base_commit.to_string());
     let worktree_changes = if worktree_git.is_repo() {
         worktree_git
             .changed_paths_between(base_commit, &worktree_head)
@@ -556,6 +562,18 @@ fn cleanup_archive_git(
     main_git.delete_branch(branch)
 }
 
+/// 在阻塞线程池清理归档后的 worktree 与分支。
+async fn cleanup_archive_git_blocking(
+    project_root: std::path::PathBuf,
+    worktree_path: std::path::PathBuf,
+    branch: String,
+) -> Result<()> {
+    crate::blocking::run_blocking(move || {
+        cleanup_archive_git(&project_root, &worktree_path, &branch)
+    })
+    .await
+}
+
 /// 发出 `branch_merged` 事件并通知概况服务记录变更信号。
 fn record_branch_merged(
     state: &AppState,
@@ -589,12 +607,11 @@ fn record_branch_merged(
         changed_paths.join(", ")
     );
     let signal = agent_core::util::truncate_chars(&raw_signal, 500).to_string();
-    if let Err(error) = state.overview.on_branch_merged(
-        project_root,
-        target_branch,
-        source_branch,
-        Some(signal),
-    ) {
+    if let Err(error) =
+        state
+            .overview
+            .on_branch_merged(project_root, target_branch, source_branch, Some(signal))
+    {
         log::warn!("failed to record branch merge in overview: {error}");
     }
 }
@@ -609,11 +626,14 @@ pub async fn archive_session(
     id: String,
     commit_message: Option<String>,
 ) -> Result<ArchiveOutcome> {
-    let session = {
-        let db = state.db.lock().await;
-        db.get_session(&id)?
-            .ok_or_else(|| AppError::NotFound(format!("Session not found: {id}")))?
-    };
+    let session = crate::blocking::run_db(&state.db, {
+        let lookup_id = id.clone();
+        move |db| {
+            db.get_session(&lookup_id)?
+                .ok_or_else(|| AppError::NotFound(format!("Session not found: {lookup_id}")))
+        }
+    })
+    .await?;
     if session.archived {
         return Err(AppError::InvalidInput(
             "session already archived".to_string(),
@@ -623,39 +643,59 @@ pub async fn archive_session(
     let (Some(worktree_string), Some(branch)) =
         (session.worktree_path.clone(), session.branch.clone())
     else {
-        let db = state.db.lock().await;
-        db.set_session_archived(&id, true)?;
+        crate::blocking::run_db(&state.db, {
+            let id = id.clone();
+            move |db| db.set_session_archived(&id, true)
+        })
+        .await?;
         return Ok(ArchiveOutcome::Legacy { archived: true });
     };
-    let base_branch = session.base_branch.clone().ok_or_else(|| {
-        AppError::Workspace("cannot resolve base branch".to_string())
-    })?;
-    let base_commit = session.base_commit.clone().ok_or_else(|| {
-        AppError::Workspace("cannot resolve base commit".to_string())
-    })?;
-    let project_id = session.project_id.clone().ok_or_else(|| {
-        AppError::Workspace("session has no project".to_string())
-    })?;
-    let project_root = {
-        let db = state.db.lock().await;
-        let project = db
-            .get_project(&project_id)?
-            .ok_or_else(|| AppError::NotFound(format!("Project not found: {project_id}")))?;
-        std::path::PathBuf::from(&project.path)
-    };
+    let base_branch = session
+        .base_branch
+        .clone()
+        .ok_or_else(|| AppError::Workspace("cannot resolve base branch".to_string()))?;
+    let base_commit = session
+        .base_commit
+        .clone()
+        .ok_or_else(|| AppError::Workspace("cannot resolve base commit".to_string()))?;
+    let project_id = session
+        .project_id
+        .clone()
+        .ok_or_else(|| AppError::Workspace("session has no project".to_string()))?;
+    let project_root = crate::blocking::run_db(&state.db, {
+        let project_id = project_id.clone();
+        move |db| {
+            db.get_project(&project_id)?
+                .map(|project| std::path::PathBuf::from(&project.path))
+                .ok_or_else(|| AppError::NotFound(format!("Project not found: {project_id}")))
+        }
+    })
+    .await?;
 
     let worktree_path = std::path::PathBuf::from(&worktree_string);
 
-    let step = prepare_archive_git(
-        &project_root,
-        &worktree_path,
-        &branch,
-        &base_branch,
-        &base_commit,
-        &session.title,
-        &session.id,
-        commit_message,
-    )?;
+    let step = {
+        let project_root = project_root.clone();
+        let worktree_path = worktree_path.clone();
+        let branch = branch.clone();
+        let base_branch = base_branch.clone();
+        let base_commit = base_commit.clone();
+        let title = session.title.clone();
+        let session_id = session.id.clone();
+        crate::blocking::run_blocking(move || {
+            prepare_archive_git(
+                &project_root,
+                &worktree_path,
+                &branch,
+                &base_branch,
+                &base_commit,
+                &title,
+                &session_id,
+                commit_message,
+            )
+        })
+        .await?
+    };
 
     match step {
         ArchiveGitStep::Conflict { paths } => Ok(ArchiveOutcome::Conflict {
@@ -664,9 +704,17 @@ pub async fn archive_session(
                 .to_string(),
         }),
         ArchiveGitStep::NothingToMerge => {
-            cleanup_archive_git(&project_root, &worktree_path, &branch)?;
-            let db = state.db.lock().await;
-            db.set_session_archived(&id, true)?;
+            cleanup_archive_git_blocking(
+                project_root.clone(),
+                worktree_path.clone(),
+                branch.clone(),
+            )
+            .await?;
+            crate::blocking::run_db(&state.db, {
+                let id = id.clone();
+                move |db| db.set_session_archived(&id, true)
+            })
+            .await?;
             Ok(ArchiveOutcome::NothingToMerge {
                 target_branch: base_branch,
             })
@@ -685,9 +733,17 @@ pub async fn archive_session(
                 &merge_commit,
                 &changed_paths,
             );
-            cleanup_archive_git(&project_root, &worktree_path, &branch)?;
-            let db = state.db.lock().await;
-            db.set_session_archived(&id, true)?;
+            cleanup_archive_git_blocking(
+                project_root.clone(),
+                worktree_path.clone(),
+                branch.clone(),
+            )
+            .await?;
+            crate::blocking::run_db(&state.db, {
+                let id = id.clone();
+                move |db| db.set_session_archived(&id, true)
+            })
+            .await?;
             if fast_forward {
                 Ok(ArchiveOutcome::FastForwarded {
                     target_branch: base_branch,
@@ -742,13 +798,18 @@ pub struct SessionDeleteRisk {
 
 /// 读取删除会话前需要确认的风险：worktree 未提交改动与未合并提交数。
 pub async fn session_delete_risk(state: &AppState, id: &str) -> Result<SessionDeleteRisk> {
-    let session = {
-        let db = state.db.lock().await;
-        db.get_session(id)?
-            .ok_or_else(|| AppError::NotFound(format!("Session not found: {id}")))?
-    };
-    let (dirty_files, unmerged_commits, has_worktree) =
-        crate::project::session_worktree_parts(&session)?;
+    let session = crate::blocking::run_db(&state.db, {
+        let lookup_id = id.to_string();
+        move |db| {
+            db.get_session(&lookup_id)?
+                .ok_or_else(|| AppError::NotFound(format!("Session not found: {lookup_id}")))
+        }
+    })
+    .await?;
+    let (dirty_files, unmerged_commits, has_worktree) = crate::blocking::run_blocking(move || {
+        crate::project::session_worktree_parts(&session)
+    })
+    .await?;
     Ok(SessionDeleteRisk {
         dirty_files,
         unmerged_commits,
@@ -760,15 +821,20 @@ pub async fn session_delete_risk(state: &AppState, id: &str) -> Result<SessionDe
 ///
 /// 删除前清理会话 worktree（失败时退回直接删目录）与分支。
 pub async fn delete_session(state: &AppState, id: String, force: bool) -> Result<()> {
-    let session = {
-        let db = state.db.lock().await;
-        db.get_session(&id)?
-    };
+    let session = crate::blocking::run_db(&state.db, {
+        let lookup_id = id.clone();
+        move |db| db.get_session(&lookup_id)
+    })
+    .await?;
     let Some(session) = session else {
         return Ok(());
     };
 
-    let (dirty_files, unmerged_commits, _) = crate::project::session_worktree_parts(&session)?;
+    let risk_session = session.clone();
+    let (dirty_files, unmerged_commits, _) = crate::blocking::run_blocking(move || {
+        crate::project::session_worktree_parts(&risk_session)
+    })
+    .await?;
     if (!dirty_files.is_empty() || unmerged_commits > 0) && !force {
         return Err(AppError::InvalidInput(
             "session has uncommitted changes or unmerged commits; confirmation required"
@@ -777,40 +843,46 @@ pub async fn delete_session(state: &AppState, id: String, force: bool) -> Result
     }
 
     if let (Some(worktree), Some(branch), Some(project_id)) = (
-        session.worktree_path.as_deref(),
-        session.branch.as_deref(),
-        session.project_id.as_deref(),
+        session.worktree_path.clone(),
+        session.branch.clone(),
+        session.project_id.clone(),
     ) {
-        let project_root = {
-            let db = state.db.lock().await;
-            db.get_project(project_id)?
-                .map(|project| std::path::PathBuf::from(project.path))
-        };
+        let project_root = crate::blocking::run_db(&state.db, {
+            let project_id = project_id.clone();
+            move |db| {
+                Ok(db
+                    .get_project(&project_id)?
+                    .map(|project| std::path::PathBuf::from(&project.path)))
+            }
+        })
+        .await?;
         if let Some(project_root) = project_root {
-            let git = GitIntegration::open(&project_root)?;
-            let path = std::path::PathBuf::from(worktree);
-            if path.exists() {
-                if let Err(error) = git.remove_worktree(&path) {
-                    log::warn!(
-                        "failed to remove worktree '{}': {}; falling back to directory removal",
-                        path.display(),
-                        error
-                    );
-                    if let Err(fs_error) = std::fs::remove_dir_all(&path) {
+            crate::blocking::run_blocking(move || -> Result<()> {
+                let git = GitIntegration::open(&project_root)?;
+                let path = std::path::PathBuf::from(worktree);
+                if path.exists() {
+                    if let Err(error) = git.remove_worktree(&path) {
                         log::warn!(
-                            "failed to remove worktree directory '{}': {}",
+                            "failed to remove worktree '{}': {}; falling back to directory removal",
                             path.display(),
-                            fs_error
+                            error
                         );
+                        if let Err(fs_error) = std::fs::remove_dir_all(&path) {
+                            log::warn!(
+                                "failed to remove worktree directory '{}': {}",
+                                path.display(),
+                                fs_error
+                            );
+                        }
                     }
                 }
-            }
-            git.delete_branch(branch)?;
+                git.delete_branch(&branch)
+            })
+            .await?;
         }
     }
 
-    let db = state.db.lock().await;
-    db.delete_session(&id)
+    crate::blocking::run_db(&state.db, move |db| db.delete_session(&id)).await
 }
 
 /// 修改会话标题（会同时把 `title_source` 标记为手动）。
@@ -1209,7 +1281,6 @@ pub(crate) struct PreparedTurn {
     pub prompt_catalog: Arc<agent_core::prompts::PromptCatalog>,
 }
 
-
 /// 记录一条回合日志；`turn_id` 缺失时静默跳过。
 pub(crate) fn log_turn(
     state: &AppState,
@@ -1316,7 +1387,8 @@ async fn prepare_turn_with_inputs(
         }
         _ => None,
     };
-    let session_system_prompt = append_skill_appendix(&session_system_prompt, rendered_skills.as_deref());
+    let session_system_prompt =
+        append_skill_appendix(&session_system_prompt, rendered_skills.as_deref());
 
     // 子代理不解析人设：提示词只来自 agent 定义与任务协议。
     let (persona_block, persona_model, persona_name) = if is_subagent {
@@ -1477,7 +1549,11 @@ fn resolve_system_prompt(
         .as_ref()
         .filter(|s| !s.is_empty())
         .cloned()
-        .unwrap_or_else(|| catalog.get(agent_core::prompts::ids::SESSION_DEFAULT).to_string())
+        .unwrap_or_else(|| {
+            catalog
+                .get(agent_core::prompts::ids::SESSION_DEFAULT)
+                .to_string()
+        })
 }
 
 /// 解析本轮生效的人设。
@@ -1543,10 +1619,8 @@ fn resolve_subagent_setup(
         .ok_or_else(|| AppError::Execution(format!("unknown subagent '{agent_id}'")))?;
 
     // 简报缺失或损坏时回退为当轮内容，不阻断执行。
-    let brief = session
-        .subagent_brief
-        .as_deref()
-        .and_then(|raw| match serde_json::from_str::<SubagentBrief>(raw) {
+    let brief = session.subagent_brief.as_deref().and_then(|raw| {
+        match serde_json::from_str::<SubagentBrief>(raw) {
             Ok(brief) => Some(brief),
             Err(error) => {
                 log::warn!(
@@ -1555,7 +1629,8 @@ fn resolve_subagent_setup(
                 );
                 None
             }
-        });
+        }
+    });
     let brief_source = match brief.as_ref().map(|brief| brief.goal.trim()) {
         Some(goal) if !goal.is_empty() => "brief",
         _ => "prompt_fallback",
@@ -1780,7 +1855,10 @@ fn intersect_ceiling(ceiling: Option<Vec<String>>, allowed: &[String]) -> Option
 /// 仅决定哪些工具免确认，未勾选的工具仍可用，执行前需用户确认。
 ///
 /// 子会话的 `agent.tools` 是硬边界，只能收紧不能放宽。
-fn resolve_allowed_tools(session: &DbSession, catalog: Option<&AgentCatalog>) -> Option<Vec<String>> {
+fn resolve_allowed_tools(
+    session: &DbSession,
+    catalog: Option<&AgentCatalog>,
+) -> Option<Vec<String>> {
     let ceiling = session_enabled_tools(session);
 
     if session.kind == "subagent" {
@@ -1842,7 +1920,11 @@ fn fast_reasoning_scaffold(
     if content.chars().count() < FAST_SCAFFOLD_MIN_CHARS {
         return None;
     }
-    Some(catalog.get(agent_core::prompts::ids::SESSION_SCAFFOLD).to_string())
+    Some(
+        catalog
+            .get(agent_core::prompts::ids::SESSION_SCAFFOLD)
+            .to_string(),
+    )
 }
 
 /// 组装 fast 路径消息：系统提示词、人设、推理脚手架、记忆、历史。
@@ -2043,8 +2125,12 @@ fn task_tool_entries(
     ));
     let session_id = turn.session.id.clone();
     let turn_state = Arc::new(match mode {
-        TaskMode::Auto => agent_engine::tools::task::TaskTurn::new(session_id.clone(), store.clone()),
-        pinned => agent_engine::tools::task::TaskTurn::pinned(session_id.clone(), pinned, store.clone()),
+        TaskMode::Auto => {
+            agent_engine::tools::task::TaskTurn::new(session_id.clone(), store.clone())
+        }
+        pinned => {
+            agent_engine::tools::task::TaskTurn::pinned(session_id.clone(), pinned, store.clone())
+        }
     });
     let max_iterations = per_segment_turns.clamp(1, 100);
     let (_, policy) = subagent_run_config(state, turn);
@@ -2539,7 +2625,8 @@ async fn execute_harness_streaming(
 
     loop {
         let segment_turns = tracker.next_segment_turns().clamp(1, 100);
-        let (agent, effective_turns) = build_tool_loop(state, turn, segment_turns, budget.total_turns);
+        let (agent, effective_turns) =
+            build_tool_loop(state, turn, segment_turns, budget.total_turns);
         let outcome = match agent
             .run_stream(
                 &turn.model_id,
@@ -2588,8 +2675,7 @@ async fn execute_harness_streaming(
                 emit_phase(app_handle, &turn.session.id, "thinking");
             }
             HarnessDecision::Finish { text, completed } => {
-                let (final_text, tail) =
-                    compose_finish_content(&outcome.text, &text, completed);
+                let (final_text, tail) = compose_finish_content(&outcome.text, &text, completed);
                 // 流式已输出本段正文；未完成收尾只补发提示，避免重复正文。
                 if !tail.is_empty() {
                     emit_content(app_handle, &turn.session.id, tail);
@@ -2620,7 +2706,8 @@ async fn execute_harness_non_streaming(state: &AppState, turn: &PreparedTurn) ->
 
     loop {
         let segment_turns = tracker.next_segment_turns().clamp(1, 100);
-        let (agent, effective_turns) = build_tool_loop(state, turn, segment_turns, budget.total_turns);
+        let (agent, effective_turns) =
+            build_tool_loop(state, turn, segment_turns, budget.total_turns);
         let outcome = match agent
             .run_stream(
                 &turn.model_id,
@@ -2631,9 +2718,7 @@ async fn execute_harness_non_streaming(state: &AppState, turn: &PreparedTurn) ->
             )
             .await
         {
-            Ok(stream) => {
-                consume_segment_stream(state, None, turn, stream, effective_turns).await
-            }
+            Ok(stream) => consume_segment_stream(state, None, turn, stream, effective_turns).await,
             Err(error) => {
                 log::error!("turn harness stream start failed: {}", error);
                 failed_outcome(&error)
@@ -2655,8 +2740,7 @@ async fn execute_harness_non_streaming(state: &AppState, turn: &PreparedTurn) ->
                 append_briefing(&mut messages, &outcome.text, &briefing);
             }
             HarnessDecision::Finish { text, completed } => {
-                let (final_text, _) =
-                    compose_finish_content(&outcome.text, &text, completed);
+                let (final_text, _) = compose_finish_content(&outcome.text, &text, completed);
                 return Ok(final_text);
             }
             HarnessDecision::Abort { error } => {
@@ -2666,7 +2750,6 @@ async fn execute_harness_non_streaming(state: &AppState, turn: &PreparedTurn) ->
         }
     }
 }
-
 
 /// 合并本段正文与收尾提示，返回（最终内容，需额外补发给流的尾部）。
 ///
@@ -2841,7 +2924,6 @@ fn emit_done(app_handle: &Ui, session_id: &str, content: String, phase: &str) {
     );
 }
 
-
 // ── 零散共享辅助 ──────────────────────────────────────────────────────────
 
 /// 从人设解析结果中取出人设本体；未命中时返回 `None`。
@@ -2911,18 +2993,15 @@ mod tests {
     #[test]
     fn compose_finish_content_keeps_segment_text_and_only_emits_notice() {
         let notice = "本次执行已达到步数上限，任务尚未完成。可回复「继续」接着处理。";
-        let (final_text, tail) =
-            compose_finish_content("最后一段正文", notice, false);
+        let (final_text, tail) = compose_finish_content("最后一段正文", notice, false);
         assert_eq!(final_text, format!("最后一段正文\n\n{notice}"));
         assert_eq!(tail, notice);
 
-        let (final_text, tail) =
-            compose_finish_content("", notice, false);
+        let (final_text, tail) = compose_finish_content("", notice, false);
         assert_eq!(final_text, notice);
         assert_eq!(tail, notice);
 
-        let (final_text, tail) =
-            compose_finish_content("最终回答", "最终回答", true);
+        let (final_text, tail) = compose_finish_content("最终回答", "最终回答", true);
         assert_eq!(final_text, "最终回答");
         assert!(tail.is_empty());
     }
@@ -2956,7 +3035,12 @@ mod tests {
         let default = model_ref("d", "4");
 
         assert_eq!(
-            resolve_model_ref(Some(&override_), Some(&persona), Some(&session), Some(&default)),
+            resolve_model_ref(
+                Some(&override_),
+                Some(&persona),
+                Some(&session),
+                Some(&default)
+            ),
             Some(override_)
         );
         assert_eq!(
@@ -3012,7 +3096,6 @@ mod tests {
         }
         assert_eq!(emitted[3].3["done"], true);
     }
-
 
     #[test]
     fn intersect_ceiling_keeps_only_role_tools() {
@@ -3182,9 +3265,18 @@ mod tests {
             AgentCatalog::from_defs(vec![reviewer_def(None, cap, "", None, None)])
         };
 
-        assert_eq!(subagent_turn_budget(10, &session, Some(&with_cap(None))), 10);
-        assert_eq!(subagent_turn_budget(10, &session, Some(&with_cap(Some(3)))), 3);
-        assert_eq!(subagent_turn_budget(2, &session, Some(&with_cap(Some(9)))), 2);
+        assert_eq!(
+            subagent_turn_budget(10, &session, Some(&with_cap(None))),
+            10
+        );
+        assert_eq!(
+            subagent_turn_budget(10, &session, Some(&with_cap(Some(3)))),
+            3
+        );
+        assert_eq!(
+            subagent_turn_budget(2, &session, Some(&with_cap(Some(9)))),
+            2
+        );
         assert_eq!(
             subagent_turn_budget(10, &session, Some(&with_cap(Some(0)))),
             1,
@@ -3373,9 +3465,7 @@ mod tests {
     fn fast_scaffold_injected_only_for_long_message() {
         let catalog = agent_core::prompts::builtin_catalog();
         assert!(fast_reasoning_scaffold(&catalog, "短消息").is_none());
-        assert!(
-            fast_reasoning_scaffold(&catalog, &"a".repeat(FAST_SCAFFOLD_MIN_CHARS)).is_some()
-        );
+        assert!(fast_reasoning_scaffold(&catalog, &"a".repeat(FAST_SCAFFOLD_MIN_CHARS)).is_some());
     }
 
     /// 待办解析：从会话任务状态载荷中取出 pending/in_progress 项。
@@ -3513,10 +3603,8 @@ mod tests {
         async fn run(
             &self,
             _plan: agent_engine::tools::task_executor::TaskPlan,
-        ) -> std::result::Result<
-            agent_engine::tools::task_executor::TaskRunOutcome,
-            String,
-        > {
+        ) -> std::result::Result<agent_engine::tools::task_executor::TaskRunOutcome, String>
+        {
             Err("runner should not be invoked".to_string())
         }
     }
@@ -3551,7 +3639,8 @@ mod tests {
         );
 
         let dag_turn = task_test_turn(&state, "dag");
-        let dag_entries = task_tool_entries(&state, &dag_turn, 10, 200).expect("dag 应注入 plan_dag");
+        let dag_entries =
+            task_tool_entries(&state, &dag_turn, 10, 200).expect("dag 应注入 plan_dag");
         let dag_names: Vec<String> = dag_entries.iter().map(|entry| entry.name()).collect();
         assert_eq!(
             dag_names,
@@ -3617,8 +3706,10 @@ mod tests {
     #[tokio::test]
     async fn dag_and_todo_share_turn_lock() {
         let store = Arc::new(RecordingTaskStore::default());
-        let turn_state =
-            Arc::new(agent_engine::tools::task::TaskTurn::new("session-1", store.clone()));
+        let turn_state = Arc::new(agent_engine::tools::task::TaskTurn::new(
+            "session-1",
+            store.clone(),
+        ));
         let runner: Arc<dyn agent_engine::tools::task_executor::TaskExecutor> =
             Arc::new(NeverDagRunner);
         // todo 不注入执行器：本测试只验证两工具共享模式锁。

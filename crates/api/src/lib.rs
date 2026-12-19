@@ -5,6 +5,7 @@
 //! 本 crate 及其依赖都不认识 Tauri。
 
 pub mod agents;
+pub mod blocking;
 pub mod bootstrap;
 pub mod clarification;
 pub mod config;
@@ -23,12 +24,12 @@ pub mod provider;
 pub mod provider_fetch;
 pub mod session;
 pub mod settings;
-pub mod task_protocol;
-pub mod task_runtime;
-pub mod todo_runner;
 pub mod skills;
 pub mod state;
 pub mod subagent_runner;
+pub mod task_protocol;
+pub mod task_runtime;
+pub mod todo_runner;
 pub mod tool;
 pub mod toolchain;
 pub mod turn_harness;

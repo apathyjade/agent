@@ -3,9 +3,53 @@
 //! 前端通过 RPC 回复一次澄清请求，本入口把结果路由回进程内的
 //! [`ClarificationBroker`]。只依赖 broker 而不是整个 `AppState`，便于单测。
 
+use serde::Serialize;
+
 use agent_core::clarify::{ClarificationOutcome, ClarificationRequestEvent};
 use agent_core::error::{AppError, Result};
 use agent_engine::clarify::ClarificationBroker;
+
+use crate::state::AppState;
+
+/// 待答澄清的查询结果，字段与既有 `clarification.get_pending` 返回形状一致。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PendingClarification {
+    pub question: String,
+    pub round: u32,
+    pub max_rounds: u32,
+}
+
+/// 读取会话最近一条仍在澄清中的记录并提取最近一次提问。
+///
+/// 没有待答记录时返回 `Ok(None)`；数据库读取在阻塞线程池执行。
+pub async fn get_pending(
+    state: &AppState,
+    session_id: &str,
+) -> Result<Option<PendingClarification>> {
+    let session = crate::blocking::run_db(&state.db, {
+        let session_id = session_id.to_string();
+        move |db| db.latest_pending_clarification(&session_id)
+    })
+    .await?;
+    let Some(session) = session else {
+        return Ok(None);
+    };
+    let question = serde_json::from_str::<Vec<serde_json::Value>>(&session.answers_json)
+        .ok()
+        .and_then(|entries| {
+            entries
+                .last()
+                .and_then(|entry| entry.get("question"))
+                .and_then(|value| value.as_str())
+                .map(str::to_string)
+        })
+        .unwrap_or_default();
+    Ok(Some(PendingClarification {
+        question,
+        round: session.round,
+        max_rounds: session.max_rounds,
+    }))
+}
 
 /// 列出某会话下尚未回答的澄清请求，供前端刷新/重连后重放。
 pub fn list_pending(

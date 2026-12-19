@@ -41,10 +41,19 @@ impl Database {
         }
 
         let conn = Connection::open(&db_path)?;
+        Self::configure_connection(&conn)?;
         Self::init_tables(&conn)?;
         Self::migrate_tables(&conn)?;
 
         Ok(Self { conn })
+    }
+
+    /// 配置连接级 PRAGMA：先设忙等待超时，再开启 WAL，降低并发写时出现
+    /// `SQLITE_BUSY` 的概率；两者都是连接打开后只需执行一次的状态。
+    fn configure_connection(conn: &Connection) -> Result<()> {
+        conn.busy_timeout(std::time::Duration::from_millis(5000))?;
+        conn.pragma_update(None, "journal_mode", "WAL")?;
+        Ok(())
     }
 
     /// 数据库文件的固定位置：`<系统数据目录>/agent/agent.db`。
@@ -62,6 +71,7 @@ impl Database {
     #[cfg(any(test, feature = "test-util"))]
     pub fn new_test() -> Result<Self> {
         let conn = rusqlite::Connection::open_in_memory()?;
+        Self::configure_connection(&conn)?;
         Self::init_tables(&conn)?;
         Self::migrate_tables(&conn)?;
         Ok(Self { conn })
@@ -361,7 +371,8 @@ impl Database {
             return Ok(());
         }
 
-        let new_rows: i64 = conn.query_row("SELECT COUNT(*) FROM sessions", [], |row| row.get(0))?;
+        let new_rows: i64 =
+            conn.query_row("SELECT COUNT(*) FROM sessions", [], |row| row.get(0))?;
         if new_rows == 0 {
             conn.execute_batch(
                 "DROP TABLE sessions;
@@ -1219,6 +1230,54 @@ mod tests {
     }
 
     #[test]
+    fn open_at_enables_wal_and_busy_timeout() {
+        let db_path = std::env::temp_dir().join(format!("agent-wal-{}.db", uuid::Uuid::new_v4()));
+        let db = Database::open_at(db_path.clone()).expect("open db");
+        let journal: String = db
+            .conn
+            .query_row("PRAGMA journal_mode", [], |row| row.get(0))
+            .expect("read journal_mode");
+        assert_eq!(journal.to_lowercase(), "wal");
+        let busy_timeout: i64 = db
+            .conn
+            .query_row("PRAGMA busy_timeout", [], |row| row.get(0))
+            .expect("read busy_timeout");
+        assert_eq!(busy_timeout, 5000);
+
+        // 第一个连接持有写锁时，第二个连接应等待而不是立刻返回 SQLITE_BUSY。
+        db.conn
+            .execute_batch("BEGIN IMMEDIATE")
+            .expect("begin write transaction");
+        let writer_path = db_path.clone();
+        let writer = std::thread::spawn(move || {
+            let other = Database::open_at(writer_path).expect("reopen db");
+            other
+                .conn
+                .execute("INSERT INTO settings(key, value) VALUES ('k', 'v')", [])
+                .expect("second writer waits instead of SQLITE_BUSY");
+            other
+        });
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        db.conn.execute_batch("COMMIT").expect("commit");
+        let other = writer.join().expect("writer thread");
+        let value: String = other
+            .conn
+            .query_row(
+                "SELECT value FROM settings WHERE key = 'k'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("written value");
+        assert_eq!(value, "v");
+
+        drop(other);
+        drop(db);
+        for suffix in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{suffix}", db_path.display()));
+        }
+    }
+
+    #[test]
     fn migration_drops_legacy_intent_tables_and_columns_idempotently() {
         let conn = Connection::open_in_memory().unwrap();
         Database::init_tables(&conn).unwrap();
@@ -1391,7 +1450,8 @@ mod tests {
     #[test]
     fn subagent_session_round_trips_parent_and_lists_children() {
         let db = Database::new_test().expect("in-memory db");
-        db.create_session(&mk_session("parent")).expect("create parent");
+        db.create_session(&mk_session("parent"))
+            .expect("create parent");
 
         let child = db
             .create_subagent_session("parent", "reviewer", "审查改动", "model-a", "test", None)
@@ -1403,7 +1463,10 @@ mod tests {
         let children = db.child_sessions("parent").expect("list children");
         assert_eq!(children.len(), 1);
         assert_eq!(children[0].id, child.id);
-        assert!(db.child_sessions(&child.id).expect("no grandchildren").is_empty());
+        assert!(db
+            .child_sessions(&child.id)
+            .expect("no grandchildren")
+            .is_empty());
     }
 
     #[test]
@@ -1412,7 +1475,8 @@ mod tests {
         db.create_session(&mk_session("parent"))
             .expect("create parent");
 
-        let brief = r#"{"goal":"审查","constraints":["只读"],"deliverable":null,"source_intent_id":null}"#;
+        let brief =
+            r#"{"goal":"审查","constraints":["只读"],"deliverable":null,"source_intent_id":null}"#;
         let child = db
             .create_subagent_session(
                 "parent",
@@ -1425,7 +1489,8 @@ mod tests {
             .expect("create child");
         assert_eq!(child.subagent_brief.as_deref(), Some(brief));
 
-        let updated = r#"{"goal":"新目标","constraints":[],"deliverable":null,"source_intent_id":null}"#;
+        let updated =
+            r#"{"goal":"新目标","constraints":[],"deliverable":null,"source_intent_id":null}"#;
         db.update_subagent_brief(&child.id, Some(updated))
             .expect("update brief");
         let loaded = db.get_session(&child.id).expect("get").expect("exists");

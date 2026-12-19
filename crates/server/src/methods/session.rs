@@ -40,12 +40,10 @@ pub async fn list_sessions(state: &AppState, params: &Value) -> Result<Value, Rp
 
 /// 列出某个父会话的全部子会话（含运行状态）。
 pub async fn list_children(state: &AppState, params: &Value) -> Result<Value, RpcError> {
-    let children = agent_api::session::list_child_sessions(
-        state,
-        required_str(params, "session_id")?,
-    )
-    .await
-    .map_err(internal)?;
+    let children =
+        agent_api::session::list_child_sessions(state, required_str(params, "session_id")?)
+            .await
+            .map_err(internal)?;
 
     serde_json::to_value(children).map_err(|error| serialization_failure(&error))
 }
@@ -90,8 +88,7 @@ pub async fn delete_session(state: &AppState, params: &Value) -> Result<Value, R
 pub async fn archive_session(state: &AppState, params: &Value) -> Result<Value, RpcError> {
     let id = required_str(params, "id")?;
     let commit_message = optional_str(params, "commit_message")?;
-    // 归档实现内部跨 await 持有 git2 Repository，返回的 future 不是 Send；
-    // 在独立线程的单线程运行时上执行，避免连接任务的 Send 约束报错。
+    // 阻塞的 git 与数据库阶段已在 api 内通过 spawn_blocking 移出 Tokio worker。
     let outcome = agent_api::session::archive_session(state, id, commit_message)
         .await
         .map_err(internal)?;
@@ -108,10 +105,7 @@ pub async fn session_git_status(state: &AppState, params: &Value) -> Result<Valu
 }
 
 /// 删除会话前的风险预检。
-pub async fn session_delete_preflight(
-    state: &AppState,
-    params: &Value,
-) -> Result<Value, RpcError> {
+pub async fn session_delete_preflight(state: &AppState, params: &Value) -> Result<Value, RpcError> {
     let session_id = required_str(params, "session_id")?;
     let risk = agent_api::session::session_delete_risk(state, &session_id)
         .await
@@ -165,10 +159,7 @@ pub async fn update_session_config(state: &AppState, params: &Value) -> Result<V
 }
 
 /// 修改会话任务模式（auto / todo / dag）。
-pub async fn update_session_task_mode(
-    state: &AppState,
-    params: &Value,
-) -> Result<Value, RpcError> {
+pub async fn update_session_task_mode(state: &AppState, params: &Value) -> Result<Value, RpcError> {
     agent_api::session::update_session_task_mode(
         state,
         required_str(params, "id")?,
@@ -181,12 +172,10 @@ pub async fn update_session_task_mode(
 
 /// 读取会话当前任务状态；没有记录返回 `null`。
 pub async fn get_session_task_state(state: &AppState, params: &Value) -> Result<Value, RpcError> {
-    let task = agent_api::session::get_session_task_state(
-        state,
-        required_str(params, "session_id")?,
-    )
-    .await
-    .map_err(internal)?;
+    let task =
+        agent_api::session::get_session_task_state(state, required_str(params, "session_id")?)
+            .await
+            .map_err(internal)?;
     serde_json::to_value(task).map_err(|error| serialization_failure(&error))
 }
 
