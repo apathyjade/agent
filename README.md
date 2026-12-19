@@ -1,25 +1,26 @@
 # Agent - Cross-platform AI Agent Client
 
-A cross-platform AI agent client built with Rust and Tauri 2.x, supporting multiple LLM backends and extensible tool system.
+A cross-platform AI coding agent desktop built with Rust (Tauri 2.x) and React. The desktop is a thin client connected to a long-running `agent-server` daemon, supporting multiple LLM providers, built-in tools, MCP servers, skills and workflow orchestration.
 
 > 开发文档见 [AGENTS.md](AGENTS.md) 和 [docs/](docs/) 目录。
 
 ## Features
 
-- **Cross-platform**: Windows, macOS, Linux, Android, iOS, Web
-- **Multi-backend LLM**: OpenAI, Anthropic, and extensible provider system
-- **Agent Tools**: Extensible tool system with built-in calculator
-- **Conversation Management**: Persistent storage with SQLite
-- **Modern UI**: React + TypeScript + TailwindCSS
+- **Cross-platform desktop**: Windows / macOS / Linux (Tauri 2.x)
+- **Multi-provider LLM**: OpenAI, Anthropic and other providers through a data-driven provider registry (Rig 0.46)
+- **Agent engine**: multi-turn tool loop, approvals, clarifications, subagents, tests and skills
+- **MCP & tools**: built-in tools (file read/write/edit, grep, shell, etc.) plus external MCP servers and skills
+- **Persistent storage**: SQLite sessions, messages, memory and traces
+- **Modern UI**: React 19 + TypeScript + Vite + antd + TailwindCSS
 
 ## Tech Stack
 
 | Layer | Technology |
 |-------|------------|
 | Framework | Tauri 2.x |
-| Backend | Rust (Tokio, reqwest, rusqlite) |
-| Frontend | React 18 + TypeScript + Vite |
-| Styling | TailwindCSS |
+| Backend | Rust workspace (Tokio, reqwest, rusqlite, Rig 0.46) |
+| Frontend | React 19 + TypeScript + Vite 5 |
+| Styling | TailwindCSS 3 + antd 6 |
 | State | Zustand |
 | Database | SQLite |
 
@@ -27,50 +28,54 @@ A cross-platform AI agent client built with Rust and Tauri 2.x, supporting multi
 
 ```
 agent/
-├── crates/desktop/         # Tauri Rust 后端 + 前端（自包含）
-│   ├── src/
-│   │   ├── agent/          # Agent 执行循环
-│   │   ├── api/            # LLM API 客户端
-│   │   ├── commands/       # IPC 命令
-│   │   ├── db/             # SQLite 存储
-│   │   ├── tools/          # 工具系统
-│   │   └── ...
-│   ├── frontend/           # React 前端
-│   │   ├── src/
-│   │   │   ├── components/     # UI 组件
-│   │   │   ├── store/          # Zustand 状态
-│   │   │   └── ...
-│   │   └── ...
-│   └── Cargo.toml
-├── docs/                   # 项目文档（见 AGENTS.md）
-└── scripts/                # AI 工作流脚本
+├── Cargo.toml                 # Cargo workspace（仅 members = ["crates/*"]）
+├── crates/
+│   ├── core/                  # 基础设施：配置、SQLite 仓储、提示词、通用类型
+│   ├── protocol/              # JSON-RPC 协议与共享消息类型
+│   ├── llm/                   # LLM provider 注册、Rig 适配、工具策略
+│   ├── runtime/               # 运行时与进程管理
+│   ├── agent/                 # agent-engine：工具循环、工具注册表、编排
+│   ├── features/              # 业务特性：工作流、技能、MCP、工作区、记忆
+│   ├── api/                   # 面向 daemon 的业务 API（会话、任务、配置等）
+│   ├── client/                # 轻量协议客户端（依赖 protocol）
+│   ├── server/                # agent-server daemon（JSON-RPC/pipe 服务端）
+│   └── desktop/               # Tauri 桌面壳 + frontend/（React 前端）
+├── docs/                      # 项目文档（见 AGENTS.md）
+├── scripts/                   # AI 工作流脚本（Node .mjs）
+└── Makefile.toml              # cargo make 任务入口
 ```
 
 ## Getting Started
 
 ### Prerequisites
 
-- Rust 1.70+
-- Node.js 18+
-- npm/yarn/pnpm
+- Rust（stable 工具链）
+- Node.js 18+ 与 pnpm
+- [cargo-make](https://github.com/sagiegurari/cargo-make)（`cargo install cargo-make`）
 
 ### Development
 
+统一通过 `cargo make` 执行任务（不要直接调用底层 `cargo` / `pnpm`）：
+
 ```bash
-# Install frontend dependencies
+# 安装前端依赖
 cd crates/desktop/frontend
-npm install
+pnpm install
 
-# Run desktop development
-cd ..
-cargo tauri dev
+# 查看全部任务
+cargo make
 
-# Run Android development
-cargo tauri android dev
+# 启动桌面开发（Vite 端口 1420 + Tauri）
+cargo make tauri-dev
 
-# Run iOS development
-cargo tauri ios dev
+# 生产打包
+cargo make tauri-build
+
+# 本地复现 CI（fmt + clippy + tsc + eslint + vitest + rust 测试 + ui 构建）
+cargo make ci
 ```
+
+其他常用任务：`cargo make rust-test`、`cargo make server-test`、`cargo make ui-test`、`cargo make ui-typecheck`、`cargo make ui-lint`、`cargo make docs-check`、`cargo make board-check`、`cargo make flow-check`。
 
 ### VS Code Debugging
 
@@ -80,36 +85,23 @@ cargo tauri ios dev
 |------|------|
 | `Tauri: Debug (start Vite)` | 启动 Vite → 用 Cargo 构建并调试 Rust 后端（F5 默认） |
 | `Tauri: Debug (Vite already running)` | Vite 已在运行时复用，避免端口 1420 冲突 |
-| `Tauri: Attach to Rust process` | 附加到已运行的进程（例如 `cargo tauri dev` 启动的应用） |
+| `Tauri: Attach to Rust process` | 附加到已运行的进程（例如 `cargo make tauri-dev` 启动的应用） |
 | `Tauri: Debug (MSVC, Windows)` | Windows 下改用 MSVC 调试器（需 C/C++ 扩展） |
 | `UI: Chrome (Vite)` / `UI: Edge (Vite)` | 调试 React 前端 |
 
 Rust 断点直接打在 `crates/desktop/src/**/*.rs`；前端断点打在 `crates/desktop/frontend/src/**/*.ts(x)`。
 调试构建会加载 `http://localhost:1420`（见 `crates/desktop/tauri.conf.json` 的 `devUrl`）。
 
-### Production Build
-
-```bash
-# Desktop
-cargo tauri build
-
-# Android
-cargo tauri android build
-
-# iOS
-cargo tauri ios build
-```
-
 ## Configuration
 
-API keys are stored in `~/.config/agent/config.json` (Linux/macOS) or `%APPDATA%\agent\config.json` (Windows):
+API keys are stored in `~/.config/agent/config.json` (Linux/macOS) or `%APPDATA%\agent\config.json` (Windows)：
 
 ```json
 {
   "providers": {
     "openai": {
       "api_key": "sk-...",
-      "models": ["gpt-4o", "gpt-4-turbo", "gpt-3.5-turbo"]
+      "models": ["gpt-4o", "gpt-4-turbo"]
     },
     "anthropic": {
       "api_key": "sk-ant-...",
@@ -117,26 +109,13 @@ API keys are stored in `~/.config/agent/config.json` (Linux/macOS) or `%APPDATA%
     }
   },
   "default_provider": "openai",
-  "default_model": "gpt-4o",
-  "enabled_tools": ["calculator"]
+  "default_model": "gpt-4o"
 }
 ```
 
 ## Adding Custom Tools
 
-Implement the `Tool` trait:
-
-```rust
-#[async_trait]
-impl Tool for MyTool {
-    fn name(&self) -> &str { "my_tool" }
-    fn description(&self) -> &str { "Description" }
-    fn parameters(&self) -> Value { /* JSON schema */ }
-    async fn execute(&self, input: Value) -> Result<Value> { /* logic */ }
-}
-```
-
-Register in `ToolRegistry::new()`:
+In `crates/agent/src/tools/` implement `Tool` (or prefer `rig-tools` built-ins) and register it in `ToolRegistry::new()`（在 `registry/` 子模块中装配）：
 
 ```rust
 registry.register("my_tool", Arc::new(MyTool::new()), true);
