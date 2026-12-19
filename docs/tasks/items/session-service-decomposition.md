@@ -1,0 +1,9 @@
+---
+type: task
+status: 待办
+req: "[[prd/architecture-optimization]]"
+id: architecture-optimization#9
+---
+# api/session 拆分与 server 业务回流
+
+把 api/session.rs 按回合编排/持久化/流式适配拆分，收敛两条近似 harness 循环与硬编码 fast 路径，移除或实现 unarchive 协议死路径，server 传输层不再锁 DB 解析业务 JSON。
