@@ -131,9 +131,7 @@ async fn malformed_params_return_invalid_params() {
         .await;
     assert_eq!(error_code(&bad_path), -32602);
 
-    let bad_push = server
-        .handle(request("project.git_push", json!({})))
-        .await;
+    let bad_push = server.handle(request("project.git_push", json!({}))).await;
     assert_eq!(error_code(&bad_push), -32602);
 }
 

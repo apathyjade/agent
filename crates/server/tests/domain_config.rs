@@ -214,7 +214,10 @@ async fn malformed_params_return_invalid_params() {
     let server = test_server(dir.path());
 
     let missing = server
-        .handle(request("model.set_default_model", json!({ "provider": "openai" })))
+        .handle(request(
+            "model.set_default_model",
+            json!({ "provider": "openai" }),
+        ))
         .await;
     assert_eq!(error_code(&missing), -32602);
 
