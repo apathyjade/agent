@@ -16,6 +16,7 @@ import { type LifecycleSlice, createLifecycleSlice } from './lifecycleSlice';
 import { type GitSlice, createGitSlice } from './gitSlice';
 import { type PromptSlice, createPromptSlice } from './promptSlice';
 import { type ShellProcessSlice, createShellProcessSlice } from './shellProcessSlice';
+import { type ApprovalSlice, createApprovalSlice } from './approvalSlice';
 
 export type { Toast } from './uiSlice';
 
@@ -41,6 +42,7 @@ export type AppState = UISlice &
   GitSlice &
   PromptSlice &
   ShellProcessSlice &
+  ApprovalSlice &
   StreamSlice & {
     summaries: SessionSummary[];
     fetchSummaries: (sessionId: string) => Promise<void>;
@@ -68,6 +70,7 @@ export const useStore = create<AppState>()((set, get, store) => ({
   ...createGitSlice(set, get, store),
   ...createPromptSlice(set, get, store),
   ...createShellProcessSlice(set, get, store),
+  ...createApprovalSlice(set, get, store),
 
   summaries: [],
 

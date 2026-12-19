@@ -162,6 +162,16 @@ function App() {
     };
   }, []);
 
+  // 审批/澄清监听绑定在应用生命周期，不随聊天页卸载而丢失队列。
+  useEffect(() => {
+    const unlistenApproval = useStore.getState().initApprovalListeners();
+    const unlistenClarification = useStore.getState().initClarificationListeners();
+    return () => {
+      unlistenApproval();
+      unlistenClarification();
+    };
+  }, []);
+
   // 任务清单 / DAG 推送：只接受当前会话的状态，避免串台。
   useEffect(() => {
     const unlisten = listen<{ session_id: string; mode: TaskMode; task: TaskState }>(

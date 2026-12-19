@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ClarificationRequest } from '../../../types';
@@ -51,11 +51,24 @@ async function emit(payload: ClarificationRequest) {
   });
 }
 
+let unlistenClarification: (() => void) | null = null;
+
 beforeEach(() => {
   listeners.length = 0;
   vi.mocked(rpc).mockReset();
   vi.mocked(rpc).mockImplementation(async () => undefined);
-  useStore.setState({ currentSession: null });
+  useStore.setState({
+    currentSession: null,
+    clarificationQueue: [],
+    clarificationSubmitting: false,
+    clarificationSubmitError: null,
+  });
+  unlistenClarification = useStore.getState().initClarificationListeners();
+});
+
+afterEach(() => {
+  unlistenClarification?.();
+  unlistenClarification = null;
 });
 
 function sessionState(id: string) {
@@ -343,5 +356,35 @@ describe('ClarificationBar', () => {
 
     await waitFor(() => expect(screen.queryByTestId('clarification-bar')).toBeNull());
     expect(attempts).toBe(2);
+  });
+
+  it('组件未挂载期间收到请求，挂载后仍可见并可提交', async () => {
+    await emit(request());
+
+    render(<ClarificationBar />);
+    expect(screen.getByTestId('clarification-bar')).toBeTruthy();
+
+    await userEvent.click(screen.getByTestId('clarification-option-question-1-0'));
+    await userEvent.click(screen.getByTestId('clarification-submit'));
+
+    expect(vi.mocked(rpc)).toHaveBeenCalledWith('clarification.respond', {
+      id: 'clarification-1',
+      outcome: {
+        kind: 'answered',
+        answers: [{ question_id: 'question-1', selected: ['方案一'] }],
+      },
+    });
+    await waitFor(() => expect(screen.queryByTestId('clarification-bar')).toBeNull());
+  });
+
+  it('卸载后收到的事件保留并在重新挂载后展示', async () => {
+    const { unmount } = render(<ClarificationBar />);
+    unmount();
+
+    await emit(request());
+    render(<ClarificationBar />);
+
+    expect(screen.getByTestId('clarification-bar')).toBeTruthy();
+    expect(screen.getByText('需要更多信息')).toBeTruthy();
   });
 });

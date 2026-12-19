@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useState } from 'react';
-import { listen } from '@tauri-apps/api/event';
 import { Button, Checkbox, Input, Radio } from 'antd';
 import { MessageCircleQuestion } from 'lucide-react';
 import { rpc } from '../../api/rpc';
@@ -15,46 +14,17 @@ interface QuestionAnswer {
  * 非模态澄清面板。请求按到达顺序排队，用户可继续使用聊天区其它功能。
  */
 export function ClarificationBar() {
-  const [queue, setQueue] = useState<ClarificationRequest[]>([]);
+  const queue = useStore((state) => state.clarificationQueue);
+  const submitting = useStore((state) => state.clarificationSubmitting);
+  const submitError = useStore((state) => state.clarificationSubmitError);
+  const mergeRequests = useStore((state) => state.mergeClarificationRequests);
+  const respondClarification = useStore((state) => state.respondClarification);
+  const clearSubmitError = useStore((state) => state.clearClarificationSubmitError);
   const [answerState, setAnswerState] = useState<{
     requestId: string | null;
     answers: Record<string, QuestionAnswer>;
   }>({ requestId: null, answers: {} });
-  const [submitting, setSubmitting] = useState(false);
-  const [submitError, setSubmitError] = useState<string | null>(null);
   const currentSessionId = useStore((state) => state.currentSession?.id);
-
-  const mergeRequests = useCallback((incoming: ClarificationRequest[]) => {
-    setQueue((current) => {
-      const seen = new Set(current.map((item) => item.id));
-      const fresh = incoming.filter((item) => !seen.has(item.id));
-      return fresh.length > 0 ? [...current, ...fresh] : current;
-    });
-  }, []);
-
-  useEffect(() => {
-    let unlisten: (() => void) | undefined;
-    let disposed = false;
-
-    listen<ClarificationRequest>('clarification_request', (event) => {
-      mergeRequests([event.payload]);
-    })
-      .then((fn) => {
-        if (disposed) {
-          fn();
-        } else {
-          unlisten = fn;
-        }
-      })
-      .catch(() => {
-        // 事件通道不可用时不影响其它功能。
-      });
-
-    return () => {
-      disposed = true;
-      unlisten?.();
-    };
-  }, [mergeRequests]);
 
   // 刷新或切换会话后重放该会话尚未回答的澄清请求，避免面板消失后回合永久挂起。
   useEffect(() => {
@@ -80,8 +50,8 @@ export function ClarificationBar() {
   const currentId = current?.id ?? null;
 
   useEffect(() => {
-    setSubmitError(null);
-  }, [currentId]);
+    clearSubmitError();
+  }, [currentId, clearSubmitError]);
   const answers =
     currentId !== null && answerState.requestId === currentId ? answerState.answers : {};
 
@@ -122,21 +92,9 @@ export function ClarificationBar() {
       if (outcome.kind === 'answered' && !canSubmit) {
         return;
       }
-
-      setSubmitting(true);
-      setSubmitError(null);
-      try {
-        await rpc('clarification.respond', { id: current.id, outcome });
-        setQueue((rest) => rest.slice(1));
-      } catch (err) {
-        // 保留当前请求并显示可重试错误，避免 RPC 失败时丢失请求导致回合挂起。
-        console.error('Failed to respond to clarification:', err);
-        setSubmitError('提交失败，请重试。');
-      } finally {
-        setSubmitting(false);
-      }
+      await respondClarification(outcome);
     },
-    [canSubmit, current, submitting],
+    [canSubmit, current, respondClarification, submitting],
   );
 
   const submitAnswers = () => {

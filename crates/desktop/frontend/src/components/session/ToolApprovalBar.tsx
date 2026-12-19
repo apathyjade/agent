@@ -1,8 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
-import { listen } from '@tauri-apps/api/event';
 import { Button } from 'antd';
 import { ChevronDown, ChevronRight, ShieldAlert } from 'lucide-react';
-import { rpc } from '../../api/rpc';
 import { useStore } from '../../store';
 import type { ToolApprovalRequest } from '../../types';
 
@@ -32,34 +30,11 @@ export function approvalSummary(request: ToolApprovalRequest): string {
  * 逐个确认；没有待确认请求时渲染为空。
  */
 export function ToolApprovalBar() {
-  const [queue, setQueue] = useState<ToolApprovalRequest[]>([]);
-  const [submitting, setSubmitting] = useState(false);
+  const queue = useStore((state) => state.approvalQueue);
+  const submitting = useStore((state) => state.approvalSubmitting);
+  const respondApproval = useStore((state) => state.respondApproval);
   const [showDetails, setShowDetails] = useState(false);
   const currentSessionId = useStore((state) => state.currentSession?.id);
-
-  useEffect(() => {
-    let unlisten: (() => void) | undefined;
-    let disposed = false;
-
-    listen<ToolApprovalRequest>('tool_approval_request', (event) => {
-      setQueue((current) => [...current, event.payload]);
-    })
-      .then((fn) => {
-        if (disposed) {
-          fn();
-        } else {
-          unlisten = fn;
-        }
-      })
-      .catch(() => {
-        // 事件通道不可用时不影响其它功能。
-      });
-
-    return () => {
-      disposed = true;
-      unlisten?.();
-    };
-  }, []);
 
   const current = queue[0];
   const currentId = current?.id ?? null;
@@ -70,23 +45,10 @@ export function ToolApprovalBar() {
   }, [currentId]);
 
   const respond = useCallback(
-    async (approved: boolean) => {
-      if (!current || submitting) {
-        return;
-      }
-      setSubmitting(true);
-      try {
-        // 审批通道在常驻 daemon，必须走 JSON-RPC。
-        await rpc('tool.respond_tool_approval', { id: current.id, approved });
-      } catch (err) {
-        // 请求可能已失效；无论结果如何都收起当前提示，继续下一个。
-        console.error('Failed to respond to tool approval:', err);
-      } finally {
-        setSubmitting(false);
-        setQueue((rest) => rest.slice(1));
-      }
+    (approved: boolean) => {
+      void respondApproval(approved);
     },
-    [current, submitting],
+    [respondApproval],
   );
 
   if (!current) {

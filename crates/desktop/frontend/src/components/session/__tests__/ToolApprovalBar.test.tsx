@@ -1,7 +1,8 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ToolApprovalRequest } from '../../../types';
+import { useStore } from '../../../store';
 
 const { listeners } = vi.hoisted(() => ({
   listeners: [] as Array<(event: { payload: ToolApprovalRequest }) => void>,
@@ -37,9 +38,19 @@ async function emit(payload: ToolApprovalRequest) {
   });
 }
 
+let unlistenApproval: (() => void) | null = null;
+
 beforeEach(() => {
   listeners.length = 0;
-  vi.mocked(rpc).mockClear();
+  vi.mocked(rpc).mockReset();
+  vi.mocked(rpc).mockImplementation(async () => undefined);
+  useStore.setState({ approvalQueue: [], approvalSubmitting: false });
+  unlistenApproval = useStore.getState().initApprovalListeners();
+});
+
+afterEach(() => {
+  unlistenApproval?.();
+  unlistenApproval = null;
 });
 
 describe('approvalSummary', () => {
@@ -117,5 +128,34 @@ describe('ToolApprovalBar', () => {
     await userEvent.click(screen.getByRole('button', { name: '切换参数详情' }));
 
     expect(screen.getByTestId('approval-details').textContent).toContain('cargo make rust-test');
+  });
+
+  it('组件未挂载期间收到请求，挂载后仍可见并可允许', async () => {
+    await emit(request());
+
+    render(<ToolApprovalBar />);
+    expect(screen.getByTestId('tool-approval-bar')).toBeTruthy();
+
+    await userEvent.click(screen.getByRole('button', { name: /允\s*许/ }));
+
+    expect(vi.mocked(rpc)).toHaveBeenCalledWith('tool.respond_tool_approval', {
+      id: 'call-1',
+      approved: true,
+    });
+    await waitFor(() => expect(screen.queryByTestId('tool-approval-bar')).toBeNull());
+  });
+
+  it('响应失败也出队并继续下一条', async () => {
+    vi.mocked(rpc).mockRejectedValueOnce(new Error('rpc failed'));
+    await emit(request({ id: 'call-1' }));
+    await emit(request({ id: 'call-2', arguments: { command: 'npm test' } }));
+
+    render(<ToolApprovalBar />);
+    await userEvent.click(screen.getByRole('button', { name: /允\s*许/ }));
+
+    await waitFor(() =>
+      expect(screen.getByTestId('approval-summary').textContent).toContain('npm test'),
+    );
+    expect(screen.queryByText('还有 1 个请求在排队')).toBeNull();
   });
 });
