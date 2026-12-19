@@ -68,7 +68,10 @@ function formatUptime(seconds: number): string {
 // ── Log Viewer Modal ──
 
 function LogViewerModal({ serverId, serverName }: { serverId: string; serverName: string }) {
-  const { logEntries, logLoading, closeLogViewer, fetchMcpLogs } = useStore();
+  const logEntries = useStore((s) => s.logEntries);
+  const logLoading = useStore((s) => s.logLoading);
+  const closeLogViewer = useStore((s) => s.closeLogViewer);
+  const fetchMcpLogs = useStore((s) => s.fetchMcpLogs);
   const scrollRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -142,33 +145,31 @@ function LogViewerModal({ serverId, serverName }: { serverId: string; serverName
 // ── Main Page ──
 
 export function McpManagerPage() {
-  const {
-    mcpConnections,
-    fetchMcpConnections,
-    addMcpServer,
-    removeMcpServer,
-    connectMcpServer,
-    disconnectMcpServer,
-    mcpLoading,
-    mcpError,
-    addMcpDialogOpen,
-    newMcpName,
-    newMcpCommand,
-    newMcpArgs,
-    setNewMcpName,
-    setNewMcpCommand,
-    setNewMcpArgs,
-    setAddMcpDialogOpen,
-    clearMcpError,
-    updateToolConfig,
-    restartMcpServer,
-    logViewerServerId,
-    logViewerOpen,
-    openLogViewer,
-    mcpRuntimeSuggestion,
-    mcpRuntimeChecking,
-    setCurrentView,
-  } = useStore();
+  const mcpConnections = useStore((s) => s.mcpConnections);
+  const fetchMcpConnections = useStore((s) => s.fetchMcpConnections);
+  const addMcpServer = useStore((s) => s.addMcpServer);
+  const removeMcpServer = useStore((s) => s.removeMcpServer);
+  const connectMcpServer = useStore((s) => s.connectMcpServer);
+  const disconnectMcpServer = useStore((s) => s.disconnectMcpServer);
+  const mcpLoading = useStore((s) => s.mcpLoading);
+  const mcpError = useStore((s) => s.mcpError);
+  const addMcpDialogOpen = useStore((s) => s.addMcpDialogOpen);
+  const newMcpName = useStore((s) => s.newMcpName);
+  const newMcpCommand = useStore((s) => s.newMcpCommand);
+  const newMcpArgs = useStore((s) => s.newMcpArgs);
+  const setNewMcpName = useStore((s) => s.setNewMcpName);
+  const setNewMcpCommand = useStore((s) => s.setNewMcpCommand);
+  const setNewMcpArgs = useStore((s) => s.setNewMcpArgs);
+  const setAddMcpDialogOpen = useStore((s) => s.setAddMcpDialogOpen);
+  const clearMcpError = useStore((s) => s.clearMcpError);
+  const updateToolConfig = useStore((s) => s.updateToolConfig);
+  const restartMcpServer = useStore((s) => s.restartMcpServer);
+  const logViewerServerId = useStore((s) => s.logViewerServerId);
+  const logViewerOpen = useStore((s) => s.logViewerOpen);
+  const openLogViewer = useStore((s) => s.openLogViewer);
+  const mcpRuntimeSuggestion = useStore((s) => s.mcpRuntimeSuggestion);
+  const mcpRuntimeChecking = useStore((s) => s.mcpRuntimeChecking);
+  const setCurrentView = useStore((s) => s.setCurrentView);
 
   const [expandedConnId, setExpandedConnId] = useState<string | null>(null);
 

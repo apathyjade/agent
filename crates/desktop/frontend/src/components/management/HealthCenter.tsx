@@ -50,17 +50,16 @@ function formatBytes(bytes: number): string {
 }
 
 export function HealthCenter() {
-  const {
-    runtimes,
-    versionUpdates,
-    checkUpdates,
-    fetchRuntimes,
-    batchInstalling,
-    batchInstallAll,
-    diskUsage,
-    fetchDiskUsage,
-    diskUsageLoading,
-  } = useStore();
+  const runtimes = useStore((s) => s.runtimes);
+  const versionUpdates = useStore((s) => s.versionUpdates);
+  const checkUpdates = useStore((s) => s.checkUpdates);
+  const fetchRuntimes = useStore((s) => s.fetchRuntimes);
+  const batchInstalling = useStore((s) => s.batchInstalling);
+  const batchInstallAll = useStore((s) => s.batchInstallAll);
+  const diskUsage = useStore((s) => s.diskUsage);
+  const fetchDiskUsage = useStore((s) => s.fetchDiskUsage);
+  const diskUsageLoading = useStore((s) => s.diskUsageLoading);
+  const installRuntime = useStore((s) => s.installRuntime);
   const [loading, setLoading] = useState(false);
   const [selectedUpdates, setSelectedUpdates] = useState<Set<string>>(new Set());
   const selectedCount = selectedUpdates.size;
@@ -235,11 +234,7 @@ export function HealthCenter() {
                     <button
                       onClick={(e) => {
                         e.stopPropagation();
-                        window.dispatchEvent(
-                          new CustomEvent('install-runtime', {
-                            detail: { rt: update.runtime_type, version: update.latest_version },
-                          }),
-                        );
+                        void installRuntime(update.runtime_type, update.latest_version);
                       }}
                       className="flex items-center gap-1 px-3 py-1.5 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-700 hover:to-indigo-700 text-white rounded-lg text-xs transition-all flex-shrink-0"
                     >

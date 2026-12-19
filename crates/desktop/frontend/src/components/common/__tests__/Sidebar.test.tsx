@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { Profiler } from 'react';
+import { act, render, screen } from '@testing-library/react';
 
 vi.mock('../../../api/management', () => ({
   listProjects: vi.fn().mockResolvedValue([]),
@@ -41,5 +42,25 @@ describe('Sidebar', () => {
     expect(screen.getByText('主会话')).toBeTruthy();
     expect(screen.queryByText('子会话')).toBeNull();
     expect(screen.queryByText('[子代理]')).toBeNull();
+  });
+
+  it('流式内容更新不会触发 Sidebar 重渲染', async () => {
+    const onRender = vi.fn();
+    render(
+      <Profiler id="sidebar" onRender={onRender}>
+        <Sidebar />
+      </Profiler>,
+    );
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    onRender.mockClear();
+
+    act(() => {
+      useStore.setState({ streamingContent: '流式片段' });
+    });
+
+    expect(onRender).not.toHaveBeenCalled();
   });
 });

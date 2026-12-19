@@ -1,4 +1,5 @@
 import type { StateCreator } from 'zustand';
+import type { AppState } from './index';
 import type { LifecycleConfig } from '../types';
 import * as api from '../api/tauri';
 
@@ -9,7 +10,7 @@ export interface LifecycleSlice {
   archiveSession: (id: string) => Promise<void>;
 }
 
-export const createLifecycleSlice: StateCreator<any, [], [], LifecycleSlice> = (set, get) => ({
+export const createLifecycleSlice: StateCreator<AppState, [], [], LifecycleSlice> = (set, get) => ({
   lifecycleConfig: {
     auto_title_enabled: true,
     title_model: null,

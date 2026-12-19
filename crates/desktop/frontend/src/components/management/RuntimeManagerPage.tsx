@@ -36,7 +36,8 @@ const RUNTIME_LABELS: Record<RuntimeType, { icon: string; color: string }> = {
 // ── Install Dialog ──
 
 function InstallDialog({ rt: runtimeType, onClose }: { rt: RuntimeType; onClose: () => void }) {
-  const { installRuntime, installingRuntime } = useStore();
+  const installRuntime = useStore((s) => s.installRuntime);
+  const installingRuntime = useStore((s) => s.installingRuntime);
   const [selectedVersion, setSelectedVersion] = useState<string>('');
 
   const handleInstall = () => {
@@ -60,14 +61,12 @@ function InstallDialog({ rt: runtimeType, onClose }: { rt: RuntimeType; onClose:
 
 // ── Install Progress Bar ──
 
-function InstallProgressBar() {
-  const {
-    installProgress,
-    installingRuntime,
-    batchInstalling,
-    clearInstallProgress,
-    fetchRuntimes,
-  } = useStore();
+export function InstallProgressBar() {
+  const installProgress = useStore((s) => s.installProgress);
+  const installingRuntime = useStore((s) => s.installingRuntime);
+  const batchInstalling = useStore((s) => s.batchInstalling);
+  const clearInstallProgress = useStore((s) => s.clearInstallProgress);
+  const fetchRuntimes = useStore((s) => s.fetchRuntimes);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const notifiedRef = useRef(false);
   const [visible, setVisible] = useState(false);
@@ -82,6 +81,8 @@ function InstallProgressBar() {
   }, [installingRuntime, batchInstalling]);
 
   const isDone = installProgress?.progress === 1.0;
+  const progressMessageRef = useRef(installProgress?.message);
+  progressMessageRef.current = installProgress?.message;
   useEffect(() => {
     if (isDone && !batchInstalling) {
       if (
@@ -91,7 +92,7 @@ function InstallProgressBar() {
       ) {
         notifiedRef.current = true;
         new Notification('运行时安装完成', {
-          body: installProgress?.message || '安装完成',
+          body: progressMessageRef.current || '安装完成',
           icon: '/vite.svg',
         });
       }
@@ -104,7 +105,7 @@ function InstallProgressBar() {
     return () => {
       if (timerRef.current) clearTimeout(timerRef.current);
     };
-  }, [isDone, batchInstalling]);
+  }, [isDone, batchInstalling, clearInstallProgress, fetchRuntimes]);
 
   if (!visible || (!installingRuntime && !batchInstalling && !isDone)) return null;
 

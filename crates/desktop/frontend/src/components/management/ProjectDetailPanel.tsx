@@ -79,12 +79,14 @@ export function ProjectDetailPanel() {
     void fetchSessionLogs();
   }, [currentSessionId, fetchSessionLogs]);
 
-  // Git 状态条「变更 / Diff」按钮通过全局事件请求切换到改动标签。
+  // Git 状态条「变更 / Diff」按钮通过 store 请求切换到改动标签。
+  const projectChangesRequested = useStore((s) => s.projectChangesRequested);
+  const consumeProjectChangesRequest = useStore((s) => s.consumeProjectChangesRequest);
   useEffect(() => {
-    const openChanges = () => setTab('changes');
-    window.addEventListener('project-git-open-changes', openChanges);
-    return () => window.removeEventListener('project-git-open-changes', openChanges);
-  }, []);
+    if (!projectChangesRequested) return;
+    setTab('changes');
+    consumeProjectChangesRequest();
+  }, [projectChangesRequested, consumeProjectChangesRequest]);
 
   return (
     <div

@@ -8,19 +8,18 @@ import { getSessionDeleteRisk } from '../../api/session';
 import type { Project, Session, SessionDeleteRisk } from '../../types';
 
 export function Sidebar() {
-  const {
-    sessions,
-    currentSession,
-    selectSession,
-    deleteSession,
-    updateSessionTitle,
-    archiveSession,
-    activeProjectId,
-    setActiveProjectId,
-  } = useStore();
+  const sessions = useStore((s) => s.sessions);
+  const currentSession = useStore((s) => s.currentSession);
+  const selectSession = useStore((s) => s.selectSession);
+  const deleteSession = useStore((s) => s.deleteSession);
+  const updateSessionTitle = useStore((s) => s.updateSessionTitle);
+  const archiveSession = useStore((s) => s.archiveSession);
+  const activeProjectId = useStore((s) => s.activeProjectId);
+  const setActiveProjectId = useStore((s) => s.setActiveProjectId);
+  const projects = useStore((s) => s.projects);
+  const fetchProjects = useStore((s) => s.fetchProjects);
 
   // ── Local state ──
-  const [projects, setProjects] = useState<Project[]>([]);
 
   // Session editing
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -61,8 +60,7 @@ export function Sidebar() {
   useEffect(() => {
     (async () => {
       try {
-        const list = await mgmt.listProjects();
-        setProjects(list);
+        const list = await fetchProjects();
         // Auto-activate the most recent project
         if (list.length > 0) {
           const sorted = [...list].sort(
@@ -87,7 +85,7 @@ export function Sidebar() {
         // Backend command not yet available
       }
     })();
-  }, []);
+  }, [fetchProjects]);
 
   // ── Session grouping ──
   const filteredSessions = sessions.filter(
@@ -164,7 +162,7 @@ export function Sidebar() {
           .split(/[\\/]/)
           .pop() || 'New Project';
       const project = await mgmt.createProject(folderName, folderPath);
-      setProjects((prev) => [project, ...prev]);
+      await fetchProjects();
       setActiveProjectId(project.id);
       useStore.getState().setPendingProjectId(project.id);
       useStore.getState().setCurrentView('chat');
@@ -195,7 +193,7 @@ export function Sidebar() {
 
   const handleDeleteProject = async (projectId: string) => {    try {
       await mgmt.deleteProject(projectId);
-      setProjects((prev) => prev.filter((p) => p.id !== projectId));
+      await fetchProjects();
     } catch (err) {
       console.error('Failed to delete project:', err);
     }

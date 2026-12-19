@@ -1,4 +1,5 @@
 import type { StateCreator } from 'zustand';
+import type { AppState } from './index';
 import type {
   Session,
   Message,
@@ -105,7 +106,7 @@ export interface SessionSlice {
   setDefaultSystemPrompt: (id: string) => Promise<void>;
 }
 
-export const createSessionSlice: StateCreator<any, [], [], SessionSlice> = (set, get) => {
+export const createSessionSlice: StateCreator<AppState, [], [], SessionSlice> = (set, get) => {
   // 每次切换会话递增；过期响应按版本丢弃，避免慢响应覆盖后选中的会话。
   let selectSeq = 0;
   return {
@@ -167,7 +168,7 @@ export const createSessionSlice: StateCreator<any, [], [], SessionSlice> = (set,
         provider,
       );
 
-      set((state: any) => ({
+      set((state) => ({
         sessions: [conv, ...state.sessions],
         currentSession: conv,
         messages: [],
@@ -258,7 +259,7 @@ export const createSessionSlice: StateCreator<any, [], [], SessionSlice> = (set,
     try {
       await api.deleteSession(id, force);
       const isCurrent = get().currentSession?.id === id;
-      set((state: any) => ({
+      set((state) => ({
         sessions: state.sessions.filter((c: Session) => c.id !== id),
         currentSession: isCurrent ? null : state.currentSession,
         messages: isCurrent ? [] : state.messages,
@@ -276,7 +277,7 @@ export const createSessionSlice: StateCreator<any, [], [], SessionSlice> = (set,
   updateSessionTitle: async (id, title) => {
     try {
       await api.updateSessionTitle(id, title);
-      set((state: any) => ({
+      set((state) => ({
         sessions: state.sessions.map((c: Session) => (c.id === id ? { ...c, title } : c)),
         currentSession:
           state.currentSession?.id === id
@@ -291,7 +292,7 @@ export const createSessionSlice: StateCreator<any, [], [], SessionSlice> = (set,
   updateSessionModel: async (id, modelId, provider) => {
     try {
       await api.updateSessionModel(id, modelId, provider);
-      set((state: any) => ({
+      set((state) => ({
         sessions: state.sessions.map((c: Session) =>
           c.id === id ? { ...c, model_id: modelId, provider: provider ?? c.provider } : c,
         ),
@@ -345,7 +346,7 @@ export const createSessionSlice: StateCreator<any, [], [], SessionSlice> = (set,
       created_at: new Date().toISOString(),
     };
 
-    set((state: any) => ({
+    set((state) => ({
       messages: [...state.messages, userMessage],
       loading: true,
       error: null,
@@ -353,7 +354,7 @@ export const createSessionSlice: StateCreator<any, [], [], SessionSlice> = (set,
 
     try {
       const assistantMsg = await api.sendMessage(currentSession.id, content);
-      set((state: any) => ({
+      set((state) => ({
         messages: [...state.messages, assistantMsg],
         loading: false,
       }));
@@ -366,8 +367,8 @@ export const createSessionSlice: StateCreator<any, [], [], SessionSlice> = (set,
     try {
       const configStr = JSON.stringify(config);
       await api.updateSessionConfig(id, configStr);
-      set((state: any) => ({
-        sessions: state.sessions.map((s: any) => (s.id === id ? { ...s, config: configStr } : s)),
+      set((state) => ({
+        sessions: state.sessions.map((s) => (s.id === id ? { ...s, config: configStr } : s)),
         currentSession:
           state.currentSession?.id === id
             ? { ...state.currentSession, config: configStr }
@@ -382,13 +383,14 @@ export const createSessionSlice: StateCreator<any, [], [], SessionSlice> = (set,
     try {
       await api.updateSessionTaskMode(id, mode);
       // 切模式只影响下一回合；旧模式的清单/DAG 不再适用，清空面板。
-      set((state: any) => {
+      set((state) => {
         const isCurrent = state.currentSession?.id === id;
         return {
-          sessions: state.sessions.map((s: any) => (s.id === id ? { ...s, task_mode: mode } : s)),
-          currentSession: isCurrent
-            ? { ...state.currentSession, task_mode: mode }
-            : state.currentSession,
+          sessions: state.sessions.map((s) => (s.id === id ? { ...s, task_mode: mode } : s)),
+          currentSession:
+            state.currentSession?.id === id
+              ? { ...state.currentSession, task_mode: mode }
+              : state.currentSession,
           ...(isCurrent ? { taskState: null } : {}),
         };
       });
@@ -413,7 +415,7 @@ export const createSessionSlice: StateCreator<any, [], [], SessionSlice> = (set,
   appendLiveLog: (payload) => {
     // 跨会话事件直接丢弃：抽屉只看当前会话。
     if (payload.session_id !== get().currentSession?.id) return;
-    set((state: any) => {
+    set((state) => {
       const live = state.liveTurnLog;
       const entries =
         live && live.turnId === payload.turn_id
@@ -493,7 +495,7 @@ export const createSessionSlice: StateCreator<any, [], [], SessionSlice> = (set,
 
   appendLlmTrace: (payload) => {
     if (payload.session_id !== get().currentSession?.id) return;
-    set((state: any) => {
+    set((state) => {
       const current = state.llmTracesByTurn[payload.turn_id] ?? [];
       if (current.some((trace: LlmTraceSummary) => trace.seq === payload.trace.seq)) return {};
       return {
@@ -510,7 +512,7 @@ export const createSessionSlice: StateCreator<any, [], [], SessionSlice> = (set,
   fetchLlmTraces: async (turnId) => {
     try {
       const traces = await api.getSessionLlmTraces(turnId);
-      set((state: any) => ({
+      set((state) => ({
         llmTracesByTurn: {
           ...state.llmTracesByTurn,
           [turnId]: traces,
@@ -579,8 +581,8 @@ export const createSessionSlice: StateCreator<any, [], [], SessionSlice> = (set,
   toggleTool: async (name, enabled) => {
     try {
       await api.toggleTool(name, enabled);
-      set((state: any) => ({
-        tools: state.tools.map((t: any) => (t.name === name ? { ...t, enabled } : t)),
+      set((state) => ({
+        tools: state.tools.map((t) => (t.name === name ? { ...t, enabled } : t)),
       }));
     } catch (err) {
       set({ error: String(err) });
@@ -601,7 +603,7 @@ export const createSessionSlice: StateCreator<any, [], [], SessionSlice> = (set,
   createSystemPrompt: async (name, content, isDefault) => {
     try {
       const prompt = await api.createSystemPrompt(name, content, isDefault);
-      set((state: any) => ({
+      set((state) => ({
         systemPrompts: [prompt, ...state.systemPrompts],
       }));
     } catch (err) {
@@ -612,8 +614,8 @@ export const createSessionSlice: StateCreator<any, [], [], SessionSlice> = (set,
   deleteSystemPrompt: async (id) => {
     try {
       await api.deleteSystemPrompt(id);
-      set((state: any) => ({
-        systemPrompts: state.systemPrompts.filter((p: any) => p.id !== id),
+      set((state) => ({
+        systemPrompts: state.systemPrompts.filter((p) => p.id !== id),
       }));
     } catch (err) {
       set({ error: String(err) });
@@ -623,8 +625,8 @@ export const createSessionSlice: StateCreator<any, [], [], SessionSlice> = (set,
   setDefaultSystemPrompt: async (id) => {
     try {
       await api.setDefaultSystemPrompt(id);
-      set((state: any) => ({
-        systemPrompts: state.systemPrompts.map((p: any) => ({
+      set((state) => ({
+        systemPrompts: state.systemPrompts.map((p) => ({
           ...p,
           is_default: p.id === id,
         })),

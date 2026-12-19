@@ -10,6 +10,7 @@ vi.mock('@tauri-apps/api/event', () => ({
   listen: vi.fn(async () => () => {}),
 }));
 
+import { listen } from '@tauri-apps/api/event';
 import { useStore } from '../index';
 import type { Session } from '../../types';
 
@@ -70,6 +71,7 @@ function mockRpc(overrides: Record<string, unknown> = {}) {
 describe('gitSlice', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    useStore.getState().disposeGitListeners?.();
     useStore.setState({
       activeProjectId: 'p1',
       currentSession: baseSession,
@@ -115,5 +117,31 @@ describe('gitSlice', () => {
     await useStore.getState().pushProjectGit();
 
     expect(rpcMock).toHaveBeenCalledWith('project.git_push', { project_id: 'p1' });
+  });
+
+  it('ensureGitListeners 幂等、可清理并可重新注册', async () => {
+    const unlisten = vi.fn();
+    vi.mocked(listen).mockImplementation(async () => unlisten);
+    useStore.getState().disposeGitListeners?.();
+    vi.mocked(listen).mockClear();
+
+    const firstCleanup = useStore.getState().ensureGitListeners();
+    const secondCleanup = useStore.getState().ensureGitListeners();
+
+    expect(secondCleanup).toBe(firstCleanup);
+    expect(listen).toHaveBeenCalledTimes(1);
+    expect(listen).toHaveBeenCalledWith('branch_merged', expect.any(Function));
+
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    firstCleanup();
+    expect(unlisten).toHaveBeenCalledTimes(1);
+    firstCleanup();
+    expect(unlisten).toHaveBeenCalledTimes(1);
+
+    useStore.getState().ensureGitListeners();
+    expect(listen).toHaveBeenCalledTimes(2);
+    useStore.getState().disposeGitListeners();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(unlisten).toHaveBeenCalledTimes(2);
   });
 });

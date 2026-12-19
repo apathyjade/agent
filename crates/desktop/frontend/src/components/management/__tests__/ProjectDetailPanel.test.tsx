@@ -67,4 +67,18 @@ describe('ProjectDetailPanel', () => {
     fireEvent.click(screen.getByRole('tab', { name: '输出' }));
     expect(screen.getByText('暂无执行输出')).toBeTruthy();
   });
+
+  it('未挂载时发出的改动请求在重新挂载后生效', () => {
+    const first = render(<ProjectDetailPanel />);
+    fireEvent.click(screen.getByRole('tab', { name: '文件' }));
+    expect(screen.getByRole('tab', { name: '文件' }).getAttribute('aria-selected')).toBe('true');
+    first.unmount();
+
+    useStore.getState().requestProjectChanges();
+    expect(useStore.getState().projectChangesRequested).toBe(true);
+
+    render(<ProjectDetailPanel />);
+    expect(screen.getByRole('tab', { name: '改动' }).getAttribute('aria-selected')).toBe('true');
+    expect(useStore.getState().projectChangesRequested).toBe(false);
+  });
 });

@@ -1,4 +1,5 @@
 import type { StateCreator } from 'zustand';
+import type { AppState } from './index';
 import type { ModelConfig, ProviderStatus } from '../types';
 import * as api from '../api/tauri';
 import { parseModelValue } from '../modelOptions';
@@ -17,7 +18,7 @@ export interface ModelSlice {
   setDefaultModel: (model: string) => Promise<void>;
 }
 
-export const createModelSlice: StateCreator<any, [], [], ModelSlice> = (set, get) => ({
+export const createModelSlice: StateCreator<AppState, [], [], ModelSlice> = (set, get) => ({
   providers: [],
   models: [],
   defaultModel: null,

@@ -1,6 +1,7 @@
 import type { StateCreator } from 'zustand';
 import { listen } from '@tauri-apps/api/event';
 import * as api from '../api/tauri';
+import type { AppState } from './index';
 import type { ArchiveOutcome, GitStatusInfo, SessionGitStatus } from '../types';
 
 /** 项目 Git 状态、会话 Git 状态与分支/归档/放弃操作的 slice。 */
@@ -27,27 +28,52 @@ export interface GitSlice {
     sessionId?: string,
   ) => Promise<ArchiveOutcome | null>;
   abandonActiveSession: (sessionId?: string) => Promise<void>;
+  ensureGitListeners: () => () => void;
+  disposeGitListeners: () => void;
 }
 
-/** 全局仅绑定一次 branch_merged 事件监听，避免重复订阅。 */
-let gitEventBridgeBound = false;
+/** 当前生效的监听清理函数；null 表示未绑定，保证初始化幂等。 */
+let gitListenersCleanup: (() => void) | null = null;
 
-function bindGitEventBridge(get: () => any): void {
-  if (gitEventBridgeBound) return;
-  gitEventBridgeBound = true;
-  try {
-    void listen('branch_merged', () => {
-      const state = get();
-      void state.refreshProjectGitStatus?.();
-      void state.refreshSessionGitStatus?.();
-      void state.fetchSessions?.();
-    }).catch(() => {});
-  } catch {
-    // 非 Tauri 环境（如单元测试）忽略事件订阅失败
-  }
-}
+export const createGitSlice: StateCreator<AppState, [], [], GitSlice> = (set, get) => {
+  /** 注册 branch_merged 监听；重复调用返回同一清理函数。 */
+  const ensureGitListeners = (): (() => void) => {
+    if (gitListenersCleanup) return gitListenersCleanup;
+    let disposed = false;
+    let unlisten: (() => void) | null = null;
+    const cleanup = () => {
+      if (disposed) return;
+      disposed = true;
+      if (gitListenersCleanup === cleanup) gitListenersCleanup = null;
+      if (unlisten) {
+        unlisten();
+        unlisten = null;
+      }
+    };
+    gitListenersCleanup = cleanup;
+    try {
+      void listen('branch_merged', () => {
+        const state = get();
+        void state.refreshProjectGitStatus();
+        void state.refreshSessionGitStatus();
+        void state.fetchSessions();
+      })
+        .then((fn) => {
+          if (disposed) fn();
+          else unlisten = fn;
+        })
+        .catch(() => {});
+    } catch {
+      // 非 Tauri 环境（如单元测试）忽略事件订阅失败
+    }
+    return cleanup;
+  };
 
-export const createGitSlice: StateCreator<any, [], [], GitSlice> = (set, get) => {
+  const disposeGitListeners = (): void => {
+    const cleanup = gitListenersCleanup;
+    if (cleanup) cleanup();
+    gitListenersCleanup = null;
+  };
   /** 项目级 Git 写操作后刷新项目状态与会话列表。 */
   const reloadAfterProjectChange = async (projectId?: string | null) => {
     await get().refreshProjectGitStatus(projectId);
@@ -62,6 +88,8 @@ export const createGitSlice: StateCreator<any, [], [], GitSlice> = (set, get) =>
     gitBusy: false,
     gitError: null,
     archiveConflict: null,
+    ensureGitListeners,
+    disposeGitListeners,
 
     refreshProjectGitStatus: async (projectId) => {
       const pid = projectId ?? get().activeProjectId;
@@ -69,7 +97,7 @@ export const createGitSlice: StateCreator<any, [], [], GitSlice> = (set, get) =>
         set({ projectGitStatus: null });
         return null;
       }
-      bindGitEventBridge(get);
+      ensureGitListeners();
       try {
         const status = await api.getProjectGitStatus(pid);
         set({ projectGitStatus: status, gitError: null });
@@ -220,8 +248,8 @@ export const createGitSlice: StateCreator<any, [], [], GitSlice> = (set, get) =>
           return outcome;
         }
         const isCurrent = get().currentSession?.id === id;
-        set((state: any) => ({
-          sessions: (state.sessions ?? []).map((s: any) =>
+        set((state) => ({
+          sessions: state.sessions.map((s) =>
             s.id === id ? { ...s, archived: true } : s,
           ),
           gitBusy: false,

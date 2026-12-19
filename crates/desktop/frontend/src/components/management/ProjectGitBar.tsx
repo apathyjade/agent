@@ -19,6 +19,7 @@ export function ProjectGitBar() {
   const gitBusy = useStore((s) => s.gitBusy);
   const refreshProjectGitStatus = useStore((s) => s.refreshProjectGitStatus);
   const initProjectGit = useStore((s) => s.initProjectGit);
+  const requestProjectChanges = useStore((s) => s.requestProjectChanges);
   const commitProjectGit = useStore((s) => s.commitProjectGit);
   const createBranch = useStore((s) => s.createBranch);
   const switchBranch = useStore((s) => s.switchBranch);
@@ -233,7 +234,7 @@ export function ProjectGitBar() {
         <button
           type="button"
           className={actionButtonClass}
-          onClick={() => window.dispatchEvent(new Event('project-git-open-changes'))}
+          onClick={() => requestProjectChanges()}
         >
           变更 / Diff
         </button>

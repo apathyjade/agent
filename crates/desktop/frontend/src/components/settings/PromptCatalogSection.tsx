@@ -63,15 +63,13 @@ function categoryLabel(category: string): string {
 
 /** 内置提示词管理：分类列表 + 正文编辑 + 覆盖保存/恢复默认。 */
 export function PromptCatalogSection() {
-  const {
-    promptCatalog,
-    promptCatalogLoading,
-    promptCatalogError,
-    fetchPromptCatalog,
-    savePromptOverride,
-    resetPromptOverride,
-    resetAllPromptOverrides,
-  } = useStore();
+  const promptCatalog = useStore((s) => s.promptCatalog);
+  const promptCatalogLoading = useStore((s) => s.promptCatalogLoading);
+  const promptCatalogError = useStore((s) => s.promptCatalogError);
+  const fetchPromptCatalog = useStore((s) => s.fetchPromptCatalog);
+  const savePromptOverride = useStore((s) => s.savePromptOverride);
+  const resetPromptOverride = useStore((s) => s.resetPromptOverride);
+  const resetAllPromptOverrides = useStore((s) => s.resetAllPromptOverrides);
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
