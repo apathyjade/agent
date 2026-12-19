@@ -949,3 +949,9 @@ export type AgentSaveInput = {
   fields?: AgentFields;
   raw?: string;
 };
+
+// ── 领域模块汇总 re-export ──
+
+export * from './session';
+export * from './management';
+

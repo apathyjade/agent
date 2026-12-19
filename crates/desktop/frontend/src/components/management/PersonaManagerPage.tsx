@@ -40,19 +40,21 @@ const RESPONSE_STYLE_LABELS: Record<string, string> = {
   academic: '学术',
 };
 
-function CreatePersonaDialog({
+function PersonaDialog({
   open,
+  persona,
   onClose,
-  onCreated,
+  onSaved,
 }: {
   open: boolean;
+  persona: PersonaInfo | null;
   onClose: () => void;
-  onCreated: (p: PersonaInfo) => void;
+  onSaved: (p: PersonaInfo | null) => void;
 }) {
   const fetchPersonas = useStore((state) => state.fetchPersonas);
   const [name, setName] = useState('');
   const [title, setTitle] = useState('');
-  const [emoji, setEmoji] = useState('🧑‍💻');
+  const [emoji, setEmoji] = useState('');
   const [description, setDescription] = useState('');
   const [systemPrompt, setSystemPrompt] = useState('');
   const [temperature, setTemperature] = useState(0.3);
@@ -60,18 +62,31 @@ function CreatePersonaDialog({
   const [isDefault, setIsDefault] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const isEdit = persona !== null;
 
-  const reset = () => {
-    setName('');
-    setTitle('');
-    setEmoji('🧑‍💻');
-    setDescription('');
-    setSystemPrompt('');
-    setTemperature(0.3);
-    setResponseStyle('concise');
-    setIsDefault(false);
+  useEffect(() => {
+    if (!open) return;
+    if (persona) {
+      setName(persona.name);
+      setTitle(persona.title);
+      setEmoji(persona.emoji);
+      setDescription(persona.description);
+      setSystemPrompt(persona.system_prompt);
+      setTemperature(persona.temperature);
+      setResponseStyle(persona.response_style);
+      setIsDefault(persona.is_default);
+    } else {
+      setName('');
+      setTitle('');
+      setEmoji('🧑‍💻');
+      setDescription('');
+      setSystemPrompt('');
+      setTemperature(0.3);
+      setResponseStyle('concise');
+      setIsDefault(false);
+    }
     setError('');
-  };
+  }, [open, persona]);
 
   if (!open) return null;
 
@@ -87,7 +102,7 @@ function CreatePersonaDialog({
     setSaving(true);
     setError('');
     try {
-      const p = await api.createPersona({
+      const payload = {
         name: name.trim(),
         title: title.trim() || undefined,
         emoji: emoji || undefined,
@@ -96,10 +111,15 @@ function CreatePersonaDialog({
         temperature,
         response_style: responseStyle,
         is_default: isDefault || undefined,
-      });
+      };
+      let saved: PersonaInfo | null = null;
+      if (persona) {
+        await api.updatePersona(persona.id, payload);
+      } else {
+        saved = await api.createPersona(payload);
+      }
       await fetchPersonas();
-      onCreated(p);
-      reset();
+      onSaved(saved);
       onClose();
     } catch (err) {
       setError(String(err));
@@ -118,7 +138,9 @@ function CreatePersonaDialog({
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between px-6 py-4 border-b border-gray-200 dark:border-gray-700">
-          <h2 className="text-lg font-semibold text-gray-800 dark:text-gray-100">创建虚拟人</h2>
+          <h2 className="text-lg font-semibold text-gray-800 dark:text-gray-100">
+            {isEdit ? '编辑虚拟人' : '创建虚拟人'}
+          </h2>
           <button
             onClick={onClose}
             className="text-gray-400 hover:text-gray-600 dark:hover:text-gray-300"
@@ -215,12 +237,12 @@ function CreatePersonaDialog({
           <div className="flex items-center gap-2">
             <input
               type="checkbox"
-              id="is-default-create"
+              id="is-default-persona"
               checked={isDefault}
               onChange={(e) => setIsDefault(e.target.checked)}
               className="rounded border-gray-300 dark:border-gray-600"
             />
-            <label htmlFor="is-default-create" className="text-sm text-gray-600 dark:text-gray-300">
+            <label htmlFor="is-default-persona" className="text-sm text-gray-600 dark:text-gray-300">
               设为默认虚拟人
             </label>
           </div>
@@ -238,212 +260,7 @@ function CreatePersonaDialog({
             className="flex items-center gap-2 px-4 py-2 text-sm text-white bg-purple-500 hover:bg-purple-600 rounded-lg disabled:opacity-50"
           >
             {saving ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}
-            创建
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function EditPersonaDialog({
-  open,
-  persona,
-  onClose,
-  onUpdated,
-}: {
-  open: boolean;
-  persona: PersonaInfo | null;
-  onClose: () => void;
-  onUpdated: () => void;
-}) {
-  const fetchPersonas = useStore((state) => state.fetchPersonas);
-  const [name, setName] = useState('');
-  const [title, setTitle] = useState('');
-  const [emoji, setEmoji] = useState('');
-  const [description, setDescription] = useState('');
-  const [systemPrompt, setSystemPrompt] = useState('');
-  const [temperature, setTemperature] = useState(0.3);
-  const [responseStyle, setResponseStyle] = useState('concise');
-  const [isDefault, setIsDefault] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState('');
-
-  useEffect(() => {
-    if (persona) {
-      setName(persona.name);
-      setTitle(persona.title);
-      setEmoji(persona.emoji);
-      setDescription(persona.description);
-      setSystemPrompt(persona.system_prompt);
-      setTemperature(persona.temperature);
-      setResponseStyle(persona.response_style);
-      setIsDefault(persona.is_default);
-      setError('');
-    }
-  }, [persona]);
-
-  if (!open || !persona) return null;
-
-  const handleSave = async () => {
-    if (!name.trim()) {
-      setError('名称不能为空');
-      return;
-    }
-    if (!systemPrompt.trim()) {
-      setError('系统提示词不能为空');
-      return;
-    }
-    setSaving(true);
-    setError('');
-    try {
-      await api.updatePersona(persona.id, {
-        name: name.trim(),
-        title: title.trim() || undefined,
-        emoji: emoji || undefined,
-        description: description.trim() || undefined,
-        system_prompt: systemPrompt,
-        temperature,
-        response_style: responseStyle,
-        is_default: isDefault || undefined,
-      });
-      await fetchPersonas();
-      onUpdated();
-      onClose();
-    } catch (err) {
-      setError(String(err));
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40"
-      onClick={onClose}
-    >
-      <div
-        className="bg-white dark:bg-gray-800 rounded-xl shadow-xl w-full max-w-lg mx-4 max-h-[85vh] overflow-y-auto"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-center justify-between px-6 py-4 border-b border-gray-200 dark:border-gray-700">
-          <h2 className="text-lg font-semibold text-gray-800 dark:text-gray-100">编辑虚拟人</h2>
-          <button
-            onClick={onClose}
-            className="text-gray-400 hover:text-gray-600 dark:hover:text-gray-300"
-          >
-            <X size={18} />
-          </button>
-        </div>
-        <div className="p-6 space-y-4">
-          {error && (
-            <div className="flex items-center gap-2 p-3 text-sm text-red-600 bg-red-50 dark:bg-red-900/20 dark:text-red-400 rounded-lg">
-              <AlertTriangle size={14} /> {error}
-            </div>
-          )}
-          <div className="grid grid-cols-2 gap-4">
-            <div>
-              <label className="block text-sm font-medium text-gray-600 dark:text-gray-300 mb-1">
-                名称 *
-              </label>
-              <input
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                className="w-full px-3 py-2 border border-gray-200 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-sm"
-              />
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-gray-600 dark:text-gray-300 mb-1">
-                头衔
-              </label>
-              <input
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                className="w-full px-3 py-2 border border-gray-200 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-sm"
-              />
-            </div>
-          </div>
-          <div>
-            <label className="block text-sm font-medium text-gray-600 dark:text-gray-300 mb-1">
-              描述
-            </label>
-            <textarea
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              rows={2}
-              className="w-full px-3 py-2 border border-gray-200 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-sm resize-none"
-            />
-          </div>
-          <div>
-            <label className="block text-sm font-medium text-gray-600 dark:text-gray-300 mb-1">
-              系统提示词 *
-            </label>
-            <textarea
-              value={systemPrompt}
-              onChange={(e) => setSystemPrompt(e.target.value)}
-              rows={5}
-              className="w-full px-3 py-2 border border-gray-200 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-sm resize-none font-mono"
-            />
-          </div>
-          <div className="grid grid-cols-2 gap-4">
-            <div>
-              <label className="block text-sm font-medium text-gray-600 dark:text-gray-300 mb-1">
-                温度 ({temperature.toFixed(1)})
-              </label>
-              <input
-                type="range"
-                min="0"
-                max="2"
-                step="0.1"
-                value={temperature}
-                onChange={(e) => setTemperature(parseFloat(e.target.value))}
-                className="w-full"
-              />
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-gray-600 dark:text-gray-300 mb-1">
-                回复风格
-              </label>
-              <select
-                value={responseStyle}
-                onChange={(e) => setResponseStyle(e.target.value)}
-                className="w-full px-3 py-2 border border-gray-200 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-sm"
-              >
-                {Object.entries(RESPONSE_STYLE_LABELS).map(([k, v]) => (
-                  <option key={k} value={k}>
-                    {v}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-          <div className="flex items-center gap-2">
-            <input
-              type="checkbox"
-              id="is-default-edit"
-              checked={isDefault}
-              onChange={(e) => setIsDefault(e.target.checked)}
-              className="rounded border-gray-300 dark:border-gray-600"
-            />
-            <label htmlFor="is-default-edit" className="text-sm text-gray-600 dark:text-gray-300">
-              设为默认虚拟人
-            </label>
-          </div>
-        </div>
-        <div className="flex items-center justify-end gap-3 px-6 py-4 border-t border-gray-200 dark:border-gray-700">
-          <button
-            onClick={onClose}
-            className="px-4 py-2 text-sm text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-lg"
-          >
-            取消
-          </button>
-          <button
-            onClick={handleSave}
-            disabled={saving}
-            className="flex items-center gap-2 px-4 py-2 text-sm text-white bg-purple-500 hover:bg-purple-600 rounded-lg disabled:opacity-50"
-          >
-            {saving ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}
-            保存
+            {isEdit ? '保存' : '创建'}
           </button>
         </div>
       </div>
@@ -761,16 +578,17 @@ export function PersonaManagerPage() {
       </div>
 
       {/* Dialogs */}
-      <CreatePersonaDialog
+      <PersonaDialog
         open={creating}
+        persona={null}
         onClose={() => setCreating(false)}
-        onCreated={() => setCreating(false)}
+        onSaved={() => setCreating(false)}
       />
-      <EditPersonaDialog
+      <PersonaDialog
         open={!!editing}
         persona={editing}
         onClose={() => setEditing(null)}
-        onUpdated={() => {}}
+        onSaved={() => {}}
       />
 
       {/* Link Memory Dialog */}
