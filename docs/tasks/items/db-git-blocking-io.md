@@ -1,6 +1,7 @@
 ---
 type: task
-status: 进行中
+status: 待验收
+verified: 4a679cc
 req: "[[prd/architecture-optimization]]"
 id: architecture-optimization#3
 change: db-git-blocking-io

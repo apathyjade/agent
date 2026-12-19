@@ -1,8 +1,9 @@
 ---
 type: task
-status: 待办
+status: 进行中
 req: "[[prd/architecture-optimization]]"
 id: architecture-optimization#2
+change: turn-cancel-lifecycle
 ---
 # 回合取消与会话生命周期状态机
 

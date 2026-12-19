@@ -1,6 +1,7 @@
 ---
 type: task
-status: 进行中
+status: 待验收
+verified: f792c84
 req: "[[prd/architecture-optimization]]"
 id: architecture-optimization#1
 change: workflow-lock-scope

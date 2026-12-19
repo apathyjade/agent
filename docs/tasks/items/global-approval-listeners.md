@@ -1,8 +1,10 @@
 ---
 type: task
-status: 待办
+status: 待验收
+verified: 275dc13
 req: "[[prd/architecture-optimization]]"
 id: architecture-optimization#6
+change: global-approval-listeners
 ---
 # 审批/澄清监听全局化
 

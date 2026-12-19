@@ -1,8 +1,10 @@
 ---
 type: task
-status: 待办
+status: 待验收
+verified: b146651
 req: "[[prd/architecture-optimization]]"
 id: architecture-optimization#4
+change: daemon-connection-reliability
 ---
 # 连接层可靠性
 
