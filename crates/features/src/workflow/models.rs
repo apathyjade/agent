@@ -1,6 +1,3 @@
-//! 工作流 YAML 数据模型。
-//!
-//! 实现已下沉到 `agent_engine::workflow::models`（引擎需要把工作流转成执行计划），
-//! 此处保留同名转出。
+//! 工作流定义的序列化模型（定义位于共享底层 `agent_core::workflow_models`）。
 
-pub use agent_engine::workflow::models::*;
+pub use agent_core::workflow_models::*;

@@ -17,6 +17,7 @@ use crate::tools::base::{category_of, ToolInfo};
 use crate::tools::convert::{into_dynamic, ToolEntry};
 use crate::tools::rig_tools;
 use agent_core::error::{AppError, Result};
+use agent_core::tool_names;
 use agent_llm::provider::{
     apply_workspace_trust, decide, ApprovalDecision, ApprovalGate, ToolPolicy, ToolPolicyMeta,
     ToolRuntime,
@@ -26,25 +27,25 @@ use agent_llm::provider::{
 fn tool_aliases() -> HashMap<&'static str, &'static str> {
     let mut m = HashMap::new();
     // 文件类：旧名字拆到 rig-tools 的具体工具上。
-    m.insert("read_file", "read");
-    m.insert("read_text", "read");
-    m.insert("write_file", "write");
-    m.insert("edit_file", "edit");
-    m.insert("read_directory", "list");
-    m.insert("list_files", "list");
-    m.insert("list_dir", "list");
-    m.insert("delete_file", "delete");
-    m.insert("move_file", "move");
-    m.insert("rename", "move");
-    m.insert("grep", "search");
-    m.insert("rg", "search");
+    m.insert("read_file", tool_names::READ);
+    m.insert("read_text", tool_names::READ);
+    m.insert("write_file", tool_names::WRITE);
+    m.insert("edit_file", tool_names::EDIT);
+    m.insert("read_directory", tool_names::LIST);
+    m.insert("list_files", tool_names::LIST);
+    m.insert("list_dir", tool_names::LIST);
+    m.insert("delete_file", tool_names::DELETE);
+    m.insert("move_file", tool_names::MOVE);
+    m.insert("rename", tool_names::MOVE);
+    m.insert("grep", tool_names::SEARCH);
+    m.insert("rg", tool_names::SEARCH);
     // 执行类：旧 code_executor 统一落到 shell。
-    m.insert("execute", "shell");
-    m.insert("run", "shell");
-    m.insert("bash", "shell");
-    m.insert("sh", "shell");
-    m.insert("python", "shell");
-    m.insert("code_executor", "shell");
+    m.insert("execute", tool_names::SHELL);
+    m.insert("run", tool_names::SHELL);
+    m.insert("bash", tool_names::SHELL);
+    m.insert("sh", tool_names::SHELL);
+    m.insert("python", tool_names::SHELL);
+    m.insert("code_executor", tool_names::SHELL);
     m
 }
 
@@ -114,29 +115,33 @@ impl ToolRegistry {
 
         // 本地跨平台/网络/时间工具。
         registry.register(
-            "shell",
+            tool_names::SHELL,
             into_dynamic(crate::tools::shell::Shell::default()),
             true,
         );
         registry.register(
-            "shell_output",
+            tool_names::SHELL_OUTPUT,
             into_dynamic(crate::tools::shell_control::ShellOutput::default()),
             true,
         );
         registry.register(
-            "shell_kill",
+            tool_names::SHELL_KILL,
             into_dynamic(crate::tools::shell_control::ShellKill::default()),
             true,
         );
-        registry.register("fetch", into_dynamic(crate::tools::fetch::Fetch), true);
-        registry.register("now", into_dynamic(crate::tools::now::Now), true);
         registry.register(
-            "toolchain_status",
+            tool_names::FETCH,
+            into_dynamic(crate::tools::fetch::Fetch),
+            true,
+        );
+        registry.register(tool_names::NOW, into_dynamic(crate::tools::now::Now), true);
+        registry.register(
+            tool_names::TOOLCHAIN_STATUS,
             into_dynamic(crate::tools::toolchain_status::ToolchainStatus),
             true,
         );
         registry.register(
-            "project_overview",
+            tool_names::PROJECT_OVERVIEW,
             into_dynamic(crate::tools::project_overview::ProjectOverview::unbound()),
             true,
         );
@@ -384,18 +389,9 @@ impl ToolRegistry {
         for entry in self.active(None) {
             let name = entry.name();
             let selected = self.selected_for_policy(&name, allowed, policy.tools.as_deref());
-            let effect = crate::tools::policy::effect_for(&policy.rules, &name, "*")
-                .unwrap_or(crate::agents_catalog::agent_def::Effect::Allow);
-            match effect {
-                crate::agents_catalog::agent_def::Effect::Deny => confirm_list.push(name),
-                crate::agents_catalog::agent_def::Effect::Ask => confirm_list.push(name),
-                crate::agents_catalog::agent_def::Effect::Allow => {
-                    if selected {
-                        allow_list.push(name);
-                    } else {
-                        confirm_list.push(name);
-                    }
-                }
+            match crate::tools::policy::decide_for_rules(&policy.rules, &name, selected) {
+                ApprovalDecision::Allow => allow_list.push(name),
+                ApprovalDecision::Confirm => confirm_list.push(name),
             }
             entries.push(self.bind_entry(entry, base, session_id));
         }
@@ -414,18 +410,9 @@ impl ToolRegistry {
                 entries.push(entry);
                 continue;
             }
-            match crate::tools::policy::effect_for(&policy.rules, &name, "*")
-                .unwrap_or(crate::agents_catalog::agent_def::Effect::Allow)
-            {
-                crate::agents_catalog::agent_def::Effect::Deny
-                | crate::agents_catalog::agent_def::Effect::Ask => confirm_list.push(name),
-                crate::agents_catalog::agent_def::Effect::Allow => {
-                    if selected {
-                        allow_list.push(name);
-                    } else {
-                        confirm_list.push(name);
-                    }
-                }
+            match crate::tools::policy::decide_for_rules(&policy.rules, &name, selected) {
+                ApprovalDecision::Allow => allow_list.push(name),
+                ApprovalDecision::Confirm => confirm_list.push(name),
             }
             entries.push(entry);
         }
@@ -454,23 +441,25 @@ impl ToolRegistry {
             return entry;
         }
         match name.as_str() {
-            "shell" => into_dynamic(crate::tools::shell::Shell {
+            tool_names::SHELL => into_dynamic(crate::tools::shell::Shell {
                 base: base.map(Path::to_path_buf),
                 procs: self.shell_processes.clone(),
                 session_id: session_id.map(str::to_string),
             }),
-            "shell_output" => into_dynamic(crate::tools::shell_control::ShellOutput {
+            tool_names::SHELL_OUTPUT => into_dynamic(crate::tools::shell_control::ShellOutput {
                 procs: self.shell_processes.clone(),
             }),
-            "shell_kill" => into_dynamic(crate::tools::shell_control::ShellKill {
+            tool_names::SHELL_KILL => into_dynamic(crate::tools::shell_control::ShellKill {
                 procs: self.shell_processes.clone(),
             }),
-            "project_overview" => into_dynamic(crate::tools::project_overview::ProjectOverview {
-                provider: self.project_overview.clone(),
-                workspace_root: base.map(Path::to_path_buf),
-                session_id: session_id.map(str::to_string),
-                gate: self.session_gate(session_id),
-            }),
+            tool_names::PROJECT_OVERVIEW => {
+                into_dynamic(crate::tools::project_overview::ProjectOverview {
+                    provider: self.project_overview.clone(),
+                    workspace_root: base.map(Path::to_path_buf),
+                    session_id: session_id.map(str::to_string),
+                    gate: self.session_gate(session_id),
+                })
+            }
             _ => match base {
                 Some(base) => rig_tools::workspace_entry(&name, base).unwrap_or(entry),
                 None => entry,
@@ -492,7 +481,7 @@ impl ToolRegistry {
                 trusted_root: trusted_root.map(Path::to_path_buf),
             };
             // shell 的绝对路径写入由自有函数审计（`Writes(Anything)` 会掩盖路径）。
-            if name == "shell" {
+            if name == tool_names::SHELL {
                 policy_meta.footprint = Some(std::sync::Arc::new(|v: &Value| {
                     v.get("command")
                         .and_then(|c| c.as_str())
@@ -857,7 +846,7 @@ impl Default for ToolRegistry {
 
 /// 该工具是否自带用户交互通道、无需工具审批（目前仅 `ask_user`）。
 fn bypasses_approval(name: &str) -> bool {
-    name == "ask_user"
+    name == tool_names::ASK_USER
 }
 
 #[cfg(test)]
@@ -1099,12 +1088,12 @@ mod tests {
             .policy()
             .allow_list
             .iter()
-            .any(|name| name == "ask_user"));
+            .any(|name| name == tool_names::ASK_USER));
         assert!(!gate
             .policy()
             .confirm_list
             .iter()
-            .any(|name| name == "ask_user"));
+            .any(|name| name == tool_names::ASK_USER));
     }
 
     #[test]
@@ -1249,7 +1238,7 @@ mod tests {
     async fn background_shell_without_process_table_errors() {
         let mut registry = fake_registry(&[]);
         registry.register(
-            "shell",
+            tool_names::SHELL,
             crate::tools::convert::into_dynamic(crate::tools::shell::Shell::default()),
             true,
         );
@@ -1272,7 +1261,7 @@ mod tests {
         ));
         let mut registry = fake_registry(&[]);
         registry.register(
-            "shell",
+            tool_names::SHELL,
             crate::tools::convert::into_dynamic(crate::tools::shell::Shell::default()),
             true,
         );

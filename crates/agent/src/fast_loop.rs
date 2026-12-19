@@ -577,7 +577,9 @@ impl ToolLoop {
                     }
                     item = stream.next() => item,
                 };
-                let Some(item) = next else { break; };
+                let Some(item) = next else {
+                    break;
+                };
                 let item = match item {
                     Ok(item) => item,
                     Err(e) => {

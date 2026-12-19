@@ -20,6 +20,82 @@ use crate::provider::{
     ToolPolicy,
 };
 
+/// 角色权限规则的三态结论（与 agent 层 `Effect` 同构）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RuleEffect {
+    /// 允许执行。
+    Allow,
+    /// 需要人工确认。
+    Ask,
+    /// 拒绝。
+    Deny,
+}
+
+/// 简单通配匹配：`*` 匹配任意串，`?` 匹配单字符。
+///
+/// 这是规则求值的唯一实现，agent 层直接复用。
+pub fn wildcard_match(pattern: &str, text: &str) -> bool {
+    let pattern = pattern.as_bytes();
+    let text = text.as_bytes();
+    let (mut p, mut t) = (0usize, 0usize);
+    let (mut star, mut mark) = (None, 0usize);
+
+    while t < text.len() {
+        if p < pattern.len() && (pattern[p] == b'?' || pattern[p] == text[t]) {
+            p += 1;
+            t += 1;
+        } else if p < pattern.len() && pattern[p] == b'*' {
+            star = Some(p);
+            mark = t;
+            p += 1;
+        } else if let Some(star_pos) = star {
+            p = star_pos + 1;
+            mark += 1;
+            t = mark;
+        } else {
+            return false;
+        }
+    }
+    while p < pattern.len() && pattern[p] == b'*' {
+        p += 1;
+    }
+    p == pattern.len()
+}
+
+/// 按「最后匹配生效」求值规则；无匹配返回 `None`。
+///
+/// `rules` 每项提供 `(action, resource, effect)`，由调用方从自身规则类型投影。
+pub fn evaluate_rules<'a, I>(rules: I, action: &str, resource: &str) -> Option<RuleEffect>
+where
+    I: IntoIterator<Item = (&'a str, &'a str, RuleEffect)>,
+    I::IntoIter: DoubleEndedIterator,
+{
+    rules
+        .into_iter()
+        .rev()
+        .find(|(rule_action, rule_resource, _)| {
+            wildcard_match(rule_action, action) && wildcard_match(rule_resource, resource)
+        })
+        .map(|(_, _, effect)| effect)
+}
+
+/// 把规则结论与勾选状态折算成一次调用的审批结论。
+///
+/// 规则为 `Allow`（或无规则）时由勾选状态决定放行/确认；`Ask` / `Deny`
+/// 一律进入确认名单（拒绝只由用户审批时给出，不移除工具）。
+pub fn policy_for_decision(decision: Option<RuleEffect>, selected: bool) -> ApprovalDecision {
+    match decision {
+        Some(RuleEffect::Ask) | Some(RuleEffect::Deny) => ApprovalDecision::Confirm,
+        Some(RuleEffect::Allow) | None => {
+            if selected {
+                ApprovalDecision::Allow
+            } else {
+                ApprovalDecision::Confirm
+            }
+        }
+    }
+}
+
 /// 一轮工具执行的策略状态。
 #[derive(Debug, Default)]
 pub struct RunPolicyState {
@@ -195,7 +271,7 @@ impl AgentHook for ToolPolicyHook {
 
             match decision {
                 ApprovalDecision::Allow => {
-                    if tool_name == "shell" {
+                    if tool_name == agent_core::tool_names::SHELL {
                         state
                             .lock()
                             .map(|mut s| s.note_shell_abs_writes(&args))
@@ -235,7 +311,7 @@ impl AgentHook for ToolPolicyHook {
                     };
 
                     if approved {
-                        if tool_name == "shell" {
+                        if tool_name == agent_core::tool_names::SHELL {
                             state
                                 .lock()
                                 .map(|mut s| s.note_shell_abs_writes(&args))
@@ -393,6 +469,32 @@ fn build_invalid_call_feedback(event: &InvalidToolCallContext) -> String {
 mod tests {
     use super::*;
     use rig::run::policy::InvalidToolCallContext;
+
+    #[test]
+    fn rule_evaluation_is_last_match_and_filters_by_selection() {
+        let rules = [
+            ("*", "*", RuleEffect::Allow),
+            ("shell", "*", RuleEffect::Deny),
+            ("fetch", "*", RuleEffect::Ask),
+        ];
+        assert_eq!(
+            evaluate_rules(rules.iter().copied(), "edit", "*"),
+            Some(RuleEffect::Allow)
+        );
+        assert_eq!(
+            evaluate_rules(rules.iter().copied(), "shell", "*"),
+            Some(RuleEffect::Deny)
+        );
+        assert_eq!(
+            policy_for_decision(Some(RuleEffect::Deny), true),
+            ApprovalDecision::Confirm
+        );
+        assert_eq!(
+            policy_for_decision(Some(RuleEffect::Allow), true),
+            ApprovalDecision::Allow
+        );
+        assert_eq!(policy_for_decision(None, false), ApprovalDecision::Confirm);
+    }
 
     /// 通过 serde 构造 Rig 的诊断结构（它标了 non_exhaustive，不能直接写字面量）。
     fn malformed_event() -> InvalidToolCallContext {

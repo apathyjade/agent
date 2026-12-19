@@ -12,6 +12,7 @@ use serde_json::Value;
 use tokio::sync::Mutex;
 
 use crate::workflow::models::{StepDef, StepProgress, TriggerDef, WorkflowDef, WorkflowRunRecord};
+use crate::workflow::runner::{RegistryStepRunner, StepRunner};
 use agent_core::error::{AppError, Result};
 use agent_engine::tools::registry::{ToolRegistry, ToolResolver};
 use agent_llm::provider::ProviderRegistry;
@@ -21,33 +22,39 @@ const MAX_STEPS: usize = 50;
 /// 步骤结果摘要写入事件时保留的字符数（按字符而非字节，避免切断中文）。
 const SUMMARY_CHARS: usize = 100;
 
-/// 执行工作流定义，持有工具注册表、数据库与 provider 注册表的共享句柄。
+/// 执行工作流定义，只依赖注入的 [`StepRunner`] 与数据库句柄。
 pub struct PipelineEngine {
-    tools: Arc<Mutex<ToolRegistry>>,
+    runner: Arc<dyn StepRunner>,
     db: Arc<Mutex<agent_core::db::repository::Database>>,
-    providers: Arc<Mutex<ProviderRegistry>>,
     event_tx: tokio::sync::mpsc::Sender<StepProgress>,
     /// 本次运行的免确认工具勾选列表；`None` 表示不限制（仍按运行时策略确认）。
     allowed_tools: Option<Vec<String>>,
-    /// 按需解析钩子（MCP 按需连接）；`None` 表示不做按需连接。
-    resolver: Option<Arc<dyn ToolResolver>>,
 }
 
 impl PipelineEngine {
-    /// 用共享句柄构造引擎；`event_tx` 用于向调用方推送步骤进度。
+    /// 用共享注册表句柄构造引擎（内部包装为 [`RegistryStepRunner`]）；
+    /// `event_tx` 用于向调用方推送步骤进度。
     pub fn new(
         tools: Arc<Mutex<ToolRegistry>>,
         db: Arc<Mutex<agent_core::db::repository::Database>>,
         providers: Arc<Mutex<ProviderRegistry>>,
         event_tx: tokio::sync::mpsc::Sender<StepProgress>,
     ) -> Self {
+        let runner: Arc<dyn StepRunner> = Arc::new(RegistryStepRunner::new(tools, providers));
+        Self::with_runner(runner, db, event_tx)
+    }
+
+    /// 注入自定义步骤执行器（测试或上层会话装配使用）。
+    pub fn with_runner(
+        runner: Arc<dyn StepRunner>,
+        db: Arc<Mutex<agent_core::db::repository::Database>>,
+        event_tx: tokio::sync::mpsc::Sender<StepProgress>,
+    ) -> Self {
         Self {
-            tools,
+            runner,
             db,
-            providers,
             event_tx,
             allowed_tools: None,
-            resolver: None,
         }
     }
 
@@ -58,8 +65,8 @@ impl PipelineEngine {
     }
 
     /// 注入按需解析钩子；解析在获取注册表锁之前调用，避免互锁。
-    pub fn with_resolver(mut self, resolver: Arc<dyn ToolResolver>) -> Self {
-        self.resolver = Some(resolver);
+    pub fn with_resolver(self, resolver: Arc<dyn ToolResolver>) -> Self {
+        self.runner.set_resolver(resolver);
         self
     }
 
@@ -118,30 +125,11 @@ impl PipelineEngine {
 
                     let result = self
                         .execute_with_retry(id, retry, on_error, *timeout_seconds, || {
-                            let tools = self.tools.clone();
-                            let resolver = self.resolver.clone();
+                            let runner = self.runner.clone();
                             let allowed = self.allowed_tools.clone();
                             let tool = tool.clone();
                             let params = rendered_params.clone();
-                            async move {
-                                // 按需连接：未注册时先解析；解析内部会锁注册表，
-                                // 必须先放锁再调用。
-                                if let Some(resolver) = resolver {
-                                    let missing = {
-                                        let registry = tools.lock().await;
-                                        registry.canonical_name(&tool).is_none()
-                                    };
-                                    if missing {
-                                        resolver.resolve(&tool).await;
-                                    }
-                                }
-                                // 锁内只取注册表快照，放锁后再 await 执行，避免
-                                // 慢工具期间阻塞其他注册表访问。
-                                let snapshot = { tools.lock().await.clone() };
-                                snapshot
-                                    .execute_with_policy(&tool, params, allowed.as_deref())
-                                    .await
-                            }
+                            async move { runner.run_tool(&tool, params, allowed.as_deref()).await }
                         })
                         .await;
 
@@ -185,27 +173,14 @@ impl PipelineEngine {
 
                     let result = self
                         .execute_with_retry(id, retry, on_error, *timeout_seconds, || {
-                            let providers = self.providers.clone();
+                            let runner = self.runner.clone();
                             let prompt = rendered.clone();
                             let sys = system_prompt.clone();
                             let m_id = model_id.clone();
                             async move {
-                                // 锁内只解析 provider 句柄，放锁后再 await 网络调用。
-                                let (provider, system) = {
-                                    let providers = providers.lock().await;
-                                    let mid = m_id
-                                        .as_deref()
-                                        .unwrap_or_else(|| providers.default_model_id());
-                                    if mid.is_empty() {
-                                        return Err(AppError::Provider(
-                                            "No default model configured".to_string(),
-                                        ));
-                                    }
-                                    let provider = providers.get(mid)?;
-                                    (provider, sys.as_deref().unwrap_or("").to_string())
-                                };
-                                // 工作流引擎没有会话上下文，不设缓存路由键。
-                                let content = provider.prompt(&system, &prompt, None).await?;
+                                let content = runner
+                                    .run_llm(&prompt, sys.as_deref(), m_id.as_deref())
+                                    .await?;
                                 Ok(Value::String(content))
                             }
                         })
@@ -606,10 +581,7 @@ mod tests {
             map,
             Some("slow-model".to_string()),
         )));
-        let engine = test_engine(
-            Arc::new(Mutex::new(ToolRegistry::new())),
-            providers.clone(),
-        );
+        let engine = test_engine(Arc::new(Mutex::new(ToolRegistry::new())), providers.clone());
         let workflow = WorkflowDef {
             name: "llm-lock".to_string(),
             description: String::new(),
@@ -682,7 +654,10 @@ mod tests {
         let acquired = tokio::time::timeout(Duration::from_millis(200), tools.lock()).await;
         let lock_was_free = acquired.is_ok();
         drop(acquired);
-        assert!(lock_was_free, "tool registry lock held during tool execution");
+        assert!(
+            lock_was_free,
+            "tool registry lock held during tool execution"
+        );
 
         release.notify_one();
         let joined = tokio::time::timeout(Duration::from_secs(5), handle)
@@ -692,5 +667,98 @@ mod tests {
             .unwrap_or_else(|e| panic!("workflow join error: {e}"))
             .unwrap_or_else(|e| panic!("workflow failed: {e}"));
         assert_eq!(result.get("tool").and_then(Value::as_str), Some("slow-ok"));
+    }
+
+    /// 注入执行器：引擎不接触任何注册表，步骤结果完全由 runner 决定。
+    struct MockRunner;
+
+    impl StepRunner for MockRunner {
+        fn run_llm<'a>(
+            &'a self,
+            prompt: &'a str,
+            system_prompt: Option<&'a str>,
+            model_id: Option<&'a str>,
+        ) -> crate::workflow::runner::BoxFuture<'a, Result<String>> {
+            let summary = format!(
+                "sys={} model={} prompt={}",
+                system_prompt.unwrap_or(""),
+                model_id.unwrap_or(""),
+                prompt
+            );
+            Box::pin(async move { Ok(summary) })
+        }
+
+        fn run_tool<'a>(
+            &'a self,
+            tool: &'a str,
+            params: Value,
+            allowed: Option<&'a [String]>,
+        ) -> crate::workflow::runner::BoxFuture<'a, Result<Value>> {
+            let selected = allowed.map(|a| a.join(",")).unwrap_or_default();
+            let tool = tool.to_string();
+            Box::pin(
+                async move { Ok(json!({ "tool": tool, "allowed": selected, "params": params })) },
+            )
+        }
+    }
+
+    #[tokio::test]
+    async fn workflow_runs_through_injected_step_runner() {
+        let db = match Database::new_test() {
+            Ok(db) => db,
+            Err(err) => panic!("in-memory db: {err}"),
+        };
+        let (tx, _rx) = mpsc::channel(16);
+        let engine =
+            PipelineEngine::with_runner(Arc::new(MockRunner), Arc::new(Mutex::new(db)), tx)
+                .with_scope(Some(vec!["read".to_string()]));
+        let workflow = WorkflowDef {
+            name: "mock-runner".to_string(),
+            description: String::new(),
+            trigger: TriggerDef::Manual,
+            steps: vec![
+                StepDef::ToolCall {
+                    id: "tool".to_string(),
+                    tool: "read".to_string(),
+                    params: HashMap::from([("path".to_string(), json!("a.rs"))]),
+                    retry: None,
+                    on_error: "fail".to_string(),
+                    timeout_seconds: None,
+                },
+                StepDef::LlmCall {
+                    id: "llm".to_string(),
+                    prompt: "hi".to_string(),
+                    model_id: Some("m1".to_string()),
+                    system_prompt: Some("sys".to_string()),
+                    max_tokens: None,
+                    temperature: None,
+                    retry: None,
+                    on_error: "fail".to_string(),
+                    timeout_seconds: None,
+                },
+            ],
+        };
+        let results = engine
+            .run(&workflow)
+            .await
+            .unwrap_or_else(|e| panic!("workflow failed: {e}"));
+        assert_eq!(
+            results
+                .get("tool")
+                .and_then(|v| v.get("tool"))
+                .and_then(Value::as_str),
+            Some("read")
+        );
+        assert_eq!(
+            results
+                .get("tool")
+                .and_then(|v| v.get("allowed"))
+                .and_then(Value::as_str),
+            Some("read")
+        );
+        assert_eq!(
+            results.get("llm").and_then(Value::as_str),
+            Some("sys=sys model=m1 prompt=hi")
+        );
     }
 }

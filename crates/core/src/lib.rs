@@ -12,4 +12,6 @@ pub mod keychain;
 pub mod llm_trace;
 pub mod prompts;
 pub mod task_mode;
+pub mod tool_names;
 pub mod util;
+pub mod workflow_models;

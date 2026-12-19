@@ -1,8 +1,13 @@
 //! 三态权限：规则求值、运行级策略与按运行包装的审批闸门。
+//!
+//! 规则求值（通配匹配、最后匹配生效、规则+勾选折算）唯一实现在
+//! `agent_llm::tool_policy`，本模块只做类型适配与 agent 运行级策略。
 
 use std::sync::Arc;
 
-use agent_llm::provider::{ApprovalGate, ToolPolicy};
+use agent_core::tool_names;
+use agent_llm::provider::{ApprovalDecision, ApprovalGate, ToolPolicy};
+use agent_llm::tool_policy::{evaluate_rules, policy_for_decision, RuleEffect};
 use async_trait::async_trait;
 use serde_json::Value;
 
@@ -19,44 +24,63 @@ pub struct RunPolicy {
     pub subagent_rules: Vec<PermissionRule>,
 }
 
-/// 简单通配匹配：`*` 匹配任意串，`?` 匹配单字符。
+/// 简单通配匹配：复用 `agent_llm::tool_policy::wildcard_match`。
 pub fn wildcard_match(pattern: &str, text: &str) -> bool {
-    let pattern = pattern.as_bytes();
-    let text = text.as_bytes();
-    let (mut p, mut t) = (0usize, 0usize);
-    let (mut star, mut mark) = (None, 0usize);
+    agent_llm::tool_policy::wildcard_match(pattern, text)
+}
 
-    while t < text.len() {
-        if p < pattern.len() && (pattern[p] == b'?' || pattern[p] == text[t]) {
-            p += 1;
-            t += 1;
-        } else if p < pattern.len() && pattern[p] == b'*' {
-            star = Some(p);
-            mark = t;
-            p += 1;
-        } else if let Some(star_pos) = star {
-            p = star_pos + 1;
-            mark += 1;
-            t = mark;
-        } else {
-            return false;
-        }
+/// 角色规则 → llm 规则结论。
+fn to_rule_effect(effect: Effect) -> RuleEffect {
+    match effect {
+        Effect::Allow => RuleEffect::Allow,
+        Effect::Ask => RuleEffect::Ask,
+        Effect::Deny => RuleEffect::Deny,
     }
-    while p < pattern.len() && pattern[p] == b'*' {
-        p += 1;
+}
+
+/// 规则结论 → 角色规则三态。
+fn to_effect(effect: RuleEffect) -> Effect {
+    match effect {
+        RuleEffect::Allow => Effect::Allow,
+        RuleEffect::Ask => Effect::Ask,
+        RuleEffect::Deny => Effect::Deny,
     }
-    p == pattern.len()
 }
 
 /// 按「最后匹配生效」求值；无匹配返回 `None`。
 pub fn effect_for(rules: &[PermissionRule], action: &str, resource: &str) -> Option<Effect> {
-    rules
-        .iter()
-        .rev()
-        .find(|rule| {
-            wildcard_match(&rule.action, action) && wildcard_match(&rule.resource, resource)
-        })
-        .map(|rule| rule.effect)
+    evaluate_rules(
+        rules.iter().map(|rule| {
+            (
+                rule.action.as_str(),
+                rule.resource.as_str(),
+                to_rule_effect(rule.effect),
+            )
+        }),
+        action,
+        resource,
+    )
+    .map(to_effect)
+}
+
+/// 规则 + 勾选状态 → 审批结论（与 llm 的 `decide` 同一套判定源）。
+pub fn decide_for_rules(
+    rules: &[PermissionRule],
+    tool_name: &str,
+    selected: bool,
+) -> ApprovalDecision {
+    let decision = evaluate_rules(
+        rules.iter().map(|rule| {
+            (
+                rule.action.as_str(),
+                rule.resource.as_str(),
+                to_rule_effect(rule.effect),
+            )
+        }),
+        tool_name,
+        "*",
+    );
+    policy_for_decision(decision, selected)
 }
 
 /// 从 agent 定义编译运行策略：`subagent` 规则单独存放。
@@ -64,7 +88,7 @@ pub fn compile_policy(def: &ResolvedAgent) -> RunPolicy {
     let mut rules = Vec::new();
     let mut subagent_rules = Vec::new();
     for rule in &def.def.permissions {
-        if rule.action.eq_ignore_ascii_case("subagent") {
+        if rule.action.eq_ignore_ascii_case(tool_names::SUBAGENT) {
             subagent_rules.push(rule.clone());
         } else {
             rules.push(rule.clone());
@@ -169,6 +193,36 @@ mod tests {
         ]));
         assert_eq!(policy.rules.len(), 1);
         assert_eq!(policy.subagent_rules.len(), 1);
+    }
+
+    #[test]
+    fn rule_classification_matches_llm_decide() {
+        use agent_llm::provider::decide;
+        use rig::completion::ToolAnnotations;
+        let rules = vec![
+            rule("*", "*", Effect::Allow),
+            rule("shell", "*", Effect::Deny),
+            rule("fetch", "*", Effect::Ask),
+        ];
+        for (name, selected) in [
+            ("read", true),
+            ("read", false),
+            ("shell", true),
+            ("fetch", false),
+            ("edit", false),
+        ] {
+            let decision = decide_for_rules(&rules, name, selected);
+            let mut policy = ToolPolicy::default();
+            match decision {
+                ApprovalDecision::Allow => policy.allow_list.push(name.to_string()),
+                ApprovalDecision::Confirm => policy.confirm_list.push(name.to_string()),
+            }
+            assert_eq!(
+                decide(&policy, name, &ToolAnnotations::default(), None),
+                decision,
+                "两层策略对 {name}（selected={selected}）判定应一致"
+            );
+        }
     }
 
     #[test]
