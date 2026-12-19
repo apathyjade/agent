@@ -1,8 +1,9 @@
 ---
 type: task
-status: 待办
+status: 进行中
 req: "[[prd/architecture-optimization]]"
 id: architecture-optimization#10
+change: backend-module-decomposition
 ---
 # 后端上帝模块拆分
 

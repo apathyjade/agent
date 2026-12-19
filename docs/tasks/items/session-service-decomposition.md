@@ -1,6 +1,7 @@
 ---
 type: task
-status: 进行中
+status: 待验收
+verified: 2a5dfb9
 req: "[[prd/architecture-optimization]]"
 id: architecture-optimization#9
 change: session-service-decomposition
