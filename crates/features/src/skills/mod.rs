@@ -330,8 +330,8 @@ impl SkillsService {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use super::files::MAX_CONTENT_BYTES;
+    use super::*;
 
     fn raw_entry(name: &str, scope: &str, path: Option<String>) -> list::RawListEntry {
         list::RawListEntry {
@@ -888,4 +888,3 @@ mod env_status_tests {
         assert!(cached.available);
     }
 }
-

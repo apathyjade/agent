@@ -60,11 +60,7 @@ pub async fn send_message(
                 })?
         }
     };
-    let guard = TurnGuard::new(
-        state.turn_logs.clone(),
-        state.db.clone(),
-        turn_id.clone(),
-    );
+    let guard = TurnGuard::new(state.turn_logs.clone(), state.db.clone(), turn_id.clone());
     let prepared = prepare_turn(
         state,
         &session_id,
@@ -116,7 +112,11 @@ pub async fn send_message(
                 Some(&turn.turn_id),
                 "notice",
                 if cancelled { "warn" } else { "error" },
-                if cancelled { "回合取消" } else { "回合失败" },
+                if cancelled {
+                    "回合取消"
+                } else {
+                    "回合失败"
+                },
                 e.to_string(),
                 Some(serde_json::json!({ "error": e.to_string() })),
             );
@@ -168,11 +168,7 @@ pub async fn send_message_stream(
                 })?
         }
     };
-    let guard = TurnGuard::new(
-        state.turn_logs.clone(),
-        state.db.clone(),
-        turn_id.clone(),
-    );
+    let guard = TurnGuard::new(state.turn_logs.clone(), state.db.clone(), turn_id.clone());
     let ui = Ui::from_state(state);
 
     let result = run_stream_turn(
@@ -198,7 +194,11 @@ pub async fn send_message_stream(
                 Some(&turn_id),
                 "notice",
                 if cancelled { "warn" } else { "error" },
-                if cancelled { "回合取消" } else { "回合失败" },
+                if cancelled {
+                    "回合取消"
+                } else {
+                    "回合失败"
+                },
                 e.to_string(),
                 Some(serde_json::json!({ "error": e.to_string() })),
             );

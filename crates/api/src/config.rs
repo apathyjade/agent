@@ -328,10 +328,7 @@ fn write_atomic(path: &std::path::Path, content: &[u8]) -> Result<()> {
         .file_name()
         .and_then(|name| name.to_str())
         .unwrap_or("config.json");
-    let temp_path = path.with_file_name(format!(
-        ".{file_name}.tmp-{}-{seq}",
-        std::process::id()
-    ));
+    let temp_path = path.with_file_name(format!(".{file_name}.tmp-{}-{seq}", std::process::id()));
 
     let write_result = (|| -> std::io::Result<()> {
         let mut file = std::fs::File::create(&temp_path)?;

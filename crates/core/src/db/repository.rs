@@ -1262,11 +1262,9 @@ mod tests {
         let other = writer.join().expect("writer thread");
         let value: String = other
             .conn
-            .query_row(
-                "SELECT value FROM settings WHERE key = 'k'",
-                [],
-                |row| row.get(0),
-            )
+            .query_row("SELECT value FROM settings WHERE key = 'k'", [], |row| {
+                row.get(0)
+            })
             .expect("written value");
         assert_eq!(value, "v");
 

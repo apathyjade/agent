@@ -371,7 +371,6 @@ pub async fn archive_session(
     }
 }
 
-
 /// 只列出已归档会话，供归档视图使用；不含子代理子会话。
 pub async fn list_archived_sessions(state: &AppState) -> Result<Vec<DbSession>> {
     let db = state.db.lock().await;
@@ -407,10 +406,9 @@ pub async fn session_delete_risk(state: &AppState, id: &str) -> Result<SessionDe
         }
     })
     .await?;
-    let (dirty_files, unmerged_commits, has_worktree) = crate::blocking::run_blocking(move || {
-        crate::project::session_worktree_parts(&session)
-    })
-    .await?;
+    let (dirty_files, unmerged_commits, has_worktree) =
+        crate::blocking::run_blocking(move || crate::project::session_worktree_parts(&session))
+            .await?;
     Ok(SessionDeleteRisk {
         dirty_files,
         unmerged_commits,
@@ -490,4 +488,3 @@ pub async fn delete_session(state: &AppState, id: String, force: bool) -> Result
 
     crate::blocking::run_db(&state.db, move |db| db.delete_session(&id)).await
 }
-

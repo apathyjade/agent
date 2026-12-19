@@ -102,12 +102,8 @@ pub fn spawn_event_pump(app: AppHandle, client: Arc<Client>) {
                         "event pump lagged {skipped} frames; replaying after seq {}",
                         cursor.last_seq()
                     );
-                    match handshake(
-                        &client,
-                        env!("CARGO_PKG_VERSION"),
-                        Some(cursor.last_seq()),
-                    )
-                    .await
+                    match handshake(&client, env!("CARGO_PKG_VERSION"), Some(cursor.last_seq()))
+                        .await
                     {
                         Ok(result) => {
                             if result.last_seq > cursor.last_seq() {

@@ -28,7 +28,9 @@ where
     T: Send + 'static,
     F: FnOnce() -> Result<T> + Send + 'static,
 {
-    tokio::task::spawn_blocking(work).await.map_err(join_error)?
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(join_error)?
 }
 
 /// 阻塞任务 panic 或被取消时转成统一错误。

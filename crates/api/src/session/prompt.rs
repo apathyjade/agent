@@ -577,7 +577,10 @@ pub(crate) fn session_enabled_tools(session: &DbSession) -> Option<Vec<String>> 
 }
 
 /// 把工具上限与允许集取交集；上限为 `None` 时允许集就是新上限。
-pub(crate) fn intersect_ceiling(ceiling: Option<Vec<String>>, allowed: &[String]) -> Option<Vec<String>> {
+pub(crate) fn intersect_ceiling(
+    ceiling: Option<Vec<String>>,
+    allowed: &[String],
+) -> Option<Vec<String>> {
     match ceiling {
         Some(list) => {
             let allowed: std::collections::HashSet<String> = allowed
@@ -1003,4 +1006,3 @@ mod prompt_unit_tests {
         );
     }
 }
-

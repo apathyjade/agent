@@ -57,7 +57,11 @@ impl Drop for WatcherHandle {
 /// 为两个根目录启动带防抖的文件监视线程。
 ///
 /// `label` 用于日志与错误文案；`on_change` 在每次防抖后的批量变化触发。
-pub fn spawn_roots_watcher<F>(roots: [PathBuf; 2], label: &'static str, on_change: F) -> WatcherHandle
+pub fn spawn_roots_watcher<F>(
+    roots: [PathBuf; 2],
+    label: &'static str,
+    on_change: F,
+) -> WatcherHandle
 where
     F: Fn() + Send + 'static,
 {
@@ -175,20 +179,14 @@ mod tests {
 
     #[test]
     fn stop_exits_worker_thread_within_timeout() {
-        let root = std::env::temp_dir().join(format!(
-            "file-watch-stop-test-{}",
-            std::process::id()
-        ));
+        let root =
+            std::env::temp_dir().join(format!("file-watch-stop-test-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&root);
         let calls = Arc::new(AtomicUsize::new(0));
         let calls_worker = calls.clone();
-        let mut handle = spawn_roots_watcher(
-            [root.clone(), root.clone()],
-            "test",
-            move || {
-                calls_worker.fetch_add(1, Ordering::SeqCst);
-            },
-        );
+        let mut handle = spawn_roots_watcher([root.clone(), root.clone()], "test", move || {
+            calls_worker.fetch_add(1, Ordering::SeqCst);
+        });
         assert!(handle.is_running());
         // 通过文件变更触发一次回调，验证监视链路正常。
         let target = root.join("probe.txt");
@@ -204,10 +202,8 @@ mod tests {
 
     #[test]
     fn dropping_handle_stops_worker() {
-        let root = std::env::temp_dir().join(format!(
-            "file-watch-drop-test-{}",
-            std::process::id()
-        ));
+        let root =
+            std::env::temp_dir().join(format!("file-watch-drop-test-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&root);
         let handle = spawn_roots_watcher([root.clone(), root.clone()], "test", || {});
         let stop = Arc::clone(&handle.stop);

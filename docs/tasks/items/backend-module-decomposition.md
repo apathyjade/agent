@@ -1,6 +1,7 @@
 ---
 type: task
-status: 进行中
+status: 待验收
+verified: 50a70c6
 req: "[[prd/architecture-optimization]]"
 id: architecture-optimization#10
 change: backend-module-decomposition

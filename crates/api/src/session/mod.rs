@@ -34,9 +34,9 @@ use agent_features::persona::{PersonaInfo, PersonaResolution};
 use agent_features::workspace::git::{GitIntegration, MergeOutcome};
 use rig::completion::Message;
 
+mod harness;
 mod lifecycle;
 mod prompt;
-mod harness;
 mod turn;
 
 pub(crate) use harness::*;
@@ -416,7 +416,6 @@ pub async fn list_child_sessions(
         .collect())
 }
 
-
 /// 修改会话标题（会同时把 `title_source` 标记为手动）。
 pub async fn update_session_title(state: &AppState, id: String, title: String) -> Result<()> {
     let db = state.db.lock().await;
@@ -485,7 +484,6 @@ pub async fn clear_session(state: &AppState, session_id: String) -> Result<()> {
     db.clear_messages(&session_id)
 }
 
-
 /// 按时间顺序读取会话的全部消息，供聊天窗口回填历史。
 pub async fn get_messages(state: &AppState, session_id: String) -> Result<Vec<DbMessage>> {
     let db = state.db.lock().await;
@@ -545,8 +543,6 @@ pub async fn get_request_context(state: &AppState, session_id: String) -> Result
     let db = state.db.lock().await;
     db.get_setting(&format!("request_ctx:{}", session_id))
 }
-
-
 
 /// 异步触发回合后的生命周期钩子：自动标题与自动摘要。
 ///

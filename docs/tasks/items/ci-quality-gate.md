@@ -1,6 +1,7 @@
 ---
 type: task
-status: 进行中
+status: 待验收
+verified: 6492723
 req: "[[prd/architecture-optimization]]"
 id: architecture-optimization#0
 change: ci-quality-gate

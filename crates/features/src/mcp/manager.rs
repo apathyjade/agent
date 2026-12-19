@@ -535,11 +535,13 @@ impl McpServerManager {
                 // 锁内只取连接快照，探测/IO 在释放全局锁后执行。
                 let snapshot = {
                     let guard = connections.lock().await;
-                    guard.get(&conn_id).map(|conn| (
-                        conn.running.is_closed(),
-                        conn.status.clone(),
-                        conn.stats.last_error.clone(),
-                    ))
+                    guard.get(&conn_id).map(|conn| {
+                        (
+                            conn.running.is_closed(),
+                            conn.status.clone(),
+                            conn.stats.last_error.clone(),
+                        )
+                    })
                 };
                 let Some((closed, status, last_error)) = snapshot else {
                     // 连接已被移除（主动断开）。
