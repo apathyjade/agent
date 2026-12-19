@@ -1,6 +1,7 @@
 ---
 type: task
-status: 进行中
+status: 待验收
+verified: 62717dd
 req: "[[prd/architecture-optimization]]"
 id: architecture-optimization#2
 change: turn-cancel-lifecycle

@@ -1,8 +1,9 @@
 ---
 type: task
-status: 待办
+status: 进行中
 req: "[[prd/architecture-optimization]]"
 id: architecture-optimization#9
+change: session-service-decomposition
 ---
 # api/session 拆分与 server 业务回流
 

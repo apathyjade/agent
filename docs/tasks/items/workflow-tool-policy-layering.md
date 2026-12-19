@@ -1,8 +1,9 @@
 ---
 type: task
-status: 待办
+status: 进行中
 req: "[[prd/architecture-optimization]]"
 id: architecture-optimization#8
+change: workflow-tool-policy-layering
 ---
 # 工作流与工具策略分层收口
 
