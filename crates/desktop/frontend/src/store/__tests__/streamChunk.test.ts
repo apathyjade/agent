@@ -14,6 +14,7 @@ const session: Session = {
 
 function setup(initialMessages: Message[] = []) {
   const store = create<Partial<AppState>>((set, get) => ({
+    currentSession: session,
     messages: initialMessages,
     streamingContent: '',
     activeToolCalls: [],
@@ -116,5 +117,36 @@ describe('applyStreamChunk 会话过滤', () => {
 
     expect(store.getState().streamingContent).toBe('正文');
     expect(store.getState().currentPhase).toBe('tool');
+  });
+
+  it('流式中切走会话后旧会话分片（含 done）不改写当前会话状态', () => {
+    const { store, apply } = setup();
+    const bMessage: Message = {
+      id: 'b-msg',
+      session_id: 's2',
+      role: 'assistant',
+      content: 'B 已有消息',
+      created_at: '',
+    };
+    // 模拟已切到会话 s2：B 正在展示自己的流式内容。
+    store.setState({
+      currentSession: { ...session, id: 's2' },
+      messages: [bMessage],
+      streamingContent: 'B 正文',
+      isStreaming: true,
+      loading: true,
+    });
+
+    apply({ content: '旧会话追加', done: false, phase: 'tool', session_id: 's1' });
+    apply({ content: '旧会话结尾', done: true, session_id: 's1' });
+
+    const state = store.getState();
+    expect(state.messages).toEqual([bMessage]);
+    expect(state.streamingContent).toBe('B 正文');
+    expect(state.isStreaming).toBe(true);
+    expect(state.loading).toBe(true);
+    expect(state.currentPhase).toBeNull();
+    expect(state.activeToolCalls).toEqual([]);
+    expect(state.fetchSummaries).not.toHaveBeenCalled();
   });
 });

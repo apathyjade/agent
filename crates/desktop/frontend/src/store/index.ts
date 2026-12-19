@@ -107,6 +107,7 @@ export const useStore = create<AppState>()((set, get, store) => ({
   ) => {
     const { currentSession } = get();
     if (!currentSession) return;
+    const sendSessionId = currentSession.id;
 
     const turnId = get().activeTurnId ?? get().beginTurn();
 
@@ -130,24 +131,29 @@ export const useStore = create<AppState>()((set, get, store) => ({
 
     try {
       await api.sendMessageStream(
-        currentSession.id,
+        sendSessionId,
         content,
-        (chunk: StreamChunk) => applyStreamChunk(set, get, chunk, currentSession),
+        (chunk: StreamChunk) => applyStreamChunk(set, get, chunk, { id: sendSessionId }),
         toolsEnabled,
         activePersonaId,
         turnId,
       );
 
       // 回合结束：实时区收起，事件侧（session_log_done）负责刷新历史列表。
-      set({ activeTurnId: null, liveTurnLog: null });
+      // 已切到别的会话时不得改写当前会话的回合状态。
+      if (get().currentSession?.id === sendSessionId) {
+        set({ activeTurnId: null, liveTurnLog: null });
+      }
     } catch (err) {
-      set({
-        error: String(err),
-        loading: false,
-        isStreaming: false,
-        activeTurnId: null,
-        liveTurnLog: null,
-      });
+      if (get().currentSession?.id === sendSessionId) {
+        set({
+          error: String(err),
+          loading: false,
+          isStreaming: false,
+          activeTurnId: null,
+          liveTurnLog: null,
+        });
+      }
     }
   },
 }));

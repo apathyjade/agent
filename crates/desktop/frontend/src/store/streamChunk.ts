@@ -15,8 +15,12 @@ export function applyStreamChunk(
   chunk: StreamChunk,
   currentSession: Pick<Session, 'id'>,
 ): void {
+  // 来源会话 id：优先分片自带的 session_id，缺失时回退到发送时闭包会话。
+  const sourceId = chunk.session_id || currentSession.id;
   // 异会话分片（如子代理流）整体忽略，避免污染当前会话状态。
-  if (chunk.session_id && currentSession.id && chunk.session_id !== currentSession.id) return;
+  if (currentSession.id && sourceId !== currentSession.id) return;
+  // 发送后已切走：丢弃旧会话实时分片，不得写入新会话可见状态或触发其刷新。
+  if (get().currentSession?.id !== sourceId) return;
   if (chunk.content) {
     set((state) => ({
       streamingContent: state.streamingContent + chunk.content,

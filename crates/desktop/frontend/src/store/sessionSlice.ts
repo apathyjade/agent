@@ -105,7 +105,10 @@ export interface SessionSlice {
   setDefaultSystemPrompt: (id: string) => Promise<void>;
 }
 
-export const createSessionSlice: StateCreator<any, [], [], SessionSlice> = (set, get) => ({
+export const createSessionSlice: StateCreator<any, [], [], SessionSlice> = (set, get) => {
+  // 每次切换会话递增；过期响应按版本丢弃，避免慢响应覆盖后选中的会话。
+  let selectSeq = 0;
+  return {
   sessions: [],
   currentSession: null,
   messages: [],
@@ -182,13 +185,20 @@ export const createSessionSlice: StateCreator<any, [], [], SessionSlice> = (set,
   },
 
   selectSession: async (id) => {
+    const requestId = ++selectSeq;
+    // 本次请求是否已过期（有更新的切换 / newChat），或当前会话已不是目标会话。
+    const isStale = () => requestId !== selectSeq;
+    const isNotCurrent = () => isStale() || get().currentSession?.id !== id;
     get().setLoading(true);
     try {
       const conv = await api.getSession(id);
+      if (isStale()) return;
       if (conv) {
         const messages = await api.getMessages(id);
+        if (isStale()) return;
         // Load persisted request context for this session
         const ctxJson = await api.getRequestContext(id);
+        if (isStale()) return;
         if (ctxJson) {
           try {
             get().setSessionMessages(JSON.parse(ctxJson));
@@ -196,6 +206,7 @@ export const createSessionSlice: StateCreator<any, [], [], SessionSlice> = (set,
             console.error('Failed to parse session messages:', err);
           }
         }
+        if (isStale()) return;
         set({
           currentSession: conv,
           messages,
@@ -203,31 +214,41 @@ export const createSessionSlice: StateCreator<any, [], [], SessionSlice> = (set,
           childSessions: [],
           childMessagesBySession: {},
           loading: false,
+          // 切换会话丢弃上一会话的实时流式残留，避免显示到新会话。
+          isStreaming: false,
+          streamingContent: '',
+          activeToolCalls: [],
+          currentPhase: null,
         });
         void get().fetchChildSessions(id);
         // 恢复上次落库的清单 / DAG；解析失败按无状态处理，不影响聊天。
         try {
           const record = await api.getSessionTaskState(id);
+          if (isNotCurrent()) return;
           const task = record ? parseTaskState(record.payload) : null;
           set({ taskState: task });
         } catch (err) {
+          if (isNotCurrent()) return;
           console.error('Failed to fetch session task state:', err);
           set({ taskState: null });
         }
         // 刷新 / 切换会话后，从后端回填仍然待回答的澄清问题。
         try {
           const pending = await api.getPendingClarification(id);
+          if (isNotCurrent()) return;
           set({
             clarifyPrompt: pending
               ? { question: pending.question, round: pending.round, max_rounds: pending.max_rounds }
               : null,
           });
         } catch (err) {
+          if (isNotCurrent()) return;
           console.error('Failed to fetch pending clarification:', err);
           set({ clarifyPrompt: null });
         }
       }
     } catch (err) {
+      if (isStale()) return;
       set({ error: String(err), loading: false });
     }
   },
@@ -300,6 +321,8 @@ export const createSessionSlice: StateCreator<any, [], [], SessionSlice> = (set,
   },
 
   newChat: () => {
+    // 作废进行中的 selectSession，避免其响应把旧会话写回当前视图。
+    selectSeq += 1;
     set({
       currentSession: null,
       messages: [],
@@ -610,4 +633,5 @@ export const createSessionSlice: StateCreator<any, [], [], SessionSlice> = (set,
       set({ error: String(err) });
     }
   },
-});
+  };
+};

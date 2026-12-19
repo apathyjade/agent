@@ -15,6 +15,7 @@ vi.mock('../../api/tauri', () => ({
 import * as api from '../../api/tauri';
 import { createSessionSlice } from '../sessionSlice';
 import type { SessionSlice } from '../sessionSlice';
+import type { Message, Session } from '../../types';
 import { parseTaskState } from '../../types';
 
 const apiMock = vi.mocked(api);
@@ -93,6 +94,102 @@ describe('sessionSlice clarify prompt', () => {
     await store.getState().selectSession('session-1');
 
     expect(store.getState().clarifyPrompt).toBeNull();
+  });
+
+  it('连续切换会话时旧会话慢响应不覆盖后选中的会话', async () => {
+    let resolveA: ((value: Session | null) => void) | undefined;
+    const makeSession = (id: string): Session => ({
+      id,
+      title: id,
+      model_id: 'model-1',
+      created_at: '',
+      updated_at: '',
+    });
+    apiMock.getSession.mockImplementation((id: string) =>
+      id === 'session-a'
+        ? new Promise<Session | null>((resolve) => {
+            resolveA = resolve;
+          })
+        : Promise.resolve(makeSession('session-b')),
+    );
+    apiMock.getMessages.mockImplementation((id: string) =>
+      Promise.resolve<Message[]>([
+        { id: `msg-${id}`, session_id: id, role: 'user', content: id, created_at: '' },
+      ]),
+    );
+    apiMock.getRequestContext.mockResolvedValue(null);
+    apiMock.getSessionTaskState.mockResolvedValue(null);
+    apiMock.getPendingClarification.mockResolvedValue(null);
+
+    const { store } = testStore();
+    const slowA = store.getState().selectSession('session-a');
+    await store.getState().selectSession('session-b');
+    expect(store.getState().currentSession?.id).toBe('session-b');
+    expect(store.getState().messages.map((m) => m.id)).toEqual(['msg-session-b']);
+
+    resolveA?.(makeSession('session-a'));
+    await slowA;
+
+    expect(store.getState().currentSession?.id).toBe('session-b');
+    expect(store.getState().messages.map((m) => m.id)).toEqual(['msg-session-b']);
+  });
+
+  it('旧会话迟到的任务状态不覆盖新会话', async () => {
+    let resolveATask:
+      | ((value: Awaited<ReturnType<typeof api.getSessionTaskState>>) => void)
+      | undefined;
+    const makeSession = (id: string): Session => ({
+      id,
+      title: id,
+      model_id: 'model-1',
+      created_at: '',
+      updated_at: '',
+    });
+    apiMock.getSession.mockImplementation((id: string) => Promise.resolve(makeSession(id)));
+    apiMock.getMessages.mockResolvedValue([]);
+    apiMock.getRequestContext.mockResolvedValue(null);
+    apiMock.getSessionTaskState.mockImplementation((id: string) =>
+      id === 'session-a'
+        ? new Promise((resolve) => {
+            resolveATask = resolve;
+          })
+        : Promise.resolve({
+            session_id: 'session-b',
+            mode: 'auto',
+            payload: JSON.stringify({
+              kind: 'todo',
+              todos: [{ id: 'b', content: 'B 清单', status: 'pending' }],
+            }),
+            updated_at: '',
+          }),
+    );
+    apiMock.getPendingClarification.mockResolvedValue(null);
+
+    const { store } = testStore();
+    const slowA = store.getState().selectSession('session-a');
+    await store.getState().selectSession('session-b');
+    expect(store.getState().currentSession?.id).toBe('session-b');
+    expect(store.getState().taskState).toEqual({
+      kind: 'todo',
+      todos: [{ id: 'b', content: 'B 清单', status: 'pending' }],
+    });
+
+    resolveATask?.({
+      session_id: 'session-a',
+      mode: 'dag',
+      payload: JSON.stringify({
+        kind: 'todo',
+        todos: [{ id: 'a', content: 'A 清单', status: 'pending' }],
+      }),
+      updated_at: '',
+    });
+    await slowA;
+
+    expect(store.getState().currentSession?.id).toBe('session-b');
+    expect(store.getState().taskState).toEqual({
+      kind: 'todo',
+      todos: [{ id: 'b', content: 'B 清单', status: 'pending' }],
+    });
   });
 });
 
