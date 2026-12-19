@@ -1,6 +1,7 @@
 ---
 type: task
-status: 进行中
+status: 待验收
+verified: 9645418
 req: "[[prd/architecture-optimization]]"
 id: architecture-optimization#8
 change: workflow-tool-policy-layering
