@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::{ChildStderr, Command};
-use tokio::sync::Mutex;
+use tokio::sync::{watch, Mutex};
 use tokio::time::{sleep, Duration};
 
 use agent_engine::tools::convert::ToolEntry;
@@ -101,6 +101,8 @@ struct ActiveConnection {
     stats: CallStats,
     status: Arc<StdMutex<ConnectionStatus>>,
     stderr_buffer: Arc<StdMutex<VecDeque<String>>>,
+    /// 断开或管理器释放时通知该连接的后台任务退出。
+    shutdown: watch::Sender<bool>,
 }
 
 /// MCP 工具调用的共享统计句柄。
@@ -211,6 +213,9 @@ impl McpServerManager {
 
         let status = Arc::new(StdMutex::new(ConnectionStatus::Starting));
         let stderr_buffer = Arc::new(StdMutex::new(VecDeque::with_capacity(STDERR_BUFFER_LINES)));
+        // 连接级关闭通道：stderr 采集与健康检查任务各持一个接收端。
+        let (shutdown_tx, shutdown_rx) = watch::channel(false);
+        let health_rx = shutdown_tx.subscribe();
 
         self.validate_runtime(config, &status).await?;
 
@@ -233,7 +238,12 @@ impl McpServerManager {
                 ))
             })?;
 
-        Self::capture_stderr(stderr_opt, stderr_buffer.clone(), config.name.clone());
+        Self::capture_stderr(
+            stderr_opt,
+            stderr_buffer.clone(),
+            config.name.clone(),
+            shutdown_rx,
+        );
 
         // MCP 握手（initialize + initialized）。
         let cmd_display = format!("{} {:?}", config.command, config.args);
@@ -280,12 +290,13 @@ impl McpServerManager {
             stats,
             status: status.clone(),
             stderr_buffer: stderr_buffer.clone(),
+            shutdown: shutdown_tx,
         };
 
         let conn_id = config.id.clone();
         guard.insert(conn_id.clone(), connection);
 
-        Self::spawn_health_worker(
+        let _health_handle = Self::spawn_health_worker(
             self.connections.clone(),
             conn_id,
             config.name.clone(),
@@ -293,6 +304,7 @@ impl McpServerManager {
                 .startup
                 .health_check_interval_ms
                 .max(MIN_HEALTH_INTERVAL_MS),
+            health_rx,
         );
 
         log::info!(
@@ -375,6 +387,7 @@ impl McpServerManager {
         stderr: Option<ChildStderr>,
         buffer: Arc<StdMutex<VecDeque<String>>>,
         name: String,
+        mut shutdown: watch::Receiver<bool>,
     ) {
         let Some(stderr) = stderr else {
             return;
@@ -384,8 +397,21 @@ impl McpServerManager {
             let mut reader = BufReader::new(stderr);
             let mut line = String::new();
             loop {
+                if *shutdown.borrow() {
+                    break;
+                }
                 line.clear();
-                match reader.read_line(&mut line).await {
+                let read = tokio::select! {
+                    changed = shutdown.changed() => {
+                        // 收到关闭信号或发送端随连接释放而丢弃：直接退出。
+                        if changed.is_err() || *shutdown.borrow() {
+                            break;
+                        }
+                        continue;
+                    }
+                    res = reader.read_line(&mut line) => res,
+                };
+                match read {
                     Ok(0) | Err(_) => break,
                     Ok(_) => {
                         let trimmed = line.trim_end().to_string();
@@ -491,21 +517,44 @@ impl McpServerManager {
         conn_id: String,
         name: String,
         interval_ms: u64,
-    ) {
+        mut shutdown: watch::Receiver<bool>,
+    ) -> tokio::task::JoinHandle<()> {
         tokio::spawn(async move {
             loop {
-                sleep(Duration::from_millis(interval_ms)).await;
-                let mut guard = connections.lock().await;
-                let Some(conn) = guard.get_mut(&conn_id) else {
+                // 等待下一个 tick，期间响应关闭信号。
+                tokio::select! {
+                    changed = shutdown.changed() => {
+                        if changed.is_err() || *shutdown.borrow() {
+                            break;
+                        }
+                        continue;
+                    }
+                    _ = sleep(Duration::from_millis(interval_ms)) => {}
+                }
+
+                // 锁内只取连接快照，探测/IO 在释放全局锁后执行。
+                let snapshot = {
+                    let guard = connections.lock().await;
+                    guard.get(&conn_id).map(|conn| (
+                        conn.running.is_closed(),
+                        conn.status.clone(),
+                        conn.stats.last_error.clone(),
+                    ))
+                };
+                let Some((closed, status, last_error)) = snapshot else {
                     // 连接已被移除（主动断开）。
                     break;
                 };
 
-                if conn.running.is_closed() {
+                if closed {
+                    let mut guard = connections.lock().await;
+                    let Some(conn) = guard.get_mut(&conn_id) else {
+                        break;
+                    };
                     if Self::status_snapshot(&conn.status).is_active() {
                         let error_msg =
                             "Connection closed unexpectedly (process may have crashed)".to_string();
-                        if let Ok(mut last) = conn.stats.last_error.lock() {
+                        if let Ok(mut last) = last_error.lock() {
                             *last = Some(error_msg.clone());
                         }
                         Self::set_status(&conn.status, ConnectionStatus::Error(error_msg));
@@ -515,15 +564,22 @@ impl McpServerManager {
                     break;
                 }
 
-                if matches!(
-                    Self::status_snapshot(&conn.status),
-                    ConnectionStatus::Degraded
-                ) {
-                    Self::set_status(&conn.status, ConnectionStatus::Ready);
-                    log::info!("MCP health: '{}' restored to Ready", name);
+                if matches!(Self::status_snapshot(&status), ConnectionStatus::Degraded) {
+                    let mut guard = connections.lock().await;
+                    let Some(conn) = guard.get_mut(&conn_id) else {
+                        break;
+                    };
+                    // 二次确认仍为 Degraded，避免覆盖并发写入的状态。
+                    if matches!(
+                        Self::status_snapshot(&conn.status),
+                        ConnectionStatus::Degraded
+                    ) {
+                        Self::set_status(&conn.status, ConnectionStatus::Ready);
+                        log::info!("MCP health: '{}' restored to Ready", name);
+                    }
                 }
             }
-        });
+        })
     }
 
     /// 覆盖连接状态；互斥锁中毒时取回内部值继续使用。
@@ -548,6 +604,8 @@ impl McpServerManager {
     /// 内部断开流程：置为 `Stopping`、注销工具、关闭 MCP 连接。
     async fn disconnect_inner(&self, id: &str, guard: &mut HashMap<String, ActiveConnection>) {
         if let Some(conn) = guard.remove(id) {
+            // 先通知后台健康检查/stderr 任务退出，再关闭连接。
+            let _ = conn.shutdown.send(true);
             Self::set_status(&conn.status, ConnectionStatus::Stopping);
 
             {
@@ -802,6 +860,30 @@ pub struct McpToolWrapper {
     error_count: Arc<AtomicU64>,
     latency_samples: Arc<StdMutex<Vec<u64>>>,
     last_error: Arc<StdMutex<Option<String>>>,
+}
+
+#[cfg(test)]
+mod cancellation_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn health_worker_exits_on_shutdown_signal() {
+        let connections: Arc<Mutex<HashMap<String, ActiveConnection>>> =
+            Arc::new(Mutex::new(HashMap::new()));
+        let (tx, rx) = watch::channel(false);
+        let handle = McpServerManager::spawn_health_worker(
+            connections,
+            "missing".to_string(),
+            "test".to_string(),
+            5,
+            rx,
+        );
+        let _ = tx.send(true);
+        tokio::time::timeout(Duration::from_secs(1), handle)
+            .await
+            .expect("health worker should exit after shutdown signal")
+            .expect("health worker task should not panic");
+    }
 }
 
 impl McpToolWrapper {

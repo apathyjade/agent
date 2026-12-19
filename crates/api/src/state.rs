@@ -99,6 +99,8 @@ pub struct AppState {
     pub prompts_project_root: PathBuf,
     /// 项目概况服务：审批、单飞、后台刷新与合并事件。
     pub overview: Arc<crate::overview::OverviewService>,
+    /// 后台热加载 watcher 的关闭句柄；AppState 释放或显式关闭时统一停止。
+    watchers: StdMutex<Vec<agent_features::file_watch::WatcherHandle>>,
 }
 
 impl AppState {
@@ -239,6 +241,7 @@ impl AppState {
             prompts_global_root,
             prompts_project_root,
             overview,
+            watchers: StdMutex::new(Vec::new()),
         })
     }
 
@@ -257,7 +260,7 @@ impl AppState {
     /// 单独暴露而不是塞进构造器：测试构造的状态不需要后台线程。
     pub fn spawn_agents_watcher(self: &Arc<Self>) {
         let weak = Arc::downgrade(self);
-        let handle = agent_features::agents::watch::spawn_watcher(
+        let mut handle = agent_features::agents::watch::spawn_watcher(
             self.agents_project_root.clone(),
             self.agents_global_root.clone(),
             Arc::new(move |catalog| {
@@ -275,8 +278,14 @@ impl AppState {
                 };
             }),
         );
-        // 线程随进程退出；这里只丢弃句柄，避免 unused 警告。
-        drop(handle);
+        // 保存关闭句柄，AppState 释放或显式关闭时通知线程退出并 join。
+        match self.watchers.lock() {
+            Ok(mut watchers) => watchers.push(handle),
+            Err(_) => {
+                log::warn!("watcher handle lock is poisoned; stopping agent watcher");
+                handle.stop();
+            }
+        }
     }
 
     /// 当前提示词快照；调用方 clone 后使用，不跨读取持有锁。
@@ -319,7 +328,7 @@ impl AppState {
     /// 启动提示词覆盖目录监听；只保留弱引用，`AppState` 释放后回调自然失效。
     pub fn spawn_prompts_watcher(self: &Arc<Self>) {
         let weak = Arc::downgrade(self);
-        let handle = agent_features::prompts::watch::spawn_prompts_watcher(
+        let mut handle = agent_features::prompts::watch::spawn_prompts_watcher(
             self.prompts_project_root.clone(),
             self.prompts_global_root.clone(),
             Arc::new(move |catalog| {
@@ -335,7 +344,30 @@ impl AppState {
                 };
             }),
         );
-        drop(handle);
+        match self.watchers.lock() {
+            Ok(mut watchers) => watchers.push(handle),
+            Err(_) => {
+                log::warn!("watcher handle lock is poisoned; stopping prompt watcher");
+                handle.stop();
+            }
+        }
+    }
+
+    /// 通知并等待所有后台热加载 watcher 退出。
+    pub fn shutdown_watchers(&self) {
+        let handles = match self.watchers.lock() {
+            Ok(mut guard) => std::mem::take(&mut *guard),
+            Err(poisoned) => std::mem::take(&mut *poisoned.into_inner()),
+        };
+        for mut handle in handles {
+            handle.stop();
+        }
+    }
+}
+
+impl Drop for AppState {
+    fn drop(&mut self) {
+        self.shutdown_watchers();
     }
 }
 

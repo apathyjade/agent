@@ -1,8 +1,14 @@
+//! 工作区 git 集成：按 libgit2 查询、CLI 变更、身份配置拆分为子模块。
+
+mod cli;
+mod identity;
+
+pub use cli::GitCommandOutput;
+
 use agent_core::error::{AppError, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 /// 工作区中单个文件的 git 状态。
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -72,14 +78,6 @@ pub enum MergeOutcome {
     FastForward { merge_commit: String },
     UpToDate { head: String },
     Conflict { paths: Vec<String> },
-}
-
-/// `git` 命令行调用的输出。
-#[derive(Debug, Clone)]
-pub struct GitCommandOutput {
-    pub success: bool,
-    pub stdout: String,
-    pub stderr: String,
 }
 
 /// 基于 git2 与系统 `git` CLI 的工作区 git 集成。
@@ -273,7 +271,7 @@ impl GitIntegration {
         let tree = repo
             .find_tree(tree_id)
             .map_err(|e| AppError::Workspace(format!("Git find tree error: {e}")))?;
-        Self::ensure_identity(repo)?;
+        identity::ensure_identity(repo)?;
         let signature = repo
             .signature()
             .map_err(|e| AppError::Workspace(format!("git identity not configured: {e}")))?;
@@ -291,25 +289,7 @@ impl GitIntegration {
         Ok(Some(oid.to_string()))
     }
 
-    /// 仓库未配置 `user.name`/`user.email` 时写入本地兜底身份，避免初始化或提交失败。
-    fn ensure_identity(repo: &git2::Repository) -> Result<()> {
-        if repo.signature().is_ok() {
-            return Ok(());
-        }
-        let mut config = repo
-            .config()
-            .map_err(|e| AppError::Workspace(format!("Git config error: {e}")))?;
-        config
-            .set_str("user.name", "Agent")
-            .map_err(|e| AppError::Workspace(format!("Git config error: {e}")))?;
-        config
-            .set_str("user.email", "agent@local")
-            .map_err(|e| AppError::Workspace(format!("Git config error: {e}")))?;
-        log::warn!("git identity not configured; applied fallback identity (Agent <agent@local>)");
-        Ok(())
-    }
-
-    /// 在 `root` 初始化仓库（初始分支 `main`）并提交全部现有文件。
+    /// 调用系统 `git` CLI；统一委托到 [`cli::run_git`]。
     ///
     /// 已初始化的仓库幂等返回当前 HEAD 提交；空目录会创建空树初始提交。
     pub fn init_repo(root: &Path, initial_message: &str) -> Result<String> {
@@ -338,23 +318,9 @@ impl GitIntegration {
         }
     }
 
-    /// 调用系统 `git` CLI；参数始终以数组传入，不拼接 shell 字符串。
+    /// 调用系统 `git` CLI；统一委托到 [`cli::run_git`]。
     fn run_git(&self, args: &[&str]) -> Result<GitCommandOutput> {
-        let root = self
-            .root
-            .as_ref()
-            .ok_or_else(|| AppError::Workspace("not a git repository".to_string()))?;
-        let output = Command::new("git")
-            .arg("-C")
-            .arg(root)
-            .args(args)
-            .output()
-            .map_err(|e| AppError::Workspace(format!("run git failed: {e}")))?;
-        Ok(GitCommandOutput {
-            success: output.status.success(),
-            stdout: String::from_utf8_lossy(&output.stdout).to_string(),
-            stderr: String::from_utf8_lossy(&output.stderr).to_string(),
-        })
+        cli::run_git(self.root.as_deref(), args)
     }
 
     /// 从 `base_commit` 创建新分支并检出到独立 worktree。
@@ -400,7 +366,7 @@ impl GitIntegration {
     /// 把 `branch` 合并进当前分支；冲突时回滚并返回冲突路径。
     pub fn merge_branch(&self, branch: &str) -> Result<MergeOutcome> {
         if let Some(repo) = &self.repo {
-            Self::ensure_identity(repo)?;
+            identity::ensure_identity(repo)?;
         }
         let out = self.run_git(&["merge", "--no-edit", branch])?;
         if out.success {
