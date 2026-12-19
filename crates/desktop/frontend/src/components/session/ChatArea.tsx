@@ -46,6 +46,58 @@ const StreamingMessage = memo(function StreamingMessage({ content }: { content: 
   );
 });
 
+/** 长会话仅渲染末尾窗口内的轮次，其余通过「加载更早消息」按窗口增量展开。 */
+const VISIBLE_WINDOW = 50;
+
+/** 顶部状态栏：只订阅其自身展示所需字段，避免消息流更新触发重渲染。 */
+const ChatAreaHeader = memo(function ChatAreaHeader() {
+  const currentSession = useStore((s) => s.currentSession);
+  const personas = useStore((s) => s.personas);
+  const messageCount = useStore((s) => s.messages.length);
+  const isStreaming = useStore((s) => s.isStreaming);
+  const openSessionLog = useStore((s) => s.openSessionLog);
+  if (!currentSession) return null;
+  const sessionPersona = currentSession.persona_id
+    ? personas.find((p) => p.id === currentSession.persona_id)
+    : null;
+  return (
+    <div className="flex items-center justify-between px-6 py-2.5 border-b border-gray-100 dark:border-gray-700 bg-white/80 dark:bg-gray-900/80 backdrop-blur-sm flex-shrink-0">
+      <div className="flex items-center gap-2 flex-wrap min-w-0">
+        <SessionGitBadge />
+        {currentSession.system_prompt && (
+          <span className="px-2 py-0.5 bg-purple-50 dark:bg-purple-900/30 text-purple-600 dark:text-purple-400 text-[11px] rounded-md leading-relaxed whitespace-nowrap">
+            提示词已加载
+          </span>
+        )}
+        {sessionPersona && (
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-purple-50 dark:bg-purple-900/30 text-purple-600 dark:text-purple-400 text-[11px] rounded-md leading-relaxed whitespace-nowrap">
+            <span>{sessionPersona.emoji}</span>
+            <span>{sessionPersona.name}</span>
+          </span>
+        )}
+      </div>
+      <div className="flex items-center gap-3 text-[11px] text-gray-400 dark:text-gray-500 flex-shrink-0 ml-3">
+        <button
+          type="button"
+          onClick={openSessionLog}
+          title="会话日志"
+          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded hover:bg-gray-100 dark:hover:bg-gray-800 text-gray-500 dark:text-gray-400"
+        >
+          <History size={12} />
+          会话日志
+        </button>
+        <span>{messageCount} 条消息</span>
+        {isStreaming && (
+          <span className="flex items-center gap-1 text-purple-600">
+            <Loader2 size={11} className="animate-spin" />
+            生成中...
+          </span>
+        )}
+      </div>
+    </div>
+  );
+});
+
 export function ChatArea() {
   const currentSession = useStore((s) => s.currentSession);
   const messages = useStore((s) => s.messages);
@@ -55,12 +107,10 @@ export function ChatArea() {
   const streamingContent = useStore((s) => s.streamingContent);
   const activeToolCalls = useStore((s) => s.activeToolCalls);
   const currentPhase = useStore((s) => s.currentPhase);
-  const personas = useStore((s) => s.personas);
   const setError = useStore((s) => s.setError);
   const summaries = useStore((s) => s.summaries);
   const fetchSummaries = useStore((s) => s.fetchSummaries);
   const clarifyPrompt = useStore((s) => s.clarifyPrompt);
-  const openSessionLog = useStore((s) => s.openSessionLog);
   const childSessions = useStore((s) => s.childSessions);
   const fetchChildSessions = useStore((s) => s.fetchChildSessions);
   const refreshSessionGitStatus = useStore((s) => s.refreshSessionGitStatus);
@@ -77,6 +127,7 @@ export function ChatArea() {
   const [isNearBottom, setIsNearBottom] = useState(true);
   const [showScrollButton, setShowScrollButton] = useState(false);
   const [subagentStack, setSubagentStack] = useState<SubagentStackEntry[]>([]);
+  const [visibleBlockCount, setVisibleBlockCount] = useState(VISIBLE_WINDOW);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const messagesContainerRef = useRef<HTMLDivElement>(null);
@@ -150,6 +201,9 @@ export function ChatArea() {
     [timeline, liveToolItems],
   );
 
+  const hiddenBlockCount = Math.max(0, turnBlocks.length - visibleBlockCount);
+  const visibleBlocks = hiddenBlockCount > 0 ? turnBlocks.slice(hiddenBlockCount) : turnBlocks;
+
   const scrollToBottom = useCallback((behavior: ScrollBehavior = 'smooth') => {
     if (messagesEndRef.current) {
       messagesEndRef.current.scrollIntoView({ behavior });
@@ -193,6 +247,7 @@ export function ChatArea() {
       savedScrollTopRef.current = 0;
       skipAutoScrollRef.current = false;
       setSubagentStack([]);
+      setVisibleBlockCount(VISIBLE_WINDOW);
       fetchSummaries(currentSession.id);
     }
   }, [currentSession?.id]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -217,45 +272,7 @@ export function ChatArea() {
     <div className="h-full min-w-0 flex flex-row bg-gray-50/50 dark:bg-gray-900 transition-colors">
       <div className="h-full min-w-0 flex-1 flex flex-col">
       {/* Top status bar — session context badges */}
-      <div className="flex items-center justify-between px-6 py-2.5 border-b border-gray-100 dark:border-gray-700 bg-white/80 dark:bg-gray-900/80 backdrop-blur-sm flex-shrink-0">
-        <div className="flex items-center gap-2 flex-wrap min-w-0">
-          <SessionGitBadge />
-          {currentSession.system_prompt && (
-            <span className="px-2 py-0.5 bg-purple-50 dark:bg-purple-900/30 text-purple-600 dark:text-purple-400 text-[11px] rounded-md leading-relaxed whitespace-nowrap">
-              提示词已加载
-            </span>
-          )}
-          {(() => {
-            const sessionPersona = currentSession.persona_id
-              ? personas.find((p) => p.id === currentSession.persona_id)
-              : null;
-            return sessionPersona ? (
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-purple-50 dark:bg-purple-900/30 text-purple-600 dark:text-purple-400 text-[11px] rounded-md leading-relaxed whitespace-nowrap">
-                <span>{sessionPersona.emoji}</span>
-                <span>{sessionPersona.name}</span>
-              </span>
-            ) : null;
-          })()}
-        </div>
-        <div className="flex items-center gap-3 text-[11px] text-gray-400 dark:text-gray-500 flex-shrink-0 ml-3">
-          <button
-            type="button"
-            onClick={openSessionLog}
-            title="会话日志"
-            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded hover:bg-gray-100 dark:hover:bg-gray-800 text-gray-500 dark:text-gray-400"
-          >
-            <History size={12} />
-            会话日志
-          </button>
-          <span>{messages.length} 条消息</span>
-          {isStreaming && (
-            <span className="flex items-center gap-1 text-purple-600">
-              <Loader2 size={11} className="animate-spin" />
-              生成中...
-            </span>
-          )}
-        </div>
-      </div>
+      <ChatAreaHeader />
 
       <TaskPanel />
 
@@ -282,8 +299,19 @@ export function ChatArea() {
           ) : (
             /* 单一时间线容器：历史消息、工具、子代理、摘要与流式实时内容统一排布，避免脱离时间线。 */
             <div className="space-y-3">
-              {turnBlocks.map((block, index) => {
-                const isLastBlock = index === turnBlocks.length - 1;
+              {hiddenBlockCount > 0 && (
+                <div className="flex justify-center">
+                  <button
+                    type="button"
+                    onClick={() => setVisibleBlockCount((count) => count + VISIBLE_WINDOW)}
+                    className="px-3 py-1.5 text-xs rounded-md border border-gray-200 dark:border-gray-700 text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800"
+                  >
+                    加载更早消息（还有 {hiddenBlockCount} 轮）
+                  </button>
+                </div>
+              )}
+              {visibleBlocks.map((block, index) => {
+                const isLastBlock = index === visibleBlocks.length - 1;
                 const showActivity = block.activity.length > 0 || (isLastBlock && isStreaming);
                 return (
                   <Fragment key={block.id}>

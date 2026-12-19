@@ -304,3 +304,51 @@ describe('ChatArea 子代理子页面切换', () => {
     expect(screen.queryByText(/秘密结果/)).toBeNull();
   });
 });
+
+describe('ChatArea 长会话窗口化渲染', () => {
+  const history: Message[] = Array.from({ length: 300 }, (_, i) => [
+    { id: `u-${i}`, session_id: 's1', role: 'user', content: `提问 ${i}`, created_at: NOW } as Message,
+    { id: `a-${i}`, session_id: 's1', role: 'assistant', content: `回答 ${i}`, created_at: NOW } as Message,
+  ]).flat();
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    Element.prototype.scrollIntoView = vi.fn();
+    useStore.setState({
+      currentSession: makeSession(),
+      messages: history,
+      loading: false,
+      error: null,
+      isStreaming: false,
+      streamingContent: '',
+      activeToolCalls: [],
+      currentPhase: null,
+      personas: [],
+      summaries: [],
+      clarifyPrompt: null,
+      childSessions: [],
+      childMessagesBySession: {},
+      fetchSummaries: vi.fn(),
+      fetchChildSessions: vi.fn(),
+      openSessionLog: vi.fn(),
+      refreshSessionGitStatus: vi.fn(),
+    });
+  });
+
+  it('300 条消息只渲染末尾窗口子集，末尾消息可见，可加载更早消息', async () => {
+    const user = userEvent.setup();
+    render(<ChatArea />);
+
+    expect(screen.getByText('回答 299')).toBeTruthy();
+    expect(screen.getByText('提问 299')).toBeTruthy();
+    expect(screen.queryByText('提问 0')).toBeNull();
+    expect(screen.queryByText('回答 0')).toBeNull();
+    expect(screen.getAllByText(/^回答 \d+$/).length).toBeLessThanOrEqual(50);
+    expect(screen.getAllByText(/^提问 \d+$/).length).toBeLessThanOrEqual(50);
+
+    await user.click(screen.getByRole('button', { name: /加载更早消息/ }));
+    expect(screen.getByText('提问 200')).toBeTruthy();
+    expect(screen.queryByText('提问 0')).toBeNull();
+    expect(screen.getAllByText(/^提问 \d+$/).length).toBeGreaterThan(50);
+  });
+});

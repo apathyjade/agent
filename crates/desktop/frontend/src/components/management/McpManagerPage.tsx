@@ -172,12 +172,61 @@ export function McpManagerPage() {
   const setCurrentView = useStore((s) => s.setCurrentView);
 
   const [expandedConnId, setExpandedConnId] = useState<string | null>(null);
+  const [pollError, setPollError] = useState<string | null>(null);
 
-  // Fetch on mount + auto-refresh every 5 seconds
+  // 仅页面可见时每 5 秒刷新连接状态；隐藏时暂停，轮询失败被捕获并展示，不产生未处理 rejection。
   useEffect(() => {
-    fetchMcpConnections();
-    const interval = setInterval(fetchMcpConnections, 5000);
-    return () => clearInterval(interval);
+    const POLL_INTERVAL_MS = 5000;
+    let interval: number | null = null;
+    let cancelled = false;
+
+    const reportPollError = (err: unknown) => {
+      if (cancelled) return;
+      setPollError(err instanceof Error ? err.message : String(err));
+    };
+
+    const poll = () => {
+      if (cancelled) return;
+      try {
+        Promise.resolve(fetchMcpConnections()).then(() => {
+          if (!cancelled) setPollError(null);
+        }, reportPollError);
+      } catch (err) {
+        reportPollError(err);
+      }
+    };
+
+    const stop = () => {
+      if (interval !== null) {
+        clearInterval(interval);
+        interval = null;
+      }
+    };
+
+    const start = () => {
+      stop();
+      poll();
+      interval = window.setInterval(poll, POLL_INTERVAL_MS);
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        start();
+      } else {
+        stop();
+      }
+    };
+
+    if (document.visibilityState === 'visible') {
+      start();
+    }
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    return () => {
+      cancelled = true;
+      stop();
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
   }, [fetchMcpConnections]);
 
   const handleViewLogs = async (id: string) => {
@@ -383,6 +432,16 @@ export function McpManagerPage() {
           <div className="flex items-center justify-center py-4 text-gray-400">
             <Loader2 size={16} className="animate-spin mr-2" />
             <span className="text-sm">处理中...</span>
+          </div>
+        )}
+
+        {/* Auto-refresh error banner */}
+        {pollError && (
+          <div
+            role="status"
+            className="px-3 py-2 bg-amber-50 dark:bg-amber-900/20 border border-amber-100 dark:border-amber-800 rounded-lg text-xs text-amber-600 dark:text-amber-400"
+          >
+            自动刷新失败：{pollError}
           </div>
         )}
 
