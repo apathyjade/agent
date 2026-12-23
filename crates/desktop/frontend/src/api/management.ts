@@ -27,12 +27,11 @@ import type {
   BatchInstallResult,
   DiskUsageItem,
   VersionManager,
-  MemoryInfo,
+  MemoryConfig,
+  MemoryFilesView,
   GitStatusInfo,
   BranchInfo,
   GitCommit,
-  CreateMemoryParams,
-  UpdateMemoryParams,
   PersonaInfo,
   CreatePersonaParams,
   UpdatePersonaParams,
@@ -422,18 +421,6 @@ export async function resolvePersona(
   });
 }
 
-export async function linkMemoryToPersona(personaId: string, memoryId: string): Promise<void> {
-  return rpc('persona.link_memory_to_persona', { persona_id: personaId, memory_id: memoryId });
-}
-
-export async function unlinkMemoryFromPersona(personaId: string, memoryId: string): Promise<void> {
-  return rpc('persona.unlink_memory_from_persona', { persona_id: personaId, memory_id: memoryId });
-}
-
-export async function getPersonaMemories(personaId: string): Promise<MemoryInfo[]> {
-  return rpc('persona.get_persona_memories', { persona_id: personaId });
-}
-
 export async function bindPersonaProject(
   personaId: string,
   projectPath: string,
@@ -455,36 +442,28 @@ export async function unbindPersonaProject(personaId: string, projectPath: strin
 
 // ── Memory Commands ──
 
-export async function createMemory(params: CreateMemoryParams): Promise<MemoryInfo> {
-  return rpc('memory.create_memory', { params });
+export async function getMemoryConfig(): Promise<MemoryConfig> {
+  return rpc('memory.get_memory_config');
 }
 
-export async function listMemories(): Promise<MemoryInfo[]> {
-  return rpc('memory.list_memories');
+export async function updateMemoryConfig(config: MemoryConfig): Promise<MemoryConfig> {
+  return rpc('memory.update_memory_config', { config });
 }
 
-export async function getMemory(id: string): Promise<MemoryInfo> {
-  return rpc('memory.get_memory', { id });
+export async function readMemoryFile(workspace?: string): Promise<MemoryFilesView> {
+  return rpc('memory.read_memory_file', workspace ? { workspace } : {});
 }
 
-export async function searchMemories(
-  query: string,
-  memoryType?: string,
-  scope?: string,
-): Promise<MemoryInfo[]> {
-  return rpc('memory.search_memories', {
-    query,
-    memory_type: memoryType ?? null,
-    scope: scope ?? null,
+export async function writeMemoryFile(
+  scope: 'project' | 'global',
+  content: string,
+  workspace?: string,
+): Promise<{ path: string }> {
+  return rpc('memory.write_memory_file', {
+    scope,
+    content,
+    ...(workspace ? { workspace } : {}),
   });
-}
-
-export async function updateMemory(id: string, params: UpdateMemoryParams): Promise<MemoryInfo> {
-  return rpc('memory.update_memory', { id, params });
-}
-
-export async function deleteMemory(id: string): Promise<void> {
-  return rpc('memory.delete_memory', { id });
 }
 
 // ── Project Commands ──

@@ -12,7 +12,6 @@ import {
   Star,
   Terminal,
   Shield,
-  Link2,
 } from 'lucide-react';
 import * as api from '../../api/tauri';
 import { useStore } from '../../store';
@@ -268,197 +267,11 @@ function PersonaDialog({
   );
 }
 
-// ── Link Memory Dialog ──
-
-function LinkMemoryDialog({
-  persona,
-  onClose,
-}: {
-  persona: PersonaInfo | null;
-  onClose: () => void;
-}) {
-  const [allMemories, setAllMemories] = useState<
-    { id: string; content: string; memory_type: string }[]
-  >([]);
-  const [linkedIds, setLinkedIds] = useState<Set<string>>(new Set());
-  const [loading, setLoading] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [search, setSearch] = useState('');
-
-  useEffect(() => {
-    if (!persona) return;
-    (async () => {
-      setLoading(true);
-      try {
-        const [all, linked] = await Promise.all([
-          api.listMemories(),
-          api.getPersonaMemories(persona.id),
-        ]);
-        setAllMemories(
-          all.map((m) => ({ id: m.id, content: m.content, memory_type: m.memory_type })),
-        );
-        setLinkedIds(new Set(linked.map((m) => m.id)));
-      } catch (err) {
-        console.error('Failed to load memories', err);
-      } finally {
-        setLoading(false);
-      }
-    })();
-  }, [persona]);
-
-  if (!persona) return null;
-
-  const toggle = (id: string) => {
-    const next = new Set(linkedIds);
-    if (next.has(id)) next.delete(id);
-    else next.add(id);
-    setLinkedIds(next);
-  };
-
-  const handleSave = async () => {
-    if (!persona) return;
-    setSaving(true);
-    try {
-      // Get original linked IDs
-      const original = new Set((await api.getPersonaMemories(persona.id)).map((m) => m.id));
-      // Compute diff
-      const toAdd = [...linkedIds].filter((id) => !original.has(id));
-      const toRemove = [...original].filter((id) => !linkedIds.has(id));
-      // Apply changes
-      await Promise.all([
-        ...toAdd.map((id) => api.linkMemoryToPersona(persona.id, id)),
-        ...toRemove.map((id) => api.unlinkMemoryFromPersona(persona.id, id)),
-      ]);
-      onClose();
-    } catch (err) {
-      console.error('Failed to update memory links', err);
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const filtered = allMemories.filter(
-    (m) =>
-      !search ||
-      m.content.toLowerCase().includes(search.toLowerCase()) ||
-      m.memory_type.includes(search),
-  );
-
-  const MEMORY_TYPE_LABEL: Record<string, string> = {
-    fact: '事实',
-    preference: '偏好',
-    project_context: '项目',
-    user_info: '用户',
-    conversation_summary: '对话摘要',
-  };
-
-  return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40"
-      onClick={onClose}
-    >
-      <div
-        className="bg-white dark:bg-gray-800 rounded-xl shadow-xl w-full max-w-lg mx-4 max-h-[80vh] flex flex-col"
-        onClick={(e) => e.stopPropagation()}
-      >
-        {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-gray-200 dark:border-gray-700">
-          <h2 className="text-lg font-semibold text-gray-800 dark:text-gray-100">
-            关联记忆 — {persona.emoji} {persona.name}
-          </h2>
-          <button
-            onClick={onClose}
-            className="text-gray-400 hover:text-gray-600 dark:hover:text-gray-300"
-          >
-            <X size={18} />
-          </button>
-        </div>
-
-        {/* Search */}
-        <div className="px-6 py-3 border-b border-gray-100 dark:border-gray-700">
-          <input
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="搜索记忆..."
-            className="w-full px-3 py-1.5 text-sm border border-gray-200 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700"
-          />
-        </div>
-
-        {/* List */}
-        <div className="flex-1 overflow-y-auto px-6 py-3 space-y-1 min-h-[200px]">
-          {loading ? (
-            <div className="flex items-center justify-center py-10">
-              <Loader2 size={24} className="animate-spin text-purple-500" />
-            </div>
-          ) : filtered.length === 0 ? (
-            <p className="text-center text-sm text-gray-400 dark:text-gray-500 py-10">
-              {allMemories.length === 0 ? '还没有记忆，先去「记忆系统」创建' : '无匹配结果'}
-            </p>
-          ) : (
-            filtered.map((m) => {
-              const checked = linkedIds.has(m.id);
-              return (
-                <label
-                  key={m.id}
-                  className={`flex items-start gap-3 p-3 rounded-lg cursor-pointer transition-colors ${
-                    checked
-                      ? 'bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800'
-                      : 'hover:bg-gray-50 dark:hover:bg-gray-700/50 border border-transparent'
-                  }`}
-                >
-                  <input
-                    type="checkbox"
-                    checked={checked}
-                    onChange={() => toggle(m.id)}
-                    className="mt-0.5 rounded border-gray-300 dark:border-gray-600 text-blue-500"
-                  />
-                  <div className="flex-1 min-w-0">
-                    <p className="text-sm text-gray-700 dark:text-gray-200 line-clamp-2">
-                      {m.content}
-                    </p>
-                    <span className="text-xs text-gray-400 dark:text-gray-500 mt-0.5 block">
-                      {MEMORY_TYPE_LABEL[m.memory_type] || m.memory_type}
-                    </span>
-                  </div>
-                </label>
-              );
-            })
-          )}
-        </div>
-
-        {/* Footer */}
-        <div className="flex items-center justify-between px-6 py-4 border-t border-gray-200 dark:border-gray-700">
-          <span className="text-xs text-gray-400">
-            {linkedIds.size} / {allMemories.length} 条已关联
-          </span>
-          <div className="flex items-center gap-3">
-            <button
-              onClick={onClose}
-              className="px-4 py-2 text-sm text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-lg"
-            >
-              取消
-            </button>
-            <button
-              onClick={handleSave}
-              disabled={saving}
-              className="flex items-center gap-2 px-4 py-2 text-sm text-white bg-blue-500 hover:bg-blue-600 rounded-lg disabled:opacity-50"
-            >
-              {saving ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}
-              保存关联
-            </button>
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-}
-
 export function PersonaManagerPage() {
   const { personas, personaLoading, personaError, fetchPersonas, deletePersona } = useStore();
   const [creating, setCreating] = useState(false);
   const [editing, setEditing] = useState<PersonaInfo | null>(null);
   const [deleting, setDeleting] = useState<string | null>(null);
-  const [linkingPersona, setLinkingPersona] = useState<PersonaInfo | null>(null);
 
   useEffect(() => {
     fetchPersonas();
@@ -560,12 +373,6 @@ export function PersonaManagerPage() {
                   <Edit3 size={12} /> 编辑
                 </button>
                 <button
-                  onClick={() => setLinkingPersona(p)}
-                  className="flex items-center gap-1 px-2.5 py-1 text-xs text-gray-500 hover:text-blue-500 hover:bg-blue-50 dark:hover:bg-blue-900/20 rounded-lg transition-colors"
-                >
-                  <Link2 size={12} /> 关联记忆
-                </button>
-                <button
                   onClick={() => setDeleting(p.id)}
                   className="flex items-center gap-1 px-2.5 py-1 text-xs text-gray-500 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20 rounded-lg transition-colors"
                 >
@@ -590,9 +397,6 @@ export function PersonaManagerPage() {
         onClose={() => setEditing(null)}
         onSaved={() => {}}
       />
-
-      {/* Link Memory Dialog */}
-      <LinkMemoryDialog persona={linkingPersona} onClose={() => setLinkingPersona(null)} />
 
       {/* Delete confirmation */}
       {deleting && (

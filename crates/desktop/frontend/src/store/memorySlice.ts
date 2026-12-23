@@ -1,88 +1,70 @@
 import type { StateCreator } from 'zustand';
-import type { MemoryInfo, CreateMemoryParams, UpdateMemoryParams } from '../types';
-import * as api from '../api/tauri';
+import type { MemoryConfig, MemoryFilesView } from '../types';
+import * as api from '../api/management';
 
 export interface MemorySlice {
-  memories: MemoryInfo[];
+  memoryConfig: MemoryConfig | null;
+  memoryFiles: MemoryFilesView | null;
   memoryLoading: boolean;
+  memorySaving: boolean;
   memoryError: string | null;
-  memorySearchQuery: string;
-  memoryFilterType: string;
 
-  fetchMemories: () => Promise<void>;
-  createMemory: (params: CreateMemoryParams) => Promise<void>;
-  updateMemory: (id: string, params: UpdateMemoryParams) => Promise<void>;
-  deleteMemory: (id: string) => Promise<void>;
-  searchMemories: (query: string, memoryType?: string, scope?: string) => Promise<void>;
-  setMemorySearchQuery: (query: string) => void;
-  setMemoryFilterType: (type: string) => void;
+  fetchMemoryConfig: () => Promise<void>;
+  saveMemoryConfig: (config: MemoryConfig) => Promise<void>;
+  fetchMemoryFiles: () => Promise<void>;
+  saveMemoryFile: (scope: 'project' | 'global', content: string) => Promise<void>;
   clearMemoryError: () => void;
 }
 
 export const createMemorySlice: StateCreator<MemorySlice, [], [], MemorySlice> = (set, get) => ({
-  memories: [],
+  memoryConfig: null,
+  memoryFiles: null,
   memoryLoading: false,
+  memorySaving: false,
   memoryError: null,
-  memorySearchQuery: '',
-  memoryFilterType: '',
 
-  fetchMemories: async () => {
+  fetchMemoryConfig: async () => {
     set({ memoryLoading: true, memoryError: null });
     try {
-      const memories = await api.listMemories();
-      set({ memories, memoryLoading: false });
+      const config = await api.getMemoryConfig();
+      set({ memoryConfig: config, memoryLoading: false });
     } catch (err) {
       set({ memoryError: String(err), memoryLoading: false });
     }
   },
 
-  createMemory: async (params) => {
-    set({ memoryLoading: true, memoryError: null });
+  saveMemoryConfig: async (config) => {
+    set({ memorySaving: true, memoryError: null });
     try {
-      await api.createMemory(params);
-      await get().fetchMemories();
+      const saved = await api.updateMemoryConfig(config);
+      set({ memoryConfig: saved, memorySaving: false });
     } catch (err) {
-      set({ memoryError: String(err), memoryLoading: false });
+      set({ memoryError: String(err), memorySaving: false });
       throw err;
     }
   },
 
-  updateMemory: async (id, params) => {
+  fetchMemoryFiles: async () => {
     set({ memoryLoading: true, memoryError: null });
     try {
-      await api.updateMemory(id, params);
-      await get().fetchMemories();
+      const files = await api.readMemoryFile();
+      set({ memoryFiles: files, memoryLoading: false });
     } catch (err) {
       set({ memoryError: String(err), memoryLoading: false });
+    }
+  },
+
+  saveMemoryFile: async (scope, content) => {
+    set({ memorySaving: true, memoryError: null });
+    try {
+      await api.writeMemoryFile(scope, content);
+      await get().fetchMemoryFiles();
+      set({ memorySaving: false });
+    } catch (err) {
+      set({ memoryError: String(err), memorySaving: false });
       throw err;
     }
   },
 
-  deleteMemory: async (id) => {
-    set({ memoryLoading: true, memoryError: null });
-    try {
-      await api.deleteMemory(id);
-      set((state) => ({
-        memories: state.memories.filter((m) => m.id !== id),
-        memoryLoading: false,
-      }));
-    } catch (err) {
-      set({ memoryError: String(err), memoryLoading: false });
-      throw err;
-    }
-  },
-
-  searchMemories: async (query, memoryType, scope) => {
-    set({ memoryLoading: true, memoryError: null, memorySearchQuery: query });
-    try {
-      const memories = await api.searchMemories(query, memoryType, scope);
-      set({ memories, memoryLoading: false });
-    } catch (err) {
-      set({ memoryError: String(err), memoryLoading: false });
-    }
-  },
-
-  setMemorySearchQuery: (query) => set({ memorySearchQuery: query }),
-  setMemoryFilterType: (type) => set({ memoryFilterType: type }),
   clearMemoryError: () => set({ memoryError: null }),
 });

@@ -739,38 +739,47 @@ export interface BatchInstallResult {
 
 // ── Memory System Types ──
 
-/** A memory entry remembered by the agent */
-export interface MemoryInfo {
-  id: string;
-  content: string;
-  memory_type: 'fact' | 'preference' | 'project_context' | 'user_info' | 'conversation_summary';
-  scope: string;
-  source: string;
-  relevance: number;
-  tags: string[] | null;
-  created_at: string;
-  updated_at: string;
-  last_accessed_at: string;
-  access_count: number;
+/** 记忆 provider 类型 */
+export type MemoryProviderKind = 'file' | 'mcp';
+
+/** MCP 记忆写入内容形态 */
+export type MemoryContentShape = 'text' | 'messages';
+
+/** MCP 召回映射配置 */
+export interface McpRecallConfig {
+  tool: string;
+  query_arg: string;
+  limit_arg: string | null;
+  extra_args: Record<string, unknown>;
 }
 
-/** Parameters for creating a new memory */
-export interface CreateMemoryParams {
-  content: string;
-  memory_type?: string;
-  scope?: string;
-  source?: string;
-  relevance?: number;
-  tags?: string[] | null;
+/** MCP 写入映射配置 */
+export interface McpRememberConfig {
+  tool: string;
+  content_arg: string;
+  content_shape: MemoryContentShape;
+  extra_args: Record<string, unknown>;
 }
 
-/** Parameters for updating a memory */
-export interface UpdateMemoryParams {
-  content?: string;
-  memory_type?: string;
-  scope?: string;
-  relevance?: number;
-  tags?: string[] | null;
+/** MCP 记忆 provider 配置 */
+export interface McpMemoryConfig {
+  server: string;
+  recall: McpRecallConfig;
+  remember: McpRememberConfig;
+}
+
+/** 记忆 provider 配置 */
+export interface MemoryConfig {
+  provider: MemoryProviderKind;
+  mcp: McpMemoryConfig | null;
+}
+
+/** 记忆文件视图（全局 + 项目） */
+export interface MemoryFilesView {
+  global_path: string;
+  global_content: string;
+  project_path: string | null;
+  project_content: string | null;
 }
 
 // ── Persona System Types ──
