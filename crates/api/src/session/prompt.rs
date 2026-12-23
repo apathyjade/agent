@@ -203,7 +203,7 @@ pub(crate) async fn prepare_turn_with_inputs(
     let task_protocol = tools_enabled
         .unwrap_or(true)
         .then(|| crate::task_protocol::task_protocol_text(&prompt_catalog, task_mode));
-    let memory_prompt = load_memory_prompt(state, content).await;
+    let memory_prompt = load_memory_prompt(state, content, workspace.as_deref()).await;
     let scaffold = fast_reasoning_scaffold(&prompt_catalog, content);
     let fast_messages = assemble_fast_messages(
         &session_system_prompt,
@@ -642,14 +642,37 @@ pub(crate) fn subagent_turn_budget(
     }
 }
 
-/// 本轮记忆上下文；召回失败时静默降级为「无记忆」。
-pub(crate) async fn load_memory_prompt(state: &AppState, content: &str) -> Option<String> {
-    state
-        .memory
-        .build_context_prompt(content, MEMORY_PROMPT_LIMIT)
-        .await
-        .ok()
-        .flatten()
+/// 本轮记忆上下文；召回失败或超时静默降级为「无记忆」。
+///
+/// 每轮必调，不做缓存或节流；超时上限 [`crate::memory::MEMORY_RECALL_TIMEOUT_SECS`]。
+pub(crate) async fn load_memory_prompt(
+    state: &AppState,
+    content: &str,
+    workspace: Option<&std::path::Path>,
+) -> Option<String> {
+    let cfg = {
+        let guard = state.config.lock().await;
+        guard.memory.clone()
+    };
+    match tokio::time::timeout(
+        std::time::Duration::from_secs(crate::memory::MEMORY_RECALL_TIMEOUT_SECS),
+        state
+            .memory_service
+            .recall(&cfg, content, MEMORY_PROMPT_LIMIT as usize, workspace),
+    )
+    .await
+    {
+        Ok(Ok(Some(text))) => Some(agent_features::memory::wrap_context_prompt(&text)),
+        Ok(Ok(None)) => None,
+        Ok(Err(error)) => {
+            log::warn!("memory recall failed: {error}");
+            None
+        }
+        Err(_) => {
+            log::warn!("memory recall timed out");
+            None
+        }
+    }
 }
 
 /// 长消息阈值：超过该字符数的用户输入被视为「复杂」，注入推理脚手架。

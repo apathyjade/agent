@@ -414,6 +414,59 @@ impl Database {
         Ok(())
     }
 
+    /// 读取旧 `memories` 表中全部记忆正文，按创建时间升序。
+    ///
+    /// 旧库可能没有 `memories` 表（全新安装或表已被清理），此时返回空列表。
+    pub fn legacy_memory_contents(&self) -> Result<Vec<String>> {
+        let has_table: i32 = self.conn.query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='memories'",
+            [],
+            |row| row.get(0),
+        )?;
+        if has_table == 0 {
+            return Ok(Vec::new());
+        }
+        let mut stmt = self
+            .conn
+            .prepare("SELECT content FROM memories ORDER BY created_at ASC, id ASC")?;
+        let rows = stmt
+            .query_map([], |row| row.get::<_, String>(0))?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
+    /// 测试辅助：建立最小旧 `memories` 表并插入一条正文。
+    ///
+    /// 只用于验证一次性导出逻辑；`created_at` 用单调计数保证升序稳定。
+    #[cfg(any(test, feature = "test-util"))]
+    pub fn insert_legacy_memory_for_test(&self, content: &str) -> Result<()> {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static SEQ: AtomicU64 = AtomicU64::new(1);
+        self.conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS memories (
+                id TEXT PRIMARY KEY,
+                content TEXT NOT NULL,
+                memory_type TEXT NOT NULL DEFAULT 'fact',
+                scope TEXT NOT NULL DEFAULT 'global',
+                source TEXT NOT NULL DEFAULT 'manual',
+                relevance REAL NOT NULL DEFAULT 1.0,
+                tags TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                last_accessed_at TEXT NOT NULL,
+                access_count INTEGER NOT NULL DEFAULT 0
+            );",
+        )?;
+        let seq = SEQ.fetch_add(1, Ordering::SeqCst);
+        let ts = format!("{seq:020}");
+        self.conn.execute(
+            "INSERT INTO memories (id, content, created_at, updated_at, last_accessed_at)
+             VALUES (?1, ?2, ?3, ?3, ?3)",
+            params![uuid::Uuid::new_v4().to_string(), content, ts],
+        )?;
+        Ok(())
+    }
+
     /// 按版本逐项补齐历史库缺失的列与表，并在需要时重建 FTS 索引。
     ///
     /// 每一步都先探测目标列/表是否存在，因此对已是最新结构的库是空操作。
@@ -1227,6 +1280,34 @@ mod tests {
             .expect("session exists");
         assert_eq!(loaded.provider, "openai");
         assert_eq!(loaded.model_id, "gpt-x");
+    }
+
+    #[test]
+    fn legacy_memory_contents_returns_empty_without_table() {
+        let db = Database::new_test().expect("in-memory db");
+        // 模拟全新库/已清理旧表的库：memories 表不存在。
+        db.conn
+            .execute_batch(
+                "DROP TRIGGER IF EXISTS memories_ai;
+                 DROP TRIGGER IF EXISTS memories_ad;
+                 DROP TRIGGER IF EXISTS memories_au;
+                 DROP TABLE IF EXISTS memories_fts;
+                 DROP TABLE IF EXISTS memories;",
+            )
+            .expect("drop legacy table");
+        assert!(db
+            .legacy_memory_contents()
+            .expect("read legacy memories")
+            .is_empty());
+    }
+
+    #[test]
+    fn legacy_memory_contents_reads_rows_in_ascending_order() {
+        let db = Database::new_test().expect("in-memory db");
+        db.insert_legacy_memory_for_test("第一条").expect("insert");
+        db.insert_legacy_memory_for_test("第二条").expect("insert");
+        let contents = db.legacy_memory_contents().expect("read legacy memories");
+        assert_eq!(contents, vec!["第一条".to_string(), "第二条".to_string()]);
     }
 
     #[test]

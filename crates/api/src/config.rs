@@ -186,6 +186,9 @@ pub struct AppConfig {
     /// 统一回合执行器（TurnHarness）的预算配置。
     #[serde(default)]
     pub harness: HarnessAppConfig,
+    /// 记忆子系统配置（薄文件记忆 / 通用 MCP 桥）。
+    #[serde(default)]
+    pub memory: agent_features::memory::MemoryConfig,
     /// 配置文件所在目录；仅在进程内使用，不序列化。
     ///
     /// 由 [`AppConfig::load_from`] 注入，`save()` 据此写回同一目录。为空时
@@ -297,6 +300,7 @@ impl Default for AppConfig {
             active_managers: std::collections::HashMap::new(),
             runtime_defaults: std::collections::HashMap::new(),
             harness: HarnessAppConfig::default(),
+            memory: agent_features::memory::MemoryConfig::default(),
             config_dir: None,
         }
     }
@@ -917,6 +921,22 @@ mod tests {
             .enabled_tools
             .contains(&"project_overview".to_string()));
         assert_eq!(config.schema_version, 5);
+    }
+
+    #[test]
+    fn memory_config_defaults_to_file_when_absent() {
+        // 旧配置没有 memory 段，必须按默认 `file` provider 加载。
+        let json = r#"{ "models": [], "enabled_tools": [] }"#;
+        let config: AppConfig = serde_json::from_str(json).expect("旧配置必须能加载");
+        assert_eq!(
+            config.memory,
+            agent_features::memory::MemoryConfig::default()
+        );
+        assert_eq!(
+            config.memory.provider,
+            agent_features::memory::MemoryProviderKind::File
+        );
+        assert!(config.memory.mcp.is_none());
     }
 }
 

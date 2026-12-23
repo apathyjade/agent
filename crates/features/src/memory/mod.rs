@@ -25,6 +25,7 @@ mod service;
 pub mod seeds;
 pub mod vector_index;
 
+pub use config::{ContentShape, McpMemoryConfig, McpRecallConfig, McpRememberConfig, MemoryConfig, MemoryProviderKind};
 pub use file::*;
 pub use mcp::McpMemoryProvider;
 pub use provider::MemoryProvider;

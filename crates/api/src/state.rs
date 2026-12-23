@@ -20,7 +20,7 @@ use agent_engine::tools::registry::{ToolRegistry, ToolResolver};
 use agent_engine::tools::shell_process::ShellProcesses;
 use agent_features::mcp::config::on_demand_config;
 use agent_features::mcp::McpServerManager;
-use agent_features::memory::MemoryManager;
+use agent_features::memory::{MemoryManager, MemoryService};
 use agent_features::persona::PersonaManager;
 use agent_features::session::lifecycle::LifecycleManager;
 use agent_features::skills::SkillsService;
@@ -63,6 +63,10 @@ pub struct AppState {
     pub skills: Arc<SkillsService>,
     /// 记忆的增删改查与召回。
     pub memory: MemoryManager,
+    /// 薄记忆服务（按配置构造 file / mcp provider）。
+    ///
+    /// 切换期临时字段；下一阶段会改名并收口为唯一的 `memory`。
+    pub memory_service: MemoryService,
     /// 人设的增删改查与自动匹配。
     pub persona: PersonaManager,
     /// MCP 连接池与工具注入。
@@ -211,6 +215,22 @@ impl AppState {
             tools: tools_arc.clone(),
         });
 
+        // 薄记忆服务：按配置提供 file / mcp provider，并在每次调用时现取配置。
+        // `new` 是同步装配：此刻注册表无其它持有者，用 `try_lock` 注入写入适配器。
+        let memory_service = MemoryService::new(
+            tools_arc.clone(),
+            paths.config_dir.clone(),
+            Some(tool_resolver.clone()),
+        );
+        if let Ok(mut registry) = tools_arc.try_lock() {
+            registry.set_memory_writer(Arc::new(crate::memory::StateMemoryWriter {
+                config: config.clone(),
+                memory: memory_service.clone(),
+            }));
+        } else {
+            log::warn!("tool registry busy during memory writer injection");
+        }
+
         let turn_logs = Arc::new(TurnLogBook::new(events.clone()));
         let llm_traces = turn_logs.traces();
 
@@ -223,6 +243,7 @@ impl AppState {
             tools: tools_arc,
             skills: Arc::new(SkillsService::new()),
             memory,
+            memory_service,
             persona,
             mcp,
             tool_resolver,

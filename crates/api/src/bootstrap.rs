@@ -13,9 +13,13 @@ use crate::state::AppState;
 /// 3. MCP 自动连接依赖运行时探测出的 Node/Python 等，必须排在探测之后；
 /// 4. 生命周期配置决定归档阈值，归档检查必须排在它之后。
 pub async fn run(state: &AppState) {
-    // 1. 内置记忆与内置人设的种子数据（已存在时为空操作）。
-    if let Err(e) = state.memory.seed_defaults().await {
-        log::error!("Failed to seed memories: {}", e);
+    // 1. 旧 SQLite 记忆一次性导出为全局 Markdown；标记写 setting，幂等。
+    let export_result = {
+        let db = state.db.lock().await;
+        crate::memory::export_legacy_memories(&db, state.memory_service.global_config_dir())
+    };
+    if let Err(e) = export_result {
+        log::warn!("legacy memory export failed: {e}");
     }
     // 全局搜索守卫标记：写入临时文件供调试与 UI 展示（不影响程序行为）。
     let global_marker =
