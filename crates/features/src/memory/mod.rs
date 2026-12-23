@@ -18,8 +18,13 @@ use agent_core::error::{AppError, Result};
 use agent_llm::embedding::EmbeddingService;
 
 pub mod config;
+mod file;
+mod provider;
 pub mod seeds;
 pub mod vector_index;
+
+pub use file::*;
+pub use provider::MemoryProvider;
 
 use vector_index::InMemoryVectorIndex;
 
