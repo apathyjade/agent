@@ -74,42 +74,6 @@ pub async fn resolve_persona(state: &AppState, params: &Value) -> Result<Value, 
     serde_json::to_value(resolved).map_err(|error| serialization_failure(&error))
 }
 
-/// 关联记忆到人设。
-pub async fn link_memory_to_persona(state: &AppState, params: &Value) -> Result<Value, RpcError> {
-    agent_api::persona::link_memory_to_persona(
-        state,
-        required_str(params, "persona_id")?,
-        required_str(params, "memory_id")?,
-    )
-    .await
-    .map_err(internal)?;
-    Ok(Value::Null)
-}
-
-/// 解除记忆与人设的关联。
-pub async fn unlink_memory_from_persona(
-    state: &AppState,
-    params: &Value,
-) -> Result<Value, RpcError> {
-    agent_api::persona::unlink_memory_from_persona(
-        state,
-        required_str(params, "persona_id")?,
-        required_str(params, "memory_id")?,
-    )
-    .await
-    .map_err(internal)?;
-    Ok(Value::Null)
-}
-
-/// 列出人设关联的记忆。
-pub async fn get_persona_memories(state: &AppState, params: &Value) -> Result<Value, RpcError> {
-    let memories =
-        agent_api::persona::get_persona_memories(state, required_str(params, "persona_id")?)
-            .await
-            .map_err(internal)?;
-    serde_json::to_value(memories).map_err(|error| serialization_failure(&error))
-}
-
 /// 绑定人设到项目。
 pub async fn bind_persona_project(state: &AppState, params: &Value) -> Result<Value, RpcError> {
     agent_api::persona::bind_persona_project(

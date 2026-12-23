@@ -73,18 +73,6 @@ pub const PROVIDER_FETCH_MODELS: &str = "provider.fetch_models";
 /// 按 provider 分组列出全部模型。
 pub const PROVIDER_AVAILABLE_MODELS: &str = "provider.get_available_models";
 
-/// 新建记忆。
-pub const MEMORY_CREATE: &str = "memory.create_memory";
-/// 列出全部记忆。
-pub const MEMORY_LIST: &str = "memory.list_memories";
-/// 按 id 读取记忆。
-pub const MEMORY_GET: &str = "memory.get_memory";
-/// 检索记忆。
-pub const MEMORY_SEARCH: &str = "memory.search_memories";
-/// 更新记忆。
-pub const MEMORY_UPDATE: &str = "memory.update_memory";
-/// 删除记忆。
-pub const MEMORY_DELETE: &str = "memory.delete_memory";
 /// 读取记忆配置。
 pub const MEMORY_GET_CONFIG: &str = "memory.get_memory_config";
 /// 更新记忆配置。
@@ -106,12 +94,6 @@ pub const PERSONA_UPDATE: &str = "persona.update_persona";
 pub const PERSONA_DELETE: &str = "persona.delete_persona";
 /// 解析应对消息使用的人设。
 pub const PERSONA_RESOLVE: &str = "persona.resolve_persona";
-/// 关联记忆到人设。
-pub const PERSONA_LINK_MEMORY: &str = "persona.link_memory_to_persona";
-/// 解除记忆与人设的关联。
-pub const PERSONA_UNLINK_MEMORY: &str = "persona.unlink_memory_from_persona";
-/// 列出人设关联的记忆。
-pub const PERSONA_GET_MEMORIES: &str = "persona.get_persona_memories";
 /// 绑定人设到项目。
 pub const PERSONA_BIND_PROJECT: &str = "persona.bind_persona_project";
 /// 解除人设与项目的绑定。

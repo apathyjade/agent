@@ -59,26 +59,6 @@ fn error_code(outcome: &agent_server::dispatch::Outcome) -> i64 {
 }
 
 #[tokio::test]
-async fn memory_create_then_get() {
-    let dir = tempfile::tempdir().unwrap();
-    let server = test_server(dir.path());
-
-    let created = server
-        .handle(request(
-            "memory.create_memory",
-            json!({ "params": { "content": "remember this", "tags": ["t1"] } }),
-        ))
-        .await;
-    let created = result_of(&created);
-    let id = created["id"].as_str().expect("id").to_string();
-
-    let fetched = server
-        .handle(request("memory.get_memory", json!({ "id": id })))
-        .await;
-    assert_eq!(result_of(&fetched)["content"], "remember this");
-}
-
-#[tokio::test]
 async fn memory_config_round_trips() {
     let dir = tempfile::tempdir().unwrap();
     let server = test_server(dir.path());
@@ -235,8 +215,10 @@ async fn malformed_params_return_invalid_params() {
     let dir = tempfile::tempdir().unwrap();
     let server = test_server(dir.path());
 
-    let missing_id = server.handle(request("memory.get_memory", json!({}))).await;
-    assert_eq!(error_code(&missing_id), -32602);
+    let missing_scope = server
+        .handle(request("memory.write_memory_file", json!({})))
+        .await;
+    assert_eq!(error_code(&missing_scope), -32602);
 
     let bad_params = server
         .handle(request("persona.create_persona", json!({ "params": 1 })))

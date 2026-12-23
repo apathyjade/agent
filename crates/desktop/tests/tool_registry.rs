@@ -116,8 +116,8 @@ fn test_active_keeps_all_enabled_tools_regardless_of_selection() {
         registry.active(None).len(),
         "空白名单也不应移出工具"
     );
-    // 内置工具 = rig_tools 提供的条目 + 本项目注册的 shell/shell_output/shell_kill/fetch/now/toolchain_status/project_overview。
-    let expected = agent_engine::tools::rig_tools::tool_entries().len() + 7;
+    // 内置工具 = rig_tools 提供的条目 + 本项目注册的 shell/shell_output/shell_kill/fetch/now/toolchain_status/project_overview/remember。
+    let expected = agent_engine::tools::rig_tools::tool_entries().len() + 8;
     assert_eq!(
         registry.active(None).len(),
         expected,

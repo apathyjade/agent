@@ -78,7 +78,6 @@ schemars = "1.2"    # JSON Schema derive（匹配 Rig 内部版本）
 | **工具调用** | `AgentBuilder::dynamic_tools()` + `rig::tool::DynamicTool`，agent 内部驱动工具循环 | `llm/rig.rs` / `agent/tools/registry.rs` |
 | **人工确认** | `AgentHook::on_dispatch` + `ToolPolicyHook`；拒绝时 `DispatchAction::skip(reason)` | `agent/tools/policy.rs` / `approval.rs` |
 | **流式传输** | `stream_prompt()` → `BoxStream<Result<String>>`；`stream_with_tools()` → `StreamingResult`（匹配 `StreamEvent::Text` / `FinalResponse` / ToolCall / ToolResult） | `llm/rig.rs` |
-| **语义搜索** | `provider.embedding(id, None)` → `DynModel<Embedding>` + `InMemoryVectorIndex` | `features/memory/mod.rs` |
 | **结构化提取** | `rig::extractor::ExtractorBuilder::<T>::new(model)` — 编译期类型安全 | `llm/rig.rs` — `extract_structured::<T>()` |
 | **工具执行** | `ToolLoop` 执行 tool_calls | `agent/fast_loop.rs` — `run()` / `run_stream()` |
 
@@ -88,14 +87,14 @@ schemars = "1.2"    # JSON Schema derive（匹配 Rig 内部版本）
 - **agent 按请求构建**：`AgentBuilder::new(model.clone()).preamble(..).build()`，preamble 由调用方传入。
 - **工具用官方 rig-tools**：内置工具来自 `rig-tools`，自带 annotations 与 footprint；项目只保留注册表、审批与 MCP 包装，`agent/tools/convert.rs` 负责转成 `DynamicTool`。
 - **策略在注册表，执行在 Rig**：`ToolRegistry` 管启用状态、别名、来源与审批通道；参数校验、错误语义、工具循环由 Rig 负责。
-- **降级**：embedding 不可用 → LIKE 搜索；extraction 失败 → 回退 chat JSON 解析。
+- **降级**：extraction 失败 → 回退 chat JSON 解析。
 
 ### 进程启动（`AppState::new()`）
 
 1. `config.json` → `ProviderRegistry::new()`，为每个启用的 model 建 `RigProvider`。
-2. `MemoryManager::new()`：传 OpenAI API key，可选初始化 `DynModel<Embedding>`。
+2. `MemoryService::new()`：持共享 `ToolRegistry`、配置目录与按需解析钩子，按 `AppConfig.memory` 选 `file` 或 `mcp` provider；并把 `StateMemoryWriter` 注入注册表供 `remember` 工具使用。
 3. `IntentRouter::new()`：`LlmClassifier` 从注册表取 `ProviderBox`，走 `prompt` 后解析 JSON。
-4. `seed_defaults()`：注入内置记忆与人格设定（已填充则跳过）。
+4. `seed_defaults()`：注入内置人格设定（已填充则跳过）；同时把旧 SQLite `memories` 表一次性导出到全局 `memory/MEMORY.md`（幂等）。
 
 ### 版本与陷阱
 
@@ -142,23 +141,19 @@ schemars = "1.2"    # JSON Schema derive（匹配 Rig 内部版本）
 
 ## 记忆系统
 
-由 `MemoryManager` 管理，语义优先、关键词降级。
+薄文件记忆 + 通用 MCP 桥，统一接口 `MemoryProvider`（`recall` / `remember`，`features/memory/provider.rs`）。
 
-| 模式 | 原理 | 依赖 |
-|------|------|------|
-| **语义搜索**（优先） | `DynModel<Embedding>::embed_text()` → 余弦相似度 top-k | OpenAI API key |
-| **关键词搜索**（降级） | SQLite `LIKE '%keyword%'` | 无条件 |
+| provider | 存储/检索 | 配置 |
+|----------|-----------|------|
+| **`file`**（默认） | 全局 `<config_dir>/memory/MEMORY.md` + 项目 `<workspace>/memory/MEMORY.md`，每轮整篇注入（保尾 4000 字符） | 无 |
+| **`mcp`** | 调用已连接 MCP 记忆服务器的召回/写入工具（`{server}__{tool}`），参数名与 `content_shape` 可映射 | `AppConfig.memory.mcp` |
 
-```
-存入：SQLite + (可选) Rig embedding → InMemoryVectorIndex
-检索：Rig embedding → VectorIndex.search() → 取 SQLite 完整记录
-      (不可用时) SQLite LIKE
-```
-
-- **种子记忆**：首启填充 17 条，之后不再重复。
-- **索引重建**：启动时从 SQLite 批量重建内存索引，首次 `retrieve_relevant()` 触发。
-- **上下文注入**：每次发消息自动检索并注入 `<remembered_context>`。
-- **API key**：取 config 中第一个 OpenAI 模型的 key，其次 `OPENAI_API_KEY`；无 key 自动降级。
+- **配置**：`AppConfig.memory`（`config.json`），每次调用即时读取；`memory.get_memory_config` / `memory.update_memory_config` 读写。
+- **上下文注入**：`load_memory_prompt` 每轮调用一次 provider，10s 超时；失败/超时记 warn 并降级无记忆；成功包进 `<remembered_context>`。
+- **写入**：`remember` 工具经 `StateMemoryWriter` 转发到当前 provider（无工作区写全局文件）。
+- **文件编辑**：`memory.read_memory_file` / `memory.write_memory_file` 读写全局/项目 `MEMORY.md`。
+- **旧数据**：不再读写 SQLite `memories` 表（表保留不 DROP）；首启按 setting `legacy_memory_exported` 幂等导出到全局文件。
+- **无 embedding**：已移除 `EmbeddingService` 与向量索引；外部系统的 embedding/图谱由 MCP 服务器自行负责。
 
 ## 运行时管理
 
@@ -169,7 +164,7 @@ schemars = "1.2"    # JSON Schema derive（匹配 Rig 内部版本）
 
 - **位置**：`dirs::data_dir()/agent/agent.db`
 - **迁移**：`migrate_tables()` 增量执行（加列 / 重命名）
-- **表**：`bound_projects`、`execution_plan_steps`、`execution_plans`、`memories`、`messages`、`persona_memories`、`persona_projects`、`personas`、`projects`、`runtime_version_cache`、`session_summaries`、`session_turn_logs`、`sessions`、`settings`、`system_prompts`、`workflow_runs`
+- **表**：`bound_projects`、`execution_plan_steps`、`execution_plans`、`messages`、`persona_projects`、`personas`、`projects`、`runtime_version_cache`、`session_summaries`、`session_turn_logs`、`sessions`、`settings`、`system_prompts`、`workflow_runs`（旧库遗留的 `memories` / `memories_fts` / `persona_memories` 保留不 DROP，不再读写）
 
 ## 服务端连接与取消语义
 

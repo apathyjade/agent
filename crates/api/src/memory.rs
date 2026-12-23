@@ -130,7 +130,7 @@ pub async fn read_memory_files(
     state: &AppState,
     workspace: Option<String>,
 ) -> Result<MemoryFilesView> {
-    let global_path = memory_file_path(state.memory_service.global_config_dir());
+    let global_path = memory_file_path(state.memory.global_config_dir());
     let global_content = read_memory_file(&global_path)?;
     let workspace = resolve_memory_workspace(state, workspace).await;
     let (project_path, project_content) = match workspace {
@@ -159,7 +159,7 @@ pub async fn write_memory_file_for_scope(
     content: String,
 ) -> Result<String> {
     let path = match scope {
-        MemoryFileScope::Global => memory_file_path(state.memory_service.global_config_dir()),
+        MemoryFileScope::Global => memory_file_path(state.memory.global_config_dir()),
         MemoryFileScope::Project => {
             let workspace = resolve_memory_workspace(state, workspace)
                 .await
@@ -171,56 +171,6 @@ pub async fn write_memory_file_for_scope(
     };
     write_memory_file(&path, &content)?;
     Ok(path.to_string_lossy().into_owned())
-}
-
-/// 新建一条记忆，返回落库后的完整记录（含生成的 id 与时间戳）。
-///
-/// 切换期过渡函数；Task 8 删除旧链路时移除。
-pub async fn create_memory(
-    state: &AppState,
-    params: agent_features::memory::CreateMemoryParams,
-) -> Result<agent_features::memory::MemoryInfo> {
-    state.memory.create(params).await
-}
-
-/// 列出全部记忆（不分页），供管理界面展示。
-pub async fn list_memories(state: &AppState) -> Result<Vec<agent_features::memory::MemoryInfo>> {
-    state.memory.list().await
-}
-
-/// 按 id 读取单条记忆；不存在时返回 `NotFound`。
-pub async fn get_memory(
-    state: &AppState,
-    id: String,
-) -> Result<agent_features::memory::MemoryInfo> {
-    state.memory.get(&id).await
-}
-
-/// 检索记忆。
-pub async fn search_memories(
-    state: &AppState,
-    query: String,
-    memory_type: Option<String>,
-    scope: Option<String>,
-) -> Result<Vec<agent_features::memory::MemoryInfo>> {
-    state
-        .memory
-        .search(&query, memory_type.as_deref(), scope.as_deref())
-        .await
-}
-
-/// 更新记忆的指定字段；未提供的字段保持原值。
-pub async fn update_memory(
-    state: &AppState,
-    id: String,
-    params: agent_features::memory::UpdateMemoryParams,
-) -> Result<agent_features::memory::MemoryInfo> {
-    state.memory.update(&id, params).await
-}
-
-/// 删除一条记忆；同时清理它与会话、人设的关联。
-pub async fn delete_memory(state: &AppState, id: String) -> Result<()> {
-    state.memory.delete(&id).await
 }
 
 #[cfg(test)]

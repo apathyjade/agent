@@ -288,8 +288,9 @@ impl Default for AppConfig {
                 "fetch".to_string(),
                 "now".to_string(),
                 "project_overview".to_string(),
+                "remember".to_string(),
             ],
-            schema_version: 5,
+            schema_version: 6,
             providers: Vec::new(),
             default_model: None,
             mcp_servers: vec![],
@@ -447,6 +448,15 @@ impl AppConfig {
                     log::warn!("config: failed to persist project overview migration: {error}");
                 }
             }
+            if config.migrate_remember_tool() {
+                log::info!(
+                    "config: migrated remember tool to schema v6: {:?}",
+                    config.enabled_tools
+                );
+                if let Err(error) = config.save() {
+                    log::warn!("config: failed to persist remember migration: {error}");
+                }
+            }
             Ok(config)
         } else {
             let mut config = Self {
@@ -456,6 +466,7 @@ impl AppConfig {
             config.migrate_config();
             config.migrate_shell_control_tools();
             config.migrate_project_overview_tool();
+            config.migrate_remember_tool();
             config.save()?;
             Ok(config)
         }
@@ -540,6 +551,18 @@ impl AppConfig {
             self.enabled_tools.push("project_overview".to_string());
         }
         self.schema_version = 5;
+        true
+    }
+
+    /// v5 → v6：把 `remember` 工具加入启用列表；只跑一次。
+    fn migrate_remember_tool(&mut self) -> bool {
+        if self.schema_version >= 6 {
+            return false;
+        }
+        if !self.enabled_tools.iter().any(|item| item == "remember") {
+            self.enabled_tools.push("remember".to_string());
+        }
+        self.schema_version = 6;
         true
     }
 
@@ -801,7 +824,6 @@ mod tests {
             "intent": {
                 "enabled": true,
                 "classifier_model_id": null,
-                "embedding_model_id": "text-embedding-3-small",
                 "per_turn_routing": true,
                 "orchestrate": false,
                 "route_timeout_ms": 3000
@@ -915,12 +937,33 @@ mod tests {
     }
 
     #[test]
-    fn default_config_enables_project_overview_at_schema_v5() {
+    fn default_config_enables_project_overview_and_remember_at_schema_v6() {
         let config = AppConfig::default();
         assert!(config
             .enabled_tools
             .contains(&"project_overview".to_string()));
-        assert_eq!(config.schema_version, 5);
+        assert!(config.enabled_tools.contains(&"remember".to_string()));
+        assert_eq!(config.schema_version, 6);
+    }
+
+    #[test]
+    fn config_migration_adds_remember_tool_once() {
+        // v5 旧配置缺失 remember：补齐并升到 6。
+        let mut config = AppConfig {
+            enabled_tools: vec!["read".to_string()],
+            ..AppConfig::default()
+        };
+        config.schema_version = 5;
+
+        assert!(config.migrate_remember_tool());
+        assert!(config.enabled_tools.contains(&"remember".to_string()));
+        assert_eq!(config.schema_version, 6);
+
+        // 幂等：v6 后再跑不再追加，用户关掉也不会被重新打开。
+        config.enabled_tools.retain(|name| name != "remember");
+        assert!(!config.migrate_remember_tool());
+        assert!(!config.enabled_tools.contains(&"remember".to_string()));
+        assert_eq!(config.schema_version, 6);
     }
 
     #[test]

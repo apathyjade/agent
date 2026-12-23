@@ -5,7 +5,6 @@
 //! 都只做参数转发，不复制这里的逻辑。
 
 use agent_core::error::Result;
-use agent_features::memory::MemoryInfo;
 use agent_features::persona::{
     CreatePersonaParams, PersonaInfo, PersonaResolution, UpdatePersonaParams,
 };
@@ -87,50 +86,6 @@ pub struct ResolveResult {
     pub persona: PersonaInfo,
     /// 选择方式：`manual` / `auto` / `default`。
     pub mode: String,
-}
-
-// ── 记忆关联 ──
-
-/// 把一条记忆关联到人设（重复关联是幂等的）。
-pub async fn link_memory_to_persona(
-    state: &AppState,
-    persona_id: String,
-    memory_id: String,
-) -> Result<()> {
-    state.persona.link_memory(&persona_id, &memory_id).await
-}
-
-/// 解除记忆与人设的关联；记忆本身保留。
-pub async fn unlink_memory_from_persona(
-    state: &AppState,
-    persona_id: String,
-    memory_id: String,
-) -> Result<()> {
-    state.persona.unlink_memory(&persona_id, &memory_id).await
-}
-
-/// 列出人设关联的记忆，按相关度降序。
-///
-/// 关联 id 指向已被删除的记忆时跳过该项，不报错。
-pub async fn get_persona_memories(state: &AppState, persona_id: String) -> Result<Vec<MemoryInfo>> {
-    let ids = state.persona.get_linked_memory_ids(&persona_id).await?;
-    if ids.is_empty() {
-        return Ok(vec![]);
-    }
-    let db = state.db.lock().await;
-    let mut memories = Vec::new();
-    for mid in &ids {
-        if let Ok(Some(rec)) = db.get_memory(mid) {
-            memories.push(MemoryInfo::from(rec));
-        }
-    }
-    // 按相关度降序排列。
-    memories.sort_by(|a, b| {
-        b.relevance
-            .partial_cmp(&a.relevance)
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
-    Ok(memories)
 }
 
 // ── 项目绑定 ──

@@ -10,7 +10,7 @@
 |----|------|------|
 | 会话 | `features/session` | 生命周期、轮次日志、摘要 |
 | Agent 定义 | `agents/*.md`（`features/agents` 发现） | 角色模式、模型、工具、权限、轮次、`skills`、`mcp_servers` |
-| 记忆 | `features/memory` | 语义 / 关键词双模检索 |
+| 记忆 | `features/memory` + `memory/MEMORY.md` | 薄文件记忆（默认）或可配置 MCP 记忆桥 |
 | 工具与审批 | `agent/tools`、`features/mcp` | 内置工具、MCP、审批策略 |
 | 技能 | 外部 `skills` CLI | SKILL.md 指令包，不注册为应用工具 |
 | 工作区 | `features/workspace` | 工作区绑定与代码索引 |

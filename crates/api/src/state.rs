@@ -20,12 +20,10 @@ use agent_engine::tools::registry::{ToolRegistry, ToolResolver};
 use agent_engine::tools::shell_process::ShellProcesses;
 use agent_features::mcp::config::on_demand_config;
 use agent_features::mcp::McpServerManager;
-use agent_features::memory::{MemoryManager, MemoryService};
+use agent_features::memory::MemoryService;
 use agent_features::persona::PersonaManager;
 use agent_features::session::lifecycle::LifecycleManager;
 use agent_features::skills::SkillsService;
-use agent_llm::embedding::EmbeddingService;
-use agent_llm::model::ModelConfig;
 use agent_llm::provider::ProviderRegistry;
 use agent_runtime::toolchain::RuntimeServices;
 
@@ -62,11 +60,10 @@ pub struct AppState {
     /// skills 的安装、更新与市场查询。
     pub skills: Arc<SkillsService>,
     /// 记忆的增删改查与召回。
-    pub memory: MemoryManager,
     /// 薄记忆服务（按配置构造 file / mcp provider）。
     ///
     /// 切换期临时字段；下一阶段会改名并收口为唯一的 `memory`。
-    pub memory_service: MemoryService,
+    pub memory: MemoryService,
     /// 人设的增删改查与自动匹配。
     pub persona: PersonaManager,
     /// MCP 连接池与工具注入。
@@ -109,8 +106,6 @@ pub struct AppState {
 
 impl AppState {
     /// 构造全部子系统。只应在启动时调用一次。
-    ///
-    /// `embedding` 同时供记忆召回使用，必须早于记忆子系统构造。
     pub fn new(
         events: Arc<dyn agent_core::events::EventSink>,
         paths: Paths,
@@ -196,8 +191,6 @@ impl AppState {
             Arc::new(Mutex::new(registry))
         };
 
-        let embedding = build_embedding_service(&models, None);
-        let memory = MemoryManager::new(db_arc.clone(), Some(embedding.clone()));
 
         let persona = PersonaManager::new(db_arc.clone());
         let lifecycle = LifecycleManager::new(db_arc.clone(), providers_arc.clone());
@@ -217,7 +210,7 @@ impl AppState {
 
         // 薄记忆服务：按配置提供 file / mcp provider，并在每次调用时现取配置。
         // `new` 是同步装配：此刻注册表无其它持有者，用 `try_lock` 注入写入适配器。
-        let memory_service = MemoryService::new(
+        let memory = MemoryService::new(
             tools_arc.clone(),
             paths.config_dir.clone(),
             Some(tool_resolver.clone()),
@@ -225,7 +218,7 @@ impl AppState {
         if let Ok(mut registry) = tools_arc.try_lock() {
             registry.set_memory_writer(Arc::new(crate::memory::StateMemoryWriter {
                 config: config.clone(),
-                memory: memory_service.clone(),
+                memory: memory.clone(),
             }));
         } else {
             log::warn!("tool registry busy during memory writer injection");
@@ -243,7 +236,6 @@ impl AppState {
             tools: tools_arc,
             skills: Arc::new(SkillsService::new()),
             memory,
-            memory_service,
             persona,
             mcp,
             tool_resolver,
@@ -1175,60 +1167,11 @@ impl ToolResolver for McpOnDemandResolver {
     }
 }
 
-/// 选取 embedding 使用的 OpenAI key；没有带 key 的 OpenAI 模型时返回 `None`。
-///
-/// 不要求模型处于启用状态：`enabled` 只决定它能否用于聊天，key 本身仍可用于
-/// embedding，保持改动前的选型语义。
-fn embedding_api_key(models: &[ModelConfig]) -> Option<String> {
-    models
-        .iter()
-        .find(|model| model.provider == "openai" && !model.api_key.is_empty())
-        .map(|model| model.api_key.clone())
-}
-
-/// 构造共享的 embedding 客户端。
-///
-/// 优先用配置里第一个启用且带 key 的 OpenAI 模型，其次读环境变量。都没有时
-/// 仍然返回一个客户端：记忆召回会优雅降级（跳过向量路径），而不是让整个应用
-/// 起不来。
-fn build_embedding_service(
-    models: &[ModelConfig],
-    model_id: Option<&str>,
-) -> Arc<EmbeddingService> {
-    let openai_key = embedding_api_key(models).or_else(|| std::env::var("OPENAI_API_KEY").ok());
-    Arc::new(EmbeddingService::new(openai_key, model_id))
-}
 
 #[cfg(test)]
 mod tests {
-    use super::embedding_api_key;
     use crate::config::{AppConfig, CachedModel, ProviderConfig};
-    use agent_llm::catalog::ClientKind;
-    use agent_llm::model::ModelConfig;
     use std::collections::BTreeMap;
-
-    fn model(
-        id: &str,
-        provider: &str,
-        client: ClientKind,
-        api_key: &str,
-        enabled: bool,
-    ) -> ModelConfig {
-        ModelConfig {
-            id: id.to_string(),
-            name: id.to_string(),
-            display_name: id.to_string(),
-            provider: provider.to_string(),
-            client,
-            headers: BTreeMap::new(),
-            api_key: api_key.to_string(),
-            base_url: None,
-            is_default: false,
-            enabled,
-            context_window: None,
-            max_tokens: None,
-        }
-    }
 
     #[test]
     fn plaintext_key_survives_resolution() {
@@ -1254,27 +1197,6 @@ mod tests {
         let models = config.resolved_model_configs();
 
         assert_eq!(models[0].api_key, "plain");
-    }
-
-    #[test]
-    fn embedding_key_requires_an_openai_model_with_a_key() {
-        assert_eq!(
-            embedding_api_key(&[model("o", "openai", ClientKind::OpenAi, "key", true)]).as_deref(),
-            Some("key")
-        );
-        assert_eq!(
-            embedding_api_key(&[model("o", "openai", ClientKind::OpenAi, "key", false)]).as_deref(),
-            Some("key"),
-            "停用只影响聊天，key 仍可用于 embedding"
-        );
-        assert_eq!(
-            embedding_api_key(&[model("d", "deepseek", ClientKind::DeepSeek, "key", true)]),
-            None
-        );
-        assert_eq!(
-            embedding_api_key(&[model("o", "openai", ClientKind::OpenAi, "", true)]),
-            None
-        );
     }
 
     // ── 回合日志 ──

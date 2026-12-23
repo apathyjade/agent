@@ -216,29 +216,6 @@ pub struct RuntimeVersionCache {
     pub fetched_at: String,
 }
 
-/// 代理记住的一条结构化记忆。
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct MemoryRecord {
-    pub id: String,
-    /// 记忆正文。
-    pub content: String,
-    /// 分类："fact" / "preference" / "project_context" / "user_info" / "conversation_summary"。
-    pub memory_type: String,
-    /// 生效范围："global" / "conversation:<id>" / "project:<id>"。
-    pub scope: String,
-    /// 来源："manual" / "auto_extracted" / "conversation:<id>"。
-    pub source: String,
-    /// 相关度评分，0.0–1.0。
-    pub relevance: f64,
-    /// 逗号分隔的标签，用于简单分类。
-    pub tags: Option<String>,
-    pub created_at: String,
-    pub updated_at: String,
-    pub last_accessed_at: String,
-    /// 累计被访问次数。
-    pub access_count: i32,
-}
-
 /// `workflow_runs` 表的记录：一次工作流执行的快照。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WorkflowRunRecord {

@@ -188,9 +188,13 @@ mod tests {
 
     #[test]
     fn remember_extra_args_merged() {
-        let mut cfg = McpRememberConfig::default();
-        cfg.content_arg = "text".to_string();
-        cfg.extra_args.insert("user_id".to_string(), serde_json::json!("u1"));
+        let mut extra_args = std::collections::BTreeMap::new();
+        extra_args.insert("user_id".to_string(), serde_json::json!("u1"));
+        let cfg = McpRememberConfig {
+            content_arg: "text".to_string(),
+            extra_args,
+            ..McpRememberConfig::default()
+        };
         let args = build_remember_args(&cfg, "note");
         assert_eq!(args, serde_json::json!({ "user_id": "u1", "text": "note" }));
     }

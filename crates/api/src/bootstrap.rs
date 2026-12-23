@@ -16,7 +16,7 @@ pub async fn run(state: &AppState) {
     // 1. 旧 SQLite 记忆一次性导出为全局 Markdown；标记写 setting，幂等。
     let export_result = {
         let db = state.db.lock().await;
-        crate::memory::export_legacy_memories(&db, state.memory_service.global_config_dir())
+        crate::memory::export_legacy_memories(&db, state.memory.global_config_dir())
     };
     if let Err(e) = export_result {
         log::warn!("legacy memory export failed: {e}");

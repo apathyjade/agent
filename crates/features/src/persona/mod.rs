@@ -297,28 +297,6 @@ impl PersonaManager {
         Ok(())
     }
 
-    // ── 记忆关联 ──
-
-    /// 把一条记忆关联到 persona。
-    pub async fn link_memory(&self, persona_id: &str, memory_id: &str) -> Result<()> {
-        let db = self.db.lock().await;
-        db.link_memory_to_persona(persona_id, memory_id)?;
-        Ok(())
-    }
-
-    /// 解除 persona 与一条记忆的关联。
-    pub async fn unlink_memory(&self, persona_id: &str, memory_id: &str) -> Result<()> {
-        let db = self.db.lock().await;
-        db.unlink_memory_from_persona(persona_id, memory_id)?;
-        Ok(())
-    }
-
-    /// 获取 persona 关联的所有记忆 id。
-    pub async fn get_linked_memory_ids(&self, persona_id: &str) -> Result<Vec<String>> {
-        let db = self.db.lock().await;
-        db.get_persona_memory_ids(persona_id)
-    }
-
     // ── 项目绑定 ──
 
     /// 把 persona 绑定到项目路径；`auto_select` 表示进入该项目时自动选用。

@@ -96,7 +96,7 @@ impl Database {
 
     /// 删除人格。
     ///
-    /// `persona_memories` / `persona_projects` 依赖外键级联，但本项目默认关闭外键，
+    /// `persona_projects` 依赖外键级联，但本项目默认关闭外键，
     /// 因此关联行需要调用方自行清理。
     pub fn delete_persona(&self, id: &str) -> Result<()> {
         self.conn
@@ -111,37 +111,6 @@ impl Database {
             [],
         )?;
         Ok(())
-    }
-
-    // ── 人格与记忆的关联 ──
-
-    /// 建立人格与记忆的关联；已存在时静默忽略（幂等）。
-    pub fn link_memory_to_persona(&self, persona_id: &str, memory_id: &str) -> Result<()> {
-        self.conn.execute(
-            "INSERT OR IGNORE INTO persona_memories (persona_id, memory_id) VALUES (?1, ?2)",
-            params![persona_id, memory_id],
-        )?;
-        Ok(())
-    }
-
-    /// 解除人格与记忆的关联；不存在时静默成功。
-    pub fn unlink_memory_from_persona(&self, persona_id: &str, memory_id: &str) -> Result<()> {
-        self.conn.execute(
-            "DELETE FROM persona_memories WHERE persona_id = ?1 AND memory_id = ?2",
-            params![persona_id, memory_id],
-        )?;
-        Ok(())
-    }
-
-    /// 取人格关联的全部记忆 id，**无序**。
-    pub fn get_persona_memory_ids(&self, persona_id: &str) -> Result<Vec<String>> {
-        let mut stmt = self
-            .conn
-            .prepare("SELECT memory_id FROM persona_memories WHERE persona_id = ?1")?;
-        let ids = stmt
-            .query_map(params![persona_id], |row| row.get::<_, String>(0))?
-            .collect::<std::result::Result<Vec<_>, _>>()?;
-        Ok(ids)
     }
 
     // ── 人格与项目的绑定 ──

@@ -178,22 +178,6 @@ impl Server {
             methods::SETTINGS_GET => {
                 settings_methods::get_settings(&self.state, &request.params).await
             }
-            methods::MEMORY_CREATE => {
-                memory_methods::create_memory(&self.state, &request.params).await
-            }
-            methods::MEMORY_LIST => {
-                memory_methods::list_memories(&self.state, &request.params).await
-            }
-            methods::MEMORY_GET => memory_methods::get_memory(&self.state, &request.params).await,
-            methods::MEMORY_SEARCH => {
-                memory_methods::search_memories(&self.state, &request.params).await
-            }
-            methods::MEMORY_UPDATE => {
-                memory_methods::update_memory(&self.state, &request.params).await
-            }
-            methods::MEMORY_DELETE => {
-                memory_methods::delete_memory(&self.state, &request.params).await
-            }
             methods::MEMORY_GET_CONFIG => {
                 memory_methods::get_memory_config(&self.state, &request.params).await
             }
@@ -223,15 +207,6 @@ impl Server {
             }
             methods::PERSONA_RESOLVE => {
                 persona_methods::resolve_persona(&self.state, &request.params).await
-            }
-            methods::PERSONA_LINK_MEMORY => {
-                persona_methods::link_memory_to_persona(&self.state, &request.params).await
-            }
-            methods::PERSONA_UNLINK_MEMORY => {
-                persona_methods::unlink_memory_from_persona(&self.state, &request.params).await
-            }
-            methods::PERSONA_GET_MEMORIES => {
-                persona_methods::get_persona_memories(&self.state, &request.params).await
             }
             methods::PERSONA_BIND_PROJECT => {
                 persona_methods::bind_persona_project(&self.state, &request.params).await

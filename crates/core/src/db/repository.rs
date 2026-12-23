@@ -165,23 +165,6 @@ impl Database {
                 updated_at TEXT NOT NULL DEFAULT (datetime('now'))
             );
 
-            CREATE TABLE IF NOT EXISTS memories (
-                id TEXT PRIMARY KEY,
-                content TEXT NOT NULL,
-                memory_type TEXT NOT NULL DEFAULT 'fact',
-                scope TEXT NOT NULL DEFAULT 'global',
-                source TEXT NOT NULL DEFAULT 'manual',
-                relevance REAL NOT NULL DEFAULT 1.0,
-                tags TEXT,
-                created_at TEXT NOT NULL,
-                updated_at TEXT NOT NULL,
-                last_accessed_at TEXT NOT NULL,
-                access_count INTEGER NOT NULL DEFAULT 0
-            );
-
-            CREATE INDEX IF NOT EXISTS idx_memories_type ON memories(memory_type);
-            CREATE INDEX IF NOT EXISTS idx_memories_scope ON memories(scope);
-            CREATE INDEX IF NOT EXISTS idx_memories_relevance ON memories(relevance DESC);
 
             CREATE TABLE IF NOT EXISTS personas (
                 id TEXT PRIMARY KEY,
@@ -199,11 +182,6 @@ impl Database {
                 updated_at TEXT NOT NULL
             );
 
-            CREATE TABLE IF NOT EXISTS persona_memories (
-                persona_id TEXT NOT NULL REFERENCES personas(id) ON DELETE CASCADE,
-                memory_id TEXT NOT NULL REFERENCES memories(id) ON DELETE CASCADE,
-                PRIMARY KEY (persona_id, memory_id)
-            );
 
             CREATE TABLE IF NOT EXISTS persona_projects (
                 persona_id TEXT NOT NULL REFERENCES personas(id) ON DELETE CASCADE,
@@ -216,36 +194,6 @@ impl Database {
             ",
         )?;
 
-        // 记忆全文检索用的 FTS5 虚表（索引 content 与 tags 两列）。
-        // 采用 external content 模式：这里只存索引，正文仍在 memories 表中。
-        // unicode61 分词器同时支持英文与中日韩文字。
-        conn.execute_batch(
-            "
-            CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts USING fts5(
-                content, tags,
-                content='memories',
-                content_rowid='rowid',
-                tokenize='unicode61'
-            );
-
-            CREATE TRIGGER IF NOT EXISTS memories_ai AFTER INSERT ON memories BEGIN
-                INSERT INTO memories_fts(rowid, content, tags)
-                VALUES (new.rowid, new.content, new.tags);
-            END;
-
-            CREATE TRIGGER IF NOT EXISTS memories_ad AFTER DELETE ON memories BEGIN
-                INSERT INTO memories_fts(memories_fts, rowid, content, tags)
-                VALUES ('delete', old.rowid, old.content, old.tags);
-            END;
-
-            CREATE TRIGGER IF NOT EXISTS memories_au AFTER UPDATE ON memories BEGIN
-                INSERT INTO memories_fts(memories_fts, rowid, content, tags)
-                VALUES ('delete', old.rowid, old.content, old.tags);
-                INSERT INTO memories_fts(rowid, content, tags)
-                VALUES (new.rowid, new.content, new.tags);
-            END;
-            ",
-        )?;
 
         // 会话摘要表，用于对话生命周期管理（压缩历史消息）。
         conn.execute_batch(
@@ -802,20 +750,6 @@ impl Database {
             conn.execute("ALTER TABLE session_turn_logs DROP COLUMN intent_json", [])?;
         }
 
-        // 迁移 v5：为尚未建立索引的历史记忆重建 FTS5 索引。
-        // FTS 表刚在 init_tables 中创建（或上次运行就已存在），
-        // 因此这里只需判断“memories 有数据而 FTS 索引为空”的情况。
-        let mem_count: i32 = conn
-            .query_row("SELECT COUNT(*) FROM memories", [], |row| row.get(0))
-            .unwrap_or(0);
-        if mem_count > 0 {
-            let fts_count: i32 = conn
-                .query_row("SELECT COUNT(*) FROM memories_fts", [], |row| row.get(0))
-                .unwrap_or(0);
-            if fts_count == 0 {
-                conn.execute_batch("INSERT INTO memories_fts(memories_fts) VALUES('rebuild');")?;
-            }
-        }
 
         Ok(())
     }

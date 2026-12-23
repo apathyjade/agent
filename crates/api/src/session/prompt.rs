@@ -657,7 +657,7 @@ pub(crate) async fn load_memory_prompt(
     match tokio::time::timeout(
         std::time::Duration::from_secs(crate::memory::MEMORY_RECALL_TIMEOUT_SECS),
         state
-            .memory_service
+            .memory
             .recall(&cfg, content, MEMORY_PROMPT_LIMIT as usize, workspace),
     )
     .await
