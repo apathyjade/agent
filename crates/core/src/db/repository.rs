@@ -1,7 +1,6 @@
 //! 数据库连接、表结构与迁移，以及项目、绑定项目、运行时版本缓存和工作流运行记录的读写。
 //!
-//! 会话、记忆、人格相关的 `impl Database` 分别位于
-//! `session_repo`、`memory_repo`、`persona_repo`；
+//! 会话、人格相关的 `impl Database` 分别位于 `session_repo`、`persona_repo`；
 //! 调用方统一通过 [`Database`] 使用，无需感知文件划分。
 
 use std::collections::HashMap;
@@ -193,7 +192,6 @@ impl Database {
             CREATE INDEX IF NOT EXISTS idx_messages_session ON messages(session_id);
             ",
         )?;
-
 
         // 会话摘要表，用于对话生命周期管理（压缩历史消息）。
         conn.execute_batch(
@@ -749,7 +747,6 @@ impl Database {
         if has_intent_json > 0 {
             conn.execute("ALTER TABLE session_turn_logs DROP COLUMN intent_json", [])?;
         }
-
 
         Ok(())
     }

@@ -191,7 +191,6 @@ impl AppState {
             Arc::new(Mutex::new(registry))
         };
 
-
         let persona = PersonaManager::new(db_arc.clone());
         let lifecycle = LifecycleManager::new(db_arc.clone(), providers_arc.clone());
 
@@ -1166,7 +1165,6 @@ impl ToolResolver for McpOnDemandResolver {
         }
     }
 }
-
 
 #[cfg(test)]
 mod tests {

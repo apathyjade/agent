@@ -164,7 +164,9 @@ pub async fn write_memory_file_for_scope(
             let workspace = resolve_memory_workspace(state, workspace)
                 .await
                 .ok_or_else(|| {
-                    AppError::InvalidInput("project memory requires a workspace directory".to_string())
+                    AppError::InvalidInput(
+                        "project memory requires a workspace directory".to_string(),
+                    )
                 })?;
             memory_file_path(&workspace)
         }
@@ -180,7 +182,8 @@ mod tests {
     #[test]
     fn export_legacy_memories_is_idempotent() {
         let db = Database::new_test().expect("in-memory db");
-        db.insert_legacy_memory_for_test("old fact").expect("insert");
+        db.insert_legacy_memory_for_test("old fact")
+            .expect("insert");
         let dir = tempfile::tempdir().expect("tempdir");
 
         assert!(export_legacy_memories(&db, dir.path()).expect("first export"));

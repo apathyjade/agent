@@ -48,10 +48,9 @@ impl MemoryService {
             ))),
             MemoryProviderKind::Mcp => {
                 cfg.validate()?;
-                let mcp = cfg
-                    .mcp
-                    .clone()
-                    .ok_or_else(|| AppError::InvalidInput("mcp memory config missing".to_string()))?;
+                let mcp = cfg.mcp.clone().ok_or_else(|| {
+                    AppError::InvalidInput("mcp memory config missing".to_string())
+                })?;
                 Ok(Box::new(McpMemoryProvider::new(
                     self.tools.clone(),
                     self.resolver.clone(),
@@ -138,8 +137,7 @@ mod tests {
             .remember(&MemoryConfig::default(), "note", Some(ws.path()))
             .await
             .expect("remember");
-        let content =
-            read_memory_file(&ws.path().join("memory").join("MEMORY.md")).expect("read");
+        let content = read_memory_file(&ws.path().join("memory").join("MEMORY.md")).expect("read");
         assert_eq!(content, "- note\n");
     }
 }

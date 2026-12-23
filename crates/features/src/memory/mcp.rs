@@ -149,8 +149,10 @@ mod tests {
     #[test]
     fn recall_args_merges_extra_and_overrides_query() {
         let mut cfg = recall_cfg();
-        cfg.extra_args.insert("scope".to_string(), serde_json::json!("all"));
-        cfg.extra_args.insert("q".to_string(), serde_json::json!("stale"));
+        cfg.extra_args
+            .insert("scope".to_string(), serde_json::json!("all"));
+        cfg.extra_args
+            .insert("q".to_string(), serde_json::json!("stale"));
         cfg.limit_arg = Some("top_k".to_string());
         let args = build_recall_args(&cfg, "hello", 5);
         assert_eq!(

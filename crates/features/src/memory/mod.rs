@@ -9,7 +9,10 @@ mod mcp;
 mod provider;
 mod service;
 
-pub use config::{ContentShape, McpMemoryConfig, McpRecallConfig, McpRememberConfig, MemoryConfig, MemoryProviderKind};
+pub use config::{
+    ContentShape, McpMemoryConfig, McpRecallConfig, McpRememberConfig, MemoryConfig,
+    MemoryProviderKind,
+};
 pub use file::*;
 pub use mcp::McpMemoryProvider;
 pub use provider::MemoryProvider;
@@ -27,6 +30,9 @@ mod tests {
     #[test]
     fn wrap_context_prompt_wraps_text() {
         let wrapped = wrap_context_prompt("hello");
-        assert_eq!(wrapped, "<remembered_context>\nhello\n</remembered_context>");
+        assert_eq!(
+            wrapped,
+            "<remembered_context>\nhello\n</remembered_context>"
+        );
     }
 }

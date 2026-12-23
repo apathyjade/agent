@@ -151,7 +151,8 @@ mod tests {
         let ws = tempfile::tempdir().expect("workspace dir");
         let provider = FileMemoryProvider::new(global.path().to_path_buf());
         write_memory_file(&provider.global_path(), "global-note").expect("write global");
-        write_memory_file(&provider.project_path(ws.path()), "project-note").expect("write project");
+        write_memory_file(&provider.project_path(ws.path()), "project-note")
+            .expect("write project");
         let out = provider
             .recall("ignored", 10, Some(ws.path()))
             .await
@@ -207,7 +208,10 @@ mod tests {
     async fn remember_without_workspace_writes_global() {
         let global = tempfile::tempdir().expect("global dir");
         let provider = FileMemoryProvider::new(global.path().to_path_buf());
-        provider.remember("global item", None).await.expect("remember");
+        provider
+            .remember("global item", None)
+            .await
+            .expect("remember");
         let content = read_memory_file(&provider.global_path()).expect("read");
         assert_eq!(content, "- global item\n");
     }
