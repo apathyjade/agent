@@ -1,6 +1,6 @@
 ---
 type: task
-status: 已完成
+status: 已归档
 verified: 9fd1e2b
 completed: 2026-12-24
 req: "[[prd/thin-memory-and-mcp-bridge]]"
