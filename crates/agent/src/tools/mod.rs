@@ -13,6 +13,7 @@ pub mod plan_dag;
 pub mod policy;
 pub mod project_overview;
 pub mod registry;
+pub mod remember;
 pub mod rig_tools;
 pub mod shell;
 pub mod shell_control;

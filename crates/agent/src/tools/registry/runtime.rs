@@ -192,6 +192,10 @@ impl ToolRegistry {
                     gate: self.session_gate(session_id),
                 })
             }
+            tool_names::REMEMBER => into_dynamic(crate::tools::remember::Remember {
+                writer: self.memory_writer.clone(),
+                workspace_root: base.map(Path::to_path_buf),
+            }),
             _ => match base {
                 Some(base) => rig_tools::workspace_entry(&name, base).unwrap_or(entry),
                 None => entry,

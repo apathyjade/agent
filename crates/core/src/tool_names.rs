@@ -34,3 +34,5 @@ pub const FETCH: &str = "fetch";
 pub const NOW: &str = "now";
 /// 工具链状态工具。
 pub const TOOLCHAIN_STATUS: &str = "toolchain_status";
+/// 长期记忆写入工具。
+pub const REMEMBER: &str = "remember";

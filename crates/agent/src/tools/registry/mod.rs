@@ -52,6 +52,8 @@ pub struct ToolRegistry {
     shell_processes: Option<Arc<crate::tools::shell_process::ShellProcesses>>,
     /// 项目概况提供者；`None` 时工具返回未绑定错误。
     project_overview: Option<Arc<dyn crate::overview::ProjectOverviewProvider>>,
+    /// 记忆写入通道；`None` 时 `remember` 工具返回未就绪错误。
+    memory_writer: Option<Arc<dyn crate::tools::remember::MemoryWriter>>,
 }
 
 impl ToolRegistry {
@@ -74,6 +76,7 @@ impl ToolRegistry {
             subagent_runner: None,
             shell_processes: None,
             project_overview: None,
+            memory_writer: None,
         };
 
         for entry in rig_tools::tool_entries() {
@@ -111,6 +114,11 @@ impl ToolRegistry {
         registry.register(
             tool_names::PROJECT_OVERVIEW,
             into_dynamic(crate::tools::project_overview::ProjectOverview::unbound()),
+            true,
+        );
+        registry.register(
+            tool_names::REMEMBER,
+            into_dynamic(crate::tools::remember::Remember::unbound()),
             true,
         );
 
@@ -200,6 +208,11 @@ impl ToolRegistry {
         provider: Arc<dyn crate::overview::ProjectOverviewProvider>,
     ) {
         self.project_overview = Some(provider);
+    }
+
+    /// 注入记忆写入通道；注入后 `remember` 工具才能写入。
+    pub fn set_memory_writer(&mut self, writer: Arc<dyn crate::tools::remember::MemoryWriter>) {
+        self.memory_writer = Some(writer);
     }
 
     /// 注入子代理运行器；注入后运行期可按会话构造 `subagent` 工具。
@@ -333,6 +346,7 @@ mod tests {
             subagent_runner: None,
             shell_processes: None,
             project_overview: None,
+            memory_writer: None,
         };
         for name in tools {
             registry.register(name, echo_entry(name), true);
