@@ -17,6 +17,7 @@ use agent_core::error::{AppError, Result};
 // 记忆检索所用的 Rig embedding 边界
 use agent_llm::embedding::EmbeddingService;
 
+pub mod config;
 pub mod seeds;
 pub mod vector_index;
 
