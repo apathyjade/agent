@@ -194,6 +194,18 @@ impl Server {
             methods::MEMORY_DELETE => {
                 memory_methods::delete_memory(&self.state, &request.params).await
             }
+            methods::MEMORY_GET_CONFIG => {
+                memory_methods::get_memory_config(&self.state, &request.params).await
+            }
+            methods::MEMORY_UPDATE_CONFIG => {
+                memory_methods::update_memory_config(&self.state, &request.params).await
+            }
+            methods::MEMORY_READ_FILE => {
+                memory_methods::read_memory_file(&self.state, &request.params).await
+            }
+            methods::MEMORY_WRITE_FILE => {
+                memory_methods::write_memory_file(&self.state, &request.params).await
+            }
             methods::PERSONA_CREATE => {
                 persona_methods::create_persona(&self.state, &request.params).await
             }

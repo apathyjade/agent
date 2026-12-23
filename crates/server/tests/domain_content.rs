@@ -79,6 +79,102 @@ async fn memory_create_then_get() {
 }
 
 #[tokio::test]
+async fn memory_config_round_trips() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = test_server(dir.path());
+
+    let initial = result_of(
+        &server
+            .handle(request("memory.get_memory_config", json!({})))
+            .await,
+    );
+    assert_eq!(initial["provider"], "file");
+
+    let mcp_config = json!({
+        "provider": "mcp",
+        "mcp": {
+            "server": "mem",
+            "recall": { "tool": "search" },
+            "remember": { "tool": "add" }
+        }
+    });
+    let updated = server
+        .handle(request(
+            "memory.update_memory_config",
+            json!({ "config": mcp_config }),
+        ))
+        .await;
+    let updated = result_of(&updated);
+    assert_eq!(updated["provider"], "mcp");
+    assert_eq!(updated["mcp"]["server"], "mem");
+
+    let fetched = result_of(
+        &server
+            .handle(request("memory.get_memory_config", json!({})))
+            .await,
+    );
+    assert_eq!(fetched, updated);
+}
+
+#[tokio::test]
+async fn update_memory_config_rejects_incomplete_mcp() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = test_server(dir.path());
+
+    let outcome = server
+        .handle(request(
+            "memory.update_memory_config",
+            json!({ "config": { "provider": "mcp" } }),
+        ))
+        .await;
+    assert_eq!(error_code(&outcome), -32602);
+
+    // 校验失败后配置保持不变。
+    let current = result_of(
+        &server
+            .handle(request("memory.get_memory_config", json!({})))
+            .await,
+    );
+    assert_eq!(current["provider"], "file");
+}
+
+#[tokio::test]
+async fn memory_file_write_and_read_round_trip() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = test_server(dir.path());
+
+    let written = server
+        .handle(request(
+            "memory.write_memory_file",
+            json!({ "scope": "global", "content": "- hello\n" }),
+        ))
+        .await;
+    let written = result_of(&written);
+    let path = written["path"].as_str().expect("path").to_string();
+
+    let view = server
+        .handle(request("memory.read_memory_file", json!({})))
+        .await;
+    let view = result_of(&view);
+    assert_eq!(view["global_path"], path);
+    assert_eq!(view["global_content"], "- hello\n");
+}
+
+#[tokio::test]
+async fn write_memory_file_rejects_unknown_scope() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = test_server(dir.path());
+
+    let outcome = server
+        .handle(request(
+            "memory.write_memory_file",
+            json!({ "scope": "workspace", "content": "- x\n" }),
+        ))
+        .await;
+    assert_eq!(error_code(&outcome), -32602);
+}
+
+#[tokio::test]
 async fn persona_create_then_list() {
     let dir = tempfile::tempdir().unwrap();
     let server = test_server(dir.path());

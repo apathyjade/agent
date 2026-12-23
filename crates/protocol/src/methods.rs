@@ -85,6 +85,14 @@ pub const MEMORY_SEARCH: &str = "memory.search_memories";
 pub const MEMORY_UPDATE: &str = "memory.update_memory";
 /// 删除记忆。
 pub const MEMORY_DELETE: &str = "memory.delete_memory";
+/// 读取记忆配置。
+pub const MEMORY_GET_CONFIG: &str = "memory.get_memory_config";
+/// 更新记忆配置。
+pub const MEMORY_UPDATE_CONFIG: &str = "memory.update_memory_config";
+/// 读取记忆文件。
+pub const MEMORY_READ_FILE: &str = "memory.read_memory_file";
+/// 写入记忆文件。
+pub const MEMORY_WRITE_FILE: &str = "memory.write_memory_file";
 
 /// 新建人设。
 pub const PERSONA_CREATE: &str = "persona.create_persona";
