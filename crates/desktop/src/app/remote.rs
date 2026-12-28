@@ -40,14 +40,6 @@ impl RemoteState {
     ///
     /// 内部另起线程与运行时，避免在已有运行时上下文里 `block_on`。
     pub fn connect_blocking(paths: &Paths, client_version: &str) -> Result<Self, String> {
-        // 命名管道目前只有 Windows 实现；桌面端不再内嵌 daemon，无法退回本地。
-        if !cfg!(windows) {
-            return Err(
-                "remote mode requires Windows named pipes; the desktop client no longer \
-                 embeds the daemon"
-                    .to_string(),
-            );
-        }
         let paths = paths.clone();
         let client_version = client_version.to_string();
         let (runtime, client) = std::thread::spawn(move || -> Result<_, String> {
@@ -167,7 +159,7 @@ pub fn map_client_error(error: ClientError) -> String {
 /// 连接已有 daemon；不存在时拉起一个再连。
 async fn establish(paths: &Paths, client_version: &str) -> Result<Arc<Client>, String> {
     let name = default_pipe_name();
-    let mut client = match Client::connect_pipe(&name) {
+    let mut client = match Client::connect_pipe(&name).await {
         Ok(client) => client,
         Err(_) => {
             log::info!("no daemon on {name}; starting one");
@@ -176,7 +168,7 @@ async fn establish(paths: &Paths, client_version: &str) -> Result<Arc<Client>, S
         }
     };
 
-    // 允许最多替换三次：处理「进程刚被终止、管道名仍被占用」的竞态。
+    // 允许最多替换三次：处理「进程刚被终止、端点仍被占用」的竞态。
     for _ in 0..3 {
         let result = handshake(&client, client_version, None).await?;
         if result.is_compatible() {
@@ -237,10 +229,10 @@ async fn handshake(
     }
 }
 
-/// 轮询连接，直到 daemon 的管道可用或超时。
+/// 轮询连接，直到 daemon 的端点可用或超时。
 async fn connect_with_retry(name: &str) -> Result<Client, String> {
     for _ in 0..CONNECT_ATTEMPTS {
-        match Client::connect_pipe(name) {
+        match Client::connect_pipe(name).await {
             Ok(client) => return Ok(client),
             Err(_) => tokio::time::sleep(CONNECT_INTERVAL).await,
         }
@@ -251,10 +243,10 @@ async fn connect_with_retry(name: &str) -> Result<Client, String> {
     ))
 }
 
-/// 等旧 daemon 释放管道名。
+/// 等旧 daemon 释放端点。
 async fn wait_pipe_closed(name: &str) {
     for _ in 0..CONNECT_ATTEMPTS {
-        if Client::connect_pipe(name).is_err() {
+        if Client::connect_pipe(name).await.is_err() {
             return;
         }
         tokio::time::sleep(CONNECT_INTERVAL).await;
@@ -361,9 +353,20 @@ fn kill_daemon(pid: u32) -> Result<(), String> {
     }
 }
 
-#[cfg(not(windows))]
-fn kill_daemon(_pid: u32) -> Result<(), String> {
-    Err("stopping a daemon is only supported on windows".to_string())
+/// Unix 下用 `SIGTERM` 终止旧 daemon；内核随即释放它的域套接字端点。
+#[cfg(unix)]
+fn kill_daemon(pid: u32) -> Result<(), String> {
+    let pid = i32::try_from(pid).map_err(|_| format!("invalid daemon pid {pid}"))?;
+    // SAFETY: `kill(2)` 只读取进程号并向其发送信号，不涉及内存安全。
+    let rc = unsafe { libc::kill(pid, libc::SIGTERM) };
+    if rc == 0 {
+        Ok(())
+    } else {
+        Err(format!(
+            "failed to terminate pid {pid}: {}",
+            std::io::Error::last_os_error()
+        ))
+    }
 }
 
 #[cfg(test)]

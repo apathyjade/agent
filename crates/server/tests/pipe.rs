@@ -1,6 +1,4 @@
-#![cfg(windows)]
-
-//! 命名管道传输：往返、单例选举、多客户端共享。
+//! 本地 IPC 传输（Windows 命名管道 / Unix 域套接字）：往返、单例选举、多客户端共享。
 
 use std::path::Path;
 use std::time::Duration;
@@ -9,11 +7,22 @@ use agent_client::Client;
 use serde_json::json;
 use tokio::process::{Child, Command};
 
-/// 每个测试用独立管道名，避免并行测试互相踩。
+/// 每个测试用独立端点，避免并行测试互相踩。
 fn unique_pipe_name() -> String {
     static COUNTER: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    format!(r"\\.\pipe\agent-test-{}-{n}", std::process::id())
+    let pid = std::process::id();
+    #[cfg(windows)]
+    {
+        format!(r"\\.\pipe\agent-test-{pid}-{n}")
+    }
+    #[cfg(unix)]
+    {
+        std::env::temp_dir()
+            .join(format!("agent-test-{pid}-{n}.sock"))
+            .to_string_lossy()
+            .into_owned()
+    }
 }
 
 fn spawn_daemon(name: &str, dir: &Path) -> Child {
@@ -31,10 +40,10 @@ fn spawn_daemon(name: &str, dir: &Path) -> Child {
         .expect("agent-server should spawn")
 }
 
-/// daemon 创建管道有延迟，连接需要重试。
+/// daemon 创建端点有延迟，连接需要重试。
 async fn connect_with_retry(name: &str) -> Client {
     for _ in 0..100 {
-        match Client::connect_pipe(name) {
+        match Client::connect_pipe(name).await {
             Ok(client) => return client,
             Err(_) => tokio::time::sleep(Duration::from_millis(100)).await,
         }
@@ -102,7 +111,7 @@ async fn two_clients_share_one_daemon() {
     let _ = daemon.kill().await;
 }
 
-/// 停机信号到达后监听循环退出并释放管道名。
+/// 停机信号到达后监听循环退出并释放端点。
 #[tokio::test]
 async fn listener_shutdown_exits_and_releases_pipe() {
     use std::sync::Arc;
@@ -143,8 +152,29 @@ async fn listener_shutdown_exits_and_releases_pipe() {
         .expect("listener task should not panic");
     assert!(result.is_ok(), "listener shutdown should succeed");
 
-    // 管道名已释放，可再次抢占。
+    // 端点已释放，可再次抢占。
     let relisten = pipe::listen(name).expect("pipe name should be released after shutdown");
+    drop(relisten);
+}
+
+/// 重复监听同一端点必须报告「已占用」，且首个监听器释放后可重新监听。
+#[tokio::test]
+async fn duplicate_listener_reports_already_serving() {
+    use agent_server::pipe;
+
+    let name = unique_pipe_name();
+    let first = pipe::listen(name.clone()).expect("first listener should bind");
+    let error = match pipe::listen(name.clone()) {
+        Ok(_) => panic!("second listener must fail"),
+        Err(error) => error,
+    };
+    assert!(
+        pipe::is_already_serving(&error),
+        "second listener error must be classified as already serving: {error:?}"
+    );
+    drop(first);
+    let relisten =
+        pipe::listen(name).expect("endpoint should be released after first listener drop");
     drop(relisten);
 }
 
@@ -174,4 +204,32 @@ async fn daemon_survives_client_disconnect() {
     assert_eq!(handshake["protocol_version"], 1);
 
     let _ = daemon.kill().await;
+}
+
+/// Unix 崩溃残留的 socket 文件无人监听，应被识别为陈旧并回收。
+#[cfg(unix)]
+#[tokio::test]
+async fn stale_unix_socket_is_reclaimed() {
+    use agent_server::pipe;
+
+    let name = unique_pipe_name();
+    {
+        // std 的 UnixListener 在 Drop 时不会 unlink，模拟进程崩溃留下的僵尸 socket。
+        let _stale = std::os::unix::net::UnixListener::bind(&name).expect("bind stale socket");
+    }
+    assert!(Path::new(&name).exists(), "stale socket file should linger");
+
+    let listener = pipe::listen(name.clone()).expect("stale socket should be reclaimed");
+    drop(listener);
+    assert!(
+        !Path::new(&name).exists(),
+        "listener drop should unlink the socket file"
+    );
+}
+
+/// AddrInUse 是跨平台的「端点已被占用」错误，必须与 Windows 的 ACCESS_DENIED 等价。
+#[test]
+fn addr_in_use_counts_as_already_serving() {
+    let error = std::io::Error::from(std::io::ErrorKind::AddrInUse);
+    assert!(agent_server::pipe::is_already_serving(&error));
 }

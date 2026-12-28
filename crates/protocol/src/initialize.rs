@@ -44,12 +44,13 @@ impl InitializeResult {
 }
 
 /// Windows 命名管道的固定前缀。
+#[cfg(windows)]
 const PIPE_PREFIX: &str = r"\\.\pipe\agent-";
 
-/// 把用户名规整成可放进管道名的一段：小写，非字母数字折叠为 `-`。
+/// 把用户名规整成可放进端点名的一段：小写，非字母数字折叠为 `-`。
 ///
-/// 空结果回落到 `default`，避免生成 `\\.\pipe\agent-` 这种非法名字。
-pub fn pipe_name_for(user: &str) -> String {
+/// 空结果回落到 `default`，避免生成空 slug。
+fn user_slug(user: &str) -> String {
     let mut slug = String::new();
     let mut pending_dash = false;
     for ch in user.chars() {
@@ -68,10 +69,41 @@ pub fn pipe_name_for(user: &str) -> String {
     if slug.is_empty() {
         slug.push_str("default");
     }
-    format!("{PIPE_PREFIX}{slug}")
+    slug
 }
 
-/// 当前用户的默认管道名：`\\.\pipe\agent-<user>`。
+/// 生成指定用户的本地 IPC 端点名。
+///
+/// - Windows：`\\.\pipe\agent-<slug>`（命名管道）。
+/// - Unix：`$XDG_RUNTIME_DIR/agent-<slug>.sock`，缺省为
+///   `<temp_dir>/agent-<slug>.sock`（文件系统域套接字）。
+pub fn pipe_name_for(user: &str) -> String {
+    let slug = user_slug(user);
+    #[cfg(windows)]
+    {
+        format!("{PIPE_PREFIX}{slug}")
+    }
+    #[cfg(unix)]
+    {
+        let file = format!("agent-{slug}.sock");
+        if let Some(dir) = std::env::var_os("XDG_RUNTIME_DIR").filter(|dir| !dir.is_empty()) {
+            return std::path::Path::new(&dir)
+                .join(&file)
+                .to_string_lossy()
+                .into_owned();
+        }
+        std::env::temp_dir()
+            .join(&file)
+            .to_string_lossy()
+            .into_owned()
+    }
+    #[cfg(not(any(windows, unix)))]
+    {
+        format!("agent-{slug}")
+    }
+}
+
+/// 当前用户的默认本地 IPC 端点：`pipe_name_for(<USER>)`。
 pub fn default_pipe_name() -> String {
     let user = std::env::var("USERNAME")
         .or_else(|_| std::env::var("USER"))

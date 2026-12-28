@@ -1,9 +1,10 @@
 //! `agent-server` 入口：NDJSON + JSON-RPC 上的常驻 agent。
 //!
-//! 两种传输后端：`--stdio` 给测试与编辑器嵌入用，`--pipe` 给常驻 daemon 用。
+//! 两种传输后端：`--stdio` 给测试与编辑器嵌入用，`--pipe` 给常驻 daemon 用
+//! （Windows 命名管道 / Unix 域套接字，经 `interprocess` 统一）。
 //! stdout 只在 stdio 模式下是协议通道，日志与诊断一律走 stderr。
 //!
-//! 退出码：`2` 参数错误或传输不可用，`3` 同名管道已被占用。抢占管道名发生在
+//! 退出码：`2` 参数错误或传输不可用，`3` 同名端点已被占用。抢占端点发生在
 //! 打开数据库之前，因此第二个实例不会碰同一个 SQLite 文件。
 
 use std::path::{Path, PathBuf};
@@ -30,7 +31,7 @@ struct Args {
     /// 使用 stdin/stdout 通信。
     #[arg(long, conflicts_with = "pipe")]
     stdio: bool,
-    /// 监听命名管道 `<NAME>`。
+    /// 监听本地 IPC 端点 `<NAME>`（Windows 命名管道 / Unix socket 路径）。
     #[arg(long, value_name = "NAME")]
     pipe: Option<String>,
     /// 启动后运行后台初始化；`--pipe` 默认开启，`--stdio` 默认关闭。
@@ -116,8 +117,7 @@ async fn run_stdio(paths: Paths, bootstrap: bool) -> Result<ExitCode, Box<dyn st
     Ok(ExitCode::SUCCESS)
 }
 
-/// 命名管道后端：先抢管道名，再开库；抢不到直接以 3 退出。
-#[cfg(windows)]
+/// 本地 IPC 后端（Windows 命名管道 / Unix 域套接字）：先抢端点，再开库；抢不到直接以 3 退出。
 async fn run_pipe(
     name: String,
     paths: Paths,
@@ -158,16 +158,6 @@ async fn run_pipe(
     shell_processes.kill_all().await;
     log::info!("agent-server stopped");
     Ok(ExitCode::SUCCESS)
-}
-
-#[cfg(not(windows))]
-async fn run_pipe(
-    _name: String,
-    _paths: Paths,
-    _bootstrap: bool,
-) -> Result<ExitCode, Box<dyn std::error::Error>> {
-    eprintln!("error: pipe transport is only supported on windows");
-    Ok(ExitCode::from(2))
 }
 
 /// 后台初始化不阻塞监听：daemon 先对外可用，订阅与探测在后台完成。

@@ -27,7 +27,7 @@
 | `crates/agent` | `agent-engine` | Agent 引擎、工具系统、orchestrator |
 | `crates/features` | `agent-features` | 业务能力（记忆、工作流、Persona、Skill 等）
 | `crates/api` | `agent-api` | tauri-free 装配根（`AppState`/`Paths`）与命令实现 |
-| `crates/client` | `agent-client` | 传输无关的 JSON-RPC 客户端（stdio / 命名管道） |
+| `crates/client` | `agent-client` | 传输无关的 JSON-RPC 客户端（stdio / 本地 IPC） |
 | `crates/server` | `agent-server` | 常驻 daemon 二进制（`--stdio` / `--pipe <NAME>`） |
 | `crates/desktop` | `agent` | Tauri 瘦客户端：连接 daemon、`rpc` 转发、窗口控制；带子命令时走 CLI（`agent toolchain …`） |
 
@@ -43,7 +43,7 @@
 - 命令实现在 tauri-free 的 `crates/api`，协议包装在 `crates/server`；`desktop` 只注册 `rpc` 与 `set_window_position` 两个命令。
 - 前端 `listen()` 用法不变：daemon 事件经 `ProtocolEventSink` 广播，`desktop` 订阅后原样 `app.emit(topic, payload)`；流式仍走 `stream_chunk`。**监听必须在 `send_message_stream` 之前完成**（前端 `api/tauri.ts`）。
 - 同一二进制兼任 CLI：`agent <子命令>`（如 `agent toolchain status`）只跑命令行、不开窗口；CLI 与 daemon 共享本地数据库属已知限制。
-- 命名管道是 Windows 专有实现；非 Windows 启动直接报错（Unix domain socket 待独立 change）。
+- 本地 IPC 经 `interprocess` 统一：Windows 用命名管道（`\\.\pipe\agent-<user>`），Linux / macOS 用 Unix 域套接字（`$XDG_RUNTIME_DIR` 优先，缺省临时目录，权限 `0600`，正常退出自动 unlink，崩溃残留的陈旧 socket 启动时探测回收）。
 
 ## Rig 框架
 

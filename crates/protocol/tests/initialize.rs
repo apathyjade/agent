@@ -13,9 +13,27 @@ fn params_default_to_no_replay() {
 
 #[test]
 fn pipe_name_is_sanitized() {
-    assert_eq!(pipe_name_for("Alice Smith"), r"\\.\pipe\agent-alice-smith");
-    assert_eq!(pipe_name_for(""), r"\\.\pipe\agent-default");
-    assert_eq!(pipe_name_for("a.b/c"), r"\\.\pipe\agent-a-b-c");
+    let assert_slug = |user: &str, slug: &str| {
+        let name = pipe_name_for(user);
+        #[cfg(windows)]
+        assert_eq!(name, format!(r"\\.\pipe\agent-{slug}"));
+        #[cfg(unix)]
+        {
+            assert!(
+                name.ends_with(&format!("agent-{slug}.sock")),
+                "unexpected unix endpoint: {name}"
+            );
+            assert!(
+                std::path::Path::new(&name).is_absolute(),
+                "unix endpoint must be absolute: {name}"
+            );
+        }
+        #[cfg(not(any(windows, unix)))]
+        let _ = (name, slug);
+    };
+    assert_slug("Alice Smith", "alice-smith");
+    assert_slug("", "default");
+    assert_slug("a.b/c", "a-b-c");
 }
 
 #[test]
