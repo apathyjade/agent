@@ -1,8 +1,3 @@
-//! 澄清回复入口。
-//!
-//! 前端通过 RPC 回复一次澄清请求，本入口把结果路由回进程内的
-//! [`ClarificationBroker`]。只依赖 broker 而不是整个 `AppState`，便于单测。
-
 use serde::Serialize;
 
 use agent_core::clarify::{ClarificationOutcome, ClarificationRequestEvent};
@@ -11,7 +6,6 @@ use agent_engine::clarify::ClarificationBroker;
 
 use crate::state::AppState;
 
-/// 待答澄清的查询结果，字段与既有 `clarification.get_pending` 返回形状一致。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PendingClarification {
     pub question: String,
@@ -19,9 +13,6 @@ pub struct PendingClarification {
     pub max_rounds: u32,
 }
 
-/// 读取会话最近一条仍在澄清中的记录并提取最近一次提问。
-///
-/// 没有待答记录时返回 `Ok(None)`；数据库读取在阻塞线程池执行。
 pub async fn get_pending(
     state: &AppState,
     session_id: &str,
@@ -51,7 +42,6 @@ pub async fn get_pending(
     }))
 }
 
-/// 列出某会话下尚未回答的澄清请求，供前端刷新/重连后重放。
 pub fn list_pending(
     clarification: &ClarificationBroker,
     session_id: &str,
@@ -59,9 +49,6 @@ pub fn list_pending(
     clarification.pending_for(session_id)
 }
 
-/// 回复一次澄清请求。
-///
-/// 找不到对应请求（已回复或已取消）时返回 `NotFound`，前端据此收起弹窗。
 pub fn respond(
     clarification: &ClarificationBroker,
     id: String,
@@ -88,7 +75,6 @@ mod tests {
 
     use super::{list_pending, respond};
 
-    /// 轮询事件出口直到出现第一条 `clarification_request`，返回其请求 id。
     async fn first_request_id(sink: &RecordingSink) -> String {
         for _ in 0..100 {
             if let Some(event) = sink
@@ -134,7 +120,6 @@ mod tests {
 
         respond(&broker, id, ClarificationOutcome::Skipped).expect("已知 id 必须成功");
 
-        // 这里只是测试侧防挂起保护；生产路径没有任何超时。
         let outcome = tokio::time::timeout(Duration::from_secs(1), waiting)
             .await
             .expect("等待中的 ask 必须被结算")

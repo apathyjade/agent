@@ -77,7 +77,6 @@ export function CodeBlock({ language, value }: CodeBlockProps) {
 
   const handleBeforeMount: BeforeMount = useCallback((monaco) => {
     monacoRef.current = monaco;
-    // Configure Monaco to match our dark/light theme
     monaco.editor.defineTheme('agentDark', {
       base: 'vs-dark',
       inherit: true,
@@ -113,7 +112,6 @@ export function CodeBlock({ language, value }: CodeBlockProps) {
 
   const handleMount: OnMount = useCallback((editor) => {
     editorRef.current = editor;
-    // Enable cmd/ctrl+click for selection, disable editing
     editor.updateOptions({ readOnly: true });
   }, []);
 

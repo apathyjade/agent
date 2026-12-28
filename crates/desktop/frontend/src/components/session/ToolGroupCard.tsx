@@ -9,7 +9,6 @@ export interface ToolGroupCardProps {
   status: 'calling' | 'failed' | 'completed';
 }
 
-/** 连续工具调用聚合卡片：折叠展示计数摘要，展开逐个查看工具调用。 */
 export function ToolGroupCard({ calls, counts, status }: ToolGroupCardProps) {
   const [expanded, setExpanded] = useState(false);
   const countText = counts.map((c) => `${c.name} ×${c.count}`).join(' · ');

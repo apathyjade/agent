@@ -1,33 +1,21 @@
-//! 项目文件树的只读能力：目录树、路径搜索、单文件预览。
-//!
-//! 所有函数都以「项目根」为边界：路径参数一律为相对路径，
-//! 解析后必须仍位于项目根之下，防止越界读取。
-
 use std::path::{Path, PathBuf};
 
 use agent_core::error::{AppError, Result};
 
-/// 默认目录树深度。
 pub const DEFAULT_MAX_DEPTH: u32 = 4;
-/// 目录树节点上限。
 pub const MAX_TREE_NODES: usize = 2000;
-/// 搜索结果的默认条数上限。
 pub const DEFAULT_SEARCH_LIMIT: usize = 50;
-/// 单文件预览的读取上限（256KB）。
 pub const MAX_READ_BYTES: usize = 256 * 1024;
 
-/// 目录树节点。
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct ProjectTreeNode {
     pub name: String,
-    /// 相对项目根的路径，使用 `/` 分隔。
     pub path: String,
     pub is_dir: bool,
     pub size: u64,
     pub children: Vec<ProjectTreeNode>,
 }
 
-/// 文件搜索命中。
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct ProjectFileMatch {
     pub path: String,
@@ -35,7 +23,6 @@ pub struct ProjectFileMatch {
     pub is_dir: bool,
 }
 
-/// 单文件预览内容。
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct ProjectFileContent {
     pub path: String,
@@ -45,12 +32,10 @@ pub struct ProjectFileContent {
     pub size: u64,
 }
 
-/// 判断是否为需要跳过的产物目录（沿用 `search` 模块的忽略规则）。
 fn is_excluded_dir(name: &str) -> bool {
     super::search::EXCLUDED_DIRS.contains(&name)
 }
 
-/// 把 `path` 转成相对 `root` 的 `/` 分隔路径。
 fn relative_path(root: &Path, path: &Path) -> String {
     let rel = path.strip_prefix(root).unwrap_or(path);
     rel.components()
@@ -59,7 +44,6 @@ fn relative_path(root: &Path, path: &Path) -> String {
         .join("/")
 }
 
-/// 构建项目目录树；`max_depth` 为 None 时使用默认深度 4。
 pub fn build_tree(root: &Path, max_depth: Option<u32>) -> Result<Vec<ProjectTreeNode>> {
     if !root.is_dir() {
         return Err(AppError::NotFound(format!(
@@ -72,7 +56,6 @@ pub fn build_tree(root: &Path, max_depth: Option<u32>) -> Result<Vec<ProjectTree
     Ok(walk_dir(root, root, 0, max_depth, &mut count))
 }
 
-/// 递归遍历一个目录，`depth` 为当前目录深度（根为 0）。
 fn walk_dir(
     root: &Path,
     dir: &Path,
@@ -84,7 +67,6 @@ fn walk_dir(
         return Vec::new();
     };
 
-    // 先收集当前目录条目，过滤忽略目录后统一排序。
     let mut entries: Vec<(PathBuf, bool, u64)> = Vec::new();
     for entry in read_dir.flatten() {
         let path = entry.path();
@@ -98,7 +80,6 @@ fn walk_dir(
         }
         entries.push((path, is_dir, if is_dir { 0 } else { meta.len() }));
     }
-    // 目录在前，同类型按名称（大小写不敏感）排序。
     entries.sort_by(|(pa, da, _), (pb, db, _)| {
         let na = pa
             .file_name()
@@ -141,7 +122,6 @@ fn walk_dir(
     nodes
 }
 
-/// 按相对路径 / 文件名的子串搜索（大小写不敏感）。
 pub fn search_files(
     root: &Path,
     query: &str,
@@ -169,7 +149,6 @@ pub fn search_files(
     Ok(hits)
 }
 
-/// 递归收集匹配项（跳过忽略目录）。
 fn collect_matches(root: &Path, dir: &Path, needle: &str, hits: &mut Vec<ProjectFileMatch>) {
     let Ok(read_dir) = std::fs::read_dir(dir) else {
         return;
@@ -198,7 +177,6 @@ fn collect_matches(root: &Path, dir: &Path, needle: &str, hits: &mut Vec<Project
     }
 }
 
-/// 读取项目内单个文件，超过 256KB 截断，含 NUL 视为二进制。
 pub fn read_file(root: &Path, path: &str) -> Result<ProjectFileContent> {
     let target = resolve_in_root(root, path)?;
     if !target.is_file() {
@@ -232,7 +210,6 @@ pub fn read_file(root: &Path, path: &str) -> Result<ProjectFileContent> {
     })
 }
 
-/// 把相对路径解析到项目根内；拒绝绝对路径、`..` 段与 canonialize 后的越界。
 pub fn resolve_in_root(root: &Path, rel: &str) -> Result<PathBuf> {
     use std::path::Component;
 
@@ -268,25 +245,17 @@ pub fn resolve_in_root(root: &Path, rel: &str) -> Result<PathBuf> {
     Ok(target_canon)
 }
 
-/// 单文件「旧/新」全文对，供前端 diff 组件使用。
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct ProjectFilePair {
     pub path: String,
-    /// HEAD 中的文本内容，缺失时为空串。
     pub old_content: String,
-    /// 工作区中的文本内容，文件缺失时为空串。
     pub new_content: String,
-    /// 任一侧含 NUL 字节（此时两侧内容均为空串）。
     pub binary: bool,
-    /// 任一侧超过读取上限。
     pub truncated: bool,
-    /// HEAD 中不存在该路径（或无 git 仓库 / 无 HEAD）。
     pub old_missing: bool,
-    /// 工作区中不存在该文件（已删除）。
     pub new_missing: bool,
 }
 
-/// 单侧读取结果，供两侧合并时统一判定。
 struct FileSide {
     content: String,
     binary: bool,
@@ -305,7 +274,6 @@ impl FileSide {
     }
 }
 
-/// 校验并返回项目内的相对路径；不要求目标存在（允许已删除文件）。
 fn checked_rel_path(root: &Path, rel: &str) -> Result<PathBuf> {
     use std::path::Component;
 
@@ -330,7 +298,6 @@ fn checked_rel_path(root: &Path, rel: &str) -> Result<PathBuf> {
         .canonicalize()
         .map_err(|e| AppError::Workspace(format!("Failed to resolve project root: {e}")))?;
     let target = root_canon.join(candidate);
-    // 存在时用 canonicalize 兜底符号链接越界；不存在（已删除）时保留词法路径。
     let resolved = target.canonicalize().unwrap_or_else(|_| target.clone());
     if !resolved.starts_with(&root_canon) {
         return Err(AppError::InvalidInput(format!(
@@ -340,7 +307,6 @@ fn checked_rel_path(root: &Path, rel: &str) -> Result<PathBuf> {
     Ok(resolved)
 }
 
-/// 从 HEAD 读取指定路径的 blob 文本。
 fn read_head_side(root: &Path, rel: &Path) -> FileSide {
     let Ok(repo) = git2::Repository::discover(root) else {
         return FileSide::missing();
@@ -348,7 +314,6 @@ fn read_head_side(root: &Path, rel: &Path) -> FileSide {
     let Some(tree) = repo.head().ok().and_then(|h| h.peel_to_tree().ok()) else {
         return FileSide::missing();
     };
-    // git 内部路径统一用 `/` 分隔。
     let git_path = rel.to_string_lossy().replace('\\', "/");
     let Ok(entry) = tree.get_path(Path::new(&git_path)) else {
         return FileSide::missing();
@@ -369,7 +334,6 @@ fn read_head_side(root: &Path, rel: &Path) -> FileSide {
     }
 }
 
-/// 从工作区读取指定文件的文本；不存在时标记 missing。
 fn read_workdir_side(target: &Path) -> Result<FileSide> {
     if !target.is_file() {
         return Ok(FileSide::missing());
@@ -394,10 +358,8 @@ fn read_workdir_side(target: &Path) -> Result<FileSide> {
     })
 }
 
-/// 读取单个文件的 HEAD 版本与工作区版本全文（只读）。
 pub fn read_file_pair(root: &Path, path: &str) -> Result<ProjectFilePair> {
     let rel = checked_rel_path(root, path)?;
-    // git tree 查找需要相对项目根的路径，而 checked_rel_path 返回的是绝对路径。
     let rel_in_root = rel.strip_prefix(root.canonicalize().unwrap_or_else(|_| root.to_path_buf()));
     let rel_key = match rel_in_root {
         Ok(p) => p.to_path_buf(),
@@ -469,7 +431,6 @@ mod tests {
         let child_names: Vec<&str> = src.children.iter().map(|n| n.name.as_str()).collect();
         assert_eq!(child_names, vec!["deep", "main.rs"], "目录在前、按名排序");
 
-        // 深度 2 时不再展开 deep 的子项。
         let deep = src.children.iter().find(|n| n.name == "deep").unwrap();
         assert!(deep.children.is_empty());
     }
@@ -499,7 +460,6 @@ mod tests {
         assert_eq!(hits[0].name, "Main.rs");
         assert!(!hits[0].is_dir);
 
-        // 路径子串匹配 + limit。
         let hits = search_files(root, "src", Some(1)).unwrap();
         assert_eq!(hits.len(), 1);
     }
@@ -548,7 +508,6 @@ mod tests {
         assert!(resolve_in_root(root, "..").is_err());
     }
 
-    /// 初始化用于 pair 测试的仓库：一个已提交文件 `tracked.txt`。
     fn init_pair_repo() -> tempfile::TempDir {
         let dir = tempfile::TempDir::new().unwrap();
         let root = dir.path();

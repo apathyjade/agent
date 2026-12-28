@@ -1,5 +1,3 @@
-//! `session.*` 会话增删改查与回合日志方法。
-
 use std::path::Path;
 use std::process::Command;
 use std::sync::{Arc, Mutex};
@@ -46,7 +44,6 @@ fn request(method: &str, params: Value) -> Message {
     })
 }
 
-/// 执行 git CLI 命令并返回 stdout（测试夹具，失败直接 panic）。
 fn git(dir: &Path, args: &[&str]) -> String {
     let output = Command::new("git")
         .arg("-C")
@@ -64,7 +61,6 @@ fn git(dir: &Path, args: &[&str]) -> String {
     String::from_utf8_lossy(&output.stdout).trim().to_string()
 }
 
-/// 初始化带首次提交的 main 仓库（配置仓库局部身份）。
 fn init_repo(dir: &Path) {
     std::fs::create_dir_all(dir).expect("create repo dir");
     git(dir, &["init", "-b", "main"]);
@@ -75,7 +71,6 @@ fn init_repo(dir: &Path) {
     git(dir, &["commit", "-m", "init"]);
 }
 
-/// 创建带 Git 仓库的项目并返回项目 id。
 async fn project_with_repo(server: &Server, root: &Path, name: &str) -> String {
     let repo = root.join(name);
     init_repo(&repo);

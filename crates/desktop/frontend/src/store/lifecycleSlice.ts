@@ -40,7 +40,6 @@ export const createLifecycleSlice: StateCreator<AppState, [], [], LifecycleSlice
   },
 
   archiveSession: async (id) => {
-    // 归档即终态：委托 gitSlice 执行提交 + 合并回基线流程。
     try {
       await get().archiveActiveSession(undefined, id);
     } catch (err) {

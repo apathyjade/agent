@@ -11,7 +11,6 @@ import { getSessionTurnLogs } from '../../api/session';
 import type { TurnLogSummary } from '../../types';
 import type { Project, Session } from '../../types';
 
-/** 右侧面板的标签页。 */
 type PanelTab = 'changes' | 'files' | 'session' | 'output';
 
 const panelTabs: { id: PanelTab; label: string }[] = [
@@ -27,7 +26,6 @@ const statusLabels: Record<TurnLogSummary['status'], string> = {
   cancelled: '已取消',
 };
 
-/** 右侧区块：以标签页切换 改动 / 文件 / 会话 / 输出（支持收起/展开）。 */
 export function ProjectDetailPanel() {
   const activeProjectId = useStore((s) => s.activeProjectId);
   const currentSessionId = useStore((s) => s.currentSession?.id);
@@ -62,9 +60,7 @@ export function ProjectDetailPanel() {
         try {
           const logs = await getSessionTurnLogs(sess.id);
           auditList.push(...logs);
-        } catch {
-          // 单条失败不影响整体
-        }
+        } catch {}
       }
       if (!cancelled) setAudit(auditList.sort((a, b) => b.started_at.localeCompare(a.started_at)));
     })().catch(() => {});
@@ -74,13 +70,11 @@ export function ProjectDetailPanel() {
     };
   }, [activeProjectId]);
 
-  // 面板内展示当前会话的回合数据，切换会话时重新拉取。
   useEffect(() => {
     if (!currentSessionId) return;
     void fetchSessionLogs();
   }, [currentSessionId, fetchSessionLogs]);
 
-  // Git 状态条「变更 / Diff」按钮通过 store 请求切换到改动标签。
   const projectChangesRequested = useStore((s) => s.projectChangesRequested);
   const consumeProjectChangesRequest = useStore((s) => s.consumeProjectChangesRequest);
   useEffect(() => {

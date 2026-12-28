@@ -1,20 +1,8 @@
-//! 事件出口抽象。
-//!
-//! 业务层（`agent` / `features`）只认识 [`EventSink`]，不认识 Tauri。
-//! 桌面端用 `TauriEventSink` 转发成 `app.emit`，独立服务端用协议事件泵，
-//! 测试用 [`RecordingSink`]。
-
 use std::sync::Mutex;
 
-/// 一条待投递的事件。
 pub type SinkEvent = (String, Option<String>, Option<String>, serde_json::Value);
 
-/// 事件出口。
-///
-/// `session_id` / `turn_id` 是 Phase B 的事件路由与补发所需的归属信息，
-/// 单进程阶段可以为 `None`。
 pub trait EventSink: Send + Sync {
-    /// 投递一条事件。实现方不得 panic，也不得阻塞调用线程。
     fn emit(
         &self,
         topic: &str,
@@ -24,14 +12,12 @@ pub trait EventSink: Send + Sync {
     );
 }
 
-/// 测试替身：把事件留在内存里。
 #[derive(Default)]
 pub struct RecordingSink {
     events: Mutex<Vec<SinkEvent>>,
 }
 
 impl RecordingSink {
-    /// 取出已记录的事件（克隆一份，不消费）。
     pub fn events(&self) -> Vec<SinkEvent> {
         self.events
             .lock()
@@ -60,10 +46,6 @@ impl EventSink for RecordingSink {
     }
 }
 
-/// 序列化后投递；序列化失败只记日志，不影响调用方。
-///
-/// 迁移期调用点大量是「把已有结构体推给前端」，用这个避免每处重复
-/// `to_value` + 错误分支。
 pub fn emit_serde<T: serde::Serialize>(
     sink: &dyn EventSink,
     topic: &str,

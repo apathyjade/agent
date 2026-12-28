@@ -1,28 +1,17 @@
-// 任务归档：把 status=已完成 的任务文件移入 docs/tasks/archive/YYYY-MM/。
-// 用法：node scripts/board-archive.mjs [--month YYYY-MM] [--date YYYY-MM-DD]
-//
-// 归档 = 移动文件 + 把 status 改为「已归档」，Bases 看板按 groupOrder 自动隐藏该列。
-
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 
 import { readTaskFile, setFrontmatterField } from './board-check.mjs';
 
-/** 挑出 status=已完成 的任务。 */
 export function selectArchivable(items) {
   return items.filter((item) => item.data.status === '已完成');
 }
 
-/** 归档月份：优先 completed 的月份，否则用 fallback（当前月）。 */
 export function archiveMonthOf(item, fallback) {
   const completed = String(item.data.completed ?? '');
   return /^\d{4}-\d{2}-\d{2}$/.test(completed) ? completed.slice(0, 7) : fallback;
 }
 
-/**
- * 归档文本：status 改为「已归档」；缺 completed 时补上归档日期。
- * 返回 { text, changed }。
- */
 export function markArchived(text, date) {
   let current = text;
   let changed = false;
@@ -40,8 +29,6 @@ export function markArchived(text, date) {
 
   return { text: current, changed };
 }
-
-// ── 文件系统接线 ────────────────────────────────────────────
 
 function walk(dir, out = []) {
   if (!existsSync(dir)) return out;

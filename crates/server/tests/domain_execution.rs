@@ -1,9 +1,3 @@
-//! 回合执行域（execution / lifecycle / workflow）的协议方法：
-//! happy path 与参数校验。
-//!
-//! 计划执行依赖外部模型，无法在单元测试里跑通，这里只覆盖不需要模型的
-//! 只读/轻量路径。
-
 use std::sync::{Arc, Mutex};
 
 use agent_api::state::{AppState, Paths};
@@ -67,7 +61,6 @@ async fn lifecycle_config_is_readable() {
     let dir = tempfile::tempdir().unwrap();
     let server = test_server(dir.path());
 
-    // 生命周期配置默认可读。
     let config = server
         .handle(request("lifecycle.get_lifecycle_config", json!({})))
         .await;

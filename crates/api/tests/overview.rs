@@ -1,5 +1,3 @@
-//! `OverviewService` 的集成测试：审批、单飞、后台刷新、失败冷却与合并事件。
-
 use std::collections::{BTreeMap, VecDeque};
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -38,7 +36,6 @@ fn sample_output() -> String {
     .join("\n")
 }
 
-/// 可配置响应与延迟的假模型。
 struct FakeModel {
     calls: StdMutex<Vec<(String, String)>>,
     responses: StdMutex<VecDeque<Result<String, String>>>,
@@ -89,7 +86,6 @@ impl OverviewModel for FakeModel {
     }
 }
 
-/// 可配置批准与否的假审批通道，并记录被请求次数。
 struct FakeGate {
     approved: bool,
     calls: AtomicUsize,
@@ -142,7 +138,6 @@ fn build_service(data_dir: &Path, model: Arc<FakeModel>) -> Arc<OverviewService>
     OverviewService::with_model(data_dir, model, db)
 }
 
-/// 取该 root 的唯一分支快照（测试工作区通常落在 `*` 分支）。
 fn branch_profile(store: &OverviewStore, root: &Path) -> Option<OverviewProfile> {
     let profiles = store.load(root).ok()?;
     profiles.branches.into_values().next()
@@ -334,7 +329,6 @@ async fn overview_single_flight_prevents_duplicate_background_refresh() {
         .expect("stale overview");
     assert!(second.stale);
 
-    // 等后台任务进入模型调用，此时单飞表已被占用。
     let start_deadline = tokio::time::Instant::now() + Duration::from_secs(2);
     while model.call_count() < 2 {
         tokio::time::sleep(Duration::from_millis(10)).await;
@@ -406,7 +400,6 @@ async fn overview_failure_cooldown_skips_same_fingerprint_and_retries_after_chan
     assert!(!first.stale);
     assert_eq!(model.call_count(), 1);
 
-    // 触发一次失败的后台刷新。
     model.push_error("boom");
     std::fs::write(root.join("src/lib.rs"), "pub fn d() {}\n").expect("write lib");
     let second = service
@@ -463,7 +456,6 @@ async fn overview_failure_cooldown_skips_same_fingerprint_and_retries_after_chan
         "冷却中不应再调用模型"
     );
 
-    // 指纹再变后立即重试并成功。
     std::fs::write(root.join("src/extra.rs"), "pub fn e() {}\n").expect("write extra");
     let fourth = service
         .overview(
@@ -619,7 +611,6 @@ async fn overview_on_branch_merged_promotes_or_marks_stale() {
         Some("feat-body")
     );
 
-    // 指纹不一致时标 stale 并保留基线 sections。
     let mut stale_fp = current.clone();
     stale_fp.paths = "old-paths".to_string();
     let mut stale_sections = BTreeMap::new();

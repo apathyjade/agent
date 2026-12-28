@@ -1,9 +1,3 @@
-//! 解析 `skills list --json` 输出，并从 `SKILL.md` 补充元数据。
-//!
-//! CLI 会在 JSON 之前打印人类可读的横幅，因此先截取第一个 `[` 到最后一个
-//! `]` 之间的内容再反序列化。CLI 条目只包含它已知的字段；description、
-//! version、author、tags 由各技能目录下的 `SKILL.md` frontmatter 补齐。
-
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -12,14 +6,12 @@ use agent_core::error::{AppError, Result};
 
 use super::frontmatter::{self, SkillMd};
 
-/// `SKILL.md` 读取上限：256 KiB。更大的文件直接跳过，不读进内存。
 const MAX_SKILL_MD_BYTES: u64 = 256 * 1024;
 
 const STATUS_TRACKED: &str = "tracked";
 const STATUS_UNTRACKED: &str = "untracked";
 const STATUS_MISSING: &str = "missing";
 
-/// `skills list --json` 返回的一条技能记录。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RawListEntry {
     pub name: String,
@@ -36,7 +28,6 @@ pub struct RawListEntry {
     pub status: String,
 }
 
-/// 合并了 `SKILL.md` 元数据的技能记录。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct InstalledSkill {
     pub name: String,
@@ -58,10 +49,6 @@ fn default_status() -> String {
     STATUS_UNTRACKED.to_string()
 }
 
-/// 从 CLI 原始 stdout 中提取 JSON 数组并解析。
-///
-/// 忽略载荷前后的横幅行。状态值未知的条目按 `untracked` 处理，使上游新增
-/// 状态不会导致技能被隐藏。
 pub fn parse_entries(stdout: &str) -> Result<Vec<RawListEntry>> {
     let start = stdout
         .find('[')
@@ -85,10 +72,6 @@ pub fn parse_entries(stdout: &str) -> Result<Vec<RawListEntry>> {
     Ok(entries)
 }
 
-/// 把 `SKILL.md` frontmatter 合并进 CLI 条目。
-///
-/// 缺失的技能（status 为 `missing`、`path: null`）保持空描述并返回
-/// `has_skill_md = false`。`name` 始终以 CLI 为准。
 pub fn enrich(entry: RawListEntry) -> InstalledSkill {
     let RawListEntry {
         name,
@@ -134,10 +117,6 @@ pub fn enrich(entry: RawListEntry) -> InstalledSkill {
     }
 }
 
-/// 读取并解析单个技能的 `SKILL.md`。
-///
-/// `path` 可以是技能目录，也可以是 `SKILL.md` 文件本身。文件不存在、超过
-/// 256 KiB、非 UTF-8 或不可读时返回 `None`。
 pub fn read_skill_md(path: &Path) -> Option<SkillMd> {
     let file = if path.is_dir() {
         path.join("SKILL.md")
@@ -154,7 +133,6 @@ pub fn read_skill_md(path: &Path) -> Option<SkillMd> {
     Some(frontmatter::parse(&content))
 }
 
-/// 把 CLI 状态映射到三个已知值；其他值一律按 `untracked`。
 fn normalize_status(raw: &str) -> String {
     match raw.trim().to_ascii_lowercase().as_str() {
         STATUS_TRACKED => STATUS_TRACKED.to_string(),

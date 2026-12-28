@@ -101,7 +101,6 @@ export function ProjectBindingPanel() {
 
   return (
     <div className="space-y-4">
-      {/* Header */}
       <div className="flex items-center justify-between">
         <div>
           <p className="text-xs text-gray-500 dark:text-gray-400">
@@ -119,7 +118,6 @@ export function ProjectBindingPanel() {
         </button>
       </div>
 
-      {/* Loading state */}
       {projectBindingLoading && (
         <div className="flex items-center justify-center py-4 text-gray-400">
           <Loader2 size={16} className="animate-spin mr-2" />
@@ -127,7 +125,6 @@ export function ProjectBindingPanel() {
         </div>
       )}
 
-      {/* Project list - empty state */}
       {!projectBindingLoading && projectBindings.length === 0 && !showAddForm && (
         <div className="p-8 text-center text-gray-400 dark:text-gray-500">
           <FolderOpen size={32} className="mx-auto mb-2 opacity-50" />
@@ -136,7 +133,6 @@ export function ProjectBindingPanel() {
         </div>
       )}
 
-      {/* Project list */}
       {!projectBindingLoading && projectBindings.length > 0 && (
         <div className="space-y-3">
           {projectBindings.map((project) => (
@@ -241,7 +237,6 @@ export function ProjectBindingPanel() {
         </div>
       )}
 
-      {/* Add project form */}
       {showAddForm && (
         <div className="p-4 bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700">
           <div className="flex items-center justify-between mb-3">

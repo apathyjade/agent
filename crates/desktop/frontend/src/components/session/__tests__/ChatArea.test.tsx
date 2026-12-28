@@ -65,9 +65,19 @@ describe('ChatArea 子代理子页面切换', () => {
       personas: [],
       summaries: [],
       clarifyPrompt: null,
-      childSessions: [makeSession({ id: 'c1', kind: 'subagent', parent_session_id: 's1', running: false })],
+      childSessions: [
+        makeSession({ id: 'c1', kind: 'subagent', parent_session_id: 's1', running: false }),
+      ],
       childMessagesBySession: {
-        c1: [{ id: 'c1-m1', session_id: 'c1', role: 'assistant', content: '子代理回复', created_at: NOW }],
+        c1: [
+          {
+            id: 'c1-m1',
+            session_id: 'c1',
+            role: 'assistant',
+            content: '子代理回复',
+            created_at: NOW,
+          },
+        ],
       },
       fetchSummaries: vi.fn(),
       fetchChildSessions: vi.fn(),
@@ -100,7 +110,6 @@ describe('ChatArea 子代理子页面切换', () => {
     expect(screen.queryByRole('button', { name: '返回主会话' })).toBeNull();
     expect(scroller.scrollTop).toBe(120);
 
-    // 返回后不能有延迟的自动滚底把位置覆盖掉。
     Element.prototype.scrollIntoView = vi.fn(() => {
       scroller.scrollTop = 999;
     });
@@ -183,7 +192,15 @@ describe('ChatArea 子代理子页面切换', () => {
             created_at: NOW,
           },
         ],
-        c2: [{ id: 'c2-m1', session_id: 'c2', role: 'assistant', content: '深层回复', created_at: NOW }],
+        c2: [
+          {
+            id: 'c2-m1',
+            session_id: 'c2',
+            role: 'assistant',
+            content: '深层回复',
+            created_at: NOW,
+          },
+        ],
       },
     });
     const user = userEvent.setup();
@@ -217,7 +234,15 @@ describe('ChatArea 子代理子页面切换', () => {
     useStore.setState({
       childMessagesBySession: {
         c1: [c1Subagent],
-        c2: [{ id: 'c2-m1', session_id: 'c2', role: 'assistant', content: '深层回复', created_at: NOW }],
+        c2: [
+          {
+            id: 'c2-m1',
+            session_id: 'c2',
+            role: 'assistant',
+            content: '深层回复',
+            created_at: NOW,
+          },
+        ],
       },
     });
     const user = userEvent.setup();
@@ -242,7 +267,15 @@ describe('ChatArea 子代理子页面切换', () => {
             created_at: NOW,
           },
         ],
-        c2: [{ id: 'c2-m1', session_id: 'c2', role: 'assistant', content: '深层回复', created_at: NOW }],
+        c2: [
+          {
+            id: 'c2-m1',
+            session_id: 'c2',
+            role: 'assistant',
+            content: '深层回复',
+            created_at: NOW,
+          },
+        ],
       },
     });
 
@@ -307,8 +340,20 @@ describe('ChatArea 子代理子页面切换', () => {
 
 describe('ChatArea 长会话窗口化渲染', () => {
   const history: Message[] = Array.from({ length: 300 }, (_, i) => [
-    { id: `u-${i}`, session_id: 's1', role: 'user', content: `提问 ${i}`, created_at: NOW } as Message,
-    { id: `a-${i}`, session_id: 's1', role: 'assistant', content: `回答 ${i}`, created_at: NOW } as Message,
+    {
+      id: `u-${i}`,
+      session_id: 's1',
+      role: 'user',
+      content: `提问 ${i}`,
+      created_at: NOW,
+    } as Message,
+    {
+      id: `a-${i}`,
+      session_id: 's1',
+      role: 'assistant',
+      content: `回答 ${i}`,
+      created_at: NOW,
+    } as Message,
   ]).flat();
 
   beforeEach(() => {

@@ -1,5 +1,3 @@
-//! 项目概况指纹：路径清单、清单/锁文件、关键文档三类内容的稳定摘要。
-
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -9,7 +7,6 @@ use sha2::{Digest, Sha256};
 
 use crate::workspace::search::is_excluded_dir;
 
-/// 需要记录内容摘要的清单 / 锁文件名。
 pub const MANIFEST_NAMES: &[&str] = &[
     "Cargo.toml",
     "Cargo.lock",
@@ -27,31 +24,22 @@ pub const MANIFEST_NAMES: &[&str] = &[
     "composer.json",
 ];
 
-/// 超过该大小的 docs 文件退化为 `size:mtime` 摘要，避免整文件读取。
 const MAX_DOC_HASH_BYTES: u64 = 512 * 1024;
 
-/// 单个文件的内容摘要。
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct FileDigest {
-    /// 相对 root 的正斜杠路径。
     pub path: String,
-    /// 小写 hex；超大文件为 `size:<n>:mtime:<secs>`。
     pub sha256: String,
 }
 
-/// 一份完整指纹。
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub struct Fingerprints {
-    /// 排序后全部相对路径（不含忽略目录）拼接的 sha256。
     pub paths: String,
-    /// 递归匹配到的清单 / 锁文件。
     pub manifests: Vec<FileDigest>,
-    /// 根 AGENTS.md / README* / docs/** 下的文本文件。
     pub docs: Vec<FileDigest>,
 }
 
 impl Fingerprints {
-    /// 整份指纹的稳定摘要，用于 `last_failed_fingerprint` 与变更比较。
     pub fn overall(&self) -> String {
         let mut input = String::new();
         input.push_str("paths:");
@@ -74,7 +62,6 @@ impl Fingerprints {
         sha256_hex(input.as_bytes())
     }
 
-    /// 与旧指纹相比的人类可读变化信号。
     pub fn diff_summary(&self, previous: &Self) -> Vec<String> {
         let mut out = Vec::new();
         if self.paths != previous.paths {
@@ -110,7 +97,6 @@ fn diff_digests(kind: &str, old: &[FileDigest], new: &[FileDigest], out: &mut Ve
     }
 }
 
-/// 计算 sha256 的小写 hex 摘要。
 pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
     let mut hasher = Sha256::new();
     hasher.update(bytes);
@@ -134,7 +120,6 @@ fn relative_path(root: &Path, path: &Path) -> String {
         .join("/")
 }
 
-/// 递归收集 `(相对路径, 绝对路径)`，跳过忽略目录与符号链接。
 fn walk_files(root: &Path, dir: &Path, out: &mut Vec<(String, PathBuf)>) -> Result<(), AppError> {
     let read_dir = std::fs::read_dir(dir)?;
     for entry in read_dir {
@@ -157,7 +142,6 @@ fn walk_files(root: &Path, dir: &Path, out: &mut Vec<(String, PathBuf)>) -> Resu
     Ok(())
 }
 
-/// 是否属于关键文档：根 AGENTS.md / README*，或 `docs/**`。
 pub(crate) fn is_key_doc(rel: &str) -> bool {
     if let Some(rest) = rel.strip_prefix("docs/") {
         return !rest.is_empty();
@@ -181,7 +165,6 @@ fn doc_digest(rel: String, path: &Path) -> Result<FileDigest, AppError> {
     Ok(FileDigest { path: rel, sha256 })
 }
 
-/// 递归扫描 root 计算指纹；不依赖 mtime（仅超大 docs 文件退化使用）。
 pub fn compute(root: &Path) -> Result<Fingerprints, AppError> {
     if !root.is_dir() {
         return Err(AppError::Workspace(format!(

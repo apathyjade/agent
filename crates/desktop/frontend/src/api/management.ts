@@ -45,8 +45,6 @@ import type {
   ProjectFileContent,
 } from '../types';
 
-// ── Skill Commands ──
-
 export async function getSkillsEnv(): Promise<CliStatus> {
   return rpc('skills.get_skills_env');
 }
@@ -127,8 +125,6 @@ export async function searchMarketSkills(query: string, limit?: number): Promise
   return rpc('skills.search_market_skills', { query, limit });
 }
 
-// ── Workflow Commands ──
-
 export async function listWorkflows(): Promise<WorkflowInfo[]> {
   return rpc('workflow.list_workflows');
 }
@@ -180,8 +176,6 @@ export async function resumeWorkflowSchedule(name: string): Promise<void> {
 export async function getWorkflowRunDetail(id: string): Promise<WorkflowRunRecord> {
   return rpc('workflow.get_workflow_run_detail', { id });
 }
-
-// ── MCP Commands ──
 
 export async function listMcpConnections(): Promise<McpConnectionInfo[]> {
   return rpc('mcp.list_mcp_connections');
@@ -253,8 +247,6 @@ export async function updateMcpStartupPolicy(
     health_check_interval_ms: options.healthCheckIntervalMs,
   });
 }
-
-// ── Runtime Commands ──
 
 export async function listRuntimes(): Promise<RuntimeInfo[]> {
   return rpc('toolchain.list_runtimes');
@@ -387,8 +379,6 @@ export async function getRuntimesDiskUsage(): Promise<DiskUsageItem[]> {
   return rpc('toolchain.get_runtime_disk_usage');
 }
 
-// ── Persona Commands ──
-
 export async function createPersona(params: CreatePersonaParams): Promise<PersonaInfo> {
   return rpc('persona.create_persona', { params });
 }
@@ -440,8 +430,6 @@ export async function unbindPersonaProject(personaId: string, projectPath: strin
   });
 }
 
-// ── Memory Commands ──
-
 export async function getMemoryConfig(): Promise<MemoryConfig> {
   return rpc('memory.get_memory_config');
 }
@@ -465,8 +453,6 @@ export async function writeMemoryFile(
     ...(workspace ? { workspace } : {}),
   });
 }
-
-// ── Project Commands ──
 
 export async function listProjects(): Promise<Project[]> {
   return rpc('project.list_projects');
@@ -494,7 +480,6 @@ export async function getProjectChanges(projectId: string): Promise<ProjectFileC
   return rpc('project.get_project_changes', { project_id: projectId });
 }
 
-/** 取单个文件的 unified patch 文本；非 git 仓库返回 "(not a git repository)"。 */
 export async function getProjectDiff(projectId: string, path: string): Promise<string> {
   return rpc('project.get_project_diff', { project_id: projectId, path });
 }
@@ -532,8 +517,6 @@ export async function readProjectFile(
   return rpc('project.read_project_file', { project_id: projectId, path });
 }
 
-// ── Project Git Commands ──
-
 export async function getProjectGitStatus(projectId: string): Promise<GitStatusInfo> {
   return rpc('project.git_status', { project_id: projectId });
 }
@@ -550,10 +533,7 @@ export async function getProjectGitLog(projectId: string, limit?: number): Promi
   return rpc('project.git_log', { project_id: projectId, limit: limit ?? null });
 }
 
-export async function commitProjectGit(
-  projectId: string,
-  message: string,
-): Promise<string | null> {
+export async function commitProjectGit(projectId: string, message: string): Promise<string | null> {
   return rpc('project.git_commit', { project_id: projectId, message });
 }
 

@@ -1,5 +1,3 @@
-//! 任务模式的 API 侧实现：任务状态落库。
-
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
@@ -12,16 +10,13 @@ use agent_core::db::repository::Database;
 use agent_core::task_mode::TaskMode;
 use agent_engine::tools::task::TaskStateStore;
 
-/// 把任务载荷写入 `session_task_state`，并向前端推送状态变更。
 pub struct DbTaskStateStore {
     db: Arc<Mutex<Database>>,
     events: Arc<dyn agent_core::events::EventSink>,
-    /// 本回合是否已推送过 `task_mode_chosen`；模式一经锁定只需通知一次。
     chosen_emitted: AtomicBool,
 }
 
 impl DbTaskStateStore {
-    /// 用共享数据库与事件出口构造。
     pub fn new(db: Arc<Mutex<Database>>, events: Arc<dyn agent_core::events::EventSink>) -> Self {
         Self {
             db,
@@ -56,7 +51,6 @@ impl TaskStateStore for DbTaskStateStore {
                 serde_json::json!({ "mode": mode.as_str() }),
             );
         }
-        // 载荷是工具写入的 JSON；解析失败时整串下发，前端按原始文本兜底。
         let task = serde_json::from_str::<serde_json::Value>(payload)
             .unwrap_or_else(|_| serde_json::Value::String(payload.to_string()));
         self.events.emit(

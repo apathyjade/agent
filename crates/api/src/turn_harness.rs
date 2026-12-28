@@ -1,14 +1,7 @@
-//! 统一回合执行器（TurnHarness）的纯决策内核。
-//!
-//! 这里不触碰 IPC、数据库与模型调用：只根据每段的 [`SegmentSummary`] 与预算
-//! 给出续跑 / 验收 / 收尾 / 中止决策，并提供续跑简报与收尾文本的拼装函数，
-//! 便于在单测里完整覆盖预算边界。
-
 use agent_core::util::truncate_chars;
 use agent_engine::fast_loop::{SegmentEnd, SegmentResult};
 use rig::completion::Message;
 
-/// 未提供续跑模板时使用的内置简报模板。
 const DEFAULT_CONTINUATION_TEMPLATE: &str = "继续执行目标：{{goal}}
 已完成进展：
 {{completed}}
@@ -17,7 +10,6 @@ const DEFAULT_CONTINUATION_TEMPLATE: &str = "继续执行目标：{{goal}}
 最近失败：{{last_failure}}
 当前为第 {{segment_no}}/{{max_segments}} 段，剩余回合预算 {{remaining_turns}} 回合。请基于以上进展继续，不要重复已完成的工作。";
 
-/// 未提供重试模板时使用的内置瞬时错误重试简报模板。
 const DEFAULT_RETRY_TEMPLATE: &str = "重试简报：
 目标：{{goal}}
 已完成进展：
@@ -27,16 +19,11 @@ const DEFAULT_RETRY_TEMPLATE: &str = "重试简报：
 最近失败：{{last_failure}}
 当前为第 {{segment_no}}/{{max_segments}} 段，剩余回合预算 {{remaining_turns}} 回合。上一段因可重试的瞬时错误中断，请先确认当前工作区与已完成进度，再从未完成事项继续，不要重复已完成的工作。";
 
-/// 回合执行预算（纯值类型，来自 `HarnessAppConfig`）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HarnessBudget {
-    /// 单段工具循环允许的最大回合数。
     pub per_segment_turns: usize,
-    /// 单次用户请求最多执行的段数。
     pub max_segments: usize,
-    /// 单次用户请求累计的最大回合数。
     pub total_turns: usize,
-    /// 墙钟总预算（秒）；0 表示不限制。
     pub wall_time_limit_secs: u64,
 }
 
@@ -51,20 +38,13 @@ impl Default for HarnessBudget {
     }
 }
 
-/// 一段执行结果的摘要，供 [`HarnessTracker::on_segment`] 决策。
 #[derive(Debug, Clone)]
 pub struct SegmentSummary {
-    /// 段结束原因。
     pub end: SegmentEnd,
-    /// 本段实际消耗的回合数。
     pub turns_used: usize,
-    /// 本段产出的文本。
     pub text: String,
-    /// 本段失败的工具调用次数。
     pub failed_tools: usize,
-    /// 仍处于未完成状态的待办内容。
     pub pending_todos: Vec<String>,
-    /// 最近一次失败摘要（失败工具名与结果，或段失败消息）。
     pub last_failure: Option<String>,
 }
 
@@ -81,39 +61,15 @@ impl From<SegmentResult> for SegmentSummary {
     }
 }
 
-/// 一段结束后的决策。
 #[derive(Debug, Clone)]
 pub enum HarnessDecision {
-    /// 达到段上限但预算未耗尽：追加续跑简报继续下一段。
-    Continue {
-        /// 续跑简报文本。
-        briefing: String,
-    },
-    /// 模型声称完成但仍有待办或失败工具：追加一次核对段。
-    Closure {
-        /// 核对简报文本。
-        briefing: String,
-    },
-    /// 段因可重试的瞬时错误失败：注入重试简报并重跑本段（每回合至多一次）。
-    Retry {
-        /// 重试简报文本。
-        briefing: String,
-    },
-    /// 收尾：返回最终文本及是否真正完成。
-    Finish {
-        /// 最终文本。
-        text: String,
-        /// 是否判定目标已完成。
-        completed: bool,
-    },
-    /// 硬错误中止。
-    Abort {
-        /// 错误信息。
-        error: String,
-    },
+    Continue { briefing: String },
+    Closure { briefing: String },
+    Retry { briefing: String },
+    Finish { text: String, completed: bool },
+    Abort { error: String },
 }
 
-/// 跨段累计的预算与进度追踪器。
 #[derive(Debug, Clone)]
 pub struct HarnessTracker {
     goal: String,
@@ -126,7 +82,6 @@ pub struct HarnessTracker {
 }
 
 impl HarnessTracker {
-    /// 以目标与预算创建追踪器。
     pub fn new(goal: impl Into<String>, budget: HarnessBudget) -> Self {
         Self {
             goal: goal.into(),
@@ -139,23 +94,19 @@ impl HarnessTracker {
         }
     }
 
-    /// 已处理（含当前）的段数。
     pub fn segment_no(&self) -> usize {
         self.segment_no
     }
 
-    /// 累计已消耗的回合数。
     pub fn turns_used(&self) -> usize {
         self.turns_used
     }
 
-    /// 下一段可用的回合上限：单段预算与剩余总回合预算取较小值。
     pub fn next_segment_turns(&self) -> usize {
         let remaining_turns = self.budget.total_turns.saturating_sub(self.turns_used);
         self.budget.per_segment_turns.min(remaining_turns).max(1)
     }
 
-    /// 消费一段摘要并给出下一决策。
     pub fn on_segment(&mut self, summary: &SegmentSummary, elapsed_secs: u64) -> HarnessDecision {
         self.segment_no += 1;
         self.turns_used += summary.turns_used;
@@ -170,8 +121,6 @@ impl HarnessTracker {
             || (self.budget.wall_time_limit_secs > 0
                 && elapsed_secs >= self.budget.wall_time_limit_secs);
 
-        // 硬错误优先于预算判断：仅可识别的瞬时 provider 错误允许一次段级重试，
-        // 其余（鉴权、参数、取消等）以及重试用尽/预算耗尽都必须失败而非收尾完成。
         if let SegmentEnd::Failed(message) = &summary.end {
             if !budget_exhausted
                 && !self.transient_retry_used
@@ -195,8 +144,6 @@ impl HarnessTracker {
         }
 
         let remaining = remaining_items(summary);
-        // 正常完成（无剩余待办与失败工具）优先于预算边界：恰好用尽段数或回合预算
-        // 的本段若已完成目标，必须按完成收尾，不能被误报为未完成。
         let completed_cleanly =
             matches!(summary.end, SegmentEnd::Completed) && remaining.is_empty();
 
@@ -222,7 +169,6 @@ impl HarnessTracker {
             return HarnessDecision::Continue { briefing };
         }
 
-        // 待办未清或存在失败工具时，最多追加一次核对段。
         if has_blocking_items(summary) && !self.closure_used {
             self.closure_used = true;
             let briefing = build_continuation_briefing(
@@ -236,7 +182,6 @@ impl HarnessTracker {
             return HarnessDecision::Closure { briefing };
         }
 
-        // 核对段之后仍有阻塞项：预算未耗尽就自动续跑，直到预算耗尽再诚实收尾。
         if has_blocking_items(summary) {
             let briefing = build_continuation_briefing(
                 DEFAULT_CONTINUATION_TEMPLATE,
@@ -261,7 +206,6 @@ impl HarnessTracker {
     }
 }
 
-/// 汇总当前段仍待处理的事项：未完成待办 + 失败工具摘要。
 fn remaining_items(summary: &SegmentSummary) -> Vec<String> {
     let mut remaining = summary.pending_todos.clone();
     if summary.failed_tools > 0 {
@@ -278,17 +222,10 @@ fn remaining_items(summary: &SegmentSummary) -> Vec<String> {
     remaining
 }
 
-/// 是否仍有需要 harness 续跑的阻塞项：只有失败的工具调用会驱动续跑。
-///
-/// 未完成待办由任务执行器在工具调用内处理，不再作为续跑依据。
 fn has_blocking_items(summary: &SegmentSummary) -> bool {
     summary.failed_tools > 0
 }
 
-/// 判断错误消息是否属于可重试的瞬时 provider 故障。
-///
-/// 仅识别明确的瞬时信号：408/429/5xx 状态码、限流/过载/服务不可用、
-/// 超时与连接中断类文本。鉴权失败（401/403）、参数非法与取消一律不重试。
 pub fn is_transient_provider_error(message: &str) -> bool {
     let lower = message.to_lowercase();
     let status_denied = ["401", "403"]
@@ -333,7 +270,6 @@ pub fn is_transient_provider_error(message: &str) -> bool {
         .any(|needle| lower.contains(needle))
 }
 
-/// 按非字母数字边界匹配数字状态码，避免 500 命中 5000 之类的普通数字。
 fn contains_status_token(lower: &str, token: &str) -> bool {
     lower.match_indices(token).any(|(index, _)| {
         let before = lower[..index].chars().next_back();
@@ -343,7 +279,6 @@ fn contains_status_token(lower: &str, token: &str) -> bool {
     })
 }
 
-/// 按模板拼装续跑简报，替换 `{{goal}}` 等占位符。
 pub fn build_continuation_briefing(
     template: &str,
     goal: &str,
@@ -404,7 +339,6 @@ pub fn build_continuation_briefing(
         .replace("{{max_segments}}", &max_segments.to_string())
 }
 
-/// 拼装未完成收尾的用户提示文本（不回显内部预算字段与诊断格式）。
 pub fn build_finish_text(remaining: &[String], budget_exhausted: bool) -> String {
     let mut text = if budget_exhausted {
         "本次执行已达到步数上限，任务尚未完成。可回复「继续」接着处理。".to_string()
@@ -420,17 +354,12 @@ pub fn build_finish_text(remaining: &[String], budget_exhausted: bool) -> String
     text
 }
 
-/// 在基础消息后追加续跑简报（作为最后一条 user 消息），保留原有系统提示。
 pub fn next_segment_messages(base: &[Message], briefing: &str) -> Vec<Message> {
     let mut next = base.to_vec();
     next.push(Message::user(briefing.to_string()));
     next
 }
 
-/// 从 todo 工具 payload 解析待办项内容。
-///
-/// 格式为 `{"kind":"todo","todos":[{"id","content","status"}]}`，仅返回
-/// `status` 为 `pending` 或 `in_progress` 的 `content`；解析失败返回空列表。
 pub fn pending_todo_items(payload: &str) -> Vec<String> {
     let Ok(value) = serde_json::from_str::<serde_json::Value>(payload) else {
         return Vec::new();
@@ -543,7 +472,6 @@ mod tests {
             pending_todos: vec!["检查测试".into()],
             last_failure: None,
         };
-        // 待办由任务执行器在工具调用内处理，harness 不再因此续跑。
         match t.on_segment(&summary, 1) {
             HarnessDecision::Finish { completed, .. } => assert!(completed),
             other => panic!("expected finish, got {other:?}"),
@@ -776,7 +704,6 @@ mod tests {
         let t = HarnessTracker::new("目标", HarnessBudget::default());
         assert_eq!(t.next_segment_turns(), 40);
 
-        // 剩余总回合不足一个单段预算时按剩余量收紧。
         let budget = HarnessBudget {
             per_segment_turns: 12,
             max_segments: 4,

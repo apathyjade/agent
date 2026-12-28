@@ -1,9 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  buildSessionTimeline,
-  buildTurnBlocks,
-  groupConsecutiveTools,
-} from '../sessionTimeline';
+import { buildSessionTimeline, buildTurnBlocks, groupConsecutiveTools } from '../sessionTimeline';
 import type { TimelineItem, TimelineToolItem, TurnActivityItem } from '../sessionTimeline';
 import type { Message, Session } from '../../../types';
 
@@ -86,7 +82,11 @@ describe('buildSessionTimeline', () => {
         role: 'tool',
         content: JSON.stringify({
           name: 'subagent',
-          args: JSON.stringify({ agent: 'explorer', prompt: '查找入口', brief: { goal: '定位入口' } }),
+          args: JSON.stringify({
+            agent: 'explorer',
+            prompt: '查找入口',
+            brief: { goal: '定位入口' },
+          }),
           result: JSON.stringify({ task_id: 'task-1', session_id: 'c1' }),
           status: 'completed',
         }),
@@ -113,7 +113,10 @@ describe('buildSessionTimeline', () => {
         role: 'assistant',
         content: '',
         tool_calls: JSON.stringify([
-          { id: 'call-1', function: { name: 'subagent', arguments: '{"agent":"explorer","prompt":"查找"}' } },
+          {
+            id: 'call-1',
+            function: { name: 'subagent', arguments: '{"agent":"explorer","prompt":"查找"}' },
+          },
         ]),
       }),
       msg({
@@ -229,7 +232,6 @@ describe('groupConsecutiveTools', () => {
         { name: 'grep', count: 1 },
       ]);
       expect(first.status).toBe('calling');
-      // 合并后展开的单项顺序保持原顺序
       expect(first.calls.map((call) => call.id)).toEqual(['t1', 't2', 't3']);
     }
     const second = result[2];
@@ -254,7 +256,18 @@ describe('buildTurnBlocks', () => {
       toolItem('t2', 'read'),
       { kind: 'message', message: msg({ id: 'a1', role: 'assistant', content: '中间说明' }) },
       { kind: 'summary', id: 'summary-s1', summary: '摘要', messageCount: 3, createdAt: '' },
-      { kind: 'subagent', id: 'subagent-c1', agent: 'explorer', goal: 'g', prompt: 'p', status: 'completed', childSessionId: null, childSession: null, report: null, createdAt: '' },
+      {
+        kind: 'subagent',
+        id: 'subagent-c1',
+        agent: 'explorer',
+        goal: 'g',
+        prompt: 'p',
+        status: 'completed',
+        childSessionId: null,
+        childSession: null,
+        report: null,
+        createdAt: '',
+      },
       { kind: 'message', message: msg({ id: 'a2', role: 'assistant', content: '最终回答' }) },
       { kind: 'message', message: msg({ id: 'u2', role: 'user', content: '第二问' }) },
     ];
@@ -306,7 +319,6 @@ describe('buildTurnBlocks', () => {
     expect(blocks[0].activity.map((item) => item.kind)).toEqual(['tool-group']);
     expect(blocks[1].id).toBe('turn-u1-1');
 
-    // 首个项就是用户消息时不产出空的 live 块
     const noLive = buildTurnBlocks([
       { kind: 'message', message: msg({ id: 'u1', role: 'user', content: '问' }) },
     ]);

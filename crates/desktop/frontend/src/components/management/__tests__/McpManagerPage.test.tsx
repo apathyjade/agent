@@ -129,7 +129,6 @@ describe('McpManagerPage 轮询可见性与错误处理', () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(0);
     });
-    // 若拒绝未被捕获，vitest 会以 Unhandled Rejection 使本用例失败。
     expect(screen.getByText(/自动刷新失败/)).toBeTruthy();
 
     await act(async () => {

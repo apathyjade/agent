@@ -69,9 +69,7 @@ export const createWorkflowSlice: StateCreator<WorkflowSlice, [], [], WorkflowSl
     try {
       const runs = await api.listWorkflowRuns();
       set({ workflowRuns: runs });
-    } catch (err) {
-      // silently fail
-    }
+    } catch (err) {}
   },
 
   clearWorkflowResult: () => set({ workflowResult: null, workflowError: null }),
@@ -80,18 +78,14 @@ export const createWorkflowSlice: StateCreator<WorkflowSlice, [], [], WorkflowSl
     try {
       await api.pauseWorkflowSchedule(name);
       await get().fetchWorkflows();
-    } catch (err) {
-      // silently fail
-    }
+    } catch (err) {}
   },
 
   resumeWorkflowSchedule: async (name) => {
     try {
       await api.resumeWorkflowSchedule(name);
       await get().fetchWorkflows();
-    } catch (err) {
-      // silently fail
-    }
+    } catch (err) {}
   },
 
   fetchWorkflowVars: async () => {

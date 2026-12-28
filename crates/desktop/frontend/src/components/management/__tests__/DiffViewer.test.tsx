@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 
-// 用轻量替身替代真实 diff 组件，直接回显两侧内容。
 vi.mock('react-diff-viewer-continued', () => ({
   DiffMethod: { WORDS: 'WORDS' },
   default: ({ oldValue, newValue }: { oldValue: string; newValue: string }) => (
@@ -15,7 +14,6 @@ vi.mock('react-diff-viewer-continued', () => ({
 import { DiffViewer } from '../DiffViewer';
 import type { ProjectFilePair } from '../../../types';
 
-/** 构造一个默认的内容对，按需覆盖字段。 */
 function makePair(overrides: Partial<ProjectFilePair> = {}): ProjectFilePair {
   return {
     path: 'src/a.ts',

@@ -1,6 +1,3 @@
-//! 强制 Git 工作流（任务 3–7）：会话强制绑定项目并建立独立 worktree，
-//! 归档时合并回基线分支，删除时按风险强制确认。
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
@@ -48,7 +45,6 @@ fn test_env() -> TestEnv {
     }
 }
 
-/// 执行 git CLI 命令并返回 stdout（测试夹具，失败直接 panic）。
 fn git(dir: &Path, args: &[&str]) -> String {
     let output = Command::new("git")
         .arg("-C")
@@ -66,7 +62,6 @@ fn git(dir: &Path, args: &[&str]) -> String {
     String::from_utf8_lossy(&output.stdout).trim().to_string()
 }
 
-/// 初始化带首次提交的 main 仓库（配置仓库局部身份）。
 fn init_repo(dir: &Path) {
     std::fs::create_dir_all(dir).expect("create repo dir");
     git(dir, &["init", "-b", "main"]);
@@ -77,7 +72,6 @@ fn init_repo(dir: &Path) {
     git(dir, &["commit", "-m", "init"]);
 }
 
-/// 建一个带 git 初始化的项目，返回项目 id 与仓库根目录。
 async fn project_with_repo(env: &TestEnv, name: &str) -> (String, PathBuf) {
     let repo = env.root.join(name);
     init_repo(&repo);
@@ -116,8 +110,6 @@ async fn session_archived(state: &AppState, id: &str) -> bool {
         .expect("session exists")
         .archived
 }
-
-// ── 任务 4：创建会话强制绑定项目 ────────────────────────────────────────
 
 #[tokio::test]
 async fn create_session_requires_project_binding() {
@@ -223,8 +215,6 @@ async fn subagent_session_inherits_branch_and_worktree() {
     assert_eq!(child.base_commit, parent.base_commit);
 }
 
-// ── 任务 5：项目 Git 接口与会话 Git 状态 ───────────────────────────────
-
 #[tokio::test]
 async fn project_git_status_and_init_roundtrip() {
     let env = test_env();
@@ -244,7 +234,6 @@ async fn project_git_status_and_init_roundtrip() {
         .expect("status");
     assert!(!before.initialized);
 
-    // 先 git init + 配置局部身份（未提交），模拟用户已配置 git 的环境。
     git(&plain, &["init", "-b", "main"]);
     git(&plain, &["config", "user.name", "Test"]);
     git(&plain, &["config", "user.email", "test@example.com"]);
@@ -261,7 +250,6 @@ async fn project_git_status_and_init_roundtrip() {
         "已有文件必须保留"
     );
 
-    // 幂等
     let again = init_project_git(&env.state, &project.id)
         .await
         .expect("init again");
@@ -305,7 +293,6 @@ async fn project_git_commit_and_branches() {
         .await
         .expect("switch branch");
 
-    // 脏工作区禁止切换分支（不自动 stash）。
     std::fs::write(repo.join("dirty.txt"), "dirty\n").expect("write dirty");
     let err = project_git_switch_branch(&env.state, &project_id, "main".into())
         .await
@@ -356,8 +343,6 @@ async fn session_git_status_reports_worktree_changes() {
     assert_eq!(status.unmerged_commits, 1);
 }
 
-// ── 任务 6：归档并合并 ─────────────────────────────────────────────────
-
 #[tokio::test]
 async fn archive_session_merges_worktree_and_emits_event() {
     let env = test_env();
@@ -396,7 +381,6 @@ async fn archive_session_merges_worktree_and_emits_event() {
         other => panic!("期望 Merged/FastForwarded，实际 {other:?}"),
     }
 
-    // 主分支前进、文件出现、工作区干净。
     assert_eq!(git(&repo, &["rev-parse", "--abbrev-ref", "HEAD"]), "main");
     assert_eq!(
         std::fs::read_to_string(repo.join("feature.txt"))
@@ -410,16 +394,13 @@ async fn archive_session_merges_worktree_and_emits_event() {
         .status_summary()
         .expect("status");
     assert_eq!(status.dirty_count, 0);
-    // worktree 提交信息保留在历史中。
     assert!(git(&repo, &["log", "--format=%s"]).contains("feat: add feature"));
 
-    // worktree 与分支清理干净，会话归档。
     assert!(!worktree.exists(), "worktree 应被移除");
     let branches = git(&repo, &["branch", "--list", &format!("ai/{}", session.id)]);
     assert!(branches.is_empty(), "会话分支应被删除: {branches}");
     assert!(session_archived(&env.state, &session.id).await);
 
-    // 发出 branch_merged 事件。
     let events = env.sink.events();
     let merged = events
         .iter()
@@ -514,7 +495,6 @@ async fn archive_session_conflict_keeps_worktree_and_session() {
     let worktree = worktree_dir(&session);
     std::fs::write(worktree.join("README.md"), "branch change\n").expect("write branch");
 
-    // 主分支同文件提交冲突改动。
     std::fs::write(repo.join("README.md"), "main change\n").expect("write main");
     git(&repo, &["add", "-A"]);
     git(&repo, &["commit", "-m", "main change"]);
@@ -529,7 +509,6 @@ async fn archive_session_conflict_keeps_worktree_and_session() {
         other => panic!("期望 Conflict，实际 {other:?}"),
     }
 
-    // 主工作区已回滚且干净、停在原分支。
     assert_eq!(git(&repo, &["rev-parse", "--abbrev-ref", "HEAD"]), "main");
     let status = GitIntegration::open(&repo)
         .expect("open main")
@@ -580,8 +559,6 @@ async fn archive_legacy_session_marks_archived_only() {
     );
     assert!(session_archived(&env.state, &session.id).await);
 }
-
-// ── 任务 7：删除 / 放弃强确认守卫 ─────────────────────────────────────
 
 #[tokio::test]
 async fn delete_session_guards_uncommitted_worktree_changes() {

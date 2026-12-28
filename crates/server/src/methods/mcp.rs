@@ -1,5 +1,3 @@
-//! `mcp.*` 方法。
-
 use agent_api::state::AppState;
 use agent_protocol::jsonrpc::RpcError;
 use serde_json::Value;
@@ -9,7 +7,6 @@ use super::params::{
     required_string_array, serialization_failure,
 };
 
-/// 列出所有 MCP 连接。
 pub async fn list_mcp_connections(state: &AppState, _params: &Value) -> Result<Value, RpcError> {
     let connections = agent_api::mcp::list_mcp_connections(state)
         .await
@@ -17,7 +14,6 @@ pub async fn list_mcp_connections(state: &AppState, _params: &Value) -> Result<V
     serde_json::to_value(connections).map_err(|error| serialization_failure(&error))
 }
 
-/// 新增 MCP server。
 pub async fn add_mcp_server(state: &AppState, params: &Value) -> Result<Value, RpcError> {
     let info = agent_api::mcp::add_mcp_server(
         state,
@@ -31,7 +27,6 @@ pub async fn add_mcp_server(state: &AppState, params: &Value) -> Result<Value, R
     serde_json::to_value(info).map_err(|error| serialization_failure(&error))
 }
 
-/// 移除 MCP server。
 pub async fn remove_mcp_server(state: &AppState, params: &Value) -> Result<Value, RpcError> {
     agent_api::mcp::remove_mcp_server(state, required_str(params, "id")?)
         .await
@@ -39,7 +34,6 @@ pub async fn remove_mcp_server(state: &AppState, params: &Value) -> Result<Value
     Ok(Value::Null)
 }
 
-/// 连接 MCP server。
 pub async fn connect_mcp_server(state: &AppState, params: &Value) -> Result<Value, RpcError> {
     agent_api::mcp::connect_mcp_server(state, required_str(params, "id")?)
         .await
@@ -47,7 +41,6 @@ pub async fn connect_mcp_server(state: &AppState, params: &Value) -> Result<Valu
     Ok(Value::Null)
 }
 
-/// 断开 MCP server 连接。
 pub async fn disconnect_mcp_server(state: &AppState, params: &Value) -> Result<Value, RpcError> {
     agent_api::mcp::disconnect_mcp_server(state, required_str(params, "id")?)
         .await
@@ -55,7 +48,6 @@ pub async fn disconnect_mcp_server(state: &AppState, params: &Value) -> Result<V
     Ok(Value::Null)
 }
 
-/// 重启 MCP server。
 pub async fn restart_mcp_server(state: &AppState, params: &Value) -> Result<Value, RpcError> {
     agent_api::mcp::restart_mcp_server(state, required_str(params, "id")?)
         .await
@@ -63,7 +55,6 @@ pub async fn restart_mcp_server(state: &AppState, params: &Value) -> Result<Valu
     Ok(Value::Null)
 }
 
-/// 读取 MCP server 日志。
 pub async fn get_mcp_server_logs(state: &AppState, params: &Value) -> Result<Value, RpcError> {
     let logs = agent_api::mcp::get_mcp_server_logs(state, required_str(params, "id")?)
         .await
@@ -71,7 +62,6 @@ pub async fn get_mcp_server_logs(state: &AppState, params: &Value) -> Result<Val
     serde_json::to_value(logs).map_err(|error| serialization_failure(&error))
 }
 
-/// 更新 MCP 工具配置。
 pub async fn update_mcp_tool_config(state: &AppState, params: &Value) -> Result<Value, RpcError> {
     agent_api::mcp::update_mcp_tool_config(
         state,
@@ -85,7 +75,6 @@ pub async fn update_mcp_tool_config(state: &AppState, params: &Value) -> Result<
     Ok(Value::Null)
 }
 
-/// 更新 MCP 启动策略。
 pub async fn update_mcp_startup_policy(
     state: &AppState,
     params: &Value,
@@ -114,7 +103,6 @@ pub async fn update_mcp_startup_policy(
     Ok(Value::Null)
 }
 
-/// 读取 MCP 连接统计。
 pub async fn get_mcp_connection_stats(state: &AppState, params: &Value) -> Result<Value, RpcError> {
     let stats = agent_api::mcp::get_mcp_connection_stats(state, required_str(params, "id")?)
         .await

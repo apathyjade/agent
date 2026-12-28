@@ -1,5 +1,3 @@
-//! 内置薄文件记忆 provider：工作区/全局 Markdown 文件。
-
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -9,19 +7,14 @@ use agent_core::error::{AppError, Result};
 
 use super::provider::MemoryProvider;
 
-/// 召回注入的最大字符数（保留尾部最新内容）。
 pub const FILE_MEMORY_MAX_CHARS: usize = 4000;
-/// 记忆文件所在子目录名。
 pub const MEMORY_DIR: &str = "memory";
-/// 记忆文件名。
 pub const MEMORY_FILE_NAME: &str = "MEMORY.md";
 
-/// 拼出 `<base>/memory/MEMORY.md`。
 pub fn memory_file_path(base: &Path) -> PathBuf {
     base.join(MEMORY_DIR).join(MEMORY_FILE_NAME)
 }
 
-/// 读记忆文件；文件不存在视为空串。
 pub fn read_memory_file(path: &Path) -> Result<String> {
     match fs::read_to_string(path) {
         Ok(content) => Ok(content),
@@ -30,7 +23,6 @@ pub fn read_memory_file(path: &Path) -> Result<String> {
     }
 }
 
-/// 覆盖写记忆文件，自动创建父目录。
 pub fn write_memory_file(path: &Path, content: &str) -> Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
@@ -39,7 +31,6 @@ pub fn write_memory_file(path: &Path, content: &str) -> Result<()> {
     Ok(())
 }
 
-/// 追加一条 Markdown 列表项记忆；多行内容续行缩进两个空格。
 pub fn append_memory_entry(path: &Path, content: &str) -> Result<()> {
     let mut lines = content.lines().map(str::trim);
     let Some(first) = lines.next() else {
@@ -62,7 +53,6 @@ pub fn append_memory_entry(path: &Path, content: &str) -> Result<()> {
     write_memory_file(path, &existing)
 }
 
-/// 取字符串末尾至多 `max_chars` 个字符（按字符边界切片，避免中文 panic）。
 fn tail_chars(s: &str, max_chars: usize) -> &str {
     if max_chars == 0 {
         return "";
@@ -80,24 +70,20 @@ fn tail_chars(s: &str, max_chars: usize) -> &str {
     &s[start..]
 }
 
-/// 薄文件记忆 provider：全局配置目录 + 可选工作区两个 Markdown 文件。
 #[derive(Clone, Debug)]
 pub struct FileMemoryProvider {
     global_config_dir: PathBuf,
 }
 
 impl FileMemoryProvider {
-    /// 用全局配置目录构造。
     pub fn new(global_config_dir: PathBuf) -> Self {
         Self { global_config_dir }
     }
 
-    /// 全局记忆文件路径。
     pub fn global_path(&self) -> PathBuf {
         memory_file_path(&self.global_config_dir)
     }
 
-    /// 项目级记忆文件路径。
     pub fn project_path(&self, workspace: &Path) -> PathBuf {
         memory_file_path(workspace)
     }

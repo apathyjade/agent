@@ -49,7 +49,6 @@ export function SkillDetailPanel({ skill, onClose }: SkillDetailPanelProps) {
       await removeSkill(skill.name);
       onClose();
     } catch {
-      // error handled in store
     } finally {
       setLocalBusy(false);
     }
@@ -70,7 +69,6 @@ export function SkillDetailPanel({ skill, onClose }: SkillDetailPanelProps) {
       });
       onClose();
     } catch {
-      // error handled in store
     } finally {
       setLocalBusy(false);
     }

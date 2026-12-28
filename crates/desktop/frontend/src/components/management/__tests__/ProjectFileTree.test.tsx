@@ -46,7 +46,6 @@ describe('ProjectFileTree', () => {
     render(<ProjectFileTree />);
 
     expect(await screen.findByText('src')).toBeTruthy();
-    // 默认展开一层，文件可见
     expect(screen.getByText('a.ts')).toBeTruthy();
 
     fireEvent.click(screen.getByText('src'));

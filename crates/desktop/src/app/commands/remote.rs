@@ -1,16 +1,7 @@
-//! `rpc` 代理：把前端的协议调用转给常驻 daemon。
-//!
-//! 只有远程模式注册了 [`RemoteState`]；本地模式下调用本命令会得到
-//! `state not managed`，这是有意的——本地模式仅供后端调试，界面走协议。
-
 use tauri::State;
 
 use crate::app::remote::{map_client_error, RemoteState};
 
-/// 通用协议入口。
-///
-/// `window.*` 由桌面端本地处理（窗口属于外壳，不属于 agent 协议），
-/// 其余方法原样转发给 daemon。
 #[tauri::command]
 pub async fn rpc(
     window: tauri::Window,
@@ -30,7 +21,6 @@ pub async fn rpc(
         .map_err(map_client_error)
 }
 
-/// 窗口相关的本地动作。
 fn window_action(
     window: &tauri::Window,
     action: &str,
@@ -49,7 +39,6 @@ fn window_action(
     }
 }
 
-/// 读取必填的整数参数。
 fn int_param(params: &serde_json::Value, key: &str) -> Result<i32, String> {
     params
         .get(key)

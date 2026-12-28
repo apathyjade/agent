@@ -1,5 +1,3 @@
-//! `plan_dag` 工具：把目标拆成依赖图并交给上层调度执行。
-
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -13,55 +11,38 @@ use agent_core::task_mode::TaskMode;
 use crate::tools::task::{TaskStateStore, TaskTurn};
 use crate::tools::task_executor::{TaskExecutor, TaskPlan};
 
-/// `plan_dag` 参数：完整依赖图定义。
 #[derive(Clone, Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PlanDagArgs {
-    /// 为什么这样拆图。
     pub rationale: String,
-    /// 节点列表。
     pub nodes: Vec<DagNode>,
-    /// 依赖边；`from` 必须先于 `to` 完成。
     pub edges: Vec<DagEdge>,
 }
 
-/// DAG 节点。
 #[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DagNode {
-    /// 节点 id，同一图内唯一。
     pub id: String,
-    /// 执行角色（如 explorer / editor / runner / reviewer）。
     pub role: String,
-    /// 节点任务说明。
     pub instruction: String,
-    /// 需要先完成的节点 id；与 `edges` 表达同一依赖时可只填一处。
     #[serde(default)]
     pub needs: Vec<String>,
 }
 
-/// DAG 依赖边。
 #[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DagEdge {
-    /// 上游节点 id。
     pub from: String,
-    /// 下游节点 id。
     pub to: String,
 }
 
-/// 交给上层的图执行请求。
 #[derive(Clone, Debug)]
 pub struct DagRequest {
-    /// 拆图理由。
     pub rationale: String,
-    /// 节点列表。
     pub nodes: Vec<DagNode>,
-    /// 依赖边。
     pub edges: Vec<DagEdge>,
 }
 
-/// 绑定单回合状态的 `plan_dag` 工具。
 #[derive(Clone)]
 pub struct PlanDag {
     turn: Arc<TaskTurn>,
@@ -69,12 +50,10 @@ pub struct PlanDag {
 }
 
 impl PlanDag {
-    /// 用回合状态与执行器构造。
     pub fn new(turn: Arc<TaskTurn>, runner: Arc<dyn TaskExecutor>) -> Self {
         Self { turn, runner }
     }
 
-    /// 校验、锁定、持久化并执行图。
     pub async fn apply(&self, args: PlanDagArgs) -> Result<String, String> {
         validate(&args)?;
         self.turn.claim(TaskMode::Dag).await?;
@@ -118,7 +97,6 @@ impl PlanDag {
     }
 }
 
-/// 校验节点非空且唯一、依赖引用存在、无环。
 fn validate(args: &PlanDagArgs) -> Result<(), String> {
     if args.nodes.is_empty() {
         return Err("plan_dag 至少需要一个节点".to_string());
@@ -156,7 +134,6 @@ fn validate(args: &PlanDagArgs) -> Result<(), String> {
     detect_cycle(args)
 }
 
-/// Kahn 拓扑排序判环；存在依赖环返回错误。
 fn detect_cycle(args: &PlanDagArgs) -> Result<(), String> {
     let mut indegree: HashMap<&str, usize> = args
         .nodes

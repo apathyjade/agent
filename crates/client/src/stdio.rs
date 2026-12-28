@@ -1,8 +1,3 @@
-//! 子进程的 stdio 传输。
-//!
-//! 用于把 `agent-server` 作为子进程拉起：请求走它的 stdin，响应与事件走
-//! 它的 stdout，stderr 继承给当前进程（日志不进协议流）。
-
 use std::process::Stdio;
 
 use async_trait::async_trait;
@@ -12,13 +7,11 @@ use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 use crate::client::Client;
 use crate::transport::{Transport, TransportRead, TransportWrite};
 
-/// 子进程连接的传输句柄；拆开后由两个半边各自持有管道。
 pub struct ChildStdioTransport {
     child: Child,
 }
 
 impl ChildStdioTransport {
-    /// 启动子进程并接管它的 stdin/stdout。
     pub fn spawn(mut cmd: Command) -> std::io::Result<Self> {
         let child = cmd
             .stdin(Stdio::piped())
@@ -45,7 +38,6 @@ impl Transport for ChildStdioTransport {
             .take()
             .expect("stdout is piped by ChildStdioTransport::spawn");
 
-        // 管道拆出后仍要回收子进程，否则会留下僵尸进程。
         let mut child = self.child;
         tokio::spawn(async move {
             if let Ok(status) = child.wait().await {
@@ -62,7 +54,6 @@ impl Transport for ChildStdioTransport {
     }
 }
 
-/// 子进程 stdout 的按行读取器。
 pub struct ChildStdoutReader {
     inner: BufReader<ChildStdout>,
 }
@@ -79,7 +70,6 @@ impl TransportRead for ChildStdoutReader {
     }
 }
 
-/// 子进程 stdin 的按行写入器。
 pub struct ChildStdinWriter {
     inner: ChildStdin,
 }
@@ -93,7 +83,6 @@ impl TransportWrite for ChildStdinWriter {
     }
 }
 
-/// 去掉行尾的 `\r\n` / `\n`。
 pub(crate) fn trim_newline(mut line: String) -> String {
     if line.ends_with('\n') {
         line.pop();
@@ -105,7 +94,6 @@ pub(crate) fn trim_newline(mut line: String) -> String {
 }
 
 impl Client {
-    /// 拉起子进程并返回与之通信的客户端。
     pub fn spawn_child(cmd: Command) -> std::io::Result<Self> {
         Ok(Self::spawn(ChildStdioTransport::spawn(cmd)?))
     }

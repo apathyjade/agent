@@ -3,7 +3,6 @@ import { listen } from '@tauri-apps/api/event';
 import { rpc } from '../api/rpc';
 import type { ClarificationOutcome, ClarificationRequest, ToolApprovalRequest } from '../types';
 
-/** 工具审批与澄清请求的全局队列及事件监听。 */
 export interface ApprovalSlice {
   approvalQueue: ToolApprovalRequest[];
   approvalSubmitting: boolean;
@@ -22,7 +21,6 @@ export interface ApprovalSlice {
   initClarificationListeners: () => () => void;
 }
 
-/** 全局仅绑定一次事件监听，避免重复订阅。 */
 let approvalListenersBound = false;
 let clarificationListenersBound = false;
 
@@ -59,10 +57,8 @@ export const createApprovalSlice: StateCreator<ApprovalSlice, [], [], ApprovalSl
     }
     set({ approvalSubmitting: true });
     try {
-      // 审批通道在常驻 daemon，必须走 JSON-RPC。
       await rpc('tool.respond_tool_approval', { id: current.id, approved });
     } catch (err) {
-      // 请求可能已失效；无论结果如何都出队继续下一个。
       console.error('Failed to respond to tool approval:', err);
     } finally {
       set({ approvalSubmitting: false });
@@ -87,9 +83,7 @@ export const createApprovalSlice: StateCreator<ApprovalSlice, [], [], ApprovalSl
           unlisten = fn;
         }
       })
-      .catch(() => {
-        // 事件通道不可用时不影响其它功能。
-      });
+      .catch(() => {});
     return () => {
       disposed = true;
       approvalListenersBound = false;
@@ -122,7 +116,6 @@ export const createApprovalSlice: StateCreator<ApprovalSlice, [], [], ApprovalSl
         clarificationQueue: prev.clarificationQueue.filter((item) => item.id !== current.id),
       }));
     } catch (err) {
-      // 保留当前请求并显示可重试错误，避免 RPC 失败时丢失请求导致回合挂起。
       console.error('Failed to respond to clarification:', err);
       set({
         clarificationSubmitting: false,
@@ -150,9 +143,7 @@ export const createApprovalSlice: StateCreator<ApprovalSlice, [], [], ApprovalSl
           unlisten = fn;
         }
       })
-      .catch(() => {
-        // 事件通道不可用时不影响其它功能。
-      });
+      .catch(() => {});
     return () => {
       disposed = true;
       clarificationListenersBound = false;

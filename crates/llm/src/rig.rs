@@ -1,35 +1,3 @@
-//! Rig AI 框架 —— 统一的 LLM 供应商接入。
-//!
-//! 提供 [`RigProvider`] 包装器，把任意 Rig completion model
-//! （[`DynModel<Completion>`]）适配到本项目的 [`ProviderBox`] trait；同时提供
-//! [`create_rig_provider`] 工厂函数。
-//!
-//! # 供应商映射
-//!
-//! | Config provider    | Rig client                       | Notes                    |
-//! |--------------------|----------------------------------|--------------------------|
-//! | OpenAI             | `rig::providers::openai`         | Chat Completions wire    |
-//! | Anthropic          | `rig::providers::anthropic`      |                          |
-//! | Google             | `rig::providers::gemini`         |                          |
-//! | Groq               | `rig::providers::groq`           | OpenAI-shaped dialect    |
-//! | DeepSeek           | `rig::providers::deepseek`       | OpenAI-shaped dialect    |
-//! | Ollama             | `rig::providers::ollama`         | no API key required      |
-//! | Moonshot           | `rig::providers::moonshot`       | OpenAI-shaped dialect    |
-//! | Zhipu\*            | OpenAI-compatible                | custom base URL          |
-//! | SiliconFlow\*      | OpenAI-compatible                | custom base URL          |
-//! | LMStudio\*         | OpenAI-compatible                | custom base URL, no key  |
-//! | Custom\*           | OpenAI-compatible                | custom base URL          |
-//!
-//! \* 带 \* 的供应商使用 Rig 的 OpenAI client 配自定义 `base_url`；代码里把它们
-//!   标记为 "OpenAI-compatible"。
-//!
-//! # Rig 0.45 的形态
-//!
-//! 供应商 client 不再直接产出 agent。client 先构建一个 *model*
-//! （`client.chat(id)`、`client.completion(id)`……），它被擦除成
-//! [`DynModel<Completion>`] 后保存；agent 则在每次请求时用
-//! [`rig::agent::AgentBuilder`] 构建。
-
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -51,29 +19,17 @@ use crate::provider::{ApprovalGate, ProviderBox, ToolRuntime, TurnOutcome};
 use crate::tool_policy::{shared_state, InvalidCallHook, SharedPolicyState, ToolPolicyHook};
 use agent_core::error::{AppError, Result};
 
-// ---------------------------------------------------------------------------
-// RigProvider —— 对 Rig completion model 的包装
-// ---------------------------------------------------------------------------
-
-/// 由 Rig [`DynModel<Completion>`] 驱动的 LLM 供应商。
-///
-/// 模型在配置加载时只做一次类型擦除，因此不同后端（OpenAI、Anthropic……）的
-/// 供应商共享同一种表示，可以一起放进
-/// [`ProviderRegistry`](crate::provider::ProviderRegistry)。
 pub struct RigProvider {
     model: DynModel<Completion>,
     model_id: String,
-    /// 人工确认通道；每个 agent 构造时挂进 `ToolPolicyHook`。
     approval: Option<Arc<dyn ApprovalGate>>,
 }
 
 impl RigProvider {
-    /// 用已擦除的模型与模型 id 构造包装器。
     pub fn new(model: impl Into<DynModel<Completion>>, model_id: String) -> Self {
         Self::new_with_approval(model, model_id, None)
     }
 
-    /// 构造包装器并注入人工确认通道。
     pub fn new_with_approval(
         model: impl Into<DynModel<Completion>>,
         model_id: String,
@@ -96,8 +52,6 @@ impl RigProvider {
         runtime: ToolRuntime,
         state: SharedPolicyState,
     ) -> AgentBuilder {
-        // hook 必须挂在 builder 上：审批与终态记录都发生在 Rig 的 dispatch
-        // 边界，挂到 runner 上会漏掉流式路径之外的重试。
         let builder = self
             .agent(preamble)
             .add_hook(ToolPolicyHook::new(
@@ -189,8 +143,6 @@ impl ProviderBox for RigProvider {
     ) -> Result<String> {
         let agent = self.agent(preamble).build();
 
-        // 用 runner 形式（而非 `Agent::chat`）才能携带生成选项；语义与
-        // `Agent::chat` 相同：历史只读输入，跑完把提交的消息追加回历史。
         let response = agent
             .prompt(Message::user(prompt))
             .history(history.iter().cloned())
@@ -214,8 +166,6 @@ impl ProviderBox for RigProvider {
             .agent_with_tools(preamble, tools, state.clone())
             .build();
 
-        // Rig 的 agent 内部驱动工具循环：每个被请求的工具调用都会经工具集分发
-        // 并回填，直到模型停止。
         let response = agent
             .prompt(Message::user(prompt))
             .max_turns(max_turns)
@@ -297,9 +247,6 @@ impl ProviderBox for RigProvider {
     }
 }
 
-/// 把会话 ID 映射为 Rig 生成选项：同一对话的请求按同一 key 路由并复用提示缓存。
-///
-/// `None` 时返回默认选项，由 Rig 在需要时自行生成会话 ID。
 fn generation_options(session_id: Option<&str>) -> GenerationOptions {
     match session_id {
         Some(id) => GenerationOptions::new().cache_key(id),
@@ -307,14 +254,10 @@ fn generation_options(session_id: Option<&str>) -> GenerationOptions {
     }
 }
 
-/// 同时执行的工具调用上限。
 const TOOL_CONCURRENCY: usize = 4;
-/// 参数畸形时允许模型重试的次数。
 const INVALID_CALL_RETRIES: usize = 2;
-/// 连续多少轮参数畸形后放弃。
 const MALFORMED_CALL_LIMIT: Option<usize> = Some(3);
 
-/// 把 Rig agent 错误映射为项目错误；max turns 单独成类型化变体。
 fn map_agent_error(error: rig::completion::PromptError) -> AppError {
     match &error {
         rig::completion::PromptError::MaxTurns { .. } => {
@@ -324,7 +267,6 @@ fn map_agent_error(error: rig::completion::PromptError) -> AppError {
     }
 }
 
-/// 把 Rig 的响应与本轮策略状态合成 [`TurnOutcome`]。
 pub(crate) fn turn_outcome(
     response: rig::run::PromptResponse,
     state: &SharedPolicyState,
@@ -341,10 +283,6 @@ pub(crate) fn turn_outcome(
     }
 }
 
-/// 把 Rig 的 agent 流映射成项目里的纯文本流。
-///
-/// 只透出回答文本增量与最终响应；工具调用、推理与生命周期元素都渲染为空块，
-/// 从而保持调用方原有的「只要文本」约定。
 fn box_stream(stream: rig::agent::StreamingResult) -> BoxStream<'static, Result<String>> {
     Box::pin(stream.map(|item| match item {
         Ok(MultiTurnStreamItem::StreamAssistantItem(Item::Event(StreamEvent::Text {
@@ -357,12 +295,6 @@ fn box_stream(stream: rig::agent::StreamingResult) -> BoxStream<'static, Result<
     }))
 }
 
-// ---------------------------------------------------------------------------
-// 辅助：从 base URL 剥掉已知 API 路径后缀，避免 Rig 自己再拼一次
-// （例如 "/chat/completions"）造成重复。
-// ---------------------------------------------------------------------------
-
-/// 配置里的 URL 可能以这些已知 API 路径结尾，而 Rig 会自己拼上它们。
 const KNOWN_API_PATHS: &[&str] = &["/chat/completions"];
 
 fn strip_api_suffix(url: &str) -> &str {
@@ -374,21 +306,10 @@ fn strip_api_suffix(url: &str) -> &str {
     url.trim_end_matches('/')
 }
 
-// ---------------------------------------------------------------------------
-// 工厂：按 ModelConfig 创建对应的 RigProvider
-// ---------------------------------------------------------------------------
-
-/// 为给定模型配置创建 [`RigProvider`] trait object。
-///
-/// 这是 [`ProviderRegistry`] 使用的唯一入口。
-///
-/// [`ProviderRegistry`]: crate::provider::ProviderRegistry
-/// 为给定模型配置创建 [`RigProvider`] trait object（不启用人工确认）。
 pub fn create_rig_provider(model: &ModelConfig) -> Result<Box<dyn ProviderBox>> {
     create_rig_provider_with_approval(model, None)
 }
 
-/// 为给定模型配置创建 [`RigProvider`] trait object，并注入人工确认通道。
 pub fn create_rig_provider_with_approval(
     model: &ModelConfig,
     approval: Option<Arc<dyn ApprovalGate>>,
@@ -442,8 +363,6 @@ pub fn create_rig_provider_with_approval(
         }
 
         ClientKind::Ollama => {
-            // Rig 的 Ollama client 指向 daemon 根地址并自行拼 API 路径，因此先
-            // 把配置里的 OpenAI 风格 URL 削到 origin。
             let client = match model.base_url.as_deref() {
                 Some(url) => {
                     let root = strip_api_suffix(url);
@@ -470,8 +389,6 @@ pub fn create_rig_provider_with_approval(
             )))
         }
 
-        // OpenCode Go：Rig 原生模板会随请求发送 `x-opencode-session` 会话头，
-        // 缺该头时网关返回 400 MissingSessionID。`.completion` 按模型目录选 wire。
         ClientKind::OpenCodeGo => {
             let client = rig::providers::opencode::go_new(model.api_key.clone());
             Ok(Box::new(RigProvider::new_with_approval(
@@ -481,18 +398,7 @@ pub fn create_rig_provider_with_approval(
             )))
         }
 
-        // OpenAI 兼容供应商：Zhipu、SiliconFlow、LMStudio、Custom
-        //
-        // 这些用 Rig 的 OpenAI **Chat Completions** client（端点
-        // `/chat/completions`），而不是更新的 Responses API，因为第三方供应商
-        // 实现的就是前者。
-        //
-        // 用户配置的自定义 `base_url` 往往已包含完整路径（例如
-        // ".../v1/chat/completions"）。由于 Rig 会自己再拼一次路径，这里先剥掉
-        // 已知后缀。
         ClientKind::OpenAiCompatible => {
-            // 注意：Rig 0.46 的 OpenAIConfig 没有自定义请求头 hook，因此
-            // `model.headers` 不会随聊天请求发送（仅用于 `/models` 拉取等场景）。
             let effective_base_url = model.effective_base_url();
             let has_custom_base = model.base_url.is_some();
             let api_base = strip_api_suffix(&effective_base_url);
@@ -520,18 +426,6 @@ pub fn create_rig_provider_with_approval(
     }
 }
 
-// ---------------------------------------------------------------------------
-// 结构化抽取
-// ---------------------------------------------------------------------------
-
-/// 用 Rig 的 [`Extractor`] 从文本中抽取结构化数据。
-///
-/// 泛型参数 `T` 是目标结构体，必须派生 [`Serialize`]、[`Deserialize`] 与
-/// [`schemars::JsonSchema`]。
-///
-/// 执行规划器与结构化抽取用它替代易碎的手写 JSON 解析。
-///
-/// [`Extractor`]: rig::extractor::Extractor
 pub async fn extract_structured<T>(
     api_key: &str,
     model: &str,
@@ -543,7 +437,6 @@ where
 {
     let client = rig::providers::openai::OpenAI::new(api_key);
 
-    // extractor 没有独立的 preamble 方法，因此把系统提示与用户输入拼在一起。
     let combined = format!("{}\n\n{}", system_prompt, user_input);
 
     let extractor = rig::extractor::ExtractorBuilder::<T>::new(client.chat(model)).build();

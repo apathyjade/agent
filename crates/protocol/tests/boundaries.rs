@@ -1,5 +1,3 @@
-//! 结构红线：这些约束一旦破了，Phase B 就无法进行。
-
 fn manifest(name: &str) -> String {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()

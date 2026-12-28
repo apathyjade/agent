@@ -4,7 +4,6 @@ import { useStore } from '../../store';
 import * as mgmt from '../../api/management';
 import type { BranchInfo, GitCommit } from '../../types';
 
-/** 从任意错误值提取可读文本。 */
 function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
@@ -12,7 +11,6 @@ function errorText(err: unknown): string {
 const actionButtonClass =
   'px-2 py-0.5 text-[11px] rounded border border-gray-200 dark:border-gray-700 text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors';
 
-/** 项目详情页顶部 Git 状态条与操作区（无 props，读 activeProjectId 与 gitSlice）。 */
 export function ProjectGitBar() {
   const activeProjectId = useStore((s) => s.activeProjectId);
   const projectGitStatus = useStore((s) => s.projectGitStatus);
@@ -231,11 +229,7 @@ export function ProjectGitBar() {
         )}
       </div>
       <div className="flex items-center gap-1 flex-wrap">
-        <button
-          type="button"
-          className={actionButtonClass}
-          onClick={() => requestProjectChanges()}
-        >
+        <button type="button" className={actionButtonClass} onClick={() => requestProjectChanges()}>
           变更 / Diff
         </button>
 

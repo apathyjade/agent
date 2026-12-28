@@ -1,9 +1,3 @@
-//! 工具链 CLI 子命令。
-//!
-//! 本模块只碰独立工具链引擎。应用特有的项目绑定服务按需懒加载，且只有
-//! `project` 子命令会用到，因此 `ls/use/install/status/check` 永远不会打开
-//! 应用数据库。
-
 use std::sync::Arc;
 
 use clap::Subcommand;
@@ -18,49 +12,37 @@ use agent_runtime::toolchain::{RuntimeInfo, RuntimeSource, RuntimeType};
 
 #[derive(Debug, Subcommand)]
 pub enum ToolchainAction {
-    /// 列出运行时（默认仅显示本地检测结果）
     Ls {
-        /// 只显示指定运行时（node, python, rust, ...）
         runtime_type: Option<String>,
-        /// 同时显示远程可用版本（需要网络）
         #[arg(long)]
         remote: bool,
-        /// JSON 输出
         #[arg(long)]
         json: bool,
     },
-    /// 切换运行时版本（仅在本应用内生效，不修改系统 PATH）
     Use {
         runtime_type: String,
         version: String,
     },
-    /// 安装运行时版本
     Install {
         runtime_type: String,
-        /// 省略时安装最新版
         version: Option<String>,
     },
-    /// 卸载已安装版本
     Uninstall {
         runtime_type: String,
         version: String,
     },
-    /// 查看或设置默认版本（持久化到配置文件）
     Default {
         runtime_type: Option<String>,
         version: Option<String>,
     },
-    /// 项目运行时绑定管理
     Project {
         #[command(subcommand)]
         action: ProjectAction,
     },
-    /// 运行时健康总览
     Status {
         #[arg(long)]
         json: bool,
     },
-    /// 检查版本更新（EOL / 维护中的运行时）
     Check {
         #[arg(long)]
         json: bool,
@@ -69,17 +51,12 @@ pub enum ToolchainAction {
 
 #[derive(Debug, Subcommand)]
 pub enum ProjectAction {
-    /// 列出绑定项目
     Ls,
-    /// 扫描并绑定项目
     Add { path: String },
-    /// 移除绑定项目
     Remove { id: String },
-    /// 同步项目运行时版本（缺失版本会先安装）
     Sync { id: String },
 }
 
-/// 共享的工具链上下文。刻意不持有数据库句柄。
 struct ToolchainContext {
     services: RuntimeServices,
     config: AppConfig,
@@ -92,7 +69,6 @@ impl ToolchainContext {
         Ok(Self { services, config })
     }
 
-    /// 该运行时配置的版本管理器 id；未配置时返回 `None`。
     fn active_manager(&self, rt: &RuntimeType) -> Option<&str> {
         self.config
             .active_managers
@@ -127,7 +103,6 @@ impl ToolchainContext {
                     .await
             }
             ToolchainAction::Project { action } => {
-                // 只有项目管理需要应用数据库。
                 let db = Arc::new(Mutex::new(Database::new()?));
                 project(&self, &db, action).await
             }
@@ -136,8 +111,6 @@ impl ToolchainContext {
         }
     }
 
-    /// `ls`：列出本地运行时，可选附带远程可用版本。
-    // `serde_json::json!` 展开出的代码会被 clippy 判为 unwrap。
     #[allow(clippy::disallowed_methods)]
     async fn ls(&self, runtime_type: Option<&str>, remote: bool, json: bool) -> Result<()> {
         let runtimes = self.detect(runtime_type).await?;
@@ -153,7 +126,6 @@ impl ToolchainContext {
         Ok(())
     }
 
-    /// 探测目标运行时：指定了 `runtime_type` 就只探测它，否则探测全部。
     async fn detect(&self, runtime_type: Option<&str>) -> Result<Vec<RuntimeInfo>> {
         match runtime_type {
             Some(filter) => {
@@ -164,8 +136,6 @@ impl ToolchainContext {
         }
     }
 
-    /// 以 JSON 输出运行时列表；`remote` 为 true 时给每一项补上
-    /// `remote_versions`（查询失败则省略该字段）。
     #[allow(clippy::disallowed_methods)]
     async fn print_runtime_json(&self, runtimes: &[RuntimeInfo], remote: bool) -> Result<()> {
         if !remote {
@@ -196,7 +166,6 @@ impl ToolchainContext {
         print_json(&entries)
     }
 
-    /// 以人类可读形式打印每个运行时的前 8 个远程版本。
     async fn print_remote_versions(&self, runtimes: &[RuntimeInfo]) {
         for info in runtimes {
             match self
@@ -278,8 +247,6 @@ impl ToolchainContext {
         Ok(())
     }
 
-    /// `default`：三种形态——设默认（类型 + 版本）、查单个（仅类型）、
-    /// 列出全部（都不传）。
     async fn default(&mut self, runtime_type: Option<&str>, version: Option<&str>) -> Result<()> {
         match (runtime_type, version) {
             (Some(runtime_type), Some(version)) => {
@@ -317,7 +284,6 @@ impl ToolchainContext {
         Ok(())
     }
 
-    // `serde_json::json!` 展开出的代码会被 clippy 判为 unwrap。
     #[allow(clippy::disallowed_methods)]
     async fn status(&self, json: bool) -> Result<()> {
         let runtimes = self.services.detect_all().await;
@@ -385,7 +351,6 @@ impl ToolchainContext {
     }
 }
 
-/// 项目绑定子命令；这是唯一需要数据库的分支。
 async fn project(
     ctx: &ToolchainContext,
     db: &Arc<Mutex<Database>>,
@@ -463,7 +428,6 @@ fn print_requirements(requirements: &[ProjectRuntimeRequirement]) {
     }
 }
 
-/// 运行时来源的展示文案。
 fn source_label(source: &RuntimeSource) -> &'static str {
     match source {
         RuntimeSource::System => "系统",
@@ -472,7 +436,6 @@ fn source_label(source: &RuntimeSource) -> &'static str {
     }
 }
 
-/// 把运行时列表渲染成等宽表格。
 fn format_runtime_table(runtimes: &[RuntimeInfo]) -> String {
     let mut output = String::new();
     output.push_str(&format!(

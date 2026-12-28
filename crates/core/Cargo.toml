@@ -18,10 +18,8 @@ uuid = { version = "1", features = ["v4", "serde"] }
 chrono = { version = "0.4", features = ["serde"] }
 thiserror = "2"
 keyring = { version = "3", default-features = false, features = ["windows-native"] }
-# `error::AppError` 直接内嵌这两个 crate 的错误类型，故 core 必须显式依赖。
 reqwest = { version = "0.12", features = ["json", "stream", "blocking"] }
 config = { version = "0.14", features = ["toml"] }
 
 [features]
-# 让下游 crate 的测试能使用 `Database::new_test()`。
 test-util = []

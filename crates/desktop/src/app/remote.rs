@@ -1,14 +1,3 @@
-//! 远程模式：连接常驻 daemon，必要时把它拉起来。
-//!
-//! 桌面端只负责「连上或拉起」，**从不终止** daemon：关闭窗口不影响正在运行
-//! 的会话，重开时按事件序号补发。握手若发现旧 daemon 协议不兼容，只有在它
-//! 空闲（没有进行中的回合）并且报告了 pid 时才替换它，否则明确报错让用户
-//! 自己处理。
-//!
-//! 连接与握手跑在独立的 tokio 运行时上：客户端的读写任务挂在它上面，
-//! 因此这个运行时必须与 [`RemoteState`] 同寿。Tauri 的异步运行时只负责
-//! 事件泵与命令转发。
-
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
@@ -21,24 +10,16 @@ use agent_api::state::Paths;
 use agent_client::{Client, ClientError};
 use agent_protocol::initialize::default_pipe_name;
 
-/// 连接重试间隔与次数：首次拉起 daemon 到管道可用通常不足 1 秒。
 const CONNECT_ATTEMPTS: u32 = 100;
 const CONNECT_INTERVAL: Duration = Duration::from_millis(100);
-/// 单次握手超时：daemon 卡死时不要让 UI 无限等待。
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// 远程模式托管的全部状态。
 pub struct RemoteState {
-    /// 与 daemon 的唯一连接；命令层共享同一个客户端。
     pub client: Arc<Client>,
-    /// 连接读写任务所在的运行时，drop 即断开（daemon 不受影响）。
     _runtime: tokio::runtime::Runtime,
 }
 
 impl RemoteState {
-    /// 同步建立连接，供 Tauri 的同步 `setup` 调用。
-    ///
-    /// 内部另起线程与运行时，避免在已有运行时上下文里 `block_on`。
     pub fn connect_blocking(paths: &Paths, client_version: &str) -> Result<Self, String> {
         let paths = paths.clone();
         let client_version = client_version.to_string();
@@ -58,13 +39,8 @@ impl RemoteState {
     }
 }
 
-/// 事件泵：把协议事件原样转成 Tauri 事件。
-///
-/// 广播频道积压（`Lagged`）意味着前端漏了帧，必须按最后已收序号重新握手
-/// 触发补发，而不是只记日志。
 pub fn spawn_event_pump(app: AppHandle, client: Arc<Client>) {
     tauri::async_runtime::spawn(async move {
-        // 先订阅，再用握手返回的游标补发握手→订阅窗口内的事件，按 seq 去重。
         let mut events = client.subscribe();
         let mut cursor = EventCursor::new(client.last_seq());
         match handshake(&client, env!("CARGO_PKG_VERSION"), Some(cursor.last_seq())).await {
@@ -118,7 +94,6 @@ pub fn spawn_event_pump(app: AppHandle, client: Arc<Client>) {
     });
 }
 
-/// 事件序号游标：按 seq 单调接收并跳过补发的重复帧。
 struct EventCursor {
     last_seq: u64,
 }
@@ -132,7 +107,6 @@ impl EventCursor {
         self.last_seq
     }
 
-    /// 接受一帧并推进游标；序号不大于已收游标时返回 `false`（去重）。
     fn accept(&mut self, seq: u64) -> bool {
         if seq <= self.last_seq {
             return false;
@@ -145,10 +119,6 @@ impl EventCursor {
     }
 }
 
-/// 把客户端错误转成前端可读字符串。
-///
-/// 服务端返回的 JSON-RPC 错误只取 `message`：与 `AppError` 的字符串序列化
-/// 形状一致，前端现有的错误展示逻辑不用改。
 pub fn map_client_error(error: ClientError) -> String {
     match error {
         ClientError::Rpc(rpc) => rpc.message,
@@ -156,7 +126,6 @@ pub fn map_client_error(error: ClientError) -> String {
     }
 }
 
-/// 连接已有 daemon；不存在时拉起一个再连。
 async fn establish(paths: &Paths, client_version: &str) -> Result<Arc<Client>, String> {
     let name = default_pipe_name();
     let mut client = match Client::connect_pipe(&name).await {
@@ -168,7 +137,6 @@ async fn establish(paths: &Paths, client_version: &str) -> Result<Arc<Client>, S
         }
     };
 
-    // 允许最多替换三次：处理「进程刚被终止、端点仍被占用」的竞态。
     for _ in 0..3 {
         let result = handshake(&client, client_version, None).await?;
         if result.is_compatible() {
@@ -211,7 +179,6 @@ async fn establish(paths: &Paths, client_version: &str) -> Result<Arc<Client>, S
     Err("daemon kept reporting an incompatible protocol version after restart".to_string())
 }
 
-/// 握手并加超时。
 async fn handshake(
     client: &Client,
     client_version: &str,
@@ -229,7 +196,6 @@ async fn handshake(
     }
 }
 
-/// 轮询连接，直到 daemon 的端点可用或超时。
 async fn connect_with_retry(name: &str) -> Result<Client, String> {
     for _ in 0..CONNECT_ATTEMPTS {
         match Client::connect_pipe(name).await {
@@ -243,7 +209,6 @@ async fn connect_with_retry(name: &str) -> Result<Client, String> {
     ))
 }
 
-/// 等旧 daemon 释放端点。
 async fn wait_pipe_closed(name: &str) {
     for _ in 0..CONNECT_ATTEMPTS {
         if Client::connect_pipe(name).await.is_err() {
@@ -253,8 +218,6 @@ async fn wait_pipe_closed(name: &str) {
     }
 }
 
-/// daemon 可执行文件位置：开发期与 `agent` 同目录，打包后由 `bundle.externalBin`
-/// 放到同一目录。
 fn server_binary() -> Result<PathBuf, String> {
     let exe = std::env::current_exe()
         .map_err(|error| format!("cannot locate current executable: {error}"))?;
@@ -276,10 +239,6 @@ fn server_binary() -> Result<PathBuf, String> {
     Ok(path)
 }
 
-/// 拉起常驻 daemon。
-///
-/// 刻意用 `std::process::Command` 且不注册任何退出钩子：daemon 不随 UI 退出。
-/// 日志写到 `<data_dir>/agent-server.log`，避免子进程继承控制台。
 fn spawn_daemon(paths: &Paths) -> Result<(), String> {
     let exe = server_binary()?;
     std::fs::create_dir_all(&paths.data_dir)
@@ -297,8 +256,6 @@ fn spawn_daemon(paths: &Paths) -> Result<(), String> {
     let mut cmd = Command::new(&exe);
     cmd.arg("--pipe")
         .arg(default_pipe_name())
-        // 服务端的 `--data-dir` / `--config-dir` 是「根」，内部再拼 `agent`；
-        // 桌面端 `Paths` 已经是拼好的目录，这里退一级还原成根。
         .arg("--data-dir")
         .arg(root_of(&paths.data_dir))
         .arg("--config-dir")
@@ -312,8 +269,6 @@ fn spawn_daemon(paths: &Paths) -> Result<(), String> {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        // CREATE_NO_WINDOW 不让 release 版弹出控制台；
-        // CREATE_NEW_PROCESS_GROUP 让 daemon 不随桌面进程的控制台信号退出。
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
         cmd.creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP);
@@ -326,7 +281,6 @@ fn spawn_daemon(paths: &Paths) -> Result<(), String> {
         .map_err(|error| format!("failed to start {}: {error}", exe.display()))
 }
 
-/// 去掉末尾的 `agent` 段，还原成服务端期望的「根」目录。
 fn root_of(dir: &Path) -> PathBuf {
     if dir.file_name().and_then(|name| name.to_str()) == Some("agent") {
         if let Some(parent) = dir.parent() {
@@ -336,7 +290,6 @@ fn root_of(dir: &Path) -> PathBuf {
     dir.to_path_buf()
 }
 
-/// 终止旧 daemon。只在协议不兼容且它空闲时调用。
 #[cfg(windows)]
 fn kill_daemon(pid: u32) -> Result<(), String> {
     let status = Command::new("taskkill")
@@ -353,11 +306,9 @@ fn kill_daemon(pid: u32) -> Result<(), String> {
     }
 }
 
-/// Unix 下用 `SIGTERM` 终止旧 daemon；内核随即释放它的域套接字端点。
 #[cfg(unix)]
 fn kill_daemon(pid: u32) -> Result<(), String> {
     let pid = i32::try_from(pid).map_err(|_| format!("invalid daemon pid {pid}"))?;
-    // SAFETY: `kill(2)` 只读取进程号并向其发送信号，不涉及内存安全。
     let rc = unsafe { libc::kill(pid, libc::SIGTERM) };
     if rc == 0 {
         Ok(())

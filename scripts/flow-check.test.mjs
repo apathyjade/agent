@@ -1,6 +1,3 @@
-// flow-check 的单元测试：change 分级、产物齐备、豁免清单。
-// 运行：node --test scripts/flow-check.test.mjs
-
 import test from 'node:test';
 import assert from 'node:assert/strict';
 

@@ -1,10 +1,3 @@
-// 在途 change 的阶段门校验：分级声明 + 分级必需产物 + 归档重名 + 豁免清单。
-// 用法：node scripts/flow-check.mjs
-//
-// 分级写在 proposal.md 的 frontmatter：grade: small | standard | large。
-// 既有 change 不在其中（proposal.md 无 frontmatter），由 openspec/flow-legacy.txt 一次性豁免。
-// 退出码：有 error 时为 1。
-
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
@@ -12,7 +5,6 @@ import { parseFrontmatter } from './board-check.mjs';
 
 export const GRADES = ['small', 'standard', 'large'];
 
-/** 从 proposal.md 文本取分级；proposalText 为 null 表示文件不存在。 */
 export function gradeOf(proposalText) {
   if (proposalText === null || proposalText === undefined) {
     return { grade: null, error: '缺少 proposal.md' };
@@ -29,7 +21,6 @@ export function gradeOf(proposalText) {
   return { grade, error: null };
 }
 
-/** 按分级检查产物；返回错误消息数组。 */
 export function checkChangeArtifacts(grade, files) {
   const errors = [];
 
@@ -50,17 +41,14 @@ export function checkChangeArtifacts(grade, files) {
   return errors;
 }
 
-/** 去掉豁免项后的在途 change 名。 */
 export function selectActive(names, legacy) {
   return names.filter((name) => !legacy.includes(name));
 }
 
-/** 豁免清单里已经不在途的名字（需要删行）。 */
 export function staleLegacy(legacy, inFlightNames) {
   return legacy.filter((name) => !inFlightNames.includes(name));
 }
 
-/** 从卡面文本里取出被引用的 change 名（只看 items/ 下的在途卡）。 */
 export function referencedChanges(cardTexts) {
   const names = new Set();
   for (const text of cardTexts) {
@@ -71,15 +59,12 @@ export function referencedChanges(cardTexts) {
   return names;
 }
 
-/** 把在途 change 分成「已挂卡（严格校验）」与「未挂卡（只警告）」。 */
 export function splitByReference(names, referenced) {
   return {
     strict: names.filter((name) => referenced.has(name)),
     loose: names.filter((name) => !referenced.has(name)),
   };
 }
-
-// ── 文件系统接线 ────────────────────────────────────────────
 
 function listDirs(dir) {
   if (!existsSync(dir)) return [];

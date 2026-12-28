@@ -1,5 +1,3 @@
-//! 工具执行分发：作用域守门、审批判定与结果渲染。
-
 use std::future::Future;
 use std::path::Path;
 
@@ -11,10 +9,6 @@ use agent_llm::provider::{apply_workspace_trust, decide, ApprovalDecision};
 use super::ToolRegistry;
 
 impl ToolRegistry {
-    /// 以 JSON 对象调用工具，不施加调用期作用域限制。
-    ///
-    /// 返回 JSON 的工具直接解析；返回纯文本的工具则原样包成字符串。
-    /// 不做「解析失败即报错」——工具输出形态本来就允许是文本。
     pub fn execute(
         &self,
         name: &str,
@@ -23,11 +17,6 @@ impl ToolRegistry {
         self.execute_with_policy(name, input, None)
     }
 
-    /// 带调用期作用域的调用：`allowed` 为 `None` 表示不限制。
-    ///
-    /// 这是 Rig 之外三条旁路（deep 路径、MCP 桥接、工作流）的唯一守门点：
-    /// 工具名先归一别名再比对；未勾选时向审批网关请求确认，只有用户拒绝
-    /// 或没有确认通道时才失败。
     pub fn execute_with_policy(
         &self,
         name: &str,
@@ -37,7 +26,6 @@ impl ToolRegistry {
         self.execute_with_policy_in_session(name, input, allowed, None)
     }
 
-    /// 同 [`Self::execute_with_policy`]，但把会话归属透传给 shell。
     pub fn execute_with_policy_in_session(
         &self,
         name: &str,
@@ -48,7 +36,6 @@ impl ToolRegistry {
         self.execute_in_workspace_with_session(name, input, allowed, None, session_id)
     }
 
-    /// 带工作区的调用：内置工具绑定到 `base`；`None` 时用默认根目录。
     pub fn execute_in_workspace(
         &self,
         name: &str,
@@ -59,7 +46,6 @@ impl ToolRegistry {
         self.execute_in_workspace_with_session(name, input, allowed, base, None)
     }
 
-    /// 同 [`Self::execute_in_workspace`]，但附带会话归属。
     pub fn execute_in_workspace_with_session(
         &self,
         name: &str,
@@ -74,7 +60,6 @@ impl ToolRegistry {
         let session_owned = session_id.map(str::to_string);
         async move {
             if denied {
-                // 不做硬拒绝：未勾选的工具先问用户，只有用户拒绝才失败。
                 if let Some(gate) = self.gate.as_ref() {
                     let call_id = format!("scope-{}", uuid::Uuid::new_v4());
                     let tool_name = self
@@ -111,7 +96,6 @@ impl ToolRegistry {
         }
     }
 
-    /// 真正执行工具条目（审批闸门 + 运行 + 结果渲染）。
     async fn run_entry(
         &self,
         name: &str,
@@ -120,14 +104,11 @@ impl ToolRegistry {
         session_id: Option<&str>,
     ) -> Result<Value> {
         let name_owned = name.to_string();
-        // deep 路径没有会话工作区，统一绑定到默认根目录，保证相对路径不落进程 CWD。
         let entry = match base.or(self.root.as_deref()) {
             Some(root) => self.bind_entry(self.get(&name_owned)?, Some(root), session_id),
             None => self.get(&name_owned)?,
         };
 
-        // 审批闸门：deep 路径没有 Rig 的 dispatch hook，必须在注册表入口
-        // 走同一套判定，否则同一条策略在两条路径上不一致。
         if let Some(gate) = &self.gate {
             let footprint = entry.footprint_for(&input);
             let definition = entry.tool.definition();

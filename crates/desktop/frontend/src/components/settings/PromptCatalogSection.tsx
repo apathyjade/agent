@@ -4,7 +4,6 @@ import { RotateCcw, Save, TriangleAlert } from 'lucide-react';
 import { useStore } from '../../store';
 import type { PromptCatalogItem, PromptOverrideScope } from '../../api/prompts';
 
-/** 分类展示名与固定顺序；未知分类追加在末尾。 */
 const CATEGORY_LABELS: Array<[string, string]> = [
   ['task_protocol', '任务协议'],
   ['session', '会话'],
@@ -22,10 +21,8 @@ const SOURCE_LABELS: Record<PromptCatalogItem['source'], string> = {
   project: '项目覆盖',
 };
 
-/** 与解析器耦合的分类：改动字段名会让对应解析失败。 */
 const CONTRACT_NOTES: Record<string, string> = {
-  task_protocol:
-    '工具调用契约：必须保留任务协议段落与状态字段，删改会让任务状态机与工具审批失配。',
+  task_protocol: '工具调用契约：必须保留任务协议段落与状态字段，删改会让任务状态机与工具审批失配。',
   planner: '必须返回约定 JSON（rationale / steps / edges），改字段名会让计划解析失败。',
   routing: '路由提示词：影响任务拆解与执行路径选择，改动可能改变路由结果。',
   workflow: '必须输出 name / trigger / steps 的 YAML schema，改结构会让工作流无法加载。',
@@ -35,7 +32,6 @@ const CONTRACT_NOTES: Record<string, string> = {
   tool: '工具描述文案：会被模型当作工具说明阅读。',
 };
 
-/** 按分类分组，保持固定顺序。 */
 function groupByCategory(items: PromptCatalogItem[]): Array<[string, PromptCatalogItem[]]> {
   const buckets = new Map<string, PromptCatalogItem[]>();
   for (const item of items) {
@@ -61,7 +57,6 @@ function categoryLabel(category: string): string {
   return CATEGORY_LABELS.find(([key]) => key === category)?.[1] ?? category;
 }
 
-/** 内置提示词管理：分类列表 + 正文编辑 + 覆盖保存/恢复默认。 */
 export function PromptCatalogSection() {
   const promptCatalog = useStore((s) => s.promptCatalog);
   const promptCatalogLoading = useStore((s) => s.promptCatalogLoading);
@@ -76,7 +71,6 @@ export function PromptCatalogSection() {
   const [scope, setScope] = useState<PromptOverrideScope>('global');
   const [pendingReset, setPendingReset] = useState<{ item: PromptCatalogItem } | null>(null);
   const [confirmResetAll, setConfirmResetAll] = useState(false);
-  // 内置提示词与解析器耦合：选中后先只读，确认「高级编辑」才解锁。
   const [unlockTarget, setUnlockTarget] = useState<PromptCatalogItem | null>(null);
   const [unlockedId, setUnlockedId] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -85,7 +79,6 @@ export function PromptCatalogSection() {
     fetchPromptCatalog();
   }, [fetchPromptCatalog]);
 
-  // daemon 写盘后会广播；收到即重新拉取，避免两个窗口各自改覆盖后视图过期。
   useEffect(() => {
     const unlisten = listen('prompt_catalog_updated', () => {
       fetchPromptCatalog();
@@ -100,7 +93,6 @@ export function PromptCatalogSection() {
 
   useEffect(() => {
     setDraft(selected?.body ?? '');
-    // 换条目即回到只读，避免顺手把上一条的解锁状态带过来。
     setUnlockedId(null);
     setUnlockTarget(null);
   }, [selectedId, selected?.body]);
@@ -213,9 +205,7 @@ export function PromptCatalogSection() {
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
         <div className="lg:col-span-1 space-y-3 max-h-[28rem] overflow-y-auto pr-1">
-          {promptCatalogLoading && (
-            <p className="text-xs text-gray-400">正在加载提示词…</p>
-          )}
+          {promptCatalogLoading && <p className="text-xs text-gray-400">正在加载提示词…</p>}
           {groups.map(([category, items]) => (
             <div key={category} className="space-y-1">
               <h4 className="text-xs font-medium text-gray-400 uppercase tracking-wide">
@@ -296,8 +286,8 @@ export function PromptCatalogSection() {
               {unlockTarget && (
                 <div className="flex items-center justify-between gap-2 p-3 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-900/20 text-xs">
                   <span className="text-amber-800 dark:text-amber-300">
-                    确认编辑「{unlockTarget.title}」？{CONTRACT_NOTES[unlockTarget.category] ??
-                      '改动会直接影响模型输入。'}
+                    确认编辑「{unlockTarget.title}」？
+                    {CONTRACT_NOTES[unlockTarget.category] ?? '改动会直接影响模型输入。'}
                     改坏后可用「恢复默认」回落。
                   </span>
                   <div className="flex gap-2">

@@ -4,7 +4,6 @@ import * as api from '../api/tauri';
 import type { AppState } from './index';
 import type { ArchiveOutcome, GitStatusInfo, SessionGitStatus } from '../types';
 
-/** 项目 Git 状态、会话 Git 状态与分支/归档/放弃操作的 slice。 */
 export interface GitSlice {
   projectGitStatus: GitStatusInfo | null;
   sessionGitStatus: SessionGitStatus | null;
@@ -32,11 +31,9 @@ export interface GitSlice {
   disposeGitListeners: () => void;
 }
 
-/** 当前生效的监听清理函数；null 表示未绑定，保证初始化幂等。 */
 let gitListenersCleanup: (() => void) | null = null;
 
 export const createGitSlice: StateCreator<AppState, [], [], GitSlice> = (set, get) => {
-  /** 注册 branch_merged 监听；重复调用返回同一清理函数。 */
   const ensureGitListeners = (): (() => void) => {
     if (gitListenersCleanup) return gitListenersCleanup;
     let disposed = false;
@@ -63,9 +60,7 @@ export const createGitSlice: StateCreator<AppState, [], [], GitSlice> = (set, ge
           else unlisten = fn;
         })
         .catch(() => {});
-    } catch {
-      // 非 Tauri 环境（如单元测试）忽略事件订阅失败
-    }
+    } catch {}
     return cleanup;
   };
 
@@ -74,7 +69,6 @@ export const createGitSlice: StateCreator<AppState, [], [], GitSlice> = (set, ge
     if (cleanup) cleanup();
     gitListenersCleanup = null;
   };
-  /** 项目级 Git 写操作后刷新项目状态与会话列表。 */
   const reloadAfterProjectChange = async (projectId?: string | null) => {
     await get().refreshProjectGitStatus(projectId);
     if (typeof get().fetchSessions === 'function') {
@@ -125,10 +119,7 @@ export const createGitSlice: StateCreator<AppState, [], [], GitSlice> = (set, ge
     },
 
     refreshGit: async () => {
-      await Promise.all([
-        get().refreshProjectGitStatus(),
-        get().refreshSessionGitStatus(),
-      ]);
+      await Promise.all([get().refreshProjectGitStatus(), get().refreshSessionGitStatus()]);
     },
 
     initProjectGit: async (projectId) => {
@@ -249,9 +240,7 @@ export const createGitSlice: StateCreator<AppState, [], [], GitSlice> = (set, ge
         }
         const isCurrent = get().currentSession?.id === id;
         set((state) => ({
-          sessions: state.sessions.map((s) =>
-            s.id === id ? { ...s, archived: true } : s,
-          ),
+          sessions: state.sessions.map((s) => (s.id === id ? { ...s, archived: true } : s)),
           gitBusy: false,
           ...(isCurrent ? { currentSession: null, sessionGitStatus: null } : {}),
         }));

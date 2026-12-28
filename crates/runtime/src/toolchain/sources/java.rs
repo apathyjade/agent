@@ -1,8 +1,3 @@
-//! Java 版本源。
-//!
-//! 通过 Adoptium API 获取可用的 JDK 版本，覆盖主要版本 8、11、17、21、23。
-//! API 调用失败时回退到内置的版本列表。
-
 use async_trait::async_trait;
 use serde::Deserialize;
 
@@ -13,7 +8,6 @@ use crate::toolchain::version::sort_versions_desc;
 use crate::toolchain::RuntimeType;
 use agent_core::error::Result;
 
-/// Adoptium API 的顶层响应。
 #[derive(Debug, Deserialize)]
 struct AdoptiumResponse {
     #[allow(dead_code)]
@@ -21,7 +15,6 @@ struct AdoptiumResponse {
     assets: Option<Vec<AdoptiumAsset>>,
 }
 
-/// Adoptium API 返回的单个资产条目。
 #[derive(Debug, Deserialize)]
 struct AdoptiumAsset {
     version: AdoptiumVersion,
@@ -32,7 +25,6 @@ struct AdoptiumAsset {
     release_name: Option<String>,
 }
 
-/// Adoptium 返回的版本元数据。
 #[derive(Debug, Deserialize)]
 struct AdoptiumVersion {
     semver: Option<String>,
@@ -46,7 +38,6 @@ struct AdoptiumVersion {
     raw: Option<String>,
 }
 
-/// Adoptium 返回的二进制信息。
 #[derive(Debug, Deserialize)]
 struct AdoptiumBinary {
     os: Option<String>,
@@ -54,7 +45,6 @@ struct AdoptiumBinary {
     package: Option<AdoptiumPackage>,
 }
 
-/// 下载包信息。
 #[derive(Debug, Deserialize)]
 struct AdoptiumPackage {
     #[allow(dead_code)]
@@ -62,11 +52,9 @@ struct AdoptiumPackage {
     link: Option<String>,
 }
 
-/// Java（JDK）版本源：从 Adoptium API 拉取版本。
 pub struct JavaVersionSource;
 
 impl JavaVersionSource {
-    /// 需要查询的 feature 版本。
     fn feature_versions() -> &'static [i64] {
         &[23, 21, 17, 11, 8]
     }
@@ -81,25 +69,20 @@ impl VersionSource for JavaVersionSource {
     async fn fetch_versions(&self) -> Result<Vec<RuntimeVersion>> {
         let os = platform::java_platform_os();
 
-        // 逐个 feature 版本尝试从 API 获取
         let mut versions = Vec::new();
 
         for &feature_ver in Self::feature_versions() {
             match self.fetch_feature_version(feature_ver, os).await {
                 Ok(Some(rv)) => versions.push(rv),
-                Ok(None) => {} // 没有匹配的二进制，跳过
-                Err(_) => {
-                    // 单个 feature 版本请求失败时继续下一个
-                }
+                Ok(None) => {}
+                Err(_) => {}
             }
         }
 
-        // API 完全没有结果时使用回退列表
         if versions.is_empty() {
             versions = Self::fallback_versions();
         }
 
-        // 排序：新版本在前（逐段数值比较）
         sort_versions_desc(&mut versions);
 
         Ok(versions)
@@ -107,7 +90,6 @@ impl VersionSource for JavaVersionSource {
 }
 
 impl JavaVersionSource {
-    /// 从 Adoptium API 获取单个 feature 版本。
     async fn fetch_feature_version(
         &self,
         feature_ver: i64,
@@ -135,7 +117,6 @@ impl JavaVersionSource {
             None => return Ok(None),
         };
 
-        // 找到第一个匹配当前平台与架构的资产
         for asset in assets {
             let semver = match asset.version.semver {
                 Some(ref s) => s.clone(),
@@ -147,7 +128,6 @@ impl JavaVersionSource {
                 None => continue,
             };
 
-            // 找到匹配当前操作系统与架构的二进制
             let matching_binary = binaries
                 .iter()
                 .find(|b| b.os.as_deref() == Some(os) && b.architecture.as_deref() == Some("x64"));
@@ -159,7 +139,6 @@ impl JavaVersionSource {
                     .and_then(|p| p.link.clone())
                     .unwrap_or_default();
 
-                // 生成形如 "JDK 21.0.7 (LTS)" 的展示名
                 let display_name = match feature_ver {
                     21 | 17 | 11 | 8 => format!("JDK {} (LTS)", semver),
                     _ => format!("JDK {}", semver),
@@ -184,7 +163,6 @@ impl JavaVersionSource {
         Ok(None)
     }
 
-    /// API 不可用时使用的内置版本列表。
     fn fallback_versions() -> Vec<RuntimeVersion> {
         vec![
             RuntimeVersion {

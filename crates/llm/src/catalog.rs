@@ -1,9 +1,5 @@
 use serde::{Deserialize, Serialize};
 
-/// 底层用哪个 Rig client 构造；决定 `rig.rs` 的分派。
-///
-/// 序列化名固定为 `openai`、`anthropic`、`gemini`、`groq`、`deepseek`、
-/// `moonshot`、`ollama`、`openai-compatible`、`opencode-go`。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ClientKind {
@@ -14,40 +10,28 @@ pub enum ClientKind {
     DeepSeek,
     Moonshot,
     Ollama,
-    /// 用 Rig 的 OpenAI Chat Completions client + 自定义 base_url。
     #[serde(rename = "openai-compatible")]
     OpenAiCompatible,
-    /// 用 Rig 原生 OpenCode Go client（请求自带 `x-opencode-session` 会话头）。
     #[serde(rename = "opencode-go")]
     OpenCodeGo,
 }
 
-/// 单个 provider 的元数据（唯一事实源）。
 pub struct ProviderSpec {
-    /// 供应商标识（小写，序列化名）。
     pub id: &'static str,
-    /// 展示名。
     pub label: &'static str,
-    /// 默认 API 地址（OpenAI 风格完整 `/chat/completions` 路径）。
     pub default_base_url: &'static str,
-    /// 没有配置模型时的默认模型名。
     pub default_model: &'static str,
-    /// 已知候选模型，未配置时作为回退列表。
     pub models: &'static [&'static str],
-    /// 是否必须提供 API key。
     pub requires_api_key: bool,
-    /// 底层客户端类型。
     pub client: ClientKind,
 }
 
 impl ProviderSpec {
-    /// 按 id 查找；未知名返回 `None`。
     pub fn find(id: &str) -> Option<&'static ProviderSpec> {
         PROVIDER_SPECS.iter().find(|s| s.id == id)
     }
 }
 
-/// 全部内置 provider 的元数据。
 pub const PROVIDER_SPECS: &[ProviderSpec] = &[
     ProviderSpec {
         id: "openai",
@@ -207,8 +191,6 @@ pub const PROVIDER_SPECS: &[ProviderSpec] = &[
         requires_api_key: false,
         client: ClientKind::OpenAiCompatible,
     },
-    // OpenCode Go 网关：模板自带会话头，base URL 由 Rig 的 dialect 决定，
-    // 这里的地址只用于界面展示与模型清单拉取。
     ProviderSpec {
         id: "opencode-go",
         label: "OpenCode Go",
@@ -220,22 +202,13 @@ pub const PROVIDER_SPECS: &[ProviderSpec] = &[
     },
 ];
 
-/// 暴露给前端配置界面的模型信息。
-///
-/// 它是 [`crate::model::ModelConfig`] 的投影，字段一一对应；`provider` 在这里
-/// 是字符串，便于 IPC 直接序列化。
 #[derive(Clone, Serialize, Deserialize)]
 pub struct ModelInfo {
-    /// 配置内唯一 id，也是注册表查找键。
     pub id: String,
-    /// 发给供应商的模型名。
     pub name: String,
-    /// 界面展示名。
     pub display_name: String,
-    /// 供应商标识（小写，如 `openai`）。
     pub provider: String,
     pub api_key: String,
-    /// 自定义 API 地址；`None` 表示使用供应商默认地址。
     pub base_url: Option<String>,
     pub is_default: bool,
     pub enabled: bool,

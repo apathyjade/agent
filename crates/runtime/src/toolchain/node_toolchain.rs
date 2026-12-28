@@ -1,11 +1,5 @@
-//! Node.js 工具链兼容矩阵。
-//!
-//! 维护 Node.js 与包管理器（npm、pnpm、yarn）之间的版本兼容关系，提供
-//! 版本推荐与安装状态检查。
-
 use std::str::FromStr;
 
-/// 针对某个 Node.js 版本推荐的 npm / pnpm / yarn 版本。
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct ToolchainRecommendation {
     pub node_version: String,
@@ -14,18 +8,15 @@ pub struct ToolchainRecommendation {
     pub yarn: Option<String>,
 }
 
-/// 当前已安装工具链组件的状态。
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct ToolchainStatus {
     pub node: Option<String>,
     pub npm: Option<String>,
     pub pnpm: Option<String>,
     pub yarn: Option<String>,
-    /// 推荐版本与实际版本之间的所有不一致。
     pub mismatches: Vec<ToolchainMismatch>,
 }
 
-/// 单条版本不一致警告。
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct ToolchainMismatch {
     pub tool: String,
@@ -35,35 +26,25 @@ pub struct ToolchainMismatch {
     pub message: String,
 }
 
-/// 不一致的严重程度。
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub enum MismatchSeverity {
-    /// 破坏性：工具可能无法正常工作
     Error,
-    /// 非破坏性，但建议修复
     Warning,
-    /// 仅提示信息
     Info,
 }
 
-/// 轻量的 semver 版本约束（本文件不引入额外依赖）。
 #[derive(Debug, Clone)]
 pub struct SemverReq {
     raw: String,
 }
 
 impl SemverReq {
-    /// 用原始约束字符串构造。
     pub fn new(raw: &str) -> Self {
         Self {
             raw: raw.to_string(),
         }
     }
 
-    /// 非常基础的 semver 匹配：判断 `version` 是否满足 `raw`。
-    ///
-    /// 支持 `>=X.Y.Z`、`^X.Y.Z`、`~X.Y.Z`、`>X.Y.Z`、`<X.Y.Z` 与精确版本
-    /// `X.Y.Z`。该实现只比较数字段，不处理预发布标签，仅用于兼容性建议。
     pub fn matches(&self, version: &str) -> bool {
         let raw = self.raw.trim();
         let ver_parts: Vec<u64> = version.split('.').filter_map(|s| s.parse().ok()).collect();
@@ -75,22 +56,18 @@ impl SemverReq {
             Self::cmp_version(version, stripped) >= std::cmp::Ordering::Greater
                 || Self::cmp_version(version, stripped) == std::cmp::Ordering::Equal
         } else if let Some(stripped) = raw.strip_prefix('^') {
-            // ^X.Y.Z：第一个非零段固定，其余段只要求不小于约束
             let req_parts: Vec<u64> = stripped.split('.').filter_map(|s| s.parse().ok()).collect();
             if req_parts.is_empty() {
                 return false;
             }
-            // 主版本必须一致
             if req_parts[0] != ver_parts[0] {
                 return false;
             }
-            // 约束带次版本时，实际次版本不能更小
             if req_parts.len() > 1 && ver_parts.len() > 1 && req_parts[1] > ver_parts[1] {
                 return false;
             }
             true
         } else if let Some(stripped) = raw.strip_prefix('~') {
-            // ~X.Y.Z：只允许补丁级变化
             let req_parts: Vec<u64> = stripped.split('.').filter_map(|s| s.parse().ok()).collect();
             if req_parts.len() >= 2 && ver_parts.len() >= 2 {
                 req_parts[0] == ver_parts[0] && req_parts[1] == ver_parts[1]
@@ -102,12 +79,10 @@ impl SemverReq {
         } else if let Some(stripped) = raw.strip_prefix('<') {
             Self::cmp_version(version, stripped) == std::cmp::Ordering::Less
         } else {
-            // 精确匹配
             Self::cmp_version(version, raw) == std::cmp::Ordering::Equal
         }
     }
 
-    /// 逐段按数值比较两个版本号（升序语义，缺失段按 0 处理）。
     fn cmp_version(a: &str, b: &str) -> std::cmp::Ordering {
         let a_parts: Vec<u64> = a.split('.').filter_map(|s| s.parse().ok()).collect();
         let b_parts: Vec<u64> = b.split('.').filter_map(|s| s.parse().ok()).collect();
@@ -130,40 +105,20 @@ impl FromStr for SemverReq {
     }
 }
 
-/// 兼容条目：Node.js 版本区间 → 工具版本区间。
 #[derive(Debug, Clone)]
 pub struct CompatEntry {
     pub node_range: SemverReq,
     pub tool_range: SemverReq,
 }
 
-/// Node.js ↔ npm/pnpm/yarn 兼容矩阵。
 #[derive(Debug, Clone)]
 pub struct NodeToolchainMatrix {
-    /// npm 版本兼容条目。
     pub npm_compat: Vec<CompatEntry>,
-    /// pnpm 版本兼容条目。
     pub pnpm_compat: Vec<CompatEntry>,
-    /// yarn 版本兼容条目。
     pub yarn_compat: Vec<CompatEntry>,
 }
 
 impl NodeToolchainMatrix {
-    /// 内置兼容数据（依据 Node.js 与 npm 官方发布说明整理）。
-    ///
-    /// Node.js 自带 npm 版本：
-    /// - Node 22.x → npm 10.x
-    /// - Node 20.x → npm 10.x（20.x 早期为 9.x）
-    /// - Node 18.x → npm 9.x（18.x 早期为 8.x）
-    /// - Node 16.x → npm 8.x
-    ///
-    /// pnpm 兼容性：
-    /// - pnpm 9.x → Node >=18
-    /// - pnpm 8.x → Node >=16
-    ///
-    /// yarn 兼容性：
-    /// - yarn 4.x → Node >=18.12
-    /// - yarn 3.x → Node >=12
     pub fn builtin() -> Self {
         Self {
             npm_compat: vec![
@@ -207,21 +162,17 @@ impl NodeToolchainMatrix {
         }
     }
 
-    /// 针对给定的 Node.js 版本推荐 npm/pnpm/yarn 版本。
     pub fn recommend(&self, node_version: &str) -> ToolchainRecommendation {
         let npm = self
             .npm_compat
             .iter()
             .find(|e| e.node_range.matches(node_version))
-            .map(|_| {
-                // 在兼容区间内返回一个合理版本
-                match node_version {
-                    v if v.starts_with("22.") => "10.8.2".to_string(),
-                    v if v.starts_with("20.") => "10.8.2".to_string(),
-                    v if v.starts_with("18.") => "9.8.1".to_string(),
-                    v if v.starts_with("16.") => "8.19.4".to_string(),
-                    _ => "latest".to_string(),
-                }
+            .map(|_| match node_version {
+                v if v.starts_with("22.") => "10.8.2".to_string(),
+                v if v.starts_with("20.") => "10.8.2".to_string(),
+                v if v.starts_with("18.") => "9.8.1".to_string(),
+                v if v.starts_with("16.") => "8.19.4".to_string(),
+                _ => "latest".to_string(),
             });
 
         let pnpm = self
@@ -258,7 +209,6 @@ impl NodeToolchainMatrix {
         }
     }
 
-    /// 对照推荐值检查已安装的工具链版本。
     pub fn check_status(
         &self,
         node_version: &str,
@@ -269,7 +219,6 @@ impl NodeToolchainMatrix {
         let rec = self.recommend(node_version);
         let mut mismatches = Vec::new();
 
-        // 检查 npm
         if let Some(actual) = npm_version {
             if let Some(ref expected) = rec.npm {
                 if actual != expected.as_str() {
@@ -287,7 +236,6 @@ impl NodeToolchainMatrix {
             }
         }
 
-        // 检查 pnpm
         if let Some(actual) = pnpm_version {
             let compatible = self
                 .pnpm_compat
@@ -304,7 +252,6 @@ impl NodeToolchainMatrix {
             }
         }
 
-        // 检查 yarn
         if let Some(actual) = yarn_version {
             let compatible = self
                 .yarn_compat
@@ -334,15 +281,9 @@ impl NodeToolchainMatrix {
     }
 }
 
-// ── 工具链版本检测 ──
-
 use std::process::Stdio;
 use tokio::process::Command;
 
-/// 通过运行 CLI 命令检测已安装的工具链版本。
-///
-/// 会依次执行 `node --version`、`npm --version` 等命令；命令缺失或执行失败
-/// 时对应字段为 `None`，不会返回错误。
 pub async fn detect_toolchain_versions() -> ToolchainStatus {
     let node_ver = run_and_parse(&["node", "--version"]).await;
     let npm_ver = run_and_parse(&["npm", "--version"]).await;
@@ -435,12 +376,7 @@ mod tests {
     #[test]
     fn test_check_status_mismatch() {
         let matrix = NodeToolchainMatrix::builtin();
-        let status = matrix.check_status(
-            "22.14.0",
-            Some("9.8.1"), // Node 22 上使用 npm 9 → 不一致
-            None,
-            None,
-        );
+        let status = matrix.check_status("22.14.0", Some("9.8.1"), None, None);
         assert_eq!(status.mismatches.len(), 1);
         assert_eq!(status.mismatches[0].tool, "npm");
     }

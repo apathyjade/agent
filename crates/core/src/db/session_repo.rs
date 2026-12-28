@@ -1,8 +1,3 @@
-//! 会话相关的数据库操作：会话、消息、会话摘要、系统提示词与设置。
-//!
-//! 与其他仓储文件一样，这里的方法都是 `impl Database` 的固有方法，
-//! 调用方统一通过 [`Database`] 使用，无需感知文件拆分。
-
 use rusqlite::{params, OptionalExtension};
 
 use crate::db::models::{
@@ -12,7 +7,6 @@ use crate::db::repository::Database;
 use crate::error::Result;
 
 impl Database {
-    /// 插入一个会话，字段按传入值原样写入。
     pub fn create_session(&self, sess: &Session) -> Result<()> {
         self.conn.execute(
             "INSERT INTO sessions (id, title, model_id, system_prompt, persona_id, config, title_source, archived, created_at, updated_at, mode, project_id, provider, parent_session_id, agent_id, kind, task_mode, subagent_brief, base_branch, base_commit, branch, worktree_path)
@@ -22,11 +16,6 @@ impl Database {
         Ok(())
     }
 
-    /// 为子代理创建一个子会话并落库；返回从数据库读回的行。
-    ///
-    /// 子会话 `kind = "subagent"`，继承父会话的 `project_id`，
-    /// `provider` 与 `model_id` 由调用方按解析后的 agent 配置传入；
-    /// `brief` 是任务简报表的 JSON 文本。
     pub fn create_subagent_session(
         &self,
         parent_session_id: &str,
@@ -38,7 +27,6 @@ impl Database {
     ) -> Result<Session> {
         let parent = self.get_session(parent_session_id)?;
         let project_id = parent.as_ref().and_then(|item| item.project_id.clone());
-        // 子会话共享父会话的分支与 worktree，不另建分支。
         let base_branch = parent.as_ref().and_then(|item| item.base_branch.clone());
         let base_commit = parent.as_ref().and_then(|item| item.base_commit.clone());
         let branch = parent.as_ref().and_then(|item| item.branch.clone());
@@ -73,7 +61,6 @@ impl Database {
             .ok_or_else(|| crate::error::AppError::Database(rusqlite::Error::QueryReturnedNoRows))
     }
 
-    /// 按父会话 id 列出子会话，按创建时间升序。
     pub fn child_sessions(&self, parent_session_id: &str) -> Result<Vec<Session>> {
         let mut stmt = self.conn.prepare(
             "SELECT id, title, model_id, system_prompt, persona_id, config, title_source, archived, created_at, updated_at, mode, project_id, provider, parent_session_id, agent_id, kind, task_mode, subagent_brief, base_branch, base_commit, branch, worktree_path FROM sessions WHERE parent_session_id = ?1 ORDER BY created_at ASC",
@@ -109,7 +96,6 @@ impl Database {
         Ok(sessions)
     }
 
-    /// 列出全部会话（含已归档），按 `updated_at` 倒序。
     pub fn list_sessions(&self) -> Result<Vec<Session>> {
         let mut stmt = self.conn.prepare(
             "SELECT id, title, model_id, system_prompt, persona_id, config, title_source, archived, created_at, updated_at, mode, project_id, provider, parent_session_id, agent_id, kind, task_mode, subagent_brief, base_branch, base_commit, branch, worktree_path FROM sessions ORDER BY updated_at DESC",
@@ -145,7 +131,6 @@ impl Database {
         Ok(sessions)
     }
 
-    /// 按 id 取会话；不存在返回 `None`。
     pub fn get_session(&self, id: &str) -> Result<Option<Session>> {
         let mut stmt = self.conn.prepare(
             "SELECT id, title, model_id, system_prompt, persona_id, config, title_source, archived, created_at, updated_at, mode, project_id, provider, parent_session_id, agent_id, kind, task_mode, subagent_brief, base_branch, base_commit, branch, worktree_path FROM sessions WHERE id = ?1",
@@ -181,9 +166,6 @@ impl Database {
         Ok(sess)
     }
 
-    /// 删除会话及其消息、摘要和请求上下文设置（`request_ctx:<id>`）。
-    ///
-    /// 四条 DELETE 语句**没有包在事务中**：极端失败情况下可能只删掉一部分。
     pub fn delete_session(&self, id: &str) -> Result<()> {
         self.conn.execute(
             "DELETE FROM session_turn_logs WHERE session_id = ?1",
@@ -208,7 +190,6 @@ impl Database {
         Ok(())
     }
 
-    /// 更新标题，并把 `updated_at` 刷新为当前时间。
     pub fn update_session_title(&self, id: &str, title: &str) -> Result<()> {
         self.conn.execute(
             "UPDATE sessions SET title = ?1, updated_at = datetime('now') WHERE id = ?2",
@@ -217,7 +198,6 @@ impl Database {
         Ok(())
     }
 
-    /// 更新使用的 provider 与模型 id，并把 `updated_at` 刷新为当前时间。
     pub fn update_session_model(&self, id: &str, provider: &str, model_id: &str) -> Result<()> {
         self.conn.execute(
             "UPDATE sessions SET provider = ?1, model_id = ?2, updated_at = datetime('now') WHERE id = ?3",
@@ -226,7 +206,6 @@ impl Database {
         Ok(())
     }
 
-    /// 更新会话级系统提示词，并把 `updated_at` 刷新为当前时间。
     pub fn update_session_system_prompt(&self, id: &str, system_prompt: &str) -> Result<()> {
         self.conn.execute(
             "UPDATE sessions SET system_prompt = ?1, updated_at = datetime('now') WHERE id = ?2",
@@ -235,7 +214,6 @@ impl Database {
         Ok(())
     }
 
-    /// 更新会话配置 JSON 字符串，并把 `updated_at` 刷新为当前时间。
     pub fn update_session_config(&self, id: &str, config: &str) -> Result<()> {
         self.conn.execute(
             "UPDATE sessions SET config = ?1, updated_at = datetime('now') WHERE id = ?2",
@@ -244,7 +222,6 @@ impl Database {
         Ok(())
     }
 
-    /// 覆盖子代理会话保存的任务简报 JSON；传 `None` 表示清空。
     pub fn update_subagent_brief(&self, id: &str, brief: Option<&str>) -> Result<()> {
         self.conn.execute(
             "UPDATE sessions SET subagent_brief = ?2 WHERE id = ?1",
@@ -253,7 +230,6 @@ impl Database {
         Ok(())
     }
 
-    /// 写入会话的 Git 绑定字段，并把 `updated_at` 刷新为当前时间。
     pub fn set_session_git_binding(
         &self,
         id: &str,
@@ -269,7 +245,6 @@ impl Database {
         Ok(())
     }
 
-    /// 更新会话任务模式（`auto` / `todo` / `dag`），不刷新 `updated_at`。
     pub fn update_session_task_mode(&self, id: &str, mode: &str) -> Result<()> {
         self.conn.execute(
             "UPDATE sessions SET task_mode = ?1 WHERE id = ?2",
@@ -278,7 +253,6 @@ impl Database {
         Ok(())
     }
 
-    /// 写入（或覆盖）会话当前任务表示；同一会话只保留一行。
     pub fn upsert_session_task_state(&self, state: &SessionTaskState) -> Result<()> {
         self.conn.execute(
             "INSERT INTO session_task_state (session_id, mode, payload, updated_at)
@@ -297,7 +271,6 @@ impl Database {
         Ok(())
     }
 
-    /// 读取会话当前任务表示；没有写过时返回 `None`。
     pub fn load_session_task_state(&self, session_id: &str) -> Result<Option<SessionTaskState>> {
         let state = self
             .conn
@@ -317,7 +290,6 @@ impl Database {
         Ok(state)
     }
 
-    /// 清空会话的全部消息，并把会话的 `updated_at` 刷新为当前时间。
     pub fn clear_messages(&self, session_id: &str) -> Result<()> {
         self.conn.execute(
             "DELETE FROM messages WHERE session_id = ?1",
@@ -330,9 +302,6 @@ impl Database {
         Ok(())
     }
 
-    // ── 会话摘要 CRUD ──
-
-    /// 插入一条会话摘要；不校验起止消息 id 是否真实存在。
     pub fn insert_summary(&self, summary: &SessionSummary) -> Result<()> {
         self.conn.execute(
             "INSERT INTO session_summaries (id, session_id, message_start_id, message_end_id, summary, key_points, original_token_count, summary_token_count, model_used, created_at)
@@ -342,7 +311,6 @@ impl Database {
         Ok(())
     }
 
-    /// 取会话的全部摘要，按 `created_at` 升序（即时间线顺序）。
     pub fn get_session_summaries(&self, session_id: &str) -> Result<Vec<SessionSummary>> {
         let mut stmt = self.conn.prepare(
             "SELECT id, session_id, message_start_id, message_end_id, summary, key_points, original_token_count, summary_token_count, model_used, created_at
@@ -367,7 +335,6 @@ impl Database {
         Ok(summaries)
     }
 
-    /// 取最近一条摘要覆盖到的最后一条消息 id；没有任何摘要时返回 `None`。
     pub fn get_latest_summary_end_id(&self, session_id: &str) -> Result<Option<String>> {
         let mut stmt = self.conn.prepare(
             "SELECT message_end_id FROM session_summaries WHERE session_id = ?1 ORDER BY created_at DESC LIMIT 1",
@@ -378,7 +345,6 @@ impl Database {
         Ok(id)
     }
 
-    /// 找出可归档的会话 id：未归档且 `updated_at` 早于 N 天前。仅查询，不执行归档。
     pub fn list_archivable_sessions(&self, archive_after_days: u32) -> Result<Vec<String>> {
         let mut stmt = self.conn.prepare(
             "SELECT id FROM sessions WHERE archived = 0 AND updated_at < datetime('now', ?1)",
@@ -390,7 +356,6 @@ impl Database {
         Ok(ids)
     }
 
-    /// 设置归档标记；不刷新 `updated_at`。
     pub fn set_session_archived(&self, id: &str, archived: bool) -> Result<()> {
         self.conn.execute(
             "UPDATE sessions SET archived = ?1 WHERE id = ?2",
@@ -399,7 +364,6 @@ impl Database {
         Ok(())
     }
 
-    /// 同时更新标题与标题来源（`title_source`），并刷新 `updated_at`。
     pub fn update_session_title_with_source(
         &self,
         id: &str,
@@ -413,9 +377,6 @@ impl Database {
         Ok(())
     }
 
-    /// 插入一条消息，并把所属会话的 `updated_at` 刷新为当前时间。
-    ///
-    /// 两条语句未包事务；且外键关闭，会话不存在时消息仍可能插入成功。
     pub fn insert_message(&self, msg: &Message) -> Result<()> {
         self.conn.execute(
             "INSERT INTO messages (id, session_id, role, content, tool_calls, tool_call_id, tool_name, tokens, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
@@ -428,7 +389,6 @@ impl Database {
         Ok(())
     }
 
-    /// 取会话的全部消息，按 `created_at` 升序；时间戳相同的消息相对顺序由 SQLite 决定。
     pub fn get_messages(&self, session_id: &str) -> Result<Vec<Message>> {
         let mut stmt = self.conn.prepare(
             "SELECT id, session_id, role, content, tool_calls, tool_call_id, tool_name, tokens, created_at FROM messages WHERE session_id = ?1 ORDER BY created_at ASC",
@@ -451,13 +411,11 @@ impl Database {
         Ok(messages)
     }
 
-    /// 写入或覆盖一个键值设置（upsert）。
     pub fn set_setting(&self, key: &str, value: &str) -> Result<()> {
         self.conn.execute("INSERT INTO settings (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = ?2", params![key, value])?;
         Ok(())
     }
 
-    /// 读取设置；键不存在返回 `None`。
     pub fn get_setting(&self, key: &str) -> Result<Option<String>> {
         let mut stmt = self
             .conn
@@ -466,7 +424,6 @@ impl Database {
         Ok(value)
     }
 
-    /// 读取全部设置，**无序**：调用方不应依赖返回顺序。
     pub fn get_all_settings(&self) -> Result<Vec<Setting>> {
         let mut stmt = self.conn.prepare("SELECT key, value FROM settings")?;
         let settings = stmt
@@ -480,7 +437,6 @@ impl Database {
         Ok(settings)
     }
 
-    /// 插入系统提示词。若 `is_default` 为真，先清空其他默认标记；两条语句未包事务。
     pub fn create_system_prompt(&self, prompt: &SystemPrompt) -> Result<()> {
         if prompt.is_default {
             self.conn
@@ -493,7 +449,6 @@ impl Database {
         Ok(())
     }
 
-    /// 列出全部提示词，按 `created_at` 倒序。
     pub fn list_system_prompts(&self) -> Result<Vec<SystemPrompt>> {
         let mut stmt = self.conn.prepare("SELECT id, name, content, is_default, created_at FROM system_prompts ORDER BY created_at DESC")?;
         let prompts = stmt
@@ -510,7 +465,6 @@ impl Database {
         Ok(prompts)
     }
 
-    /// 按 id 取提示词；不存在返回 `None`。
     pub fn get_system_prompt(&self, id: &str) -> Result<Option<SystemPrompt>> {
         let mut stmt = self.conn.prepare(
             "SELECT id, name, content, is_default, created_at FROM system_prompts WHERE id = ?1",
@@ -529,16 +483,12 @@ impl Database {
         Ok(prompt)
     }
 
-    /// 删除提示词；不存在时静默成功。
     pub fn delete_system_prompt(&self, id: &str) -> Result<()> {
         self.conn
             .execute("DELETE FROM system_prompts WHERE id = ?1", params![id])?;
         Ok(())
     }
 
-    /// 把指定提示词设为唯一默认（先清空所有默认标记）。
-    ///
-    /// id 不存在时不会留下任何默认项，也不报错。
     pub fn set_default_system_prompt(&self, id: &str) -> Result<()> {
         self.conn
             .execute("UPDATE system_prompts SET is_default = 0", [])?;
@@ -549,7 +499,6 @@ impl Database {
         Ok(())
     }
 
-    /// 取默认提示词；没有默认项时返回 `None`。
     pub fn get_default_system_prompt(&self) -> Result<Option<SystemPrompt>> {
         let mut stmt = self.conn.prepare("SELECT id, name, content, is_default, created_at FROM system_prompts WHERE is_default = 1 LIMIT 1")?;
         let prompt = stmt

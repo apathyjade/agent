@@ -1,12 +1,5 @@
 import { memo, useState } from 'react';
-import {
-  CheckCircle2,
-  ChevronDown,
-  ChevronRight,
-  FileText,
-  Loader2,
-  XCircle,
-} from 'lucide-react';
+import { CheckCircle2, ChevronDown, ChevronRight, FileText, Loader2, XCircle } from 'lucide-react';
 import { MessageBubble, ToolCallCard } from './MessageBubble';
 import { SubagentCard } from './SubagentCard';
 import { ToolGroupCard } from './ToolGroupCard';
@@ -53,9 +46,7 @@ function hasFailure(items: TurnActivityItem[]): boolean {
     if (item.kind === 'tool-group') return item.status === 'failed';
     if (item.kind === 'tool') {
       return (
-        item.status === 'failed' ||
-        item.status === 'rejected' ||
-        item.status === 'policy_denied'
+        item.status === 'failed' || item.status === 'rejected' || item.status === 'policy_denied'
       );
     }
     if (item.kind === 'subagent') return item.status === 'failed';
@@ -63,7 +54,6 @@ function hasFailure(items: TurnActivityItem[]): boolean {
   });
 }
 
-/** 汇总本轮步骤数、工具计数（按工具名首次出现顺序）与子代理数。 */
 function summarize(items: TurnActivityItem[]): { steps: number; text: string } {
   let steps = 0;
   let subagents = 0;
@@ -88,7 +78,6 @@ function summarize(items: TurnActivityItem[]): { steps: number; text: string } {
   return { steps, text: parts.join(' · ') };
 }
 
-/** 单轮活动聚合区：折叠展示摘要，展开按顺序渲染消息、工具组、子代理与摘要。 */
 export function TurnActivity({
   items,
   active = false,
@@ -116,9 +105,7 @@ export function TurnActivity({
           <CheckCircle2 size={13} className="text-green-500" />
         )}
         <span className="font-medium text-gray-600 dark:text-gray-300">{label}</span>
-        <span className="truncate text-[11px] text-gray-400 dark:text-gray-500">
-          {summaryText}
-        </span>
+        <span className="truncate text-[11px] text-gray-400 dark:text-gray-500">{summaryText}</span>
         <span className="ml-auto flex flex-shrink-0 items-center gap-1 text-gray-400">
           <span className="text-[11px]">{expanded ? '收起' : '展开'}</span>
           {expanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}

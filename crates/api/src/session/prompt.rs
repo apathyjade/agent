@@ -1,30 +1,17 @@
-//! 提示词、模型与上下文装配（回合准备）。
-
 use super::*;
 
-// ── 共享的回合准备 ────────────────────────────────────────────────────────
-
-/// 流式与非流式两个入口运行一个回合所需的全部输入。
-///
-/// 只构造一次，才能保证模型解析与提示词组装在两条路径上完全一致。
 pub(crate) struct PreparedTurn {
     pub session: DbSession,
     pub tools_enabled: bool,
     pub allowed_tools: Option<Vec<String>>,
-    /// 本轮工作区根目录（文件工具与 shell 的相对路径基准）；`None` 为进程 CWD。
     pub workspace: Option<std::path::PathBuf>,
     pub model_id: String,
-    /// 组装好的 fast 路径消息（system/persona/task_protocol/memory/history）。
     pub fast_messages: Vec<Message>,
-    /// 原始用户输入，planner 需要它作为目标。
     pub user_content: String,
-    /// 本回合的日志 id（由 `prepare_turn` 创建或复用）。
     pub turn_id: String,
-    /// 本回合开始时的提示词快照；热加载不影响已开始的回合。
     pub prompt_catalog: Arc<agent_core::prompts::PromptCatalog>,
 }
 
-/// 记录一条回合日志；`turn_id` 缺失时静默跳过。
 pub(crate) fn log_turn(
     state: &AppState,
     turn_id: Option<&str>,
@@ -42,7 +29,6 @@ pub(crate) fn log_turn(
     }
 }
 
-/// 按字符数截断长文本（工具入参与结果落日志时使用）。
 pub(crate) fn clip_text(text: &str, limit: usize) -> String {
     if text.chars().count() <= limit {
         return text.to_string();
@@ -52,9 +38,6 @@ pub(crate) fn clip_text(text: &str, limit: usize) -> String {
     out
 }
 
-/// 解析一个普通回合：把用户消息落库并组装提示词。
-///
-/// 任务方式由模型在回合中通过 `todo_write` / `plan_dag` 自行选择。
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn prepare_turn(
     state: &AppState,
@@ -65,7 +48,6 @@ pub(crate) async fn prepare_turn(
     turn_id: Option<&str>,
     emit_log: bool,
 ) -> Result<PreparedTurn> {
-    // 拆解阶段可能已经落库本条用户消息；发送时复用，不再重复插入。
     let existing_user_message = turn_id.and_then(|id| state.turn_logs.user_message_for_turn(id));
     let inputs =
         load_turn_inputs(state, session_id, content, existing_user_message.as_deref()).await?;
@@ -81,7 +63,6 @@ pub(crate) async fn prepare_turn(
     .await
 }
 
-/// [`prepare_turn`] 的主体：输入已就位，是否落过用户消息由调用方决定。
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn prepare_turn_with_inputs(
     state: &AppState,
@@ -94,19 +75,16 @@ pub(crate) async fn prepare_turn_with_inputs(
 ) -> Result<PreparedTurn> {
     let session_id = inputs.session.id.clone();
     let session_id = session_id.as_str();
-    // 回合开始即建缓冲；已有同 id 缓冲时直接复用。
     let turn_id = state
         .turn_logs
         .begin(session_id, turn_id, content, emit_log);
 
     let is_subagent = inputs.session.kind == "subagent";
     let prompt_catalog = state.prompt_catalog();
-    // 偏好角色与工具上限都优先在运行时 agent 目录里解析（Markdown 定义）。
     let agent_catalog = state.agents.read().ok().map(|guard| Arc::clone(&guard));
     let session_system_prompt =
         resolve_system_prompt(agent_catalog.as_deref(), &prompt_catalog, &inputs.session);
 
-    // 子代理回合按 agent 定义解析模型与简报来源；未知 agent 直接失败关闭。
     let subagent_setup = if is_subagent {
         Some(resolve_subagent_setup(
             agent_catalog.as_deref(),
@@ -120,7 +98,6 @@ pub(crate) async fn prepare_turn_with_inputs(
         .and_then(|setup| setup.model_id.as_deref());
     let brief_source = subagent_setup.as_ref().map(|setup| setup.brief_source);
 
-    // 子代理按 agent 定义声明的技能渲染附录并拼接到系统提示词。
     let workspace = resolve_workspace(state, &inputs.session).await;
     let project_path = workspace.as_ref().and_then(|path| path.to_str());
     let rendered_skills = match subagent_setup.as_ref().map(|setup| setup.skills.as_slice()) {
@@ -133,7 +110,6 @@ pub(crate) async fn prepare_turn_with_inputs(
     let session_system_prompt =
         append_skill_appendix(&session_system_prompt, rendered_skills.as_deref());
 
-    // 子代理不解析人设：提示词只来自 agent 定义与任务协议。
     let (persona_block, persona_model, persona_name) = if is_subagent {
         (None, None, None)
     } else {
@@ -229,16 +205,11 @@ pub(crate) async fn prepare_turn_with_inputs(
     })
 }
 
-/// 一个回合的原始输入：会话与历史消息。
 pub(crate) struct TurnInputs {
     pub session: DbSession,
     pub messages: Vec<DbMessage>,
 }
 
-/// 读出会话与完整消息列表，并把本轮用户消息先落库。
-///
-/// 必须先写后读：`messages` 里要包含本轮用户输入，fast 与 deep 两条路径都
-/// 直接复用这份列表。
 pub(crate) async fn load_turn_inputs(
     state: &AppState,
     session_id: &str,
@@ -257,7 +228,6 @@ pub(crate) async fn load_turn_inputs(
         ));
     }
 
-    // 拆解已落库时复用原消息；记录不可信（查不到）才回退插入，避免重复。
     let existing = existing_user_message_id.and_then(|id| {
         db.get_messages(session_id)
             .ok()
@@ -273,7 +243,6 @@ pub(crate) async fn load_turn_inputs(
     Ok(TurnInputs { session, messages })
 }
 
-/// 会话系统提示词；子代理优先用 agent 定义，其余回退会话配置与内置默认值。
 pub(crate) fn resolve_system_prompt(
     agents: Option<&AgentCatalog>,
     catalog: &agent_core::prompts::PromptCatalog,
@@ -299,10 +268,6 @@ pub(crate) fn resolve_system_prompt(
         })
 }
 
-/// 解析本轮生效的人设。
-///
-/// 返回 `(人设提示词块, 人设指定的模型名, 人设名称)`；未命中人设时三者都是 `None`。
-/// `active_persona_id` 优先于会话绑定的人设。
 pub(crate) async fn resolve_persona_context(
     state: &AppState,
     session: &DbSession,
@@ -331,19 +296,13 @@ pub(crate) async fn resolve_persona_context(
     )
 }
 
-/// 子代理回合按 agent 定义解析的执行参数。
 pub(crate) struct SubagentSetup {
-    /// agent 定义声明的模型；缺失时回落到会话/人设。
     pub(crate) model_id: Option<String>,
-    /// agent 定义声明的回合上限。
     pub(crate) max_iterations: Option<usize>,
-    /// agent 定义声明的技能选择器。
     pub(crate) skills: Vec<String>,
-    /// `brief`（会话保存了简报）或 `prompt_fallback`（回退为当轮内容）。
     pub(crate) brief_source: &'static str,
 }
 
-/// 解析子代理回合的 agent 定义与简报；未知 agent 直接失败关闭。
 pub(crate) fn resolve_subagent_setup(
     catalog: Option<&AgentCatalog>,
     session: &DbSession,
@@ -361,7 +320,6 @@ pub(crate) fn resolve_subagent_setup(
         .map(|agent| agent.def.clone())
         .ok_or_else(|| AppError::Execution(format!("unknown subagent '{agent_id}'")))?;
 
-    // 简报缺失或损坏时回退为当轮内容，不阻断执行。
     let brief = session.subagent_brief.as_deref().and_then(|raw| {
         match serde_json::from_str::<SubagentBrief>(raw) {
             Ok(brief) => Some(brief),
@@ -386,7 +344,6 @@ pub(crate) fn resolve_subagent_setup(
     })
 }
 
-/// 把技能附录拼接到系统提示词末尾；无附录时原样返回。
 pub(crate) fn append_skill_appendix(system_prompt: &str, appendix: Option<&str>) -> String {
     match appendix {
         Some(appendix) => format!("{system_prompt}\n\n{appendix}"),
@@ -394,9 +351,6 @@ pub(crate) fn append_skill_appendix(system_prompt: &str, appendix: Option<&str>)
     }
 }
 
-/// 模型优先级：子代理定义 > 人设 > 会话，跳过未注册的候选。
-///
-/// 返回最终模型 id 与被跳过的候选列表（由调用方记日志）。
 pub(crate) async fn resolve_turn_model(
     state: &AppState,
     session: &DbSession,
@@ -483,7 +437,6 @@ pub(crate) async fn resolve_turn_model(
     };
     drop(config);
 
-    // 用正确的 provider 覆盖注册表里同名裸键，避免跨 provider 同名歧义。
     if let Some(target) = target {
         let mut registry = state.providers.lock().await;
         if let Err(error) = registry.get_or_build(&target) {
@@ -494,7 +447,6 @@ pub(crate) async fn resolve_turn_model(
     (model_id, skipped)
 }
 
-/// 把被跳过的模型同时写进服务端日志与前端执行日志。
 pub(crate) fn report_skipped_models(state: &AppState, skipped_models: &[String]) {
     for skipped in skipped_models {
         log::warn!(
@@ -510,14 +462,10 @@ pub(crate) fn report_skipped_models(state: &AppState, skipped_models: &[String])
     }
 }
 
-/// 本轮工作区根目录，优先级：会话所属项目的 `projects.path` → 全局 `default_workspace` → 兜底目录。
-///
-/// 目录不存在时记录告警并返回 `None`（退回进程 CWD），不让整轮失败。
 pub(crate) async fn resolve_workspace(
     state: &AppState,
     session: &DbSession,
 ) -> Option<std::path::PathBuf> {
-    // 0) 会话已绑定 worktree 且目录存在：工具直接落在独立 worktree。
     if let Some(worktree) = session.worktree_path.as_deref() {
         let path = std::path::PathBuf::from(worktree);
         if path.is_dir() {
@@ -525,7 +473,6 @@ pub(crate) async fn resolve_workspace(
         }
     }
 
-    // 1) 会话所属项目的路径：项目即项目空间。
     if let Some(project_id) = session.project_id.as_deref() {
         let project = state.db.lock().await.get_project(project_id).ok().flatten();
         if let Some(project) = project {
@@ -541,7 +488,6 @@ pub(crate) async fn resolve_workspace(
         }
     }
 
-    // 2) 无项目的会话：全局 default_workspace；3) 兜底目录。
     let candidate = state
         .db
         .lock()
@@ -565,8 +511,6 @@ pub(crate) async fn resolve_workspace(
     }
 }
 
-/// 会话配置里的工具勾选列表；`config` 缺失或结构不对时返回 `None`（不限制，
-/// 所有工具按运行时规则决定是否确认）。
 pub(crate) fn session_enabled_tools(session: &DbSession) -> Option<Vec<String>> {
     session.config.as_ref().and_then(|c| {
         serde_json::from_str::<serde_json::Value>(c)
@@ -576,7 +520,6 @@ pub(crate) fn session_enabled_tools(session: &DbSession) -> Option<Vec<String>> 
     })
 }
 
-/// 把工具上限与允许集取交集；上限为 `None` 时允许集就是新上限。
 pub(crate) fn intersect_ceiling(
     ceiling: Option<Vec<String>>,
     allowed: &[String],
@@ -597,10 +540,6 @@ pub(crate) fn intersect_ceiling(
     }
 }
 
-/// 工具勾选列表：`会话勾选`，子会话再与 agent 定义收窄取交集；
-/// 仅决定哪些工具免确认，未勾选的工具仍可用，执行前需用户确认。
-///
-/// 子会话的 `agent.tools` 是硬边界，只能收紧不能放宽。
 pub(crate) fn resolve_allowed_tools(
     session: &DbSession,
     catalog: Option<&AgentCatalog>,
@@ -622,10 +561,6 @@ pub(crate) fn resolve_allowed_tools(
     ceiling
 }
 
-/// 子代理工具循环上限：harness 单段预算与 agent 声明取较小值。
-///
-/// agent 声明缺失时沿用 harness 预算；声明为 0 时按 1 处理，
-/// 避免工具循环立刻空转结束。
 pub(crate) fn subagent_turn_budget(
     per_segment_turns: usize,
     session: &DbSession,
@@ -642,9 +577,6 @@ pub(crate) fn subagent_turn_budget(
     }
 }
 
-/// 本轮记忆上下文；召回失败或超时静默降级为「无记忆」。
-///
-/// 每轮必调，不做缓存或节流；超时上限 [`crate::memory::MEMORY_RECALL_TIMEOUT_SECS`]。
 pub(crate) async fn load_memory_prompt(
     state: &AppState,
     content: &str,
@@ -675,13 +607,8 @@ pub(crate) async fn load_memory_prompt(
     }
 }
 
-/// 长消息阈值：超过该字符数的用户输入被视为「复杂」，注入推理脚手架。
 pub(crate) const FAST_SCAFFOLD_MIN_CHARS: usize = 800;
 
-/// 轻量推理脚手架：长消息时给 fast 路径补一句内部梳理提示。
-///
-/// 只在用户输入偏长时注入，避免给短消闲聊加负担。脚手架要求内部推理、
-/// 不输出，尽量减少额外 token。
 pub(crate) fn fast_reasoning_scaffold(
     catalog: &agent_core::prompts::PromptCatalog,
     content: &str,
@@ -696,7 +623,6 @@ pub(crate) fn fast_reasoning_scaffold(
     )
 }
 
-/// 组装 fast 路径消息：系统提示词、人设、推理脚手架、记忆、历史。
 pub(crate) fn assemble_fast_messages(
     system_prompt: &str,
     persona: Option<&str>,
@@ -723,7 +649,6 @@ pub(crate) fn assemble_fast_messages(
     fast_messages
 }
 
-/// 模型配置了上下文窗口时压缩历史；未配置则原样返回。
 pub(crate) async fn compress_context_if_needed(
     state: &AppState,
     session_id: &str,
@@ -754,9 +679,6 @@ pub(crate) async fn compress_context_if_needed(
     )
 }
 
-// ── 模型解析 ──────────────────────────────────────────────────────────────
-
-/// 纯函数：按 `override > persona > session > default` 取第一个非空候选。
 pub(crate) fn resolve_model_ref(
     model_override: Option<&crate::config::ModelRef>,
     persona: Option<&crate::config::ModelRef>,
@@ -766,7 +688,6 @@ pub(crate) fn resolve_model_ref(
     model_override.or(persona).or(session).or(default).cloned()
 }
 
-/// 用 provider 凭证 + 模型名构造瞬态 [`ModelConfig`]，供注册表惰性构建。
 pub(crate) fn build_model_config(
     provider: &crate::config::ProviderConfig,
     model_id: &str,
@@ -797,10 +718,6 @@ pub(crate) fn build_model_config(
     }
 }
 
-/// 本回合可启动的子代理与运行级权限。
-///
-/// 子会话不再向下派生子代理，避免无界递归；主会话暴露按 mode 过滤后的
-/// 可见项。
 pub(crate) fn subagent_run_config(
     state: &AppState,
     turn: &PreparedTurn,
@@ -831,7 +748,6 @@ pub(crate) fn subagent_run_config(
     (agents, policy)
 }
 
-/// 按任务模式装配条目；执行器只在注入时提供。
 pub(crate) fn build_task_tool_entries(
     mode: TaskMode,
     turn_state: Arc<agent_engine::tools::task::TaskTurn>,
@@ -873,10 +789,6 @@ pub(crate) fn build_task_tool_entries(
     (!extras.is_empty()).then_some(extras)
 }
 
-/// 本回合的任务工具条目：按任务模式注入 `todo_write` / `plan_dag`。
-///
-/// 同一回合的两种工具共享同一个 `TaskTurn` 以执行首次调用锁定；DAG 执行器
-/// 以当前回合上下文快照构造，节点在隔离的静默回合中运行。
 pub(crate) fn task_tool_entries(
     state: &AppState,
     turn: &PreparedTurn,
@@ -884,7 +796,6 @@ pub(crate) fn task_tool_entries(
     total_turns: usize,
 ) -> Option<Vec<agent_engine::tools::convert::ToolEntry>> {
     let mode = TaskMode::parse(&turn.session.task_mode).unwrap_or_default();
-    // 子会话不再向下编排；工具关闭时不注入任何任务工具。
     if turn.session.kind == "subagent" || !turn.tools_enabled {
         return None;
     }
@@ -918,7 +829,6 @@ pub(crate) fn task_tool_entries(
         max_iterations,
         total_turns,
     };
-    // 两种任务共用节点执行器，各自注入自己的调度执行器。
     let node_executor = Arc::new(crate::dag_runner::HarnessNodeExecutor::new(context.clone()));
     let dag_executor = matches!(mode, TaskMode::Auto | TaskMode::Dag).then(|| {
         Arc::new(crate::dag_runner::HarnessDagRunner::new(
@@ -944,7 +854,6 @@ pub(crate) fn task_tool_entries(
     )
 }
 
-/// 读取会话当前待办载荷中未完成的事项；读取或解析失败时返回空列表。
 pub(crate) async fn pending_todos(state: &AppState, session_id: &str) -> Vec<String> {
     let db = state.db.lock().await;
     match db.load_session_task_state(session_id) {
@@ -953,10 +862,6 @@ pub(crate) async fn pending_todos(state: &AppState, session_id: &str) -> Vec<Str
     }
 }
 
-/// 按回合配置构造工具循环，并返回实际生效的单段回合上限。
-///
-/// 流式/非流式与各段共用同一组 builder 参数；实际生效上限供段结束计费使用，
-/// 避免子代理被 agent 声明进一步收紧时 harness 仍按请求值记账。
 pub(crate) fn build_tool_loop(
     state: &AppState,
     turn: &PreparedTurn,
@@ -964,14 +869,12 @@ pub(crate) fn build_tool_loop(
     total_turns: usize,
 ) -> (ToolLoop, usize) {
     let (subagent_agents, agent_policy) = subagent_run_config(state, turn);
-    // 子代理还要受 agent 声明（steps）约束；主会话不变。
     let per_segment_turns = if turn.session.kind == "subagent" {
         let catalog = state.agents.read().ok().map(|guard| Arc::clone(&guard));
         subagent_turn_budget(per_segment_turns, &turn.session, catalog.as_deref())
     } else {
         per_segment_turns
     };
-    // 单段回合上限至少 1，避免预算为 0 时工具循环立刻无效结束。
     let max_turns = per_segment_turns.clamp(1, 100);
     let loop_ = ToolLoop::new(state.providers.clone(), state.tools.clone())
         .with_workspace(turn.workspace.clone())
@@ -990,7 +893,6 @@ pub(crate) fn build_tool_loop(
     (loop_, max_turns)
 }
 
-/// 读取当前预算：锁内复制纯值后立即释放配置锁。
 pub(crate) async fn harness_budget(state: &AppState) -> HarnessBudget {
     let config = state.config.lock().await;
     config.harness.to_budget()

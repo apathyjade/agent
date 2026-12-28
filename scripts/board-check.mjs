@@ -1,9 +1,3 @@
-// 任务看板校验：一任务一文件（docs/tasks/items/*.md）+ Obsidian Bases 视图。
-// 用法：node scripts/board-check.mjs [--fix-progress]
-//
-// 约定：vault 根 = 仓库的 docs/，因此 req 写 [[prd/<slug>]] 能同时被 Obsidian 与脚本解析。
-// 退出码：有 error 时为 1；warning 不影响退出码。
-
 import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { dirname, join, resolve } from 'node:path';
@@ -11,12 +5,9 @@ import { dirname, join, resolve } from 'node:path';
 export const STATUSES = ['待办', '进行中', '待验收', '已完成', '已归档'];
 export const TASK_TYPE = 'task';
 
-// 阶段门：进入执行/验收必须有 change，进入验收/完成必须有 verified（提交 sha）。
 const NEEDS_CHANGE = ['进行中', '待验收'];
 const NEEDS_VERIFIED = ['待验收', '已完成'];
 const VERIFIED_RE = /^[0-9a-f]{7,40}$/i;
-
-// ── frontmatter ─────────────────────────────────────────────
 
 function parseValue(raw) {
   const value = raw.trim();
@@ -37,10 +28,6 @@ function parseValue(raw) {
   return value;
 }
 
-/**
- * 解析最小 YAML 子集：`key: value` / 内联数组 / 引号标量。
- * 不支持的写法（嵌套、块数组、行内注释）记入 issues，交由校验报错。
- */
 export function parseFrontmatter(text) {
   const lines = text.split(/\r?\n/);
   if ((lines[0] ?? '').trim() !== '---') {
@@ -70,18 +57,11 @@ export function parseFrontmatter(text) {
   return { data, issues };
 }
 
-/** 读取并解析一个任务文件。 */
 export function readTaskFile(file, text) {
   const { data, issues } = parseFrontmatter(text);
   return { file, text, data: data ?? {}, issues };
 }
 
-// ── 写入 frontmatter 字段 ───────────────────────────────────
-
-/**
- * 改写（或插入）第一个 frontmatter 字段，保留其余行与行尾风格。
- * 值里出现 `#`（如 docs-index#1）不会被视为注释——本文件不支持行内注释。
- */
 export function setFrontmatterField(text, key, value) {
   const lines = text.split(/\r?\n/);
   const end = lines.findIndex((line, index) => index > 0 && line.trim() === '---');
@@ -100,22 +80,12 @@ export function setFrontmatterField(text, key, value) {
   return { text: lines.join('\n'), changed: true };
 }
 
-/** 把一个 frontmatter 内联数组解析为字符串数组。 */
 export function asList(value) {
   if (Array.isArray(value)) return value;
   if (typeof value === 'string' && value !== '') return [value];
   return [];
 }
 
-// ── 校验 ────────────────────────────────────────────────────
-
-/**
- * io 由调用方注入，便于测试：
- *   reqExists(item, req)   req 指向的文件是否存在
- *   changeExists(name)     openspec/changes/<name> 是否存在
- *   archivedChange(name)   该 change 是否已归档
- *   archivedItem(id)       该 id 是否出现在归档任务里
- */
 export function validateTasks(items, io) {
   const errors = [];
   const warnings = [];
@@ -207,8 +177,6 @@ export function validateTasks(items, io) {
   return { errors, warnings };
 }
 
-// ── tasks.md 进度 ──────────────────────────────────────────
-
 export function countTasks(tasksText) {
   let total = 0;
   let done = 0;
@@ -221,14 +189,11 @@ export function countTasks(tasksText) {
   return { total, done };
 }
 
-/** 按 tasks.md 勾选数回写 progress；没有可数的任务时不动。 */
 export function syncProgress(text, tasksText) {
   const { total, done } = countTasks(tasksText);
   if (total === 0) return { text, changed: false };
   return setFrontmatterField(text, 'progress', `${done}/${total}`);
 }
-
-// ── 文件系统接线 ────────────────────────────────────────────
 
 function walk(dir, out = []) {
   if (!existsSync(dir)) return out;
@@ -305,7 +270,6 @@ function main() {
     return readTaskFile(file, readFileSync(file, 'utf8')).data.status ?? null;
   };
 
-  // verified 只验形状会放过手打或拼错的 sha，这里再确认提交存在且可从某个分支到达。
   const verifyCommit = (sha) => {
     try {
       const out = execFileSync('git', ['branch', '--all', '--contains', sha], {
@@ -314,7 +278,6 @@ function main() {
       });
       return out.trim() !== '';
     } catch (error) {
-      // git 不存在时跳过该校验，避免把环境问题判成卡面错误
       return error?.code === 'ENOENT';
     }
   };

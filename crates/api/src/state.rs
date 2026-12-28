@@ -1,11 +1,3 @@
-//! 应用全局状态（Tauri managed state）。
-//!
-//! [`AppState`] 是每个 IPC command 拿到的唯一入口：数据库、配置、provider
-//! 注册表、工具注册表、各 feature manager 都在这里集中构造一次，避免各命令
-//! 各自 new 出互相看不见的副本。
-//!
-//! 这里只做依赖装配，不含业务规则。构造顺序有依赖关系，见 [`AppState::new`]。
-
 use chrono::{DateTime, Utc};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -27,85 +19,44 @@ use agent_features::skills::SkillsService;
 use agent_llm::provider::ProviderRegistry;
 use agent_runtime::toolchain::RuntimeServices;
 
-/// 装配根需要的三个目录。注入而不是各自去问系统，是为了让 daemon 的
-/// `--data-dir` / `--config-dir` / `--resource-dir` 能真正隔离测试与生产。
 #[derive(Debug, Clone)]
 pub struct Paths {
-    /// 数据库与运行时数据根目录（`<data_dir>/agent`）。
     pub data_dir: PathBuf,
-    /// 应用配置目录（`<config_dir>/agent`）。
     pub config_dir: PathBuf,
-    /// Tauri 打包资源目录；daemon 模式下由 `--resource-dir` 指定。
     pub resource_dir: PathBuf,
 }
 
-/// 整个应用共享的运行时状态。
-///
-/// 所有可变部分都用 `Arc<Mutex<..>>` 包装：Tauri 会跨线程、跨命令并发调用，
-/// 用 `tokio::sync::Mutex` 而不是 `std::sync::Mutex`，因为多数持有者需要跨
-/// `.await` 持有锁（例如先查库再调 LLM）。
 pub struct AppState {
-    /// 路径注入：数据库、配置、资源目录的唯一来源。
     pub paths: Paths,
-    /// 事件出口。业务层只认识这个 trait，不认识 Tauri。
     pub events: Arc<dyn agent_core::events::EventSink>,
-    /// SQLite 连接。所有读写都必须先拿到这把锁。
     pub db: Arc<Mutex<Database>>,
-    /// 内存中的配置副本，落盘通过 `save()`。
     pub config: Arc<Mutex<AppConfig>>,
-    /// 已注册的 provider（持有真实 API key 与 HTTP client）。
     pub providers: Arc<Mutex<ProviderRegistry>>,
-    /// 工具注册表，MCP 动态工具也注册在这里。
     pub tools: Arc<Mutex<ToolRegistry>>,
-    /// skills 的安装、更新与市场查询。
     pub skills: Arc<SkillsService>,
-    /// 记忆的增删改查与召回。
-    /// 薄记忆服务（按配置构造 file / mcp provider）。
-    ///
-    /// 切换期临时字段；下一阶段会改名并收口为唯一的 `memory`。
     pub memory: MemoryService,
-    /// 人设的增删改查与自动匹配。
     pub persona: PersonaManager,
-    /// MCP 连接池与工具注入。
     pub mcp: Arc<McpServerManager>,
-    /// 工具按需解析钩子（MCP 按需连接）。
     pub tool_resolver: Arc<dyn ToolResolver>,
-    /// 运行时检测、安装、版本切换。
     pub toolchain: RuntimeServices,
-    /// 会话生命周期（摘要、归档、标题）。
     pub lifecycle: LifecycleManager,
-    /// 人工确认通道，供 `respond_tool_approval` 命令使用。
     pub approval: Arc<agent_engine::tools::approval::ToolApprovalService>,
-    /// 澄清通道，供 `clarification.respond` 与 `ask_user` 工具共享。
     pub clarification: Arc<agent_engine::clarify::ClarificationBroker>,
-    /// 回合日志收集器：回合进行中只存内存，回合结束才落库。
     pub turn_logs: Arc<TurnLogBook>,
-    /// LLM 原文留痕收集器：与 `turn_logs` 同生命周期，供各调用点投递。
     pub llm_traces: Arc<TurnTraceBook>,
-    /// 运行时 agent 目录：内置种子 + 全局/项目文件定义。
     pub agents: Arc<std::sync::RwLock<Arc<agent_engine::agents_catalog::agent_def::AgentCatalog>>>,
-    /// agent 目录的项目侧根（`<workspace>/agents`），热加载监听用。
     pub agents_project_root: PathBuf,
-    /// agent 目录的全局侧根（`<config_dir>/agents`），热加载监听用。
     pub agents_global_root: PathBuf,
-    /// 子代理后台任务表；也是 `subagent` 工具的运行器。
     pub background: Arc<crate::subagent_runner::BackgroundRuns>,
-    /// 后台 shell 进程表；由 shell / shell_output / shell_kill 与 RPC 共享。
     pub shell_processes: Arc<ShellProcesses>,
-    /// 当前提示词快照句柄；热加载后整表替换，读侧只 clone 一次 Arc。
     pub prompts: agent_core::prompts::PromptStore,
-    /// 全局覆盖层父目录（其下 `prompts/` 是提示词覆盖目录）。
     pub prompts_global_root: PathBuf,
-    /// 项目覆盖层父目录（工作区根，其下 `prompts/` 是提示词覆盖目录）。
     pub prompts_project_root: PathBuf,
-    /// 项目概况服务：审批、单飞、后台刷新与合并事件。
     pub overview: Arc<crate::overview::OverviewService>,
-    /// 后台热加载 watcher 的关闭句柄；AppState 释放或显式关闭时统一停止。
     watchers: StdMutex<Vec<agent_features::file_watch::WatcherHandle>>,
 }
 
 impl AppState {
-    /// 构造全部子系统。只应在启动时调用一次。
     pub fn new(
         events: Arc<dyn agent_core::events::EventSink>,
         paths: Paths,
@@ -113,24 +64,17 @@ impl AppState {
         let db = Database::open_at(paths.data_dir.join("agent.db"))?;
 
         let config = AppConfig::load_from(&paths.config_dir)?;
-        // 配置里的 `api_key` 在 keychain 写入成功时是空串，真实 key 只在
-        // 操作系统钥匙串里。注册表必须拿解析后的副本，否则每次重启后所有
-        // 模型都会以空 key 发请求。
         let models = config.resolved_model_configs();
-        // 审批服务必须先于 provider 与工具注册表构造：两者都要拿到同一个通道。
         let approval = Arc::new(agent_engine::tools::approval::ToolApprovalService::new(
             events.clone(),
             agent_llm::provider::ToolPolicy::default(),
         ));
-        // 澄清通道：工具（`ask_user`）与 RPC 回复入口共享同一个 broker。
         let clarification = Arc::new(agent_engine::clarify::ClarificationBroker::new(
             events.clone(),
         ));
         let mut providers = ProviderRegistry::new_with_approval(&models, Some(approval.clone()));
-        // 兜底模型只认系统设置；未配置时保持为空，不再猜「第一个可用模型」。
         providers.set_default_model_id(config.default_model_id(&models).as_deref());
         let providers_arc = Arc::new(Mutex::new(providers));
-        // 默认根目录：全局设置有效则用它，否则用应用数据目录下的兜底工作区。
         let workspace_root = db
             .get_setting("default_workspace")
             .ok()
@@ -138,22 +82,18 @@ impl AppState {
             .map(std::path::PathBuf::from)
             .filter(|p| p.is_dir())
             .unwrap_or_else(|| crate::config::fallback_workspace_dir(&paths));
-        // 全局 agent 目录与应用状态同源：`<config_dir>/agent/agents`。
         let global_agents = paths.config_dir.join("agents");
-        // 项目侧目录固定在仓库根的 `agents/`，不能拿工作区根去递归扫全部 Markdown。
         let project_agents = workspace_root.join("agents");
         let agent_catalog = Arc::new(agent_features::agents::discovery::load_catalog(
             &project_agents,
             &global_agents,
         ));
         let agents = Arc::new(std::sync::RwLock::new(agent_catalog));
-        // 提示词覆盖层：全局在 `<config_dir>/prompts`，项目在工作区 `prompts/`。
         let prompts_global_root = paths.config_dir.clone();
         let prompts_project_root = workspace_root.clone();
         let prompts =
             agent_core::prompts::new_store(Some(&prompts_global_root), Some(&prompts_project_root));
         let background = Arc::new(crate::subagent_runner::BackgroundRuns::new());
-        // 后台 shell 进程表：状态变化通过事件出口通知客户端；构造须早于工具注册表。
         let shell_processes = {
             let notify_events = events.clone();
             Arc::new(
@@ -171,14 +111,12 @@ impl AppState {
             )
         };
         let db_arc = Arc::new(Mutex::new(db));
-        // 项目概况服务必须先于工具注册表构造，供 `project_overview` 工具注入提供者。
         let overview = crate::overview::OverviewService::new(
             &paths.data_dir,
             providers_arc.clone(),
             prompts.clone(),
             db_arc.clone(),
         );
-        // 内置工具的启用状态来自配置；MCP 工具在注册时自行决定，不受影响。
         let tools_arc = {
             let mut registry = ToolRegistry::new();
             registry.apply_builtin_enabled(&config.enabled_tools);
@@ -199,7 +137,6 @@ impl AppState {
             McpServerManager::new(tools_arc.clone())
                 .with_runtime_manager(toolchain.manager.clone()),
         );
-        // 配置要在解析器之前变成共享句柄：解析器按需查找 MCP 服务器配置。
         let config = Arc::new(Mutex::new(config));
         let tool_resolver: Arc<dyn ToolResolver> = Arc::new(McpOnDemandResolver {
             config: config.clone(),
@@ -207,8 +144,6 @@ impl AppState {
             tools: tools_arc.clone(),
         });
 
-        // 薄记忆服务：按配置提供 file / mcp provider，并在每次调用时现取配置。
-        // `new` 是同步装配：此刻注册表无其它持有者，用 `try_lock` 注入写入适配器。
         let memory = MemoryService::new(
             tools_arc.clone(),
             paths.config_dir.clone(),
@@ -257,7 +192,6 @@ impl AppState {
         })
     }
 
-    /// 构造并回填子代理运行器的反向引用；需要后台子代理时用这个入口。
     pub fn new_shared(
         events: Arc<dyn agent_core::events::EventSink>,
         paths: Paths,
@@ -267,9 +201,6 @@ impl AppState {
         Ok(state)
     }
 
-    /// 启动 agent 目录监听；只保留弱引用，`AppState` 释放后回调自然失效。
-    ///
-    /// 单独暴露而不是塞进构造器：测试构造的状态不需要后台线程。
     pub fn spawn_agents_watcher(self: &Arc<Self>) {
         let weak = Arc::downgrade(self);
         let mut handle = agent_features::agents::watch::spawn_watcher(
@@ -290,7 +221,6 @@ impl AppState {
                 };
             }),
         );
-        // 保存关闭句柄，AppState 释放或显式关闭时通知线程退出并 join。
         match self.watchers.lock() {
             Ok(mut watchers) => watchers.push(handle),
             Err(_) => {
@@ -300,12 +230,10 @@ impl AppState {
         }
     }
 
-    /// 当前提示词快照；调用方 clone 后使用，不跨读取持有锁。
     pub fn prompt_catalog(&self) -> Arc<agent_core::prompts::PromptCatalog> {
         agent_core::prompts::snapshot(&self.prompts)
     }
 
-    /// 重新加载提示词并替换快照（无需等待监听线程）。
     pub fn reload_prompts(&self) -> Arc<agent_core::prompts::PromptCatalog> {
         let catalog = Arc::new(agent_core::prompts::PromptCatalog::load(
             Some(&self.prompts_global_root),
@@ -318,7 +246,6 @@ impl AppState {
         catalog
     }
 
-    /// 重新加载 agent 目录并替换快照（写盘后立即生效，无需等待监听线程）。
     pub fn reload_agents(&self) -> Arc<agent_engine::agents_catalog::agent_def::AgentCatalog> {
         let catalog = Arc::new(agent_features::agents::discovery::load_catalog(
             &self.agents_project_root,
@@ -331,13 +258,11 @@ impl AppState {
         catalog
     }
 
-    /// 广播提示词目录已更新。
     pub fn notify_prompts_updated(&self) {
         self.events
             .emit("prompt_catalog_updated", None, None, serde_json::json!({}));
     }
 
-    /// 启动提示词覆盖目录监听；只保留弱引用，`AppState` 释放后回调自然失效。
     pub fn spawn_prompts_watcher(self: &Arc<Self>) {
         let weak = Arc::downgrade(self);
         let mut handle = agent_features::prompts::watch::spawn_prompts_watcher(
@@ -365,7 +290,6 @@ impl AppState {
         }
     }
 
-    /// 通知并等待所有后台热加载 watcher 退出。
     pub fn shutdown_watchers(&self) {
         let handles = match self.watchers.lock() {
             Ok(mut guard) => std::mem::take(&mut *guard),
@@ -383,35 +307,23 @@ impl Drop for AppState {
     }
 }
 
-/// 单回合最多保留的条目数。
 const TURN_LOG_MAX_ENTRIES: usize = 200;
-/// 单条 `detail` 序列化后的字节上限。
 const TURN_LOG_MAX_DETAIL_BYTES: usize = 8 * 1024;
-/// 整份 `entries_json` 的字节上限。
 const TURN_LOG_MAX_JSON_BYTES: usize = 512 * 1024;
 
-/// 单回合的 LLM 调用原文缓冲。
 struct LlmTraceBuffer {
     session_id: String,
     emit: bool,
-    /// 本回合已分配的调用序号。
     seq: i64,
     records: Vec<agent_core::db::models::LlmTraceRecord>,
 }
 
-/// 回合内 LLM 原文留痕的收集器。
-///
-/// 作为 [`agent_core::llm_trace::LlmTraceSink`] 被 router / planner / 执行循环投递：
-/// `record` 只入内存并发一条**摘要**事件，原文随 `finish` 批量落库，避免每个
-/// 子调用都去抢一次 DB 锁。回合结束由 [`TurnLogBook::finish`] 统一 drain。
 pub struct TurnTraceBook {
-    /// 为 `None` 时（单测）不推事件。
     events: Option<Arc<dyn agent_core::events::EventSink>>,
     buffers: StdMutex<HashMap<String, LlmTraceBuffer>>,
 }
 
 impl TurnTraceBook {
-    /// 生产环境构造：实时摘要事件发往前端。
     pub fn new(events: Arc<dyn agent_core::events::EventSink>) -> Self {
         Self {
             events: Some(events),
@@ -419,7 +331,6 @@ impl TurnTraceBook {
         }
     }
 
-    /// 无事件通道的构造，仅供单测使用。
     #[cfg(test)]
     pub fn headless() -> Self {
         Self {
@@ -428,7 +339,6 @@ impl TurnTraceBook {
         }
     }
 
-    /// 为一个回合开启原文缓冲；已存在时保持原状（不重置序号与已有记录）。
     pub fn begin(&self, turn_id: &str, session_id: &str, emit: bool) {
         let mut buffers = self
             .buffers
@@ -444,7 +354,6 @@ impl TurnTraceBook {
             });
     }
 
-    /// 取出并清空某回合的全部记录，供 `finish` 批量落库。
     pub fn drain(&self, turn_id: &str) -> Vec<agent_core::db::models::LlmTraceRecord> {
         let mut buffers = self
             .buffers
@@ -456,7 +365,6 @@ impl TurnTraceBook {
             .unwrap_or_default()
     }
 
-    /// 批量落库；单条失败只记 `warn`，不影响其它记录与回答返回。
     pub fn persist(
         db: &agent_core::db::repository::Database,
         records: Vec<agent_core::db::models::LlmTraceRecord>,
@@ -476,7 +384,6 @@ impl agent_core::llm_trace::LlmTraceSink for TurnTraceBook {
                 .buffers
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
-            // 未显式 begin 时按需建缓冲：finish 仍会 drain 落库，不丢数据。
             let buffer = buffers
                 .entry(rec.turn_id.clone())
                 .or_insert(LlmTraceBuffer {
@@ -508,36 +415,26 @@ impl agent_core::llm_trace::LlmTraceSink for TurnTraceBook {
     }
 }
 
-/// 回合日志的内存缓冲。`emit` 为 false 时只落库、不推实时事件。
 struct TurnLogBuffer {
     session_id: String,
     question: String,
     path: String,
     model_id: Option<String>,
     persona_name: Option<String>,
-    /// 本回合已落库的用户消息 id；拆解先落库后，发送入口据此跳过重复插入。
     user_message_id: Option<String>,
     started_at: DateTime<Utc>,
     emit: bool,
     entries: Vec<agent_core::db::models::TurnLogEntry>,
 }
 
-/// 回合日志收集器：`begin` 建缓冲，`push` 追加并推事件，`finish` 落库并清理。
-///
-/// 用 `std::sync::Mutex` 而不是 tokio 锁：临界区只做内存操作，绝不能跨
-/// `.await` 持锁；`finish` 先取出并克隆条目，释放锁后才 await 写库。
 pub struct TurnLogBook {
-    /// 为 `None` 时（单测）不推事件。
     events: Option<Arc<dyn agent_core::events::EventSink>>,
     buffers: StdMutex<HashMap<String, TurnLogBuffer>>,
-    /// 会话取消令牌表：新回合占位时登记，`finish` 时移除。
     cancels: StdMutex<HashMap<String, CancelToken>>,
-    /// 同一回合的 LLM 原文留痕；与日志同生共死，`finish` 时一并落库。
     traces: Arc<TurnTraceBook>,
 }
 
 impl TurnLogBook {
-    /// 生产环境构造：实时事件发往前端。
     pub fn new(events: Arc<dyn agent_core::events::EventSink>) -> Self {
         Self {
             events: Some(events.clone()),
@@ -547,7 +444,6 @@ impl TurnLogBook {
         }
     }
 
-    /// 无事件通道的构造，仅供单测使用。
     #[cfg(test)]
     pub fn headless() -> Self {
         Self {
@@ -558,16 +454,10 @@ impl TurnLogBook {
         }
     }
 
-    /// 共享的原文收集器：供调用链构造 [`agent_core::llm_trace::TraceCtx`]。
     pub fn traces(&self) -> Arc<TurnTraceBook> {
         self.traces.clone()
     }
 
-    /// 开始（或复用）一个回合，返回 `turn_id`。
-    ///
-    /// 同一 `turn_id` 已存在时直接复用，不覆盖已有条目：前端在
-    /// `decompose_message` → 确认 → `send_message_stream` 之间复用同一个 id。
-    /// 缺省时后端生成 UUID。`emit` 只在新建缓冲时生效。
     pub fn begin(
         &self,
         session_id: &str,
@@ -605,10 +495,8 @@ impl TurnLogBook {
         );
         drop(buffers);
 
-        // 原文留痕与日志共用同一回合生命周期。
         self.traces.begin(&id, session_id, emit);
 
-        // 回合的第一条永远是「收到提问」，完整正文只进 detail。
         self.push(
             &id,
             "question",
@@ -620,10 +508,6 @@ impl TurnLogBook {
         id
     }
 
-    /// 原子回合准入：把「检查会话是否忙」和「占用回合」放在同一把锁内。
-    ///
-    /// 同一 `turn_id` 复用（拆解 → 普通聊天）时视为同一逻辑回合直接放行；
-    /// 会话已有其它进行中回合时返回 `Err(active_turn_id)` 且不修改任何状态。
     pub fn reserve(
         &self,
         session_id: &str,
@@ -671,14 +555,12 @@ impl TurnLogBook {
         );
         drop(buffers);
 
-        // 每个新回合注册全新取消令牌。
         self.cancels
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .insert(session_id.to_string(), CancelToken::new());
         self.traces.begin(&id, session_id, emit);
 
-        // 回合的第一条永远是「收到提问」，完整正文只进 detail。
         self.push(
             &id,
             "question",
@@ -690,7 +572,6 @@ impl TurnLogBook {
         Ok(id)
     }
 
-    /// 取（或懒创建）会话取消令牌。
     pub fn cancel_token(&self, session_id: &str) -> CancelToken {
         self.cancels
             .lock()
@@ -700,7 +581,6 @@ impl TurnLogBook {
             .clone()
     }
 
-    /// 触发会话取消；返回是否存在令牌。
     pub fn cancel_session(&self, session_id: &str) -> bool {
         let cancels = self
             .cancels
@@ -715,7 +595,6 @@ impl TurnLogBook {
         }
     }
 
-    /// 本会话当前回合是否已请求取消。
     pub fn is_cancel_requested(&self, session_id: &str) -> bool {
         self.cancels
             .lock()
@@ -725,9 +604,6 @@ impl TurnLogBook {
             .unwrap_or(false)
     }
 
-    /// 追加一条日志；`detail` 会按 8KB 上限截断。
-    ///
-    /// 实时事件里的 `detail` 一律置空：前端展开明细时再按 `turn_id` 拉完整记录。
     pub fn push(
         &self,
         turn_id: &str,
@@ -745,7 +621,6 @@ impl TurnLogBook {
             let Some(buffer) = buffers.get_mut(turn_id) else {
                 return;
             };
-            // 超过条数上限后直接丢弃：截断提示会在 finish 时补一条。
             if buffer.entries.len() >= TURN_LOG_MAX_ENTRIES {
                 return;
             }
@@ -782,7 +657,6 @@ impl TurnLogBook {
         }
     }
 
-    /// 记录本次回合的模型与人设，供摘要展示。
     pub fn set_meta(&self, turn_id: &str, model_id: Option<&str>, persona: Option<&str>) {
         let mut buffers = self
             .buffers
@@ -798,7 +672,6 @@ impl TurnLogBook {
         }
     }
 
-    /// 记录本回合的执行路径（fast/deep/planned/autonomous）。
     pub fn set_path(&self, turn_id: &str, path: &str) {
         let mut buffers = self
             .buffers
@@ -809,7 +682,6 @@ impl TurnLogBook {
         }
     }
 
-    /// 记录本回合已落库的用户消息 id（拆解阶段先落库）。
     pub fn set_user_message(&self, turn_id: &str, message_id: &str) {
         let mut buffers = self
             .buffers
@@ -820,7 +692,6 @@ impl TurnLogBook {
         }
     }
 
-    /// 取本回合已落库的用户消息 id；没有则 `None`。
     pub fn user_message_for_turn(&self, turn_id: &str) -> Option<String> {
         let buffers = self
             .buffers
@@ -831,7 +702,6 @@ impl TurnLogBook {
             .and_then(|buffer| buffer.user_message_id.clone())
     }
 
-    /// 按会话查找进行中的回合（同一会话同时只应有一个）。
     pub fn turn_for_session(&self, session_id: &str) -> Option<String> {
         let buffers = self
             .buffers
@@ -843,10 +713,6 @@ impl TurnLogBook {
             .map(|(id, _)| id.clone())
     }
 
-    /// 查找本会话中空闲超过 `max_idle` 的回合（疑似异常退出后残留）。
-    ///
-    /// 以最后一条日志的时间为准；没有日志时退回回合开始时间。调用方负责
-    /// 结束这个回合，避免一个报错把会话永久卡在 busy。
     pub fn stale_turn_for_session(
         &self,
         session_id: &str,
@@ -877,9 +743,6 @@ impl TurnLogBook {
             .map(|(id, _)| id.clone())
     }
 
-    /// 是否有进行中的回合。
-    ///
-    /// 服务端据此在 `initialize` 里报告 `busy`：有回合时不得静默终止旧 daemon。
     pub fn has_active_turns(&self) -> bool {
         !self
             .buffers
@@ -888,10 +751,6 @@ impl TurnLogBook {
             .is_empty()
     }
 
-    /// 结束回合：截断超限内容、写库、推 `session_log_done`、移除缓冲。
-    ///
-    /// 重复调用幂等：第二次找不到缓冲即静默返回 `false`。写库失败只记
-    /// `warn`，不影响回答返回。
     pub async fn finish(
         &self,
         db: &Arc<Mutex<agent_core::db::repository::Database>>,
@@ -899,10 +758,8 @@ impl TurnLogBook {
         status: &str,
         path: &str,
     ) -> bool {
-        // 先取出原文记录：即便日志缓冲已不存在（重复 finish），也照常落库。
         let traces = self.traces.drain(turn_id);
 
-        // 锁只用于取走缓冲，取值后立刻释放，避免跨 `.await` 持锁。
         let removed = {
             let mut buffers = self
                 .buffers
@@ -982,7 +839,6 @@ impl TurnLogBook {
 }
 
 impl TurnLogBook {
-    /// 同步移除回合缓冲（仅 Drop 兜底且无 Tokio 运行时可用时使用）。
     fn release_sync(&self, turn_id: &str) {
         let mut buffers = self
             .buffers
@@ -998,7 +854,6 @@ impl TurnLogBook {
     }
 }
 
-/// 回合收尾守卫：持有者未显式收尾就退出时，Drop 兜底写失败终态并释放 busy。
 pub struct TurnGuard {
     turn_logs: Arc<TurnLogBook>,
     db: Arc<Mutex<Database>>,
@@ -1007,7 +862,6 @@ pub struct TurnGuard {
 }
 
 impl TurnGuard {
-    /// 为一个已占用的回合创建守卫。
     pub fn new(turn_logs: Arc<TurnLogBook>, db: Arc<Mutex<Database>>, turn_id: String) -> Self {
         Self {
             turn_logs,
@@ -1017,7 +871,6 @@ impl TurnGuard {
         }
     }
 
-    /// 显式收尾（成功/失败/取消），并阻止 Drop 再次收尾。
     pub async fn finish(mut self, status: &str, path: &str) -> bool {
         self.finalized = true;
         self.turn_logs
@@ -1034,7 +887,6 @@ impl Drop for TurnGuard {
         let turn_logs = self.turn_logs.clone();
         let db = self.db.clone();
         let turn_id = self.turn_id.clone();
-        // Drop 不能 await：有运行时则 spawn 兜底收尾；否则同步移除缓冲释放 busy。
         match tokio::runtime::Handle::try_current() {
             Ok(handle) => {
                 handle.spawn(async move {
@@ -1046,7 +898,6 @@ impl Drop for TurnGuard {
     }
 }
 
-/// 字符级截断（避免切断 UTF-8）。
 fn truncate_chars(text: &str, limit: usize) -> String {
     if text.chars().count() <= limit {
         return text.to_string();
@@ -1054,7 +905,6 @@ fn truncate_chars(text: &str, limit: usize) -> String {
     text.chars().take(limit).collect()
 }
 
-/// 单条 `detail` 超过 8KB 时替换为截断说明，保留前 2000 字预览。
 fn sanitize_detail(detail: Option<Value>) -> Option<Value> {
     let value = detail?;
     let size = serde_json::to_vec(&value).map(|v| v.len()).unwrap_or(0);
@@ -1072,7 +922,6 @@ fn sanitize_detail(detail: Option<Value>) -> Option<Value> {
     }))
 }
 
-/// 截断提示条目：`seq` 为 0，表示不是真实的执行步骤。
 fn truncation_notice() -> agent_core::db::models::TurnLogEntry {
     agent_core::db::models::TurnLogEntry {
         seq: 0,
@@ -1086,7 +935,6 @@ fn truncation_notice() -> agent_core::db::models::TurnLogEntry {
     }
 }
 
-/// 施加条数与体积上限：超限丢最旧的条目，并追加一条 notice。
 fn enforce_limits(entries: &mut Vec<agent_core::db::models::TurnLogEntry>) {
     let mut truncated = false;
 
@@ -1115,13 +963,6 @@ fn enforce_limits(entries: &mut Vec<agent_core::db::models::TurnLogEntry>) {
     }
 }
 
-/// MCP 按需连接解析器。
-///
-/// 当执行器遇到尚未注册的工具时，按 `<server>__<tool>` 前缀找到声明了
-/// `launch_on_demand` 的服务器并连接；连接成功后工具会被注册进注册表。
-///
-/// 连接流程内部会锁注册表，因此本实现必须只在**未持有注册表锁**时被调用
-/// （见 `ToolResolver` 的文档）。
 struct McpOnDemandResolver {
     config: Arc<Mutex<AppConfig>>,
     mcp: Arc<McpServerManager>,
@@ -1131,7 +972,6 @@ struct McpOnDemandResolver {
 #[async_trait::async_trait]
 impl ToolResolver for McpOnDemandResolver {
     async fn resolve(&self, name: &str) -> bool {
-        // 可能刚被其他调用注册好，先查一次，避免重复连接。
         {
             let tools = self.tools.lock().await;
             if tools.canonical_name(name).is_some() {
@@ -1139,7 +979,6 @@ impl ToolResolver for McpOnDemandResolver {
             }
         }
 
-        // 复制配置后立即释放配置锁：连接可能耗时，不能长时间占住配置。
         let config = {
             let guard = self.config.lock().await;
             on_demand_config(&guard.mcp_servers, name).cloned()
@@ -1148,7 +987,6 @@ impl ToolResolver for McpOnDemandResolver {
             return false;
         };
 
-        // 已连接但工具仍未注册，说明该服务器没有这个工具，重连也没有意义。
         if self.mcp.is_connected(&config.id).await {
             return false;
         }
@@ -1196,8 +1034,6 @@ mod tests {
 
         assert_eq!(models[0].api_key, "plain");
     }
-
-    // ── 回合日志 ──
 
     use super::{
         enforce_limits, sanitize_detail, TurnLogBook, TURN_LOG_MAX_ENTRIES, TURN_LOG_MAX_JSON_BYTES,
@@ -1256,17 +1092,14 @@ mod tests {
         let book = TurnLogBook::headless();
         let turn_id = book.begin("s1", Some("t1"), "你好", false);
 
-        // 刚活动过的回合不算残留。
         assert!(book
             .stale_turn_for_session("s1", std::time::Duration::from_secs(60))
             .is_none());
-        // 阈值为 0 时任何回合都算残留，并返回正确的 turn id。
         assert_eq!(
             book.stale_turn_for_session("s1", std::time::Duration::ZERO)
                 .as_deref(),
             Some(turn_id.as_str())
         );
-        // 其它会话不受影响。
         assert!(book
             .stale_turn_for_session("s2", std::time::Duration::ZERO)
             .is_none());
@@ -1307,8 +1140,6 @@ mod tests {
 
         assert_eq!(book.turn_for_session("s1").as_deref(), Some("t1"));
     }
-
-    // ── LLM 原文留痕 ──
 
     use super::TurnTraceBook;
     use agent_core::db::models::LlmTraceRecord;

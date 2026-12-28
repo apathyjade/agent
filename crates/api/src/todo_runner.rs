@@ -1,8 +1,3 @@
-//! 线性任务清单执行器：按顺序执行 todo 项，每项一个隔离节点回合。
-//!
-//! 状态变更仅经 [`TaskStateStore::save`] 落库并触发前端刷新；
-//! 某项失败即停，剩余项保持 `pending`。
-
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -16,12 +11,9 @@ use agent_engine::tools::todo_write::TodoItem;
 
 use crate::dag_runner::{intersect_tools, resolve_role, role_max_turns, NodeExecutor, RunContext};
 
-/// 单项输出在摘要里的最大字符数。
 const ITEM_SUMMARY_MAX_CHARS: usize = 200;
-/// 注入前序结果时单项的最大字符数。
 const HISTORY_MAX_CHARS: usize = 2000;
 
-/// 顺序执行清单项的执行器。
 pub struct TodoExecutor {
     store: Arc<dyn TaskStateStore>,
     context: RunContext,
@@ -29,7 +21,6 @@ pub struct TodoExecutor {
 }
 
 impl TodoExecutor {
-    /// 用任务状态存储、回合上下文与节点执行器构造。
     pub(crate) fn new(
         store: Arc<dyn TaskStateStore>,
         context: RunContext,
@@ -42,7 +33,6 @@ impl TodoExecutor {
         }
     }
 
-    /// 把当前清单状态落库（完整载荷，与 `todo_write` 同构）。
     async fn save(&self, items: &[TodoItem]) -> Result<(), String> {
         let payload = serde_json::to_string(&serde_json::json!({
             "kind": "todo",
@@ -73,7 +63,6 @@ impl TaskExecutor for TodoExecutor {
             });
         }
 
-        // 清单项没有自己的角色配置：统一用默认编辑器角色与当前会话模型。
         let agents = self
             .context
             .agents
@@ -94,7 +83,6 @@ impl TaskExecutor for TodoExecutor {
             items[index].status = "in_progress".to_string();
             self.save(&items).await?;
 
-            // 清单项统一使用固定的 editor 角色能力。
             let item_allowed = intersect_tools(&role, self.context.tool_ceiling.as_deref());
             let item_max_turns = role_max_turns(&role, self.context.max_iterations);
             let node = DagNode {
@@ -133,7 +121,6 @@ impl TaskExecutor for TodoExecutor {
                     ));
                 }
                 Err(error) => {
-                    // 保持 in_progress 作为失败位置标记，剩余项不动。
                     outcome.failed += 1;
                     let remaining = total - index - 1;
                     return Err(format!(
@@ -167,7 +154,6 @@ mod tests {
 
     use crate::dag_runner::{NodeOutput, ResolvedRole};
 
-    /// 记录每次保存的测试存储。
     #[derive(Default)]
     struct RecordingStore {
         saves: StdMutex<Vec<String>>,
@@ -198,7 +184,6 @@ mod tests {
         }
     }
 
-    /// 可编程节点执行器：记录调用顺序，可在指定项失败。
     struct MockNodeExecutor {
         calls: StdMutex<Vec<String>>,
         fail_on: Option<&'static str>,

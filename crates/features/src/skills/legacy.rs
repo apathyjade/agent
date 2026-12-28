@@ -1,13 +1,3 @@
-//! 旧版内置管理器遗留技能的检测与导入。
-//!
-//! 旧管理器把技能存成 `<data_dir>/agent/skills` 与 `~/.agent/skills` 下的
-//! 一级目录，格式是 `skill.yaml`（旧格式）或 `SKILL.md`（CLI 期望的 Agent
-//! Skills 格式）。只有含 `SKILL.md` 的目录能交给 `skills add`；其余会被
-//! 报告出来，让界面解释跳过原因。
-//!
-//! 导入不会删除源目录：CLI 会链接技能（或配合 `--copy` 复制），旧目录保持
-//! 原样。
-
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -15,37 +5,28 @@ use serde::{Deserialize, Serialize};
 use super::is_valid_name;
 use agent_core::error::{AppError, Result};
 
-/// 在旧根目录下发现的一个技能目录。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LegacySkill {
-    /// 目录名，CLI 会把它当作技能名。
     pub name: String,
     pub path: String,
-    /// 目录含 `SKILL.md`、可导入时为 true。
     pub importable: bool,
-    /// `importable` 为 false 时说明不可导入的原因。
     pub reason: Option<String>,
 }
 
-/// 一次批量导入的结果。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LegacyImportResult {
     pub imported: Vec<String>,
     pub failed: Vec<LegacyImportFailure>,
 }
 
-/// 一个导入失败的路径及其原因。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LegacyImportFailure {
     pub path: String,
     pub error: String,
 }
 
-/// 仍在使用旧 `skill.yaml` 格式的目录所显示的原因。
 const YAML_REASON: &str = "旧格式（skill.yaml），不符合 Agent Skills 规范";
 
-/// 旧技能根目录，已去重。路径不要求存在；[`scan_root`] 对不存在的目录
-/// 返回空列表。
 pub fn roots() -> Vec<PathBuf> {
     let mut found: Vec<PathBuf> = Vec::new();
 
@@ -61,10 +42,6 @@ pub fn roots() -> Vec<PathBuf> {
     found
 }
 
-/// 扫描 `root` 的一级子目录。
-///
-/// 含 `SKILL.md` 的目录可导入；只有 `skill.yaml` 的目录报告为不兼容；
-/// 两者都没有的目录、普通文件与不可读条目全部跳过。
 pub fn scan_root(root: &Path) -> Vec<LegacySkill> {
     let entries = match std::fs::read_dir(root) {
         Ok(entries) => entries,
@@ -104,10 +81,6 @@ pub fn scan_root(root: &Path) -> Vec<LegacySkill> {
     skills
 }
 
-/// 构造把单个旧目录导入到全局的 `add` 参数。
-///
-/// 导入始终是全局的（旧根目录属于用户级），因此 `-g` 是固定参数而不是
-/// 入参。
 pub fn build_import_args(path: &str, agents: &[String], copy: bool) -> Result<Vec<String>> {
     if !is_importable_path(path) {
         return Err(AppError::SkillValidation(format!(
@@ -140,11 +113,6 @@ pub fn build_import_args(path: &str, agents: &[String], copy: bool) -> Result<Ve
     Ok(args)
 }
 
-/// 接受旧版扫描可能产生的路径。
-///
-/// 在 Windows 上 `Path::is_absolute` 对 `/tmp/good` 这类 POSIX 风格路径
-/// 返回 false，但测试和用户粘贴路径时仍需接受。以分隔符或盘符开头即视为
-/// 类绝对路径；以 `-` 开头或含控制字符的值会被拒绝。
 fn is_importable_path(path: &str) -> bool {
     let trimmed = path.trim();
     if trimmed.is_empty()
@@ -160,9 +128,6 @@ fn is_importable_path(path: &str) -> bool {
 }
 
 impl super::SkillsService {
-    /// 检测所有 [`roots`] 下的旧版技能目录。
-    ///
-    /// 合并各根目录的结果并按路径去重。
     pub async fn detect_legacy(&self) -> Result<Vec<LegacySkill>> {
         tokio::task::spawn_blocking(|| {
             let mut found: Vec<LegacySkill> = Vec::new();
@@ -178,11 +143,6 @@ impl super::SkillsService {
         .map_err(|err| AppError::Skill(format!("legacy skill scan task failed: {err}")))
     }
 
-    /// 通过 CLI 导入旧版技能目录。
-    ///
-    /// 每个路径独立处理：目录不存在、缺少 `SKILL.md` 或 CLI 运行失败都会
-    /// 记入 [`LegacyImportResult::failed`]，其余路径继续执行。源目录永不
-    /// 删除。
     pub async fn import_legacy(
         &self,
         paths: &[String],

@@ -1,28 +1,17 @@
-//! 角色配置：按职责定义子 agent 的工具、产出、并发与评审契约。
-//!
-//! 角色是配置而不是新类型：`AgentProfile` 复用现有 [`WorkerKind`]，把
-//! 「谁来做、能用什么工具、产出什么、能不能并行」集中到一张静态表里。
-//! 工具交集由 [`effective_tools`] 统一计算，避免每条路径各写一份。
-
 use serde::{Deserialize, Serialize};
 
 use agent_core::prompts::ids;
 
 use crate::agents_catalog::WorkerKind;
 
-/// 并发类别：决定调度器能否把节点放进同一批并行执行。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ConcurrencyClass {
-    /// 只读角色，可与其他只读节点并发。
     ReadParallel,
-    /// 有副作用的角色，必须串行执行。
     WriteSerial,
-    /// 独占角色（如规划），执行期间不允许其他节点并行。
     Exclusive,
 }
 
-/// 模型档位：规划与评审用强模型，执行可用快模型。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ModelTier {
@@ -30,30 +19,19 @@ pub enum ModelTier {
     Strong,
 }
 
-/// 一个角色的静态配置。
 #[derive(Debug, Clone, Copy)]
 pub struct AgentProfile {
-    /// 稳定的角色名，用于日志与配置引用。
     pub name: &'static str,
-    /// 可承接的 worker 类型；主角色在首位。
     pub kinds: &'static [WorkerKind],
-    /// 角色身份提示词 id；正文在提示词目录，不包含具体任务指令。
     pub prompt_id: &'static str,
-    /// 角色能力边界；实际可用工具还要与会话上限取交集。
     pub tools: &'static [&'static str],
-    /// 结构化产出的 schema 名。
     pub output_schema: &'static str,
-    /// 并发类别。
     pub concurrency: ConcurrencyClass,
-    /// 评审维度；Critic 按角色 rubric 评审。
     pub review_rubric: &'static [&'static str],
-    /// 默认模型档位。
     pub model_tier: ModelTier,
-    /// 单节点最大评审/重试轮数。
     pub max_rounds: u8,
 }
 
-/// 规划角色：拆解目标、选角色、建 DAG、汇总；不直接操作文件。
 pub const PLANNER: AgentProfile = AgentProfile {
     name: "planner",
     kinds: &[WorkerKind::Thinker],
@@ -66,7 +44,6 @@ pub const PLANNER: AgentProfile = AgentProfile {
     max_rounds: 2,
 };
 
-/// 探索角色：定位代码、读取证据；只读。
 pub const EXPLORER: AgentProfile = AgentProfile {
     name: "explorer",
     kinds: &[WorkerKind::CodeExplorer],
@@ -79,7 +56,6 @@ pub const EXPLORER: AgentProfile = AgentProfile {
     max_rounds: 2,
 };
 
-/// 编辑角色：按计划改文件；有副作用，必须串行并审批。
 pub const EDITOR: AgentProfile = AgentProfile {
     name: "editor",
     kinds: &[WorkerKind::CodeEditor],
@@ -96,7 +72,6 @@ pub const EDITOR: AgentProfile = AgentProfile {
     max_rounds: 2,
 };
 
-/// 执行角色：跑测试/构建/git；有副作用，必须串行并审批。
 pub const RUNNER: AgentProfile = AgentProfile {
     name: "runner",
     kinds: &[WorkerKind::Shell],
@@ -109,7 +84,6 @@ pub const RUNNER: AgentProfile = AgentProfile {
     max_rounds: 2,
 };
 
-/// 评审角色：对照目标审查改动；只读。
 pub const REVIEWER: AgentProfile = AgentProfile {
     name: "reviewer",
     kinds: &[WorkerKind::Thinker],
@@ -122,7 +96,6 @@ pub const REVIEWER: AgentProfile = AgentProfile {
     max_rounds: 2,
 };
 
-/// 研究角色：外部资料与记忆召回；只读。
 pub const RESEARCHER: AgentProfile = AgentProfile {
     name: "researcher",
     kinds: &[WorkerKind::Web, WorkerKind::Memory],
@@ -135,17 +108,9 @@ pub const RESEARCHER: AgentProfile = AgentProfile {
     max_rounds: 2,
 };
 
-/// 全部内置角色。
 pub const BUILTIN_PROFILES: &[AgentProfile] =
     &[PLANNER, EXPLORER, EDITOR, RUNNER, REVIEWER, RESEARCHER];
 
-/// 计算节点真正可用的工具：角色边界与会话上限的交集。
-///
-/// 语义：
-/// - `None` 表示会话层不限制，不参与收窄；
-/// - 角色恒有工具集，因此返回值恒为 `Some`；
-/// - 交集为空时返回 `Some(vec![])`，调用方按「无工具」执行并记录告警，
-///   不得静默放行。
 pub fn effective_tools(
     profile: &AgentProfile,
     session_ceiling: Option<&[String]>,
@@ -164,7 +129,6 @@ pub fn effective_tools(
         effective.retain(|name| role.iter().any(|other| other == name));
     }
 
-    // 上限存在但交集为空时必须告警，调用方按「无工具」执行。
     if effective.is_empty() && session_ceiling.is_some() {
         log::warn!(
             "role '{}' has no tools after intersecting the ceilings; running without tools",
@@ -175,11 +139,6 @@ pub fn effective_tools(
 }
 
 impl AgentProfile {
-    /// 按角色名或 worker 类型名查找内置角色。
-    ///
-    /// 角色名优先；worker 类型名（如 "code_explorer"）只在唯一对应一个角色时
-    /// 生效——`thinker` 同时对应 Planner 与 Reviewer，属于歧义，返回 `None`，
-    /// 由调用方记录告警并保留原上限。
     pub fn by_name(name: &str) -> Option<&'static AgentProfile> {
         let name = name.trim();
         if name.is_empty() {
@@ -203,10 +162,6 @@ impl AgentProfile {
     }
 }
 
-/// 解析角色名并计算该角色可用的工具。
-///
-/// 未知或歧义角色不静默放行：记录告警后保留传入的上限。交集为空同样记录
-/// 告警，并按「无任何工具」返回——不得静默扩权。
 pub fn effective_tools_for_role(
     role: &str,
     session_ceiling: Option<&[String]>,
@@ -216,7 +171,6 @@ pub fn effective_tools_for_role(
         return session_ceiling.map(|list| list.to_vec());
     };
 
-    // 空交集的告警在 `effective_tools` 内统一记录，这里不再重复。
     effective_tools(profile, session_ceiling)
 }
 
@@ -241,7 +195,6 @@ mod tests {
         assert!(EDITOR.tools.contains(&"write"));
 
         assert_eq!(RUNNER.kinds, &[WorkerKind::Shell][..]);
-        // 确认启动/构建约定需要读配置文件，shell 角色不只给 shell。
         assert!(RUNNER.tools.contains(&"read"));
         assert!(RUNNER.tools.contains(&"shell"));
 
@@ -303,7 +256,6 @@ mod tests {
             AgentProfile::by_name("code_explorer").map(|profile| profile.name),
             Some("explorer")
         );
-        // thinker 同时是 Planner 与 Reviewer 的 worker 类型，无法判定。
         assert!(AgentProfile::by_name("thinker").is_none());
         assert!(AgentProfile::by_name("nope").is_none());
     }
@@ -315,11 +267,9 @@ mod tests {
         let tools = effective_tools_for_role("explorer", Some(&ceiling)).expect("已知角色");
         assert_eq!(tools, names(&["read"]));
 
-        // 未知角色保留调用方上限，既不静默放行也不清空。
         let kept = effective_tools_for_role("nope", Some(&ceiling)).expect("未知角色");
         assert_eq!(kept, names(&["read", "write", "shell"]));
 
-        // 空交集显式返回空列表，不静默放宽。
         let write_only = names(&["write"]);
         let empty = effective_tools_for_role("runner", Some(&write_only)).expect("已知角色");
         assert!(empty.is_empty());

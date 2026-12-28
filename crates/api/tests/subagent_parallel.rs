@@ -1,5 +1,3 @@
-//! 并行提交子代理任务：两个任务必须落到各自的子会话，并同时挂在父会话下。
-
 use std::sync::Arc;
 
 use agent_api::state::{AppState, Paths};
@@ -38,7 +36,6 @@ async fn concurrent_subagent_requests_get_distinct_child_sessions() {
         brief: None,
     };
 
-    // 同时提交：两次 `run` 都立刻返回，后台任务各自跑在自己的子会话里。
     let (first, second) = tokio::join!(
         state.background.run(request("explorer")),
         state.background.run(request("reviewer")),

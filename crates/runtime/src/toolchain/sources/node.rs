@@ -1,15 +1,3 @@
-//! Node.js 版本源。
-//!
-//! 从官方 nodejs.org dist 索引获取可用 Node.js 版本，支持三种发现策略：
-//!   1. Standalone：直接从 nodejs.org 下载（原始行为）
-//!   2. WrapExisting：委托给 fnm / volta / nvm
-//!   3. Hybrid：外部管理器与内置下载合并去重
-//!
-//! 另外支持：
-//!   - 镜像下载源（例如国内使用的 npmmirror.com）
-//!   - SHASUMS256.txt 校验和验证
-//!   - Windows 上基于 junction 的激活回退方案
-
 use async_trait::async_trait;
 use serde::Deserialize;
 
@@ -23,17 +11,11 @@ use crate::toolchain::version::sort_versions_desc;
 use crate::toolchain::RuntimeType;
 use agent_core::error::Result;
 
-// ── 下载镜像 ──
-
-/// Node.js 下载镜像源。
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub enum NodeMirror {
-    /// 官方 nodejs.org（默认）
     #[default]
     Official,
-    /// NPMMirror（国内镜像，原淘宝源）
     NpmMirror,
-    /// 自定义镜像
     Custom {
         index_url: String,
         download_base: String,
@@ -41,7 +23,6 @@ pub enum NodeMirror {
 }
 
 impl NodeMirror {
-    /// 版本索引 URL。
     pub fn index_url(&self) -> &str {
         match self {
             NodeMirror::Official => "https://nodejs.org/dist/index.json",
@@ -50,7 +31,6 @@ impl NodeMirror {
         }
     }
 
-    /// 按镜像地址拼接某个版本的下载 URL。
     pub fn download_url(&self, version: &str, platform: &str, ext: &str) -> String {
         let base = match self {
             NodeMirror::Official => "https://nodejs.org/dist",
@@ -60,7 +40,6 @@ impl NodeMirror {
         format!("{base}/v{version}/node-v{version}-{platform}.{ext}")
     }
 
-    /// 按镜像地址拼接 SHASUMS256.txt 的 URL。
     pub fn shasums_url(&self, version: &str) -> String {
         let base = match self {
             NodeMirror::Official => "https://nodejs.org/dist",
@@ -71,47 +50,30 @@ impl NodeMirror {
     }
 }
 
-// ── Windows 激活策略 ──
-
-/// 在 Windows 上让某个 Node.js 版本生效的策略。
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub enum WindowsActivationStrategy {
-    /// 符号链接（需要管理员权限或开发者模式）
     Symlink,
-    /// 目录 junction + PATH 注入（推荐，无需管理员权限）
     PathJunction,
-    /// 临时修改 PATH（回退方案，仅进程内有效）
     ProcessPath,
 }
 
-// ── 原始 API 类型 ──
-
-/// https://nodejs.org/dist/index.json 的原始响应条目
 #[derive(Debug, Deserialize)]
 struct NodeDistEntry {
-    version: String,        // "v20.18.3"
-    lts: serde_json::Value, // false 或类似 "Jod" 的字符串
-    date: String,           // "2025-01-15"
-    files: Vec<String>,     // ["win-x64.zip", "linux-x64.tar.gz", ...]
+    version: String,
+    lts: serde_json::Value,
+    date: String,
+    files: Vec<String>,
 }
 
-// ── NodeVersionSource（Node.js 版本来源） ──
-
-/// Node.js 版本源，按配置的集成策略、镜像与校验选项工作。
 pub struct NodeVersionSource {
-    /// 集成策略：standalone / wrap-existing / hybrid
     pub strategy: NodeIntegrationStrategy,
-    /// 下载镜像（用于按地区优化下载）
     pub mirror: NodeMirror,
-    /// 是否校验 SHASUMS256.txt
     pub verify_checksum: bool,
-    /// Windows 激活策略
     #[cfg(target_os = "windows")]
     pub windows_activation: WindowsActivationStrategy,
 }
 
 impl NodeVersionSource {
-    /// 使用默认配置创建版本源：Hybrid 策略、官方镜像、开启校验。
     pub fn new() -> Self {
         Self {
             strategy: NodeIntegrationStrategy::default(),
@@ -122,7 +84,6 @@ impl NodeVersionSource {
         }
     }
 
-    /// 从官方 Node.js dist 索引获取版本。
     async fn fetch_from_nodejs_org(&self) -> Result<Vec<RuntimeVersion>> {
         let platform_label = platform::node_dist_platform();
         let ext = platform::archive_ext(&RuntimeType::Node);
@@ -172,13 +133,11 @@ impl NodeVersionSource {
             })
             .collect();
 
-        // 排序：新版本在前（逐段数值比较）
         sort_versions_desc(&mut versions);
 
         Ok(versions)
     }
 
-    /// 从可用的外部版本管理器中获取版本。
     async fn fetch_from_external_manager(&self) -> Result<Vec<RuntimeVersion>> {
         let managers = ExternalNodeManager::detect_all().await;
         let available: Vec<ExternalManager> = managers
@@ -216,7 +175,6 @@ impl NodeVersionSource {
             }
         }
 
-        // 按版本号去重（保留首次出现，即外部管理器优先级更高）
         combined.sort_by(|a, b| a.version.cmp(&b.version));
         combined.dedup_by(|a, b| a.version == b.version);
 
@@ -229,7 +187,6 @@ impl NodeVersionSource {
         Ok(combined)
     }
 
-    /// 用官方 SHASUMS256.txt 校验下载的二进制。
     pub async fn verify_download(&self, version: &str, binary: &[u8]) -> Result<bool> {
         if !self.verify_checksum {
             return Ok(true);
@@ -257,7 +214,6 @@ impl NodeVersionSource {
             .await
             .map_err(agent_core::error::AppError::Http)?;
 
-        // 找到本文件对应的期望哈希
         let expected_hash = text
             .lines()
             .find(|line| line.contains(&filename))
@@ -269,7 +225,6 @@ impl NodeVersionSource {
                 ))
             })?;
 
-        // 计算实际的 SHA256
         let actual_hash = {
             use sha2::Digest;
             let mut hasher = sha2::Sha256::new();
@@ -289,7 +244,6 @@ impl NodeVersionSource {
         Ok(true)
     }
 
-    /// 检查 Windows 上是否支持创建符号链接（管理员权限或开发者模式）。
     #[cfg(target_os = "windows")]
     pub fn can_create_symlink() -> bool {
         let tmp_dir = std::env::temp_dir();
@@ -320,12 +274,10 @@ impl VersionSource for NodeVersionSource {
             NodeIntegrationStrategy::Standalone => self.fetch_from_nodejs_org().await,
             NodeIntegrationStrategy::WrapExisting => self.fetch_from_external_manager().await,
             NodeIntegrationStrategy::Hybrid => {
-                // 优先使用外部管理器，失败时回退到内置下载
                 let external_result = self.fetch_from_external_manager().await;
 
                 match external_result {
                     Ok(mut ext_versions) => {
-                        // 用内置版本补充（去重）
                         if let Ok(standalone) = self.fetch_from_nodejs_org().await {
                             let existing: std::collections::HashSet<String> =
                                 ext_versions.iter().map(|v| v.version.clone()).collect();
@@ -335,14 +287,10 @@ impl VersionSource for NodeVersionSource {
                                 }
                             }
                         }
-                        // 重新排序
                         sort_versions_desc(&mut ext_versions);
                         Ok(ext_versions)
                     }
-                    Err(_) => {
-                        // 没有可用的外部管理器，使用内置下载
-                        self.fetch_from_nodejs_org().await
-                    }
+                    Err(_) => self.fetch_from_nodejs_org().await,
                 }
             }
         }

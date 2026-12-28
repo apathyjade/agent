@@ -1,5 +1,3 @@
-//! 提示词正文：内置默认写在 `builtin/**/*.md`，代码只引用 [`ids`] 里的常量。
-
 pub mod frontmatter;
 pub mod ids;
 
@@ -9,7 +7,6 @@ use std::sync::{Arc, RwLock};
 
 use thiserror::Error;
 
-/// 内置提示词正文（编译期嵌入，用户层不可删除）。
 const BUILTIN_SOURCES: &[&str] = &[
     include_str!("builtin/task_protocol/common.md"),
     include_str!("builtin/task_protocol/auto.md"),
@@ -39,7 +36,6 @@ const BUILTIN_SOURCES: &[&str] = &[
     include_str!("builtin/overview/update.md"),
 ];
 
-/// 提示词分类；关键类别拒绝保存空白正文。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum PromptCategory {
     TaskProtocol,
@@ -80,7 +76,6 @@ impl PromptCategory {
         }
     }
 
-    /// 关键类别：正文空白或只剩占位符时拒绝保存。
     pub fn is_critical(&self) -> bool {
         matches!(
             self,
@@ -94,7 +89,6 @@ impl PromptCategory {
     }
 }
 
-/// 生效正文的来源层。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PromptSource {
     Builtin,
@@ -119,7 +113,6 @@ impl PromptSource {
     }
 }
 
-/// 一份提示词文档。
 #[derive(Debug, Clone)]
 pub struct PromptDoc {
     pub id: String,
@@ -130,7 +123,6 @@ pub struct PromptDoc {
     pub source: PromptSource,
 }
 
-/// 覆盖写入的目标层。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OverrideScope {
     Global,
@@ -164,7 +156,6 @@ pub enum PromptError {
     Io(#[from] std::io::Error),
 }
 
-/// 内置默认 + 生效正文；`invalid` 记录被忽略的覆盖文件 id。
 #[derive(Debug, Default, Clone)]
 pub struct PromptCatalog {
     effective: BTreeMap<String, PromptDoc>,
@@ -172,7 +163,6 @@ pub struct PromptCatalog {
 }
 
 impl PromptCatalog {
-    /// 按「内置 → 全局 → 项目」加载。
     pub fn load(global_root: Option<&Path>, project_root: Option<&Path>) -> Self {
         let mut builtin = BTreeMap::new();
         for text in BUILTIN_SOURCES {
@@ -197,7 +187,6 @@ impl PromptCatalog {
         catalog
     }
 
-    /// 取生效正文；内置缺失时返回空串并告警。
     pub fn get(&self, id: &str) -> &str {
         match self.effective.get(id) {
             Some(doc) => doc.body.as_str(),
@@ -212,7 +201,6 @@ impl PromptCatalog {
         self.effective.get(id)
     }
 
-    /// 全部生效文档，按分类与 id 排序。
     pub fn docs(&self) -> Vec<&PromptDoc> {
         let mut docs: Vec<&PromptDoc> = self.effective.values().collect();
         docs.sort_by(|a, b| {
@@ -277,7 +265,6 @@ impl PromptCatalog {
     }
 }
 
-/// 共享的当前快照句柄：读侧只做一次 Arc clone。
 pub type PromptStore = Arc<RwLock<Arc<PromptCatalog>>>;
 
 pub fn new_store(global_root: Option<&Path>, project_root: Option<&Path>) -> PromptStore {
@@ -287,7 +274,6 @@ pub fn new_store(global_root: Option<&Path>, project_root: Option<&Path>) -> Pro
     ))))
 }
 
-/// 取当前快照；锁中毒时取回内部值，避免读侧 panic。
 pub fn snapshot(store: &PromptStore) -> Arc<PromptCatalog> {
     match store.read() {
         Ok(guard) => Arc::clone(&guard),
@@ -295,7 +281,6 @@ pub fn snapshot(store: &PromptStore) -> Arc<PromptCatalog> {
     }
 }
 
-/// 只有内置默认的快照，供测试与无 AppState 的场景使用。
 pub fn builtin_catalog() -> Arc<PromptCatalog> {
     Arc::new(PromptCatalog::load(None, None))
 }
@@ -304,7 +289,6 @@ pub fn builtin_store() -> PromptStore {
     Arc::new(RwLock::new(builtin_catalog()))
 }
 
-/// 正文只剩空白或纯 `{{...}}` 占位时视为无效。
 pub fn is_placeholder_body(body: &str) -> bool {
     let mut rest = String::new();
     let mut cursor = body;
@@ -322,7 +306,6 @@ pub fn is_placeholder_body(body: &str) -> bool {
     rest.trim().is_empty()
 }
 
-/// 写入覆盖文件，返回路径；关键类别拒绝空白正文。
 pub fn save_override(
     global_root: &Path,
     project_root: &Path,
@@ -360,7 +343,6 @@ pub fn save_override(
     Ok(path)
 }
 
-/// 删除单个覆盖文件；返回是否真的删掉了。
 pub fn reset_override(
     global_root: &Path,
     project_root: &Path,
@@ -387,7 +369,6 @@ pub fn reset_override(
     Ok(true)
 }
 
-/// 清空某一层的全部覆盖文件；返回删除数量。
 pub fn reset_all(
     global_root: &Path,
     project_root: &Path,

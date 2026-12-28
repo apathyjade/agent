@@ -1,7 +1,3 @@
-//! 可复用澄清 broker：把待回答的澄清请求留在进程内，等前端回复或回合取消。
-//!
-//! 与审批门不同，这里**没有任何超时**：澄清是用户主动要看的输入，永久等待是硬约束。
-
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
@@ -10,33 +6,23 @@ use tokio::sync::oneshot;
 use agent_core::clarify::{ClarificationOutcome, ClarificationQuestion, ClarificationRequestEvent};
 use agent_core::events::{emit_serde, EventSink};
 
-/// 回调式澄清的结算回调；`respond` / `cancel_turn` 时被调用一次。
 pub type ClarificationCallback = Box<dyn FnOnce(ClarificationOutcome) + Send>;
 
-/// 发起一次澄清请求的输入。
 pub struct ClarificationPrompt {
-    /// 发起请求的会话；`None` 表示无法确定归属（取消时不会被 `cancel_turn` 命中）。
     pub session_id: Option<String>,
-    /// 请求标题，展示给前端。
     pub title: Option<String>,
-    /// 待回答的问题列表。
     pub questions: Vec<ClarificationQuestion>,
 }
 
-/// 一个待结算请求的结算方式。
 enum Resolver {
-    /// 等待方通过 oneshot 拿到结果。
     Wait(oneshot::Sender<ClarificationOutcome>),
-    /// 结果交给调用方提供的回调。
     Callback(ClarificationCallback),
 }
 
 impl Resolver {
-    /// 用最终结果结算该请求。
     fn resolve(self, outcome: ClarificationOutcome) {
         match self {
             Resolver::Wait(sender) => {
-                // 接收端已丢弃时忽略即可。
                 let _ = sender.send(outcome);
             }
             Resolver::Callback(callback) => callback(outcome),
@@ -44,24 +30,18 @@ impl Resolver {
     }
 }
 
-/// 一个待结算的澄清请求。
 struct Pending {
-    /// 所属会话。
     session_id: Option<String>,
-    /// 发给前端的事件副本，供重连/刷新后重放。
     event: ClarificationRequestEvent,
-    /// 结算方式。
     resolver: Resolver,
 }
 
-/// 进程级澄清 broker：按请求 id 路由回复，支持按会话批量取消。
 pub struct ClarificationBroker {
     events: Arc<dyn EventSink>,
     pending: Mutex<HashMap<String, Pending>>,
 }
 
 impl ClarificationBroker {
-    /// 创建 broker。
     pub fn new(events: Arc<dyn EventSink>) -> Self {
         Self {
             events,
@@ -69,11 +49,9 @@ impl ClarificationBroker {
         }
     }
 
-    /// 发起澄清并永久等待结果；发送端被丢弃视为取消。
     pub async fn ask(&self, prompt: ClarificationPrompt) -> ClarificationOutcome {
         let (tx, rx) = oneshot::channel();
         let id = self.register(prompt, Resolver::Wait(tx));
-        // Drop 守卫保证 future 被丢弃（任务 abort）时不残留 pending。
         let _guard = PendingGuard {
             pending: &self.pending,
             id: id.clone(),
@@ -81,15 +59,10 @@ impl ClarificationBroker {
         rx.await.unwrap_or(ClarificationOutcome::Cancelled)
     }
 
-    /// 发起澄清并立即返回请求 id；结果通过回调交付。
-    ///
-    /// 回调式请求没有 future Drop 守卫：如果业务侧放弃等待，调用方必须保留返回的
-    /// id 并在放弃时调用 [`ClarificationBroker::cancel_turn`]，否则条目会永久残留。
     pub fn ask_with(&self, prompt: ClarificationPrompt, callback: ClarificationCallback) -> String {
         self.register(prompt, Resolver::Callback(callback))
     }
 
-    /// 克隆某会话下全部待结算请求事件（不消费条目），供前端重放。
     pub fn pending_for(&self, session_id: &str) -> Vec<ClarificationRequestEvent> {
         let pending = self
             .pending
@@ -102,7 +75,6 @@ impl ClarificationBroker {
             .collect()
     }
 
-    /// 结算指定请求；找不到对应请求时返回 `false`。
     pub fn respond(&self, id: &str, outcome: ClarificationOutcome) -> bool {
         let removed = self
             .pending
@@ -118,7 +90,6 @@ impl ClarificationBroker {
         }
     }
 
-    /// 取消某个会话下全部待结算请求，逐个以 `Cancelled` 结算，返回数量。
     pub fn cancel_turn(&self, session_id: &str) -> usize {
         let removed: Vec<Pending> = {
             let mut pending = self
@@ -142,7 +113,6 @@ impl ClarificationBroker {
         count
     }
 
-    /// 插入 pending 并发出 `clarification_request` 事件，返回请求 id。
     fn register(&self, prompt: ClarificationPrompt, resolver: Resolver) -> String {
         let id = uuid::Uuid::new_v4().to_string();
         let session_id = prompt.session_id.clone();
@@ -177,7 +147,6 @@ impl ClarificationBroker {
     }
 }
 
-/// future 被丢弃（任务 abort）时清理对应 pending 条目。
 struct PendingGuard<'a> {
     pending: &'a Mutex<HashMap<String, Pending>>,
     id: String,
@@ -281,7 +250,6 @@ mod tests {
             async move { broker.ask(prompt_one_question(Some("sess-2"))).await }
         });
         let second_id = {
-            // 等第二个澄清事件出现
             let mut found = None;
             for _ in 0..100 {
                 if let Some(event) = sink.events().into_iter().find(|event| {
@@ -295,7 +263,6 @@ mod tests {
             found.expect("第二个澄清事件必须发出")
         };
 
-        // 乱序回复：先回复后发起的
         assert!(broker.respond(&second_id, answered_one("粗粒度")));
         assert_eq!(second.await.expect("不 panic"), answered_one("粗粒度"));
         assert!(broker.respond(&first_id, answered_one("细粒度")));
@@ -337,7 +304,6 @@ mod tests {
             ClarificationOutcome::Cancelled
         );
 
-        // sess-2 仍可正常回复
         assert!(broker.respond(&second_id, ClarificationOutcome::Skipped));
         assert_eq!(
             second.await.expect("不 panic"),
@@ -355,7 +321,6 @@ mod tests {
         });
         let id = first_event_id(&sink).await;
         waiting.abort();
-        // 让 abort 生效、Drop 守卫运行
         for _ in 0..100 {
             tokio::task::yield_now().await;
         }
@@ -398,7 +363,6 @@ mod tests {
         assert_eq!(replay[0].questions.len(), 1);
         assert!(broker.pending_for("sess-2").len() == 1);
         assert!(broker.pending_for("sess-3").is_empty());
-        // 重放不消费条目，仍可正常回复。
         assert!(broker.respond(&id_one, ClarificationOutcome::Skipped));
         assert!(broker.pending_for("sess-1").is_empty());
     }

@@ -13,9 +13,7 @@ export function RawPayloadViewer({
   let formatted = payload;
   try {
     formatted = JSON.stringify(JSON.parse(payload), null, 2);
-  } catch {
-    // 非 JSON 内容按原文呈现。
-  }
+  } catch {}
 
   const copyPayload = async () => {
     try {

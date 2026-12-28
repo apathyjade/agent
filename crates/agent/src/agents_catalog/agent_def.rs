@@ -1,9 +1,3 @@
-//! 运行时可配置的 agent 定义与目录。
-//!
-//! 内置 [`AgentProfile`](crate::agents_catalog::profile::AgentProfile) 只作为种子；
-//! 运行时以本模块的 owned 类型与 [`AgentCatalog`] 为唯一查询入口，支持从
-//! Markdown 文件加载并覆盖内置项。
-
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
@@ -11,19 +5,14 @@ use serde::{Deserialize, Serialize};
 
 use crate::agents_catalog::profile::BUILTIN_PROFILES;
 
-/// agent 的接入方式。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentMode {
-    /// 只能作为会话主 agent。
     Primary,
-    /// 只能被子代理工具启动。
     Subagent,
-    /// 两者皆可。
     All,
 }
 
-/// 权限规则的效果。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Effect {
@@ -33,7 +22,6 @@ pub enum Effect {
 }
 
 impl AgentMode {
-    /// 稳定的对外字符串（与 frontmatter 的取值一致）。
     pub fn as_str(self) -> &'static str {
         match self {
             AgentMode::Primary => "primary",
@@ -43,7 +31,6 @@ impl AgentMode {
     }
 }
 
-/// agent 定义的来源。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum AgentSource {
     #[default]
@@ -52,7 +39,6 @@ pub enum AgentSource {
     Project(PathBuf),
 }
 
-/// 模型覆盖。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModelSpec {
     pub provider: String,
@@ -61,7 +47,6 @@ pub struct ModelSpec {
     pub variant: Option<String>,
 }
 
-/// 一条权限规则；`action`/`resource` 支持 `*` 与简单 glob。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PermissionRule {
     pub action: String,
@@ -69,7 +54,6 @@ pub struct PermissionRule {
     pub effect: Effect,
 }
 
-/// 一个 agent 的完整定义。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentDef {
     pub id: String,
@@ -80,10 +64,8 @@ pub struct AgentDef {
     pub system: String,
     #[serde(default)]
     pub tools: Option<Vec<String>>,
-    /// 注入该角色回合/节点的技能附录（已安装 skill 名称）。
     #[serde(default)]
     pub skills: Option<Vec<String>>,
-    /// 声明该角色使用的 MCP 服务器名（执行期收窄后续实现）。
     #[serde(default)]
     pub mcp_servers: Option<Vec<String>>,
     #[serde(default)]
@@ -100,20 +82,17 @@ pub struct AgentDef {
     pub disabled: bool,
 }
 
-/// 执行期使用的已解析 agent。
 #[derive(Debug, Clone)]
 pub struct ResolvedAgent {
     pub def: AgentDef,
 }
 
-/// agent 目录：id → 已解析定义。
 #[derive(Debug, Default, Clone)]
 pub struct AgentCatalog {
     agents: BTreeMap<String, ResolvedAgent>,
 }
 
 impl AgentCatalog {
-    /// 按顺序合并定义；同一 id 后到覆盖先到。
     pub fn from_defs(defs: Vec<AgentDef>) -> Self {
         let mut agents = BTreeMap::new();
         for def in defs {
@@ -122,7 +101,6 @@ impl AgentCatalog {
         Self { agents }
     }
 
-    /// 按 id 查找；大小写不敏感。
     pub fn get(&self, id: &str) -> Option<&ResolvedAgent> {
         let id = id.trim();
         if id.is_empty() {
@@ -134,7 +112,6 @@ impl AgentCatalog {
             .map(|(_, agent)| agent)
     }
 
-    /// 可被模型启动的子代理：排除 `primary`、`hidden`、`disabled`。
     pub fn visible_subagents(&self) -> Vec<(&str, &str)> {
         self.agents
             .values()
@@ -147,12 +124,10 @@ impl AgentCatalog {
             .collect()
     }
 
-    /// 全部已解析定义，按 id 升序（`BTreeMap` 天然有序）。
     pub fn entries(&self) -> Vec<&ResolvedAgent> {
         self.agents.values().collect()
     }
 
-    /// 内置角色转成的种子定义；文件定义可按同 id 覆盖。
     pub fn builtin_seeds() -> Vec<AgentDef> {
         let catalog = agent_core::prompts::builtin_catalog();
         BUILTIN_PROFILES

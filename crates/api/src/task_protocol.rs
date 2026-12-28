@@ -1,11 +1,6 @@
-//! 任务协议提示片段：公共纪律 + 随模式替换的任务表示说明。
-//!
-//! 正文在提示词目录（`task_protocol.*`）里，本模块只负责拼接与工具名单。
-
 use agent_core::prompts::{ids, PromptCatalog};
 use agent_core::task_mode::TaskMode;
 
-/// 拼接公共纪律与模式片段；正文来自提示词目录。
 pub fn task_protocol_text(catalog: &PromptCatalog, mode: TaskMode) -> String {
     let mode_id = match mode {
         TaskMode::Auto => ids::TASK_PROTOCOL_AUTO,
@@ -19,7 +14,6 @@ pub fn task_protocol_text(catalog: &PromptCatalog, mode: TaskMode) -> String {
     )
 }
 
-/// 该模式允许暴露的任务工具名单：auto 同时暴露两种，todo / dag 各暴露一种。
 pub fn allowed_task_tools(mode: TaskMode) -> &'static [&'static str] {
     match mode {
         TaskMode::Auto => &["todo_write", "plan_dag", "ask_user"],

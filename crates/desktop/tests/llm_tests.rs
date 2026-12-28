@@ -1,9 +1,3 @@
-//! Smoke tests for the Rig provider wiring.
-//!
-//! These build a provider for every configured backend without sending a
-//! request: `create_rig_provider` must turn a [`ModelConfig`] into a Rig model
-//! on every supported wire.
-
 #![allow(clippy::disallowed_methods)]
 
 use agent_llm::catalog::ClientKind;

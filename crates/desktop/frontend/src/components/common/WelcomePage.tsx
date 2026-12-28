@@ -6,12 +6,10 @@ import { useStore } from '../../store';
 import { parseModelValue } from '../../modelOptions';
 import { ChatInput } from '../session/ChatInput';
 
-/** 从任意错误值提取可读文本。 */
 function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-/** 判断失败是否源于项目 Git 尚未初始化或没有任何提交。 */
 function isGitNotInitializedText(text: string): boolean {
   return /not initialized|no commits/i.test(text) || text.includes('project.git_init');
 }
@@ -27,7 +25,6 @@ export function WelcomePage() {
   const activeProjectId = useStore((state) => state.activeProjectId);
   const initProjectGit = useStore((state) => state.initProjectGit);
 
-  /** Git 未初始化时待确认的会话参数（弹确认框）。 */
   const [gitInitPrompt, setGitInitPrompt] = useState<{
     projectId: string;
     prompt: string;
@@ -37,7 +34,6 @@ export function WelcomePage() {
   } | null>(null);
   const [gitInitBusy, setGitInitBusy] = useState(false);
 
-  /** 创建会话成功后写入待生效任务模式并发送首条消息。 */
   const createAndSend = async (
     projectId: string,
     prompt: string,
@@ -49,7 +45,8 @@ export function WelcomePage() {
     setPendingProjectId(null);
     const created = useStore.getState().currentSession;
     if (created) {
-      if (pendingTaskMode !== 'auto') await useStore.getState().setTaskMode(created.id, pendingTaskMode);
+      if (pendingTaskMode !== 'auto')
+        await useStore.getState().setTaskMode(created.id, pendingTaskMode);
       setPendingTaskMode('auto');
     }
     setTimeout(() => sendMessageStream(prompt), 100);
@@ -70,7 +67,6 @@ export function WelcomePage() {
       message.warning('请先在侧边栏选择或创建项目');
       return;
     }
-    // 默认：会话标题截取第一个问题的内容
     const title = prompt.trim().slice(0, 30) || 'New Chat';
     try {
       await createAndSend(projectId, prompt, title, modelId, provider);
@@ -84,7 +80,6 @@ export function WelcomePage() {
     }
   };
 
-  /** 确认初始化 Git 后重试创建会话并发送首条消息。 */
   const handleConfirmGitInit = async () => {
     if (!gitInitPrompt) return;
     setGitInitBusy(true);
@@ -173,7 +168,8 @@ export function WelcomePage() {
         }}
       >
         <p>
-          创建会话需要 Git 仓库、至少一次初始提交与独立会话分支。是否初始化项目 Git（提交现有文件）并创建新分支继续？
+          创建会话需要 Git 仓库、至少一次初始提交与独立会话分支。是否初始化项目
+          Git（提交现有文件）并创建新分支继续？
         </p>
       </Modal>
     </div>

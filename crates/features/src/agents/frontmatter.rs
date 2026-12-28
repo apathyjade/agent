@@ -1,12 +1,6 @@
-//! 通用 YAML frontmatter 切分：返回元数据映射与正文。
-//!
-//! 与 `skills::frontmatter` 同源规则，但这里保留完整映射供 agent 定义使用。
-
 use serde_yaml::{Mapping, Value};
 
-/// 切出 frontmatter 与正文；缺失或闭合失败时返回 `None`。
 pub fn split(text: &str) -> Option<(Mapping, String)> {
-    // 去 BOM、归一化换行，使 LF/CRLF 行为一致。
     let source = text.strip_prefix('\u{feff}').unwrap_or(text);
     let normalized = source.replace("\r\n", "\n").replace('\r', "\n");
 

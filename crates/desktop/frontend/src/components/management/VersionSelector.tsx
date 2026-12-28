@@ -13,7 +13,6 @@ interface VersionSelectorProps {
   isInstalling: boolean;
 }
 
-// Helper to determine lifecycle from version data
 function getLifecycle(v: RuntimeVersion): VersionLifecycle {
   if (v.lts) return 'lts';
   if (!v.is_stable) return 'active';
@@ -56,10 +55,8 @@ export function VersionSelector({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm">
       <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-2xl border border-gray-200 dark:border-gray-700 w-[560px] max-h-[650px] flex flex-col">
-        {/* Header */}
         <div className="p-6 pb-4 border-b border-gray-100 dark:border-gray-700">
           <h3 className="text-sm font-semibold text-gray-900 dark:text-gray-100 mb-3">选择版本</h3>
-          {/* Search */}
           <div className="relative">
             <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
             <input
@@ -72,7 +69,6 @@ export function VersionSelector({
           </div>
         </div>
 
-        {/* Version list */}
         <div className="flex-1 overflow-y-auto p-2">
           {availableVersionsLoading ? (
             <div className="flex items-center justify-center py-8 text-gray-400">
@@ -85,7 +81,6 @@ export function VersionSelector({
             </div>
           ) : (
             <>
-              {/* Recommended section */}
               {recommended.length > 0 && (
                 <div className="mb-2">
                   <p className="text-[10px] font-medium text-gray-400 uppercase tracking-wider px-3 py-1.5">
@@ -122,7 +117,6 @@ export function VersionSelector({
                 </div>
               )}
 
-              {/* All versions */}
               {allVersions.length > 0 && (
                 <div>
                   <p className="text-[10px] font-medium text-gray-400 uppercase tracking-wider px-3 py-1.5">
@@ -152,7 +146,6 @@ export function VersionSelector({
           )}
         </div>
 
-        {/* Footer */}
         <div className="p-5 border-t border-gray-100 dark:border-gray-700 flex items-center justify-between">
           <button
             onClick={() => fetchAvailableVersions(runtimeType)}

@@ -1,8 +1,3 @@
-//! 运行时安装器。
-//!
-//! 按版本安装运行时，版本存放于 `{install_dir}/{rt}/{version}/`，并通过
-//! 清单文件 `.manifest.json` 记录当前生效版本。
-
 use std::collections::HashMap;
 use std::path::PathBuf;
 
@@ -17,32 +12,24 @@ use crate::toolchain::{
 };
 use agent_core::error::Result;
 
-/// 负责下载、解压并登记运行时版本的安装器。
 pub struct RuntimeInstaller {
     install_dir: PathBuf,
 }
 
 impl RuntimeInstaller {
-    /// 用指定的运行时根目录创建安装器。
     pub fn new(install_dir: PathBuf) -> Self {
         Self { install_dir }
     }
 
-    /// 更新运行时根目录（不会移动已安装的文件）。
     pub fn set_runtimes_dir(&mut self, new_dir: PathBuf) {
         self.install_dir = new_dir;
     }
 
-    /// 安装运行时的指定版本。
-    ///
-    /// `version` 为 `None` 时按各运行时约定安装 "latest"。下载与解压是异步
-    /// 网络操作，进度通过 `on_progress` 回调同步推送；安装失败时会自动清理
-    /// 未完成的版本目录。
     pub async fn install(
         &self,
         rt: &RuntimeType,
         version: Option<String>,
-        _install_dir: PathBuf, // caller passes the current dir
+        _install_dir: PathBuf,
         on_progress: impl Fn(InstallProgress) + Send + 'static,
     ) -> Result<RuntimeInfo> {
         match rt {
@@ -97,10 +84,8 @@ impl RuntimeInstaller {
         let install_dir = &self.install_dir;
         let rt_dir = install_dir.join(dir_name);
 
-        // 决定要安装的版本
         let version_str = version.clone().unwrap_or_else(|| "latest".to_string());
 
-        // 获取下载信息（支持 "latest" 或具体版本）
         let dl_info = info_fn(&version_str).ok_or_else(|| {
             agent_core::error::AppError::InvalidInput(format!(
                 "不支持的版本: {}. 请选择可用版本后重试",
@@ -111,7 +96,6 @@ impl RuntimeInstaller {
         let display = rt.display_name();
         let ver_dir = rt_dir.join(&dl_info.version);
 
-        // 守卫：失败时清理未完成的安装目录
         let mut _cleanup = CleanupGuard::new(ver_dir.clone());
 
         emit_progress(
@@ -126,13 +110,11 @@ impl RuntimeInstaller {
 
         emit_progress(&on_progress, rt.clone(), "extracting", 0.9, "正在解压...");
 
-        // 清空版本目录并重新创建
         if ver_dir.exists() {
             std::fs::remove_dir_all(&ver_dir)?;
         }
         std::fs::create_dir_all(&rt_dir)?;
 
-        // 解压
         if let Some(subdir) = dl_info.extract_subdir {
             extract_archive(&bytes, &rt_dir, dl_info.ext)?;
             let extracted = rt_dir.join(subdir);
@@ -143,7 +125,6 @@ impl RuntimeInstaller {
             extract_archive(&bytes, &ver_dir, dl_info.ext)?;
         }
 
-        // 设置可执行权限
         #[cfg(not(target_os = "windows"))]
         for exe_name in &dl_info.executables {
             let candidates = [ver_dir.join(exe_name), ver_dir.join("bin").join(exe_name)];
@@ -154,7 +135,6 @@ impl RuntimeInstaller {
             }
         }
 
-        // 更新清单：把该版本设为生效版本并加入版本列表
         let manifest_path = rt_dir.join(".manifest.json");
         let mut manifest = read_manifest(&manifest_path).unwrap_or_else(|| RuntimeManifest {
             active_version: None,
@@ -178,10 +158,8 @@ impl RuntimeInstaller {
             &format!("{} {} 安装完成", display, dl_info.version),
         );
 
-        // 解除清理守卫：安装成功
         _cleanup.disarm();
 
-        // 通过简单检测返回更新后的 RuntimeInfo
         Ok(RuntimeInfo {
             runtime_type: rt.clone(),
             display_name: format!("{} (内置)", display),
@@ -210,7 +188,6 @@ impl RuntimeInstaller {
             "正在检查 rustup...",
         );
 
-        // 检查 rustup 是否可用
         let rustup_check = tokio::process::Command::new("rustup")
             .arg("--version")
             .output()
@@ -226,7 +203,6 @@ impl RuntimeInstaller {
                     &format!("正在通过 rustup 安装 Rust {}...", version_str),
                 );
 
-                // 安装请求的工具链
                 let install_result = tokio::process::Command::new("rustup")
                     .args(["toolchain", "install", &version_str])
                     .output()
@@ -242,7 +218,6 @@ impl RuntimeInstaller {
                             "正在设置默认工具链...",
                         );
 
-                        // 设为默认工具链
                         let _ = tokio::process::Command::new("rustup")
                             .args(["default", &version_str])
                             .output()
@@ -280,12 +255,9 @@ impl RuntimeInstaller {
                     ))),
                 }
             }
-            _ => {
-                // rustup 不可用
-                Err(agent_core::error::AppError::InvalidInput(
-                    "请通过 https://rustup.rs 安装 rustup".to_string(),
-                ))
-            }
+            _ => Err(agent_core::error::AppError::InvalidInput(
+                "请通过 https://rustup.rs 安装 rustup".to_string(),
+            )),
         }
     }
 
@@ -374,20 +346,12 @@ impl RuntimeInstaller {
             "正在检查系统 Ruby...",
         );
 
-        // Ruby 难以作为便携二进制安装，
-        // 建议使用 rbenv、RVM 或系统包管理器。
         Err(agent_core::error::AppError::InvalidInput(
             "请通过 rbenv 或 RVM 安装 Ruby，或访问 https://www.ruby-lang.org/".to_string(),
         ))
     }
 }
 
-// ── 可下载版本 ──
-
-/// 返回某个运行时可直接下载的版本列表。
-///
-/// 注意：这里返回的是**离线静态清单**，不访问网络；实时版本请使用
-/// `sources` 中的版本源。Docker 通过独立安装程序安装，因此返回空列表。
 pub fn available_versions(rt: &RuntimeType) -> Vec<AvailableVersion> {
     match rt {
         Node => node_versions(),
@@ -397,22 +361,15 @@ pub fn available_versions(rt: &RuntimeType) -> Vec<AvailableVersion> {
         Rust => rust_versions(),
         Java => java_versions(),
         Deno => deno_versions(),
-        Docker => vec![], // Docker 通过安装程序下载
+        Docker => vec![],
         Bun => bun_versions(),
         Ruby => ruby_versions(),
     }
 }
 
-// 下面 9 个函数结构相似，但每个运行时的下载地址模板、默认版本与资产命名
-// 规则都不同（例如 Java 每个大版本对应不同仓库，Ruby 使用源码包，Rust 由
-// rustup 管理没有下载地址）。因此保留为独立函数，而不是强行合并成一张表：
-// 一旦某个运行时的 URL 规则变化，只需修改对应函数，避免表格驱动带来的隐式
-// 假设。平台相关部分统一委托给 `platform` 模块。
-
 fn node_versions() -> Vec<AvailableVersion> {
     let arch = platform::node_dist_platform();
     let ext = platform::archive_ext(&Node);
-    // 已知的 LTS 版本
     ["22.14.0", "20.18.3", "18.20.7"]
         .iter()
         .map(|v| {
@@ -490,8 +447,6 @@ fn go_versions() -> Vec<AvailableVersion> {
 }
 
 fn rust_versions() -> Vec<AvailableVersion> {
-    // Rust 由 rustup 管理 —— 没有直接下载地址
-    // 返回 rustup 可安装的工具链名称
     vec![
         AvailableVersion {
             version: "stable".to_string(),
@@ -522,11 +477,9 @@ fn rust_versions() -> Vec<AvailableVersion> {
 }
 
 fn java_versions() -> Vec<AvailableVersion> {
-    // 来自 Adoptium 的 JDK 版本
     let os = platform::java_platform_os();
     let arch = "x64";
     let ext = platform::archive_ext(&Java);
-    // 已知 JDK 版本及其下载地址
     vec![
         AvailableVersion {
             version: "21.0.7".to_string(),
@@ -602,19 +555,11 @@ fn deno_versions() -> Vec<AvailableVersion> {
         .collect()
 }
 
-// ── 下载描述符 ──
-
-/// 单个版本的下载描述信息。
 struct RuntimeDownloadInfo {
-    /// 下载地址（随平台变化）。
     url: String,
-    /// 实际安装的版本号（"latest" 已解析为具体版本）。
     version: String,
-    /// 压缩包扩展名。
     ext: &'static str,
-    /// 解压后需要重命名的子目录（部分归档会多包一层）。
     extract_subdir: Option<String>,
-    /// 仅 Unix 下读取，用于给解压出的二进制加可执行权限。
     #[cfg_attr(target_os = "windows", allow(dead_code))]
     executables: Vec<&'static str>,
 }
@@ -713,7 +658,6 @@ fn java_install_info(version: &str) -> Option<RuntimeDownloadInfo> {
         version
     };
 
-    // 解析大版本号以选择正确的 Adoptium 仓库
     let major = v.split('.').next().unwrap_or("21");
     let download_url = match major {
         "21" => format!("https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.7%2B9/OpenJDK21U-jdk_{}_{}_hotspot_21.0.7_9.{}", arch, os, ext),
@@ -723,7 +667,6 @@ fn java_install_info(version: &str) -> Option<RuntimeDownloadInfo> {
         _ => format!("https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.7%2B9/OpenJDK21U-jdk_{}_{}_hotspot_21.0.7_9.{}", arch, os, ext),
     };
 
-    // JDK 归档解压后会得到形如 "jdk-21.0.7+9" 的目录
     let subdir = format!("jdk-{}", v.replace('+', "%2B"));
 
     Some(RuntimeDownloadInfo {
@@ -774,8 +717,6 @@ fn bun_install_info(version: &str) -> Option<RuntimeDownloadInfo> {
         executables: vec!["bun"],
     })
 }
-
-// ── 辅助函数 ──
 
 fn emit_progress<F: Fn(InstallProgress) + Send + 'static>(
     cb: &F,
@@ -887,8 +828,6 @@ fn make_executable(path: &str) -> std::io::Result<()> {
     std::fs::set_permissions(path, perms)
 }
 
-/// 清理守卫：若未解除，在 drop 时删除跟踪的目录。
-/// 用于 `install_portable` 失败时清理未完成的安装。
 struct CleanupGuard {
     path: Option<std::path::PathBuf>,
 }

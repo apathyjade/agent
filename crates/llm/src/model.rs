@@ -4,11 +4,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::catalog::{ClientKind, ProviderSpec};
 
-/// 一个已配置模型的完整信息。
-///
-/// `id` 是配置内的唯一键（用于注册表查找），`name` 是发给供应商的模型名，
-/// `display_name` 只用于界面展示。`provider` 是 provider 配置 id（字符串，
-/// 不仅限于预设）；`client` 决定实际使用的协议；`headers` 是附加请求头。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ModelConfig {
     pub id: String,
@@ -27,29 +22,23 @@ pub struct ModelConfig {
 }
 
 impl ModelConfig {
-    /// 该供应商的内置 API 地址；未匹配预设（自定义 provider）时返回空串。
     pub fn default_base_url(&self) -> String {
         ProviderSpec::find(&self.provider)
             .map(|s| s.default_base_url.to_string())
             .unwrap_or_default()
     }
 
-    /// 实际生效的地址：用户配置的 `base_url` 优先，否则回退到内置默认值。
     pub fn effective_base_url(&self) -> String {
         self.base_url
             .clone()
             .unwrap_or_else(|| self.default_base_url())
     }
 
-    /// 该供应商是否说 OpenAI 风格的 Chat Completions 协议。
-    ///
-    /// 注意 Anthropic 是唯一不兼容的例外。
     pub fn is_compatible_with_openai_api(&self) -> bool {
         !matches!(self.client, ClientKind::Anthropic)
     }
 }
 
-/// 默认模型：第一个 `is_default && enabled`，否则第一个 `enabled`。
 pub fn default_model(models: &[ModelConfig]) -> Option<&ModelConfig> {
     models
         .iter()
@@ -118,7 +107,6 @@ mod tests {
             sample("lmstudio", ClientKind::OpenAiCompatible, None).default_base_url(),
             "http://localhost:1234/v1/chat/completions"
         );
-        // 自定义 provider 没有预设，默认地址为空串。
         assert_eq!(
             sample("my-gateway", ClientKind::OpenAiCompatible, None).default_base_url(),
             ""

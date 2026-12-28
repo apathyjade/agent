@@ -1,8 +1,3 @@
-//! DAG 任务模式调度器：在 [`ToolLoop`] 之上按依赖图执行隔离、静默的节点回合。
-//!
-//! 节点执行不创建子会话、不写父会话消息、不推送流式事件；
-//! 状态变更仅经 [`TaskStateStore::save`] 落库并触发 `task_state_updated`。
-
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -27,34 +22,22 @@ use agent_engine::tools::task::TaskStateStore;
 use agent_engine::tools::task_executor::{TaskExecutor, TaskPlan, TaskRunOutcome};
 use agent_llm::provider::ProviderRegistry;
 
-/// 单节点持久化结果的最大字符数。
 const NODE_RESULT_MAX_CHARS: usize = 2000;
-/// 单节点错误文本的最大字符数。
 const NODE_ERROR_MAX_CHARS: usize = 500;
-/// 注入直接上游结果时的单节点最大字符数。
 const UPSTREAM_INPUT_MAX_CHARS: usize = 2000;
-/// 汇总结果中单节点摘要的最大字符数。
 const NODE_SUMMARY_MAX_CHARS: usize = 200;
-/// 返回给主模型的汇总文本总长上限。
 const TOTAL_SUMMARY_MAX_CHARS: usize = 4000;
 
-/// 节点状态。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum NodeStatus {
-    /// 等待上游完成。
     Pending,
-    /// 正在执行。
     Running,
-    /// 执行成功。
     Completed,
-    /// 执行失败。
     Failed,
-    /// 因上游失败或取消而跳过。
     Skipped,
 }
 
-/// 单个节点的持久化状态。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct DagNodeState {
     id: String,
@@ -69,7 +52,6 @@ struct DagNodeState {
     error: Option<String>,
 }
 
-/// 写入 `session_task_state` 的 DAG 载荷。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct DagPayload {
     kind: String,
@@ -78,7 +60,6 @@ struct DagPayload {
     edges: Vec<DagEdge>,
 }
 
-/// 节点执行时叠加角色能力后的运行参数。
 struct NodeRuntime {
     model_id: String,
     max_turns: usize,
@@ -86,7 +67,6 @@ struct NodeRuntime {
     system_prompt: String,
 }
 
-/// 把角色权限规则合并进运行策略：已有系统硬拒绝（`Deny`）不可放宽。
 fn merge_role_permissions(policy: &mut RunPolicy, permissions: &[PermissionRule]) {
     for rule in permissions {
         let existing = effect_for(&policy.rules, &rule.action, "*");
@@ -103,7 +83,6 @@ fn merge_role_permissions(policy: &mut RunPolicy, permissions: &[PermissionRule]
     }
 }
 
-/// 角色步数上限收紧运行时回合上限。
 pub(crate) fn role_max_turns(role: &ResolvedRole, max_turns: usize) -> usize {
     role.steps
         .map(|steps| max_turns.min(steps.max(1)))
@@ -111,7 +90,6 @@ pub(crate) fn role_max_turns(role: &ResolvedRole, max_turns: usize) -> usize {
         .clamp(1, 100)
 }
 
-/// 把角色能力叠加到节点运行参数：模型、回合上限与工具权限。
 fn node_runtime(context: &RunContext, role: &ResolvedRole, max_turns: usize) -> NodeRuntime {
     let max_turns = role_max_turns(role, max_turns);
     let model_id = role
@@ -135,7 +113,6 @@ fn node_runtime(context: &RunContext, role: &ResolvedRole, max_turns: usize) -> 
     }
 }
 
-/// 解析后的角色执行边界。
 #[derive(Debug, Clone)]
 pub struct ResolvedRole {
     pub name: String,
@@ -143,17 +120,12 @@ pub struct ResolvedRole {
     pub tools: Option<Vec<String>>,
     pub concurrency: ConcurrencyClass,
     pub force_serial: bool,
-    /// 角色声明的模型覆盖。
     pub model: Option<ModelSpec>,
-    /// 角色声明的回合步数上限。
     pub steps: Option<usize>,
-    /// 角色声明的三态权限规则。
     pub permissions: Vec<PermissionRule>,
-    /// 角色声明的技能列表。
     pub skills: Vec<String>,
 }
 
-/// 单次 DAG 运行所需的上下文快照。
 #[derive(Clone)]
 pub struct RunContext {
     pub session_id: String,
@@ -166,22 +138,17 @@ pub struct RunContext {
     pub agents: Arc<std::sync::RwLock<Arc<AgentCatalog>>>,
     pub providers: Arc<Mutex<ProviderRegistry>>,
     pub tools: Arc<Mutex<ToolRegistry>>,
-    /// 渲染角色技能附录所用服务。
     pub skills: Arc<agent_features::skills::SkillsService>,
-    /// 单节点回合上限。
     pub max_iterations: usize,
-    /// 整图共享回合总预算。
     pub total_turns: usize,
 }
 
-/// 单个节点的执行结果：最终输出与本次实际消耗的模型回合数。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct NodeOutput {
     pub output: String,
     pub turns_used: usize,
 }
 
-/// 节点执行器抽象；生产实现驱动 [`ToolLoop`] 非流式入口，测试用替身。
 #[async_trait]
 pub(crate) trait NodeExecutor: Send + Sync {
     async fn execute(
@@ -194,7 +161,6 @@ pub(crate) trait NodeExecutor: Send + Sync {
     ) -> Result<NodeOutput, String>;
 }
 
-/// 按本次可用回合上限执行隔离节点，并统计实际消耗的模型回合。
 fn model_turns_from_messages(messages: &[Message], max_turns: usize) -> usize {
     let cap = max_turns.max(1);
     let turns = messages
@@ -204,7 +170,6 @@ fn model_turns_from_messages(messages: &[Message], max_turns: usize) -> usize {
     turns.clamp(1, cap)
 }
 
-/// 生产节点执行器：隔离的静默 `ToolLoop::run` 回合。
 pub struct HarnessNodeExecutor {
     context: RunContext,
 }
@@ -243,7 +208,6 @@ impl NodeExecutor for HarnessNodeExecutor {
         } else {
             format!("{}\n\n{appendix}", runtime.system_prompt)
         };
-        // 节点回合不能再次开启任务执行器：无论上限是否为空，都显式剔除任务工具。
         let mut allowed_tools = allowed_tools;
         if allowed_tools.is_none() {
             let tools = self.context.tools.lock().await;
@@ -284,7 +248,6 @@ impl NodeExecutor for HarnessNodeExecutor {
     }
 }
 
-/// `TaskExecutor` 的生产实现：按依赖图调度。
 pub struct HarnessDagRunner {
     store: Arc<dyn TaskStateStore>,
     context: RunContext,
@@ -318,7 +281,6 @@ impl TaskExecutor for HarnessDagRunner {
             request,
         )
         .await?;
-        // 节点计数已在摘要文本里，这里只回传摘要。
         Ok(TaskRunOutcome {
             summary,
             completed: 0,
@@ -328,7 +290,6 @@ impl TaskExecutor for HarnessDagRunner {
     }
 }
 
-/// 默认串行角色：回退到 `EDITOR` 并强制串行。
 fn default_serial_role(prompts: &PromptCatalog) -> ResolvedRole {
     let profile = &profile::EDITOR;
     ResolvedRole {
@@ -350,7 +311,6 @@ fn default_serial_role(prompts: &PromptCatalog) -> ResolvedRole {
     }
 }
 
-/// 按请求解析角色：目录优先，其次角色配置，最后回退默认串行角色。
 pub(crate) fn resolve_role(
     catalog: &AgentCatalog,
     prompts: &PromptCatalog,
@@ -407,7 +367,6 @@ pub(crate) fn resolve_role(
     default_serial_role(prompts)
 }
 
-/// 角色声明的工具边界与会话上限取交集。
 pub(crate) fn intersect_tools(
     role: &ResolvedRole,
     ceiling: Option<&[String]>,
@@ -426,7 +385,6 @@ pub(crate) fn intersect_tools(
     }
 }
 
-/// 节点的直接上游：`needs` ∪ `edges.to == node.id`。
 fn upstream_of(node: &DagNode, edges: &[DagEdge]) -> Vec<String> {
     let mut upstream: Vec<String> = Vec::new();
     for need in &node.needs {
@@ -442,7 +400,6 @@ fn upstream_of(node: &DagNode, edges: &[DagEdge]) -> Vec<String> {
     upstream
 }
 
-/// 拼接节点输入：图 rationale + 本节点 instruction + 直接上游结果摘要。
 fn node_input(
     rationale: &str,
     node: &DagNode,
@@ -475,10 +432,6 @@ fn node_input(
     input
 }
 
-/// 当前暴露的全部启用工具是否都是只读。
-///
-/// 勾选集合只决定免确认，未勾选工具经用户确认后仍可执行，因此判断并发安全
-/// 必须覆盖所有已启用工具，不能只看勾选列表。
 async fn tools_are_read_only(
     tools: &Mutex<ToolRegistry>,
     tools_enabled: bool,
@@ -494,7 +447,6 @@ async fn tools_are_read_only(
         .all(|entry| entry.tool.definition().annotations.read_only())
 }
 
-/// 把未开始的节点标记为跳过。
 fn mark_pending_skipped(payload: &mut DagPayload) {
     for node in &mut payload.nodes {
         if node.status == NodeStatus::Pending {
@@ -503,7 +455,6 @@ fn mark_pending_skipped(payload: &mut DagPayload) {
     }
 }
 
-/// 成功摘要：首行计数 + 每节点单行摘要，按字符截断。
 fn completed_summary(payload: &DagPayload) -> String {
     let total = payload.nodes.len();
     let completed = payload
@@ -524,7 +475,6 @@ fn completed_summary(payload: &DagPayload) -> String {
     truncate_chars(&summary, TOTAL_SUMMARY_MAX_CHARS).to_string()
 }
 
-/// 失败摘要：失败节点 id、错误摘要与跳过数量。
 fn failure_summary(payload: &DagPayload) -> String {
     let failed: Vec<&DagNodeState> = payload
         .nodes
@@ -555,7 +505,6 @@ fn failure_summary(payload: &DagPayload) -> String {
     truncate_chars(&summary, TOTAL_SUMMARY_MAX_CHARS).to_string()
 }
 
-/// 整图回合预算耗尽时的失败摘要：明确原因并统计未完成节点。
 fn budget_exhausted_summary(payload: &DagPayload, total_turns: usize) -> String {
     let completed = payload
         .nodes
@@ -573,7 +522,6 @@ fn budget_exhausted_summary(payload: &DagPayload, total_turns: usize) -> String 
     )
 }
 
-/// 持久化状态并同步取消快照。
 async fn persist_state(
     store: &Arc<dyn TaskStateStore>,
     session_id: &str,
@@ -591,7 +539,6 @@ async fn persist_state(
     store.save(session_id, TaskMode::Dag, &json).await
 }
 
-/// 父 future 被 drop 时中止所有节点任务，并尽力把未完成节点记为 `skipped`。
 struct AbortOnDrop {
     handles: Arc<std::sync::Mutex<Vec<tokio::task::AbortHandle>>>,
     store: Arc<dyn TaskStateStore>,
@@ -660,7 +607,6 @@ impl Drop for AbortOnDrop {
     }
 }
 
-/// 执行整张 DAG 并返回摘要。
 async fn run_dag(
     store: Arc<dyn TaskStateStore>,
     executor: Arc<dyn NodeExecutor>,
@@ -760,7 +706,6 @@ async fn run_dag(
             .clone();
         let mut parallel: Vec<usize> = Vec::new();
         let mut serial: Vec<usize> = Vec::new();
-        // 收敛待执行节点所需的角色与工具上限，避免过长的元组类型。
         type PendingResolved = (ResolvedRole, Option<Vec<String>>);
         let mut resolved: HashMap<usize, PendingResolved> = HashMap::new();
         for &idx in &ready {
@@ -959,14 +904,12 @@ mod tests {
     type FakeFuture = Pin<Box<dyn Future<Output = Result<String, String>> + Send>>;
     type FakeHandler = dyn Fn(CallArgs) -> FakeFuture + Send + Sync;
 
-    /// 传给测试替身执行器的调用参数。
     #[derive(Clone)]
     struct CallArgs {
         node: DagNode,
         role: ResolvedRole,
     }
 
-    /// 测试替身收到的调用记录。
     #[derive(Clone)]
     struct CallRecord {
         id: String,
@@ -978,7 +921,6 @@ mod tests {
         max_turns: usize,
     }
 
-    /// 可编程的测试节点执行器，同时统计并发度。
     struct FakeExecutor {
         calls: StdMutex<Vec<CallRecord>>,
         handler: Arc<FakeHandler>,
@@ -1053,7 +995,6 @@ mod tests {
         }
     }
 
-    /// 记录每次 `save` 的测试存储。
     #[derive(Default)]
     struct RecordingStore {
         saves: StdMutex<Vec<(String, TaskMode, String)>>,
@@ -1097,7 +1038,6 @@ mod tests {
     }
 
     fn test_context(session_id: &str) -> RunContext {
-        // 并发调度测试只启用只读工具，避免写工具使节点退化为串行。
         let mut tools = ToolRegistry::new();
         let non_read_only: Vec<String> = tools
             .catalog()

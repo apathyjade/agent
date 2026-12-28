@@ -1,8 +1,3 @@
-//! shell 后台进程表：非阻塞启动、日志增量读取、进程树终止与会话归属。
-//!
-//! 进程输出写进 `<log_dir>/<id>.log`，单文件 10 MB 上限；表内保存状态，
-//! 监视任务在子进程退出后只更新仍处于 `Running` 的条目。
-
 use std::collections::{HashMap, HashSet};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -15,76 +10,48 @@ use serde::{Deserialize, Serialize};
 
 use crate::tools::shell::{build_command, shell_kind};
 
-/// 单次读取的最大字节数。
 const READ_CHUNK: usize = 256 * 1024;
-/// 单个日志文件上限（10 MB）。
 const MAX_LOG_BYTES: u64 = 10 * 1024 * 1024;
-/// 达到上限后追加的提示行。
 const LOG_CAP_NOTICE: &str = "[输出已达上限，已停止记录]";
-/// 可写正文的软上限：为提示行（含换行）预留字节。
 const LOG_BODY_LIMIT: usize = MAX_LOG_BYTES as usize - LOG_CAP_NOTICE.len() - 1;
-/// 日志目录内文件数量上限。
 const MAX_LOG_FILES: usize = 200;
 
-/// 后台进程状态；序列化带标签，如 `{"state":"exited","value":0}`。
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "state", content = "value", rename_all = "snake_case")]
 pub enum ProcessStatus {
-    /// 正在运行。
     Running,
-    /// 正常退出，携带退出码。
     Exited(i32),
-    /// 被主动终止。
     Killed,
-    /// 启动或等待失败。
     Failed(String),
 }
 
-/// 后台进程元信息。
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ProcessInfo {
-    /// 进程 id（`bg-` 前缀）。
     pub id: String,
-    /// 系统 pid；无法获取时为 `None`。
     pub pid: Option<u32>,
-    /// 启动命令。
     pub command: String,
-    /// 工作目录。
     pub cwd: Option<String>,
-    /// 所属会话 id。
     pub session_id: Option<String>,
-    /// 启动时间（Unix 毫秒）。
     pub started_at_ms: u64,
-    /// 当前状态。
     pub status: ProcessStatus,
-    /// 日志文件路径。
     pub log_path: String,
 }
 
-/// 增量读取结果。
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ReadResult {
-    /// 本次读到的输出。
     pub output: String,
-    /// 下次读取应使用的偏移。
     pub next_offset: u64,
-    /// 读取时的进程状态。
     pub status: ProcessStatus,
 }
 
-/// 进程状态变更事件。
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ProcessEvent {
-    /// 进程 id。
     pub id: String,
-    /// 新状态。
     pub status: ProcessStatus,
 }
 
-/// 状态变化通知回调。
 pub type ProcessNotify = Arc<dyn Fn(ProcessEvent) + Send + Sync>;
 
-/// 后台进程表。
 pub struct ShellProcesses {
     table: Arc<Mutex<HashMap<String, ProcessInfo>>>,
     log_dir: PathBuf,
@@ -100,7 +67,6 @@ impl std::fmt::Debug for ShellProcesses {
 }
 
 impl ShellProcesses {
-    /// 创建进程表，日志写入 `log_dir`。
     pub fn new(log_dir: PathBuf) -> Self {
         Self {
             table: Arc::new(Mutex::new(HashMap::new())),
@@ -109,7 +75,6 @@ impl ShellProcesses {
         }
     }
 
-    /// 设置状态变化通知回调。
     pub fn with_notify(mut self, notify: ProcessNotify) -> Self {
         self.notify = notify;
         self
@@ -123,7 +88,6 @@ impl ShellProcesses {
         (self.notify)(event);
     }
 
-    /// 启动后台进程并立即返回，不等待其退出。
     pub async fn start(
         &self,
         command: &str,
@@ -153,7 +117,6 @@ impl ShellProcesses {
             .kill_on_drop(false);
         #[cfg(unix)]
         {
-            // 独立进程组，便于按组终止整棵进程树。
             cmd.process_group(0);
         }
 
@@ -214,7 +177,6 @@ impl ShellProcesses {
         Ok(info)
     }
 
-    /// 按字节偏移增量读取日志；越界 offset 返回空输出且不报错。
     pub fn read(&self, id: &str, offset: u64) -> Result<ReadResult, ToolExecutionError> {
         let (status, log_path) = {
             let table = self.lock_table();
@@ -241,14 +203,12 @@ impl ShellProcesses {
         })
     }
 
-    /// 列出全部进程，按启动时间倒序。
     pub fn list(&self) -> Vec<ProcessInfo> {
         let mut list: Vec<ProcessInfo> = self.lock_table().values().cloned().collect();
         list.sort_by_key(|info| std::cmp::Reverse(info.started_at_ms));
         list
     }
 
-    /// 终止指定进程树；未知或已终态返回 `false` 且不改写状态。
     pub async fn kill(&self, id: &str) -> bool {
         let pid = {
             let mut table = self.lock_table();
@@ -270,7 +230,6 @@ impl ShellProcesses {
         true
     }
 
-    /// 终止全部存活进程。
     pub async fn kill_all(&self) {
         let ids: Vec<String> = {
             let table = self.lock_table();
@@ -285,7 +244,6 @@ impl ShellProcesses {
         }
     }
 
-    /// 终止指定会话名下的存活进程。
     pub async fn kill_session(&self, session_id: &str) {
         let ids: Vec<String> = {
             let table = self.lock_table();
@@ -303,7 +261,6 @@ impl ShellProcesses {
         }
     }
 
-    /// 清理最旧日志，数量控制在 [`MAX_LOG_FILES`] 内，不删运行中进程的日志。
     pub(crate) fn gc_logs(&self) {
         let protected: HashSet<String> = {
             let table = self.lock_table();
@@ -332,7 +289,6 @@ impl ShellProcesses {
                 .unwrap_or(UNIX_EPOCH);
             logs.push((modified, path));
         }
-        // 预留一个位置给即将新建的日志。
         if logs.len() < MAX_LOG_FILES {
             return;
         }
@@ -360,7 +316,6 @@ impl Drop for ShellProcesses {
     }
 }
 
-/// 生成未占用的进程 id。
 fn next_id(table: &HashMap<String, ProcessInfo>) -> String {
     loop {
         let raw = uuid::Uuid::new_v4().simple().to_string();
@@ -371,7 +326,6 @@ fn next_id(table: &HashMap<String, ProcessInfo>) -> String {
     }
 }
 
-/// 把管道内容追加到受限日志文件。
 async fn forward_pipe<R>(mut reader: R, log: Arc<Mutex<LogFile>>)
 where
     R: tokio::io::AsyncRead + Unpin,
@@ -389,7 +343,6 @@ where
     }
 }
 
-/// 受限日志文件：到上限后停止追加并写一次提示行。
 pub(crate) struct LogFile {
     file: std::fs::File,
     written: usize,
@@ -397,7 +350,6 @@ pub(crate) struct LogFile {
 }
 
 impl LogFile {
-    /// 创建（或截断）日志文件。
     pub(crate) fn create(path: impl AsRef<Path>) -> std::io::Result<Self> {
         let file = std::fs::File::create(path)?;
         Ok(Self {
@@ -407,7 +359,6 @@ impl LogFile {
         })
     }
 
-    /// 追加一段字节；超过上限时截断到上限并追加提示行。
     pub(crate) fn append(&mut self, data: &[u8]) {
         if self.capped || data.is_empty() {
             return;
@@ -418,7 +369,6 @@ impl LogFile {
             self.written += data.len();
             return;
         }
-        // 回退到 UTF-8 字符边界，避免截断半个字符。
         let mut take = room;
         while take > 0 && take < data.len() && (data[take] & 0b1100_0000) == 0b1000_0000 {
             take -= 1;
@@ -443,7 +393,6 @@ impl Drop for LogFile {
     }
 }
 
-/// 解码一段可能被截断的 UTF-8：尾部不完整字符留给下一次读取，非法字节跳过。
 fn decode_utf8_chunk(bytes: &[u8]) -> (String, usize) {
     let mut out = String::new();
     let mut pos = 0;
@@ -472,7 +421,6 @@ fn decode_utf8_chunk(bytes: &[u8]) -> (String, usize) {
     (out, pos)
 }
 
-/// 终止整个进程树。
 async fn kill_pid_tree(pid: u32) {
     #[cfg(windows)]
     {
@@ -485,7 +433,6 @@ async fn kill_pid_tree(pid: u32) {
     }
     #[cfg(not(windows))]
     {
-        // 负 pid 表示整个进程组。
         let _ = tokio::process::Command::new("kill")
             .args(["-KILL", &format!("-{pid}")])
             .stdout(Stdio::null())
@@ -495,7 +442,6 @@ async fn kill_pid_tree(pid: u32) {
     }
 }
 
-/// 同步终止整个进程树（仅用于 `Drop` 兜底）。
 fn kill_pid_tree_blocking(pid: u32) {
     #[cfg(windows)]
     {
@@ -571,7 +517,6 @@ mod tests {
         assert!(matches!(list[0].status, ProcessStatus::Killed));
     }
 
-    /// 等待短命令退出（PowerShell 冷启动可能超过 500ms）。
     async fn wait_stopped(procs: &ShellProcesses, id: &str) {
         for _ in 0..100 {
             let done = procs
@@ -583,7 +528,6 @@ mod tests {
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
-        // 等转发任务把管道残余内容写入日志。
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
 

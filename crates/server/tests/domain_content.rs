@@ -1,5 +1,3 @@
-//! 内容域（memory / persona / prompt）的协议方法：happy path 与参数校验。
-
 use std::sync::{Arc, Mutex};
 
 use agent_api::state::{AppState, Paths};
@@ -109,7 +107,6 @@ async fn update_memory_config_rejects_incomplete_mcp() {
         .await;
     assert_eq!(error_code(&outcome), -32602);
 
-    // 校验失败后配置保持不变。
     let current = result_of(
         &server
             .handle(request("memory.get_memory_config", json!({})))

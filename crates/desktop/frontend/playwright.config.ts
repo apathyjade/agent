@@ -8,13 +8,9 @@ export default defineConfig({
   workers: process.env.CI ? 1 : undefined,
   reporter: 'list',
   use: {
-    // Tauri dev server or production build
     baseURL: 'http://localhost:1420',
     trace: 'on-first-retry',
   },
-  // For Tauri E2E testing, run the app with `cargo tauri dev` first
-  // Then point tests to the webview URL (default: http://localhost:1420)
-  // webServer.command 默认在配置文件所在目录执行，无需再写相对路径
   webServer: process.env.CI
     ? {
         command: 'npm run dev',

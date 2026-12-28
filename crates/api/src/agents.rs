@@ -1,5 +1,3 @@
-//! agent 目录的查询与管理：列表展示来源与状态，支持按来源新建、更新、改名与删除定义。
-
 use std::path::PathBuf;
 
 use serde::Serialize;
@@ -13,34 +11,22 @@ use agent_features::agents::store;
 
 use crate::state::AppState;
 
-/// 单个 agent 的展示信息。
 #[derive(Debug, Clone, Serialize)]
 pub struct AgentSummary {
-    /// 稳定 id（子路径形态，如 `team/reviewer`）。
     pub id: String,
-    /// 面向模型与用户的一句话说明。
     pub description: String,
-    /// 运行模式：`primary` / `subagent` / `all`。
     pub mode: String,
-    /// 定义来源：`builtin` / `global` / `project`。
     pub source: String,
-    /// 项目定义的绝对路径；仅 `source = project` 时有值。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
-    /// 模型覆盖（`provider/model`）；未覆盖时为 `None`。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
-    /// 是否隐藏（隐藏项不进入子代理可见列表）。
     pub hidden: bool,
-    /// 是否被显式禁用。
     pub disabled: bool,
-    /// 绑定的技能 id 列表（始终序列化为数组）。
     pub skills: Vec<String>,
-    /// 绑定的 MCP server 列表（始终序列化为数组）。
     pub mcp_servers: Vec<String>,
 }
 
-/// 把目录投影成按 id 升序的展示列表。
 pub fn summarize(catalog: &AgentCatalog) -> Vec<AgentSummary> {
     catalog
         .entries()
@@ -73,7 +59,6 @@ pub fn summarize(catalog: &AgentCatalog) -> Vec<AgentSummary> {
         .collect()
 }
 
-/// 列出当前生效的全部 agent 定义。
 pub fn list_agents(state: &AppState) -> Vec<AgentSummary> {
     match state.agents.read() {
         Ok(catalog) => summarize(&catalog),
@@ -81,7 +66,6 @@ pub fn list_agents(state: &AppState) -> Vec<AgentSummary> {
     }
 }
 
-/// 管理抽屉的完整信息：结构化字段 + 来源 + 原始 Markdown。
 #[derive(Debug, Clone, Serialize)]
 pub struct AgentDetail {
     pub id: String,
@@ -97,27 +81,18 @@ pub struct AgentDetail {
     pub color: Option<String>,
     pub disabled: bool,
     pub system: String,
-    /// 定义来源：`builtin` / `global` / `project`。
     pub source: String,
-    /// 可写来源定义文件的绝对路径；内置项为 `None`。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
-    /// 是否可编辑（内置项只读）。
     pub editable: bool,
-    /// 当前磁盘原文；内置项为字段渲染结果。
     pub raw: String,
 }
 
-/// 保存 agent 定义的输入。
 #[derive(Debug, Clone)]
 pub struct SaveAgentInput {
-    /// 目标来源：`global` 或 `project`。
     pub source: String,
-    /// 目标 id（相对路径，不含 `.md`）。
     pub id: String,
-    /// 原名：`None` 表示新建；与 `id` 相同为更新；不同为同来源改名。
     pub original_id: Option<String>,
-    /// 保存模式：`fields` 或 `raw`。
     pub mode: String,
     pub fields: Option<AgentFields>,
     pub raw: Option<String>,
@@ -127,7 +102,6 @@ fn invalid(error: String) -> AppError {
     AppError::InvalidInput(error)
 }
 
-/// 可写来源对应的目录根。
 fn root_for(state: &AppState, source: &str) -> Result<PathBuf, AppError> {
     match source {
         "global" => Ok(state.agents_global_root.clone()),
@@ -138,7 +112,6 @@ fn root_for(state: &AppState, source: &str) -> Result<PathBuf, AppError> {
     }
 }
 
-/// 读取单个 agent 的完整信息（当前生效目录中的那一条）。
 pub fn get_agent(state: &AppState, id: &str) -> Result<AgentDetail, AppError> {
     let def = {
         let guard = state
@@ -191,7 +164,6 @@ pub fn get_agent(state: &AppState, id: &str) -> Result<AgentDetail, AppError> {
     })
 }
 
-/// 保存 agent 定义：按模式渲染或校验原文，写盘后重载目录并返回最新详情。
 pub fn save_agent(state: &AppState, input: SaveAgentInput) -> Result<AgentDetail, AppError> {
     let root = root_for(state, &input.source)?;
     let target_path = store::agent_file_path(&root, &input.id).map_err(invalid)?;
@@ -203,7 +175,6 @@ pub fn save_agent(state: &AppState, input: SaveAgentInput) -> Result<AgentDetail
                 .as_ref()
                 .ok_or_else(|| invalid("fields is required when mode is `fields`".to_string()))?;
             let raw = document::render_markdown(fields).map_err(invalid)?;
-            // 往返自检：渲染结果必须能被解析，避免写出不可读的定义。
             document::parse_markdown(&raw).map_err(invalid)?;
             raw
         }
@@ -246,7 +217,6 @@ pub fn save_agent(state: &AppState, input: SaveAgentInput) -> Result<AgentDetail
             }
             store::write_agent_file(&root, &input.id, &raw_to_write).map_err(invalid)?;
             if let Err(error) = store::delete_agent_file(&root, original_id) {
-                // 新文件已写入但旧文件删除失败：回滚新文件，保持目录一致。
                 let _ = store::delete_agent_file(&root, &input.id);
                 return Err(invalid(format!(
                     "cannot remove old agent `{original_id}`: {error}"
@@ -259,7 +229,6 @@ pub fn save_agent(state: &AppState, input: SaveAgentInput) -> Result<AgentDetail
     get_agent(state, &input.id)
 }
 
-/// 删除指定来源的 agent 定义文件；存在并被删除返回 `true`。
 pub fn delete_agent(state: &AppState, source: &str, id: &str) -> Result<bool, AppError> {
     let root = root_for(state, source)?;
     store::agent_file_path(&root, id).map_err(invalid)?;
@@ -270,12 +239,10 @@ pub fn delete_agent(state: &AppState, source: &str, id: &str) -> Result<bool, Ap
     Ok(removed)
 }
 
-/// 将表单字段渲染为 Markdown 原文（无副作用）。
 pub fn render_agent(fields: &AgentFields) -> Result<String, AppError> {
     document::render_markdown(fields).map_err(invalid)
 }
 
-/// 解析 Markdown 原文为表单字段（无副作用）。
 pub fn parse_agent_fields(raw: &str) -> Result<AgentFields, AppError> {
     document::parse_markdown(raw).map_err(invalid)
 }

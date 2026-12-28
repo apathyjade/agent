@@ -3,7 +3,6 @@ use tokio::sync::mpsc;
 
 use agent_core::error::Result;
 
-/// `FileWatcher` 发出的事件。
 #[derive(Debug, Clone)]
 pub enum FileChangeEvent {
     Created(PathBuf),
@@ -11,20 +10,12 @@ pub enum FileChangeEvent {
     Deleted(PathBuf),
 }
 
-/// 监视目录的文件系统变化。
-///
-/// 使用 `notify` crate，并把阻塞线程桥接到 tokio 的异步事件通道。被排除的
-/// 目录（`.git`、`node_modules` 等）在转发事件前过滤掉。
 pub struct FileWatcher {
     event_tx: mpsc::Sender<FileChangeEvent>,
     handle: Option<tokio::task::JoinHandle<()>>,
 }
 
 impl FileWatcher {
-    /// 为给定根路径创建 `FileWatcher`。
-    ///
-    /// 启动一个后台阻塞线程监听文件系统，并把 [`FileChangeEvent`] 转发到
-    /// 返回的接收端。
     pub fn spawn(root: &Path) -> Result<(Self, mpsc::Receiver<FileChangeEvent>)> {
         let (event_tx, event_rx) = mpsc::channel::<FileChangeEvent>(256);
         let watch_root = root.to_path_buf();
@@ -34,7 +25,6 @@ impl FileWatcher {
             Self::run_blocking(&watch_root, tx);
         });
 
-        // 包一层，使外层 JoinHandle 在 drop 时可以 abort
         let handle = tokio::spawn(async move {
             let _ = blocking_handle.await;
         });
@@ -48,7 +38,6 @@ impl FileWatcher {
         ))
     }
 
-    /// 持有 `notify` watcher 并转发事件的阻塞循环。
     fn run_blocking(root: &Path, tx: mpsc::Sender<FileChangeEvent>) {
         use notify::{Config, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 
@@ -110,7 +99,6 @@ impl FileWatcher {
         }
     }
 
-    /// 事件路径位于被排除目录内时返回 `true`。
     fn is_excluded(event: &FileChangeEvent) -> bool {
         let path = match event {
             FileChangeEvent::Created(p)
@@ -128,7 +116,6 @@ impl FileWatcher {
         })
     }
 
-    /// 获取事件订阅端（内部通道的克隆）。
     pub fn subscribe(&self) -> mpsc::Sender<FileChangeEvent> {
         self.event_tx.clone()
     }
@@ -199,7 +186,6 @@ mod tests {
 
         let tx2 = watcher.subscribe();
         let event = FileChangeEvent::Created(PathBuf::from("/test/file.rs"));
-        // 原始 tx 与订阅 tx 都应可用
         assert!(tx2.try_send(event).is_ok());
     }
 }

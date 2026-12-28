@@ -42,14 +42,17 @@ export function LlmTraceTable({ turnId, sessionId }: { turnId: string; sessionId
     if (records[id] || requested.current.has(id)) return;
     requested.current.add(id);
     setLoadingIds((current) => [...current, id]);
-    void getSessionLlmTrace(id).then((record) => {
-      if (record) setRecords((current) => ({ ...current, [id]: record }));
-    }).catch((error: unknown) => {
-      console.error('Failed to load LLM trace:', error);
-      requested.current.delete(id);
-    }).finally(() => {
-      setLoadingIds((current) => current.filter((value) => value !== id));
-    });
+    void getSessionLlmTrace(id)
+      .then((record) => {
+        if (record) setRecords((current) => ({ ...current, [id]: record }));
+      })
+      .catch((error: unknown) => {
+        console.error('Failed to load LLM trace:', error);
+        requested.current.delete(id);
+      })
+      .finally(() => {
+        setLoadingIds((current) => current.filter((value) => value !== id));
+      });
   };
 
   const filtered = useMemo(() => {
@@ -58,29 +61,63 @@ export function LlmTraceTable({ turnId, sessionId }: { turnId: string; sessionId
       if (stage && trace.stage !== stage) return false;
       if (errorsOnly && !trace.is_error) return false;
       if (!query) return true;
-      return [trace.stage, trace.model_id ?? '', trace.error ?? '']
-        .some((value) => value.toLocaleLowerCase().includes(query));
+      return [trace.stage, trace.model_id ?? '', trace.error ?? ''].some((value) =>
+        value.toLocaleLowerCase().includes(query),
+      );
     });
   }, [errorsOnly, keyword, stage, traces]);
 
   const columns: TableColumnsType<LlmTraceSummary> = [
     { title: '序号', dataIndex: 'seq', width: 58 },
     { title: '阶段', dataIndex: 'stage', width: 105, render: (value: string) => labelStage(value) },
-    { title: '轮次', dataIndex: 'round', width: 55, render: (value: number | null) => value ?? '—' },
-    { title: '模型', dataIndex: 'model_id', ellipsis: true, render: (value: string | null) => value ?? '—' },
-    { title: '耗时', dataIndex: 'elapsed_ms', width: 68, render: (value: number | null) => formatDuration(value) },
     {
-      title: 'Token', width: 88,
+      title: '轮次',
+      dataIndex: 'round',
+      width: 55,
+      render: (value: number | null) => value ?? '—',
+    },
+    {
+      title: '模型',
+      dataIndex: 'model_id',
+      ellipsis: true,
+      render: (value: string | null) => value ?? '—',
+    },
+    {
+      title: '耗时',
+      dataIndex: 'elapsed_ms',
+      width: 68,
+      render: (value: number | null) => formatDuration(value),
+    },
+    {
+      title: 'Token',
+      width: 88,
       render: (_value, trace) => `${trace.request_tokens ?? '—'} / ${trace.response_tokens ?? '—'}`,
     },
     {
-      title: '状态', dataIndex: 'is_error', width: 72,
-      render: (_value: boolean, trace) => trace.is_error
-        ? <Tooltip title={trace.error ?? '调用失败'}><Tag color="red">错误</Tag></Tooltip>
-        : <Tag color="green">成功</Tag>,
+      title: '状态',
+      dataIndex: 'is_error',
+      width: 72,
+      render: (_value: boolean, trace) =>
+        trace.is_error ? (
+          <Tooltip title={trace.error ?? '调用失败'}>
+            <Tag color="red">错误</Tag>
+          </Tooltip>
+        ) : (
+          <Tag color="green">成功</Tag>
+        ),
     },
-    { title: '截断', dataIndex: 'is_truncated', width: 52, render: (value: boolean) => value ? '是' : '—' },
-    { title: '时间', dataIndex: 'started_at', width: 82, render: (value: string) => formatTime(value) },
+    {
+      title: '截断',
+      dataIndex: 'is_truncated',
+      width: 52,
+      render: (value: boolean) => (value ? '是' : '—'),
+    },
+    {
+      title: '时间',
+      dataIndex: 'started_at',
+      width: 82,
+      render: (value: string) => formatTime(value),
+    },
   ];
 
   const expand = (record: LlmTraceSummary, open: boolean) => {
@@ -99,7 +136,8 @@ export function LlmTraceTable({ turnId, sessionId }: { turnId: string; sessionId
           onChange={setStage}
           className="w-32"
           options={[...new Set(traces.map((item) => item.stage))].map((value) => ({
-            value, label: labelStage(value),
+            value,
+            label: labelStage(value),
           }))}
         />
         <label className="flex items-center gap-1.5 text-xs text-gray-600 dark:text-gray-300">
@@ -138,14 +176,37 @@ export function LlmTraceTable({ turnId, sessionId }: { turnId: string; sessionId
           onExpand: (open, record) => expand(record, open),
           expandedRowRender: (record) => {
             const detail = records[record.id];
-            if (loadingIds.includes(record.id)) return <div className="py-4 text-center"><Spin size="small" /></div>;
+            if (loadingIds.includes(record.id))
+              return (
+                <div className="py-4 text-center">
+                  <Spin size="small" />
+                </div>
+              );
             if (!detail) return <div className="py-2 text-xs text-gray-400">暂无原文内容</div>;
             return (
               <Tabs
                 size="small"
                 items={[
-                  { key: 'request', label: '请求原文', children: <RawPayloadViewer payload={detail.request_json} truncated={detail.is_truncated} /> },
-                  { key: 'response', label: '响应原文', children: <RawPayloadViewer payload={detail.response_json} truncated={detail.is_truncated} /> },
+                  {
+                    key: 'request',
+                    label: '请求原文',
+                    children: (
+                      <RawPayloadViewer
+                        payload={detail.request_json}
+                        truncated={detail.is_truncated}
+                      />
+                    ),
+                  },
+                  {
+                    key: 'response',
+                    label: '响应原文',
+                    children: (
+                      <RawPayloadViewer
+                        payload={detail.response_json}
+                        truncated={detail.is_truncated}
+                      />
+                    ),
+                  },
                 ]}
               />
             );

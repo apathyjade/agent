@@ -1,5 +1,3 @@
-//! 转换层测试：类型化工具 → `DynamicTool` + footprint 解析器。
-
 #![allow(clippy::disallowed_methods)]
 
 use std::path::PathBuf;
@@ -13,14 +11,12 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::json;
 
-/// 回显工具的参数。
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
 struct EchoArgs {
     #[schemars(description = "Text to echo back")]
     message: String,
 }
 
-/// 最小的只读工具，用于验证转换层本身。
 #[derive(Debug, Clone)]
 struct EchoTool;
 
@@ -54,7 +50,6 @@ impl Tool for EchoTool {
     }
 }
 
-/// 按参数声明读 / 写范围的工具。
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
 struct TouchArgs {
     #[schemars(description = "Absolute path the call touches")]
@@ -63,7 +58,6 @@ struct TouchArgs {
     write: bool,
 }
 
-/// 声明了 footprint 的工具。
 #[derive(Debug, Clone)]
 struct TouchTool;
 
@@ -99,7 +93,6 @@ impl Tool for TouchTool {
     }
 }
 
-/// 总是失败的工具，用来确认错误文本不会被脱敏。
 #[derive(Debug, Clone)]
 struct BrokenTool;
 

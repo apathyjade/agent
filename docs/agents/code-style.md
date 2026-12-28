@@ -2,33 +2,27 @@
 
 > 承接根 [AGENTS.md](../../AGENTS.md) 第 2 段。本文是编码细则，按需加载；架构见 [architecture.md](architecture.md)。
 
-## 注释与文档
+## 代码注释与说明文档
 
-Rust 后端（`crates/desktop/`）注释统一用**简体中文**：
-
-| 类型 | 语言 | 说明 |
-|---|---|---|
-| `//` | 中文 | 解释「为什么」，不逐行复述代码 |
-| `///` | 中文 | 说明意图、约束、边界；不复述签名 |
-| `//!` | 中文 | 说明模块职责 |
-
-保持英文：标识符、字符串字面量、`log::` 消息、`AppError` Display、IPC 事件名、`serde` 属性值。
-
-- **同一文件内不中英混排**。
-- 领域术语保留英文（`embedding`、`checkpoint`、`rerank`、`LTS`），rustdoc 链接（`` [`Foo`] ``）不翻译。
-- 历史：2026-11-05 起由英文改为中文，范围见 `openspec/changes/src-tauri-readability/`。
-
-**文档门**：`cargo make docs-check` 扫 `crates/desktop/src`——无中文的注释判失败；每个 `#[tauri::command]` 函数**属性上方**必须有 `///` 文档（`crates/desktop/src/app/commands/` 下）。
+- **禁止在代码与配置中添加任何注释**：Rust 的 `//`、`///`、`//!`、`/* */`，前端的 `//`、`/* */`、JSDoc、JSX 注释，以及脚本、CSS、TOML、YAML、JSONC、`.gitignore` 注释一律不允许；shebang（`#!`）除外。
+- 需要说明的业务规则、边界条件、设计取舍与示例写到 `docs/code-notes/` 对应模块文档（索引见 [README](../code-notes/README.md)），或写到 `docs/agents/`、`docs/design/`、`docs/prd/` 等说明文档，不要写进代码。
+- 保持英文：标识符、字符串字面量、`log::` 消息、`AppError` Display、IPC 事件名、`serde` 属性值。
+- **文档门**：`cargo make docs-check` 与 `cargo make ci` 运行 `scripts/check-no-comments.mjs`，命中任意代码注释即失败；提交前另需手动跑 `cargo make docs-check`。
 
 ## 类型与安全
 
 - **敏感信息**：禁止硬编码 API Key / 密码 / Token，统一走 `process.env` 或 keychain。
 - **SQL**：全部参数化（`rusqlite::params!`），禁止字符串拼接：
 
+正确写法：
+
 ```rust
-// ✅
 conn.execute("UPDATE sessions SET title = ?1 WHERE id = ?2", params![title, id])?;
-// ❌
+```
+
+错误写法：
+
+```rust
 let sql = format!("UPDATE sessions SET title = '{}' WHERE id = '{}'", title, id);
 ```
 

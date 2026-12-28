@@ -37,13 +37,14 @@ client (agent-client)     → protocol
 | 目的 | 命令 |
 |------|------|
 | 查看全部任务 | `cargo make`（= `--list-all-steps`） |
-| 本地复现 CI | `cargo make ci`（fmt + clippy + tsc + eslint + vitest + workspace rust test + ui build） |
+| 本地复现 CI | `cargo make ci`（无代码注释 + fmt + clippy + tsc + eslint + vitest + workspace rust test + ui build） |
 | Rust 检查 / clippy | `cargo make rust-check` / `cargo make rust-clippy` |
 | Rust 测试 / 单个 | `cargo make rust-test` / `cargo make rust-test-one <test_name>` |
 | server 集成测试 | `cargo make server-test` |
 | 前端类型检查 / lint | `cargo make ui-typecheck` / `cargo make ui-lint` |
 | 前端测试 / 单个 | `cargo make ui-test` / `cargo make ui-test-one <file>` |
-| 注释 + IPC + 看板 + 阶段门 | `cargo make docs-check` |
+| 无代码注释 + 提示词 + 看板 + 阶段门 | `cargo make docs-check` |
+| 无代码注释校验 / 守卫测试 | `cargo make no-comments-check` / `cargo make no-comments-test` |
 | 看板校验 / 归档 | `cargo make board-check` / `cargo make board-archive` |
 | change 校验 / 归档 | `cargo make flow-check` / `cargo make change-archive <name>` |
 | 开发（Vite 1420 + Tauri） | `cargo make tauri-dev` |
@@ -51,7 +52,7 @@ client (agent-client)     → protocol
 
 - 前端包管理器是 **pnpm**（`pnpm-lock.yaml`，CI 用 `--frozen-lockfile`）；`tauri.conf.json` 直连 `npm run dev/build`，故 `npm run` 仍可用，但**安装依赖用 pnpm**，别产生 `package-lock.json`。
 - **`scripts/` 下的脚本只允许 Node 的 `.js` / `.mjs`**，不新增 PowerShell / Bash / Python 脚本；统一由 `Makefile.toml` 以 `node scripts/xxx.mjs` 调用。
-- `crates/desktop/clippy.toml` 禁止 `unwrap`/`expect`；CI 以 `-D warnings` 对全 workspace 跑 clippy。CI 不跑 `docs-check`，提交前手动跑。
+- `crates/desktop/clippy.toml` 禁止 `unwrap`/`expect`；CI 以 `-D warnings` 对全 workspace 跑 clippy。`cargo make ci` 已包含无代码注释守卫；`docs-check` 另含提示词/看板/阶段门，提交前手动跑。
 - CI 只在 `master` 上触发（`.github/workflows/ci.yml`）；Rust 任务与 CI 均覆盖整个 workspace（`crates/*`）。
 
 ### 关键版本约束
@@ -70,10 +71,11 @@ client (agent-client)     → protocol
 
 完整规范见 [code-style.md](docs/agents/code-style.md)。
 
-### 注释与文档
+### 代码注释与说明文档
 
-- 注释/文档用**简体中文**（`//`、`///`、`//!` 同文件不混排）；标识符、字符串字面量、`log::` 消息、错误 Display、IPC 事件名保持英文。
-- `cargo make docs-check` 扫 `crates/desktop/src`：无中文的注释判失败；每个 `#[tauri::command]` 函数**属性上方**必须有 `///` 文档（`crates/desktop/src/app/commands/` 下）。
+- **禁止在代码与配置中添加任何注释**：Rust 的 `//`、`///`、`//!`、`/* */`，前端的 `//`、`/* */`、JSDoc、JSX 注释，以及脚本、CSS、TOML、YAML、JSONC、`.gitignore` 注释一律不允许；shebang（`#!`）除外。
+- 需要说明的业务规则、边界条件、设计取舍与示例统一写到 `docs/code-notes/` 对应模块文档（索引见 [README](docs/code-notes/README.md)）或 `docs/{prd,specs,design,plans,roadmap}/`；标识符、字符串字面量、`log::` 消息、错误 Display、IPC 事件名保持英文。
+- `cargo make docs-check` 与 `cargo make ci` 运行 `scripts/check-no-comments.mjs`，发现任意代码注释即失败；`docs-check` 同时校验提示词字面量、任务看板与 change 阶段门。
 - 文档一律写 `docs/{prd,specs,design,plans,roadmap}/`。`.omo/`、`openspec/`、`.opencode/`、`.superpowers/` 已 gitignore，不作为文档源（有参考价值的内容摘到 `docs/`）。
 
 ### 类型与安全红线
@@ -95,7 +97,7 @@ client (agent-client)     → protocol
 | 想了解 | 加载 |
 |--------|------|
 | 技术栈、crate 分层、IPC、Rig、Agent 循环、工具、记忆、DB | [docs/agents/architecture.md](docs/agents/architecture.md) |
-| 注释/编码/类型安全/依赖管理/配置约定 | [docs/agents/code-style.md](docs/agents/code-style.md) |
+| 无代码注释/编码/类型安全/依赖管理/配置约定 | [docs/agents/code-style.md](docs/agents/code-style.md) |
 | 产品域、意图管理、branch-per-session、OpenSpec 流程 | [docs/agents/business.md](docs/agents/business.md) |
 | 构建环境长尾坑（MSVC D8050、WebView2 Low IL）、Rig 迁移史 | [docs/agents/traps.md](docs/agents/traps.md) |
 | 文档/设计/计划归档与外部链接索引 | [docs/agents/references.md](docs/agents/references.md) |

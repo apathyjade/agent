@@ -1,5 +1,3 @@
-//! 记忆服务：按配置选择 provider 并委托召回与写入。
-
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -13,7 +11,6 @@ use super::file::FileMemoryProvider;
 use super::mcp::McpMemoryProvider;
 use super::provider::MemoryProvider;
 
-/// 记忆服务：持有共享工具注册表与全局配置目录，按每次传入的配置构造 provider。
 #[derive(Clone)]
 pub struct MemoryService {
     tools: Arc<Mutex<ToolRegistry>>,
@@ -22,7 +19,6 @@ pub struct MemoryService {
 }
 
 impl MemoryService {
-    /// 用共享工具注册表、全局配置目录与可选按需解析钩子构造。
     pub fn new(
         tools: Arc<Mutex<ToolRegistry>>,
         global_config_dir: PathBuf,
@@ -35,12 +31,10 @@ impl MemoryService {
         }
     }
 
-    /// 全局配置目录（全局记忆文件位于其下 `memory/MEMORY.md`）。
     pub fn global_config_dir(&self) -> &Path {
         &self.global_config_dir
     }
 
-    /// 按配置构造对应 provider。
     pub fn provider(&self, cfg: &MemoryConfig) -> Result<Box<dyn MemoryProvider>> {
         match cfg.provider {
             MemoryProviderKind::File => Ok(Box::new(FileMemoryProvider::new(
@@ -60,7 +54,6 @@ impl MemoryService {
         }
     }
 
-    /// 委托 provider 召回记忆文本（原始文本，不包标签）。
     pub async fn recall(
         &self,
         cfg: &MemoryConfig,
@@ -72,7 +65,6 @@ impl MemoryService {
         provider.recall(query, limit, workspace).await
     }
 
-    /// 委托 provider 写入一条记忆。
     pub async fn remember(
         &self,
         cfg: &MemoryConfig,

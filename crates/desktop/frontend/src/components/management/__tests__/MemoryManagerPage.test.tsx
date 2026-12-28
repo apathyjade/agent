@@ -137,8 +137,6 @@ describe('MemoryManagerPage provider 配置与文件编辑', () => {
     fireEvent.change(globalArea, { target: { value: '新的全局记忆' } });
     fireEvent.click(screen.getByRole('button', { name: '保存全局记忆' }));
 
-    await waitFor(() =>
-      expect(api.writeMemoryFile).toHaveBeenCalledWith('global', '新的全局记忆'),
-    );
+    await waitFor(() => expect(api.writeMemoryFile).toHaveBeenCalledWith('global', '新的全局记忆'));
   });
 });

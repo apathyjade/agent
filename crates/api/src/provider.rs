@@ -1,9 +1,3 @@
-//! Provider（模型服务商）配置的纯 Rust 实现。
-//!
-//! provider 只保存凭证（`api_key` + `base_url` + 附加 headers）与从 `/models`
-//! 拉取的缓存；内置预设只是模板，用户可添加任意自定义 provider。模型清单是
-//! 派生数据，会话里按 `(provider, model)` 选择。
-
 use std::collections::{BTreeMap, HashMap};
 
 use serde::{Deserialize, Serialize};
@@ -17,30 +11,21 @@ pub use agent_llm::catalog::ClientKind;
 use crate::config::{AppConfig, CachedModel, ProviderConfig};
 use crate::state::AppState;
 
-/// 前端展示用的 provider 状态。
-///
-/// 只暴露 header 键名（`header_keys`），绝不包含 header 值与 api_key。
 #[derive(Clone, Serialize, Deserialize)]
 pub struct ProviderStatus {
     pub id: String,
     pub name: String,
-    /// 实际使用的底层协议。
     pub client: ClientKind,
-    /// 是否已配置完成（无需 key 的 provider 与自定义 provider 恒为 true）。
     pub configured: bool,
-    /// 用户是否启用了该 provider。
     pub enabled: bool,
     pub base_url: Option<String>,
-    /// 附加请求头键名（不含值）。
     pub header_keys: Vec<String>,
-    /// 是否为不在内置预设中的自定义 provider。
     pub is_custom: bool,
     pub enabled_models: Vec<String>,
     pub available_models: Vec<AvailableModel>,
     pub requires_api_key: bool,
 }
 
-/// 可选择的模型条目。
 #[derive(Clone, Serialize, Deserialize)]
 pub struct AvailableModel {
     pub id: String,
@@ -58,7 +43,6 @@ impl From<&CachedModel> for AvailableModel {
     }
 }
 
-/// RPC 传入的模型条目（新增/编辑自定义 provider 时手填或预置）。
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct ProviderModelInput {
     pub id: String,
@@ -68,7 +52,6 @@ pub struct ProviderModelInput {
     pub context_window: Option<u32>,
 }
 
-/// 校验 provider id：非空、首字符 `[a-z0-9]`、其余 `[a-z0-9_-]`、长度 ≤64。
 pub fn validate_provider_id(id: &str) -> Result<()> {
     let mut bytes = id.bytes();
     let Some(first) = bytes.next() else {
@@ -85,8 +68,6 @@ pub fn validate_provider_id(id: &str) -> Result<()> {
     Ok(())
 }
 
-/// 非破坏合并模型清单：保留已有 id 的条目（含手填名称与 context_window），
-/// 只追加远程返回的新 id。
 pub fn merge_models(existing: &mut Vec<CachedModel>, fetched: Vec<CachedModel>) {
     for model in fetched {
         if !existing.iter().any(|entry| entry.id == model.id) {
@@ -95,10 +76,6 @@ pub fn merge_models(existing: &mut Vec<CachedModel>, fetched: Vec<CachedModel>) 
     }
 }
 
-/// 纯函数：从配置计算全部 provider 的展示状态（不触发网络）。
-///
-/// 先输出全部预设（若配置中有覆盖则合并覆盖项），再追加不在预设中的自定义
-/// provider。
 pub fn build_provider_statuses(config: &AppConfig) -> Vec<ProviderStatus> {
     let mut out: Vec<ProviderStatus> = PROVIDER_SPECS
         .iter()
@@ -108,8 +85,6 @@ pub fn build_provider_statuses(config: &AppConfig) -> Vec<ProviderStatus> {
             let api_key = stored
                 .map(|p| keychain::resolve_provider_key(spec.id, None, &p.api_key))
                 .unwrap_or_default();
-            // 预设必须先有持久化配置条目才算已配置；否则本地预设（无需 API Key）
-            // 移除后会因「无需 key」重新变成已配置，导致永远删不掉。
             let configured = stored.is_some() && (!spec.requires_api_key || !api_key.is_empty());
             let enabled = stored.map(|p| p.enabled).unwrap_or(false);
             let available_models = if cached.is_empty() {
@@ -187,13 +162,11 @@ pub fn build_provider_statuses(config: &AppConfig) -> Vec<ProviderStatus> {
     out
 }
 
-/// 列出所有 provider 的配置状态（不触发网络）。
 pub async fn list_providers(state: &AppState) -> Result<Vec<ProviderStatus>> {
     let config = state.config.lock().await;
     Ok(build_provider_statuses(&config))
 }
 
-/// 把 provider 缓存展开进运行时注册表（按裸模型名建客户端）。
 async fn resync_registry(state: &AppState) {
     let (models, default_model_id) = {
         let config = state.config.lock().await;
@@ -203,15 +176,9 @@ async fn resync_registry(state: &AppState) {
     };
     let mut registry = state.providers.lock().await;
     registry.sync_configs(&models);
-    // 默认模型也跟着配置走：删掉或被禁用时自动清空，避免指向不存在的 id。
     registry.set_default_model_id(default_model_id.as_deref());
 }
 
-/// 从 provider 的 `/models` 拉取模型清单并合并写入配置缓存。
-///
-/// 非预设且未存储的 id 直接报错；预设未存储时先 upsert 再合并保存（首次拉取
-/// 覆盖预设模板）。网络失败返回错误且不改动旧缓存。已有模型条目的名称与
-/// `context_window` 不被覆盖或删除。key 优先用 provider 级钥匙串。
 pub async fn fetch_provider_models(
     state: &AppState,
     provider_id: &str,
@@ -269,7 +236,6 @@ pub async fn fetch_provider_models(
                     "unknown provider: {provider_id}"
                 )));
             };
-            // 预设首次拉取：落地一份最小配置，后续由用户补 key/启用。
             config.upsert_provider(ProviderConfig {
                 id: provider_id.to_string(),
                 name: spec.label.to_string(),
@@ -296,7 +262,6 @@ pub async fn fetch_provider_models(
     Ok(merged)
 }
 
-/// 把手填模型条目转换为缓存模型（name 为空时回退 id）。
 fn convert_models(inputs: Vec<ProviderModelInput>) -> Vec<CachedModel> {
     inputs
         .into_iter()
@@ -316,10 +281,6 @@ fn convert_models(inputs: Vec<ProviderModelInput>) -> Vec<CachedModel> {
         .collect()
 }
 
-/// 完整配置（或更新）一个 provider：存 key + url + 元数据，并拉取模型缓存。
-///
-/// `Option` 字段为 `Some` 时覆盖（headers 传 `Some(空 map)` 清空），`None`
-/// 保留原值。`_enabled_models` 为兼容旧 RPC 保留，已被忽略。
 #[allow(clippy::too_many_arguments)]
 pub async fn setup_provider(
     state: &AppState,
@@ -367,7 +328,6 @@ pub async fn setup_provider(
         }
         entry.enabled = true;
         if !api_key.is_empty() {
-            // keychain 成功就不落明文；失败才回落到配置。
             entry.api_key = if key_stored {
                 String::new()
             } else {
@@ -378,13 +338,11 @@ pub async fn setup_provider(
         config.save()?;
     }
 
-    // 拉取失败保留旧缓存；随后把最新配置同步进注册表（fetch 内部也会同步）。
     let _ = fetch_provider_models(state, &provider).await;
     resync_registry(state).await;
     Ok(())
 }
 
-/// 增量更新 provider 配置；`None` 字段保持原值。
 #[allow(clippy::too_many_arguments)]
 pub async fn update_provider_config(
     state: &AppState,
@@ -411,7 +369,6 @@ pub async fn update_provider_config(
     .await
 }
 
-/// 移除一个 provider：删除配置、keychain 并同步注册表。
 pub async fn remove_provider(state: &AppState, provider: String) -> Result<()> {
     {
         let mut config = state.config.lock().await;
@@ -431,7 +388,6 @@ pub async fn remove_provider(state: &AppState, provider: String) -> Result<()> {
     Ok(())
 }
 
-/// 列出某 provider 的缓存模型（缺缓存时回退内置目录）。
 pub async fn get_provider_models(
     state: &AppState,
     provider: String,
@@ -458,7 +414,6 @@ pub async fn get_provider_models(
         .unwrap_or_default())
 }
 
-/// 按 provider 分组返回全部缓存模型（供会话模型选择器）。
 pub async fn get_available_models(
     state: &AppState,
 ) -> Result<HashMap<String, Vec<AvailableModel>>> {

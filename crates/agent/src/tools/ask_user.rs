@@ -1,5 +1,3 @@
-//! `ask_user` 工具：向用户发起澄清提问并等待回答。
-
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Arc;
@@ -14,72 +12,50 @@ use serde::Deserialize;
 
 use crate::clarify::{ClarificationBroker, ClarificationPrompt};
 
-/// 单回合最多澄清次数。
 const MAX_ASKS_PER_TURN: u8 = 3;
-/// 单次澄清最多问题数。
 const MAX_QUESTIONS: usize = 6;
-/// 单题最多选项数。
 const MAX_OPTIONS: usize = 8;
-/// 自由输入最大字符数。
 const MAX_FREEFORM_CHARS: usize = 2000;
 
-/// `allow_freeform` 缺省为 `true`。
 fn default_true() -> bool {
     true
 }
 
-/// `ask_user` 参数：一次向用户提出 1-6 道澄清题。
 #[derive(Clone, Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AskUserArgs {
-    /// 本次澄清的标题（可选，展示给用户）。
     pub title: Option<String>,
-    /// 待回答的问题列表，1-6 题。
     pub questions: Vec<AskUserQuestion>,
 }
 
-/// 单道澄清问题。
 #[derive(Clone, Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AskUserQuestion {
-    /// 问题短标题（可选）。
     pub header: Option<String>,
-    /// 完整提问文本。
     pub prompt: String,
-    /// 是否允许多选，缺省 `false`。
     #[serde(default)]
     pub multi: bool,
-    /// 是否允许自由文本补充，缺省 `true`。
     #[serde(default = "default_true")]
     pub allow_freeform: bool,
-    /// 预设选项，至多 8 个；为空时仅当允许自由输入才合法。
     #[serde(default)]
     pub options: Vec<AskUserOption>,
 }
 
-/// 单个预设选项。
 #[derive(Clone, Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AskUserOption {
-    /// 选项标签，同题内唯一。
     pub label: String,
-    /// 选项补充说明（可选）。
     pub description: Option<String>,
 }
 
-/// 绑定会话与 broker 的 `ask_user` 工具。
 #[derive(Clone)]
 pub struct AskUser {
-    /// 进程级澄清 broker。
     broker: Arc<ClarificationBroker>,
-    /// 发起请求的会话 id。
     session_id: Option<String>,
-    /// 本回合已澄清次数。
     asks: Arc<AtomicU8>,
 }
 
 impl AskUser {
-    /// 用 broker 与会话 id 构造；每个实例单独计数一个回合的澄清次数。
     pub fn new(broker: Arc<ClarificationBroker>, session_id: Option<String>) -> Self {
         Self {
             broker,
@@ -89,7 +65,6 @@ impl AskUser {
     }
 }
 
-/// 校验模型参数并转换为 core 澄清问题（题 id 依次 `q1..q6`，选项值即 label）。
 pub(crate) fn validate_args(args: &AskUserArgs) -> Result<Vec<ClarificationQuestion>, String> {
     if args.questions.is_empty() {
         return Err("至少一道题：questions 不能为空".to_string());
@@ -148,7 +123,6 @@ pub(crate) fn validate_args(args: &AskUserArgs) -> Result<Vec<ClarificationQuest
     Ok(questions)
 }
 
-/// 校验用户回答：每题必须有选中项或非空自由输入，自由输入不超过 2000 字符。
 pub(crate) fn validate_answers(answers: &[ClarificationAnswer]) -> Result<(), String> {
     for answer in answers {
         let has_selection = !answer.selected.is_empty();
@@ -168,7 +142,6 @@ pub(crate) fn validate_answers(answers: &[ClarificationAnswer]) -> Result<(), St
     Ok(())
 }
 
-/// 把澄清结果格式化为模型可读的文本。
 pub(crate) fn format_outcome(
     outcome: &ClarificationOutcome,
     questions: &[ClarificationQuestion],

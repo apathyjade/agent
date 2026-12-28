@@ -1,11 +1,3 @@
-//! 工具注册表：注册、启用开关、别名解析与调用。
-//!
-//! 注册表只做**策略**：保存已构造好的 [`ToolEntry`]（动态工具 + footprint
-//! 解析器）、维护启用状态与别名。工具的定义、参数校验与错误语义全部来自
-//! Rig，注册表不重复实现。
-//!
-//! 约束：别名只做「名字 → 已注册工具名」的映射，不会隐式注册新工具。
-
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -27,37 +19,23 @@ use aliases::tool_aliases;
 #[cfg(test)]
 use gates::bypasses_approval;
 
-/// 工具注册表，维护工具条目、启用状态、来源与别名。
-///
-/// 派生 `Clone` 用于在锁内取只读快照，放锁后再异步执行工具。
 #[derive(Clone)]
 pub struct ToolRegistry {
     tools: HashMap<String, ToolEntry>,
     enabled: HashMap<String, bool>,
-    /// 来源标注：`builtin` 或 `mcp:<server>`。
     sources: HashMap<String, String>,
-    /// 出厂默认启用状态，用于「恢复默认」。
     defaults: HashMap<String, bool>,
     aliases: HashMap<String, String>,
-    /// 人工确认通道；`None` 表示不启用。
     gate: Option<Arc<dyn ApprovalGate>>,
-    /// 具体审批服务（可包一层补会话归属）；`None` 表示没有可包装的实现。
     approval_service: Option<Arc<crate::tools::approval::ToolApprovalService>>,
-    /// 默认工作区根目录：内置工具（文件类与 shell）始终绑定到它，
-    /// 从不回退到进程 CWD（开发模式下那是 crates/desktop）。
     root: Option<std::path::PathBuf>,
-    /// 子代理运行器；`None` 时不暴露 `subagent` 工具。
     subagent_runner: Option<Arc<dyn crate::tools::subagent::SubagentRunner>>,
-    /// 后台 shell 进程表；注入后 shell 后台运行与两个控制工具才可用。
     shell_processes: Option<Arc<crate::tools::shell_process::ShellProcesses>>,
-    /// 项目概况提供者；`None` 时工具返回未绑定错误。
     project_overview: Option<Arc<dyn crate::overview::ProjectOverviewProvider>>,
-    /// 记忆写入通道；`None` 时 `remember` 工具返回未就绪错误。
     memory_writer: Option<Arc<dyn crate::tools::remember::MemoryWriter>>,
 }
 
 impl ToolRegistry {
-    /// 创建注册表并注册全部内置工具（默认启用）。
     pub fn new() -> Self {
         let mut aliases = HashMap::new();
         for (alias, target) in tool_aliases() {
@@ -84,7 +62,6 @@ impl ToolRegistry {
             registry.register(&name, entry, true);
         }
 
-        // 本地跨平台/网络/时间工具。
         registry.register(
             tool_names::SHELL,
             into_dynamic(crate::tools::shell::Shell::default()),
@@ -125,18 +102,15 @@ impl ToolRegistry {
         registry
     }
 
-    /// 注册（或覆盖）一个内置工具，并设置其启用状态。
     pub fn register(&mut self, name: &str, entry: ToolEntry, enabled: bool) {
         self.insert_with_source(name, entry, enabled, "builtin");
     }
 
-    /// 注册一个 MCP 工具，来源标为 `mcp:<server>`。
     pub fn register_mcp(&mut self, server: &str, name: &str, entry: ToolEntry, enabled: bool) {
         let source = format!("mcp:{}", server);
         self.insert_with_source(name, entry, enabled, &source);
     }
 
-    /// 内部注册入口。
     fn insert_with_source(&mut self, name: &str, entry: ToolEntry, enabled: bool, source: &str) {
         self.tools.insert(name.to_string(), entry);
         self.enabled.insert(name.to_string(), enabled);
@@ -144,9 +118,6 @@ impl ToolRegistry {
         self.defaults.insert(name.to_string(), enabled);
     }
 
-    /// 按配置刷新**内置**工具的启用状态。
-    ///
-    /// MCP 工具的启用状态由各自服务器配置决定，不能被这份列表覆盖。
     pub fn apply_builtin_enabled(&mut self, enabled_names: &[String]) {
         for (name, source) in &self.sources {
             if source == "builtin" {
@@ -156,12 +127,10 @@ impl ToolRegistry {
         }
     }
 
-    /// 某个已注册工具当前是否启用（不解析别名）。
     pub fn is_enabled(&self, name: &str) -> bool {
         self.enabled.get(name).copied().unwrap_or(false)
     }
 
-    /// 是否为内置工具（来源标记为 `builtin`）。
     pub fn is_builtin(&self, name: &str) -> bool {
         self.sources
             .get(name)
@@ -169,12 +138,10 @@ impl ToolRegistry {
             .unwrap_or(false)
     }
 
-    /// 出厂是否默认启用；MCP 工具在注册时记为 true，重置不覆盖。
     pub fn default_enabled(&self, name: &str) -> bool {
         self.defaults.get(name).copied().unwrap_or(false)
     }
 
-    /// 把内置工具恢复到出厂启用状态，返回重置后的内置启用名单。
     pub fn reset_builtin_enabled(&mut self) -> Vec<String> {
         let mut enabled = Vec::new();
         for (name, source) in &self.sources {
@@ -191,18 +158,14 @@ impl ToolRegistry {
         enabled
     }
 
-    /// 注入人工确认通道。
-    /// 设置默认工作区根目录（`None` 表示不绑定，仅供测试）。
     pub fn set_root(&mut self, root: Option<std::path::PathBuf>) {
         self.root = root;
     }
 
-    /// 注入后台 shell 进程表；shell 后台分支与 `shell_output` / `shell_kill` 依赖它。
     pub fn set_shell_processes(&mut self, procs: Arc<crate::tools::shell_process::ShellProcesses>) {
         self.shell_processes = Some(procs);
     }
 
-    /// 注入项目概况提供者；注入后 `project_overview` 工具才可用。
     pub fn set_project_overview_provider(
         &mut self,
         provider: Arc<dyn crate::overview::ProjectOverviewProvider>,
@@ -210,25 +173,18 @@ impl ToolRegistry {
         self.project_overview = Some(provider);
     }
 
-    /// 注入记忆写入通道；注入后 `remember` 工具才能写入。
     pub fn set_memory_writer(&mut self, writer: Arc<dyn crate::tools::remember::MemoryWriter>) {
         self.memory_writer = Some(writer);
     }
 
-    /// 注入子代理运行器；注入后运行期可按会话构造 `subagent` 工具。
     pub fn set_subagent_runner(&mut self, runner: Arc<dyn crate::tools::subagent::SubagentRunner>) {
         self.subagent_runner = Some(runner);
     }
 
-    /// 是否存在子代理运行器。
     pub fn has_subagent_runner(&self) -> bool {
         self.subagent_runner.is_some()
     }
 
-    /// 为某个父会话构造 `subagent` 工具条目；未装配运行器时返回 `None`。
-    ///
-    /// `agents` 必须是**已按权限收窄**的 `(id, description)` 列表：
-    /// 工具只会在这些 id 中选择，越权请求在工具层失败关闭。
     pub fn subagent_entry(
         &self,
         parent_session_id: &str,
@@ -243,7 +199,6 @@ impl ToolRegistry {
         })
     }
 
-    /// 工具目录：含真实描述、参数 schema 与风险注解，供前端与规划器使用。
     pub fn catalog(&self) -> Vec<ToolInfo> {
         self.tools
             .iter()
@@ -270,12 +225,10 @@ impl ToolRegistry {
             .collect()
     }
 
-    /// 列出所有工具及其启用状态（供前端展示）。
     pub fn list(&self) -> Vec<ToolInfo> {
         self.catalog()
     }
 
-    /// 移除工具及其启用状态与来源记录。
     pub fn unregister(&mut self, name: &str) {
         self.tools.remove(name);
         self.enabled.remove(name);
@@ -283,12 +236,10 @@ impl ToolRegistry {
         self.defaults.remove(name);
     }
 
-    /// 判断某个名字是否已注册（不解析别名）。
     pub fn is_registered(&self, name: &str) -> bool {
         self.tools.contains_key(name)
     }
 
-    /// 开关某个已注册的工具；未注册时返回错误。
     pub fn toggle(&mut self, name: &str, enabled: bool) -> Result<()> {
         if self.tools.contains_key(name) {
             self.enabled.insert(name.to_string(), enabled);
@@ -314,7 +265,6 @@ mod tests {
     use serde_json::{json, Value};
     use std::path::Path;
 
-    /// 构造一个不触碰外部世界的假工具：总是返回 `"ok"`。
     fn echo_entry(name: &str) -> ToolEntry {
         let dynamic = DynamicTool::new(
             ToolName::new(name).expect("工具名合法"),
@@ -329,7 +279,6 @@ mod tests {
         ToolEntry::from_dynamic(dynamic)
     }
 
-    /// 只含指定工具的注册表，别名表与真实注册表一致。
     fn fake_registry(tools: &[&str]) -> ToolRegistry {
         let mut registry = ToolRegistry {
             tools: HashMap::new(),
@@ -384,7 +333,6 @@ mod tests {
         assert!(enabled.contains(&"now".to_string()));
         assert!(!enabled.contains(&"srv__foo".to_string()));
         assert!(registry.is_enabled("now"));
-        // MCP 的出厂默认恒为 true，启用与否由服务器配置决定。
         assert!(registry.default_enabled("srv__foo"));
         assert!(registry.is_builtin("read"));
         assert!(!registry.is_builtin("srv__foo"));
@@ -397,7 +345,6 @@ mod tests {
         assert_eq!(category_of("project_overview"), "other");
     }
 
-    /// 记录绑定信息的假项目概况提供者。
     struct RecordingProvider {
         seen: std::sync::Mutex<Option<(std::path::PathBuf, Option<String>)>>,
     }
@@ -569,7 +516,6 @@ mod tests {
             .any(|name| name == "shell"));
     }
 
-    /// 固定答复的审批闸门。
     struct FixedGate {
         approved: bool,
         policy: ToolPolicy,
@@ -674,12 +620,10 @@ mod tests {
     async fn scope_matches_aliases_on_both_sides() {
         let registry = fake_registry(&["read"]);
 
-        // 白名单用旧名，调用用新名。
         assert!(registry
             .execute_with_policy("read", json!({}), Some(&["read_file".to_string()]))
             .await
             .is_ok());
-        // 调用用旧名，白名单用新名。
         assert!(registry
             .execute_with_policy("read_file", json!({}), Some(&["read".to_string()]))
             .await

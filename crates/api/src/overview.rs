@@ -1,8 +1,3 @@
-//! 项目概况服务层：审批、单飞、后台刷新、失败冷却、模型调用与合并事件。
-//!
-//! 纯逻辑（指纹、L1 事实、快照存储、提示词组装）在 `agent_features::overview`，
-//! 这里只负责把它们与模型调用、审批通道和数据库串起来。
-
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex as StdMutex, MutexGuard};
@@ -20,26 +15,20 @@ use agent_features::overview::prompt;
 use agent_features::overview::store::{OverviewProfile, OverviewStore, SECTION_NAMES};
 use agent_llm::provider::{ApprovalGate, ProviderRegistry};
 
-/// 失败冷却时间：同一指纹在 10 分钟内不重复尝试。
 const RETRY_COOLDOWN_SECS: i64 = 600;
-/// 默认模型调用硬超时（秒）。
 const DEFAULT_MODEL_TIMEOUT_SECS: u64 = 180;
 
-/// 模型调用抽象：生产走默认模型，测试可注入假实现。
 #[async_trait::async_trait]
 pub trait OverviewModel: Send + Sync {
-    /// 按提示词 id 与 user prompt 调用模型，返回模型原文。
     async fn complete(&self, prompt_id: &str, user_prompt: String) -> Result<String, String>;
 }
 
-/// 生产模型实现：使用系统默认模型与当前提示词快照。
 pub struct DefaultOverviewModel {
     providers: Arc<Mutex<ProviderRegistry>>,
     prompts: agent_core::prompts::PromptStore,
 }
 
 impl DefaultOverviewModel {
-    /// 用共享 provider 注册表与提示词快照构造。
     pub fn new(
         providers: Arc<Mutex<ProviderRegistry>>,
         prompts: agent_core::prompts::PromptStore,
@@ -64,7 +53,6 @@ impl OverviewModel for DefaultOverviewModel {
         };
         let result = tokio::time::timeout(
             Duration::from_secs(DEFAULT_MODEL_TIMEOUT_SECS),
-            // 概览生成没有会话上下文，不设缓存路由键。
             provider.prompt(&system_prompt, &user_prompt, None),
         )
         .await
@@ -73,7 +61,6 @@ impl OverviewModel for DefaultOverviewModel {
     }
 }
 
-/// 后台任务所需的共享句柄（不持有触发会话资源）。
 #[derive(Clone)]
 struct GenerateContext {
     store: OverviewStore,
@@ -82,7 +69,6 @@ struct GenerateContext {
     inflight: Arc<Mutex<HashSet<String>>>,
 }
 
-/// 取存储锁；锁中毒时取回内部值，避免单个失败拖垮全部后续请求。
 fn lock_store(mutex: &StdMutex<()>) -> MutexGuard<'_, ()> {
     match mutex.lock() {
         Ok(guard) => guard,
@@ -90,19 +76,15 @@ fn lock_store(mutex: &StdMutex<()>) -> MutexGuard<'_, ()> {
     }
 }
 
-/// 项目概况服务。
 pub struct OverviewService {
     store: OverviewStore,
     model: Arc<dyn OverviewModel>,
     db: Arc<Mutex<Database>>,
-    /// 单飞 key：规范化 workspace root。
     inflight: Arc<Mutex<HashSet<String>>>,
-    /// 串行化 store 读改写（只包同步文件操作，不跨 await 持有）。
     store_lock: Arc<StdMutex<()>>,
 }
 
 impl OverviewService {
-    /// 生产构造：模型走默认 provider。
     pub fn new(
         data_dir: &Path,
         providers: Arc<Mutex<ProviderRegistry>>,
@@ -113,7 +95,6 @@ impl OverviewService {
         Self::with_model(data_dir, model, db)
     }
 
-    /// 测试 / 依赖注入构造：模型可替换。
     pub fn with_model(
         data_dir: &Path,
         model: Arc<dyn OverviewModel>,
@@ -137,7 +118,6 @@ impl OverviewService {
         }
     }
 
-    /// 归档合并成功后调用：优先提升会话快照，否则把基线快照标 stale 并写入变更信号。
     pub fn on_branch_merged(
         &self,
         root: &Path,
@@ -150,7 +130,6 @@ impl OverviewService {
             .on_merge(root, source_branch, target_branch, change_signal)
     }
 
-    /// 解析快照使用的分支 key：会话分支 → git 当前分支 → `"*"`。
     async fn resolve_branch_key(&self, root: &Path, session_id: Option<&str>) -> String {
         if let Some(id) = session_id {
             let session_branch = {
@@ -230,7 +209,6 @@ impl ProjectOverviewProvider for OverviewService {
             .get(&root, &branch)
             .map_err(|error| error.to_string())?;
 
-        // 无快照：首次生成必须审批，拒绝时不落文件。
         let old = match old {
             Some(profile) => profile,
             None => {
@@ -269,7 +247,6 @@ impl ProjectOverviewProvider for OverviewService {
         let is_stale =
             old.fingerprints != current || old.stale_marked || old.change_signal.is_some();
 
-        // 非 stale 且不强制刷新：直接投影旧快照。
         if !is_stale && !request.refresh {
             return Ok(profile_response(
                 &old,
@@ -280,7 +257,6 @@ impl ProjectOverviewProvider for OverviewService {
             ));
         }
 
-        // 强制刷新：审批后同步重生成，即使指纹未变。
         if request.refresh {
             if !self.try_approve(gate, "refresh", &root, &branch).await {
                 return Ok(profile_response(
@@ -326,7 +302,6 @@ impl ProjectOverviewProvider for OverviewService {
             }
         }
 
-        // stale 懒刷新：先看失败冷却。
         if in_cooldown(&old, &current) {
             return Ok(profile_response(
                 &old,
@@ -346,7 +321,6 @@ impl ProjectOverviewProvider for OverviewService {
             ));
         }
 
-        // 单飞：同一 workspace root 同时只允许一个后台刷新。
         let key = normalize_key(&root);
         let acquired = {
             let mut set = self.inflight.lock().await;
@@ -412,7 +386,6 @@ impl ProjectOverviewProvider for OverviewService {
     }
 }
 
-/// 同步生成并落盘一份新快照。
 async fn run_generate(
     ctx: &GenerateContext,
     root: &Path,
@@ -475,7 +448,6 @@ async fn run_generate(
     Ok(profile)
 }
 
-/// 记录一次失败：保留旧 sections，只更新失败字段。
 async fn record_failure(
     ctx: &GenerateContext,
     root: &Path,
@@ -500,7 +472,6 @@ async fn record_failure(
     }
 }
 
-/// 生成变更信号：指纹差异 + 合并事件带入的信号。
 fn change_signal_for(old: &OverviewProfile, current: &Fingerprints) -> String {
     let mut parts = current.diff_summary(&old.fingerprints);
     if let Some(signal) = old.change_signal.as_ref().filter(|text| !text.is_empty()) {
@@ -512,7 +483,6 @@ fn change_signal_for(old: &OverviewProfile, current: &Fingerprints) -> String {
     parts.join("\n")
 }
 
-/// 是否命中同一指纹的失败冷却。
 fn in_cooldown(old: &OverviewProfile, current: &Fingerprints) -> bool {
     let overall = current.overall();
     if old.last_failed_fingerprint.as_deref() != Some(overall.as_str()) {
@@ -528,7 +498,6 @@ fn in_cooldown(old: &OverviewProfile, current: &Fingerprints) -> bool {
     elapsed.num_seconds() < RETRY_COOLDOWN_SECS
 }
 
-/// 规范化工作区根，用于单飞 key。
 fn normalize_key(root: &Path) -> String {
     let abs = std::fs::canonicalize(root).unwrap_or_else(|_| {
         if root.is_absolute() {
@@ -543,7 +512,6 @@ fn normalize_key(root: &Path) -> String {
     text.trim_end_matches('/').to_string()
 }
 
-/// 按 section 过滤投影分节；不给 section 时固定返回 5 节。
 fn project_sections(
     all: &BTreeMap<String, String>,
     section: &Option<String>,

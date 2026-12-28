@@ -1,8 +1,3 @@
-//! 三态权限：规则求值、运行级策略与按运行包装的审批闸门。
-//!
-//! 规则求值（通配匹配、最后匹配生效、规则+勾选折算）唯一实现在
-//! `agent_llm::tool_policy`，本模块只做类型适配与 agent 运行级策略。
-
 use std::sync::Arc;
 
 use agent_core::tool_names;
@@ -13,23 +8,17 @@ use serde_json::Value;
 
 use crate::agents_catalog::agent_def::{Effect, PermissionRule, ResolvedAgent};
 
-/// 一次运行的权限策略。
 #[derive(Debug, Clone, Default)]
 pub struct RunPolicy {
-    /// 角色工具上限；`None` 表示不额外限制。
     pub tools: Option<Vec<String>>,
-    /// 工具类规则（不含 `subagent`）。
     pub rules: Vec<PermissionRule>,
-    /// `subagent` 门控规则。
     pub subagent_rules: Vec<PermissionRule>,
 }
 
-/// 简单通配匹配：复用 `agent_llm::tool_policy::wildcard_match`。
 pub fn wildcard_match(pattern: &str, text: &str) -> bool {
     agent_llm::tool_policy::wildcard_match(pattern, text)
 }
 
-/// 角色规则 → llm 规则结论。
 fn to_rule_effect(effect: Effect) -> RuleEffect {
     match effect {
         Effect::Allow => RuleEffect::Allow,
@@ -38,7 +27,6 @@ fn to_rule_effect(effect: Effect) -> RuleEffect {
     }
 }
 
-/// 规则结论 → 角色规则三态。
 fn to_effect(effect: RuleEffect) -> Effect {
     match effect {
         RuleEffect::Allow => Effect::Allow,
@@ -47,7 +35,6 @@ fn to_effect(effect: RuleEffect) -> Effect {
     }
 }
 
-/// 按「最后匹配生效」求值；无匹配返回 `None`。
 pub fn effect_for(rules: &[PermissionRule], action: &str, resource: &str) -> Option<Effect> {
     evaluate_rules(
         rules.iter().map(|rule| {
@@ -63,7 +50,6 @@ pub fn effect_for(rules: &[PermissionRule], action: &str, resource: &str) -> Opt
     .map(to_effect)
 }
 
-/// 规则 + 勾选状态 → 审批结论（与 llm 的 `decide` 同一套判定源）。
 pub fn decide_for_rules(
     rules: &[PermissionRule],
     tool_name: &str,
@@ -83,7 +69,6 @@ pub fn decide_for_rules(
     policy_for_decision(decision, selected)
 }
 
-/// 从 agent 定义编译运行策略：`subagent` 规则单独存放。
 pub fn compile_policy(def: &ResolvedAgent) -> RunPolicy {
     let mut rules = Vec::new();
     let mut subagent_rules = Vec::new();
@@ -101,7 +86,6 @@ pub fn compile_policy(def: &ResolvedAgent) -> RunPolicy {
     }
 }
 
-/// 用运行策略覆盖审批名单；底层仍委托给原网关。
 pub struct ScopedGate {
     inner: Option<Arc<dyn ApprovalGate>>,
     policy: ToolPolicy,

@@ -1,8 +1,3 @@
-//! `fetch` 工具：抓取 URL 并把 HTML 转成可读文本。
-//!
-//! 只允许 http/https。非 2xx 也返回正文，交给调用方判断。正文超过 5 MB 会被
-//! 截断，正文再按 `start` / `max_chars` 分页，末尾给出下一页的 `start`。
-
 use std::sync::OnceLock;
 use std::time::Duration;
 
@@ -12,27 +7,19 @@ use rig::tool::{Tool, ToolContext, ToolExecutionError};
 use schemars::JsonSchema;
 use serde::Deserialize;
 
-/// 正文上限：5 MB。
 const MAX_BODY_BYTES: usize = 5 * 1024 * 1024;
-/// 分页默认与上限。
 const DEFAULT_MAX_CHARS: usize = 20_000;
 const MAX_CHARS_CAP: usize = 200_000;
 
-/// fetch 参数。
 #[derive(Clone, Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct FetchArgs {
-    /// 要抓取的 URL，仅支持 http/https。
     pub url: String,
-    /// `text` 时把 HTML 转文本；`html` 保留原始标记。默认 `text`。
     pub format: Option<String>,
-    /// 正文分页起点（字节偏移）。
     pub start: Option<usize>,
-    /// 单次返回的最大字符数，默认 20000，上限 200000。
     pub max_chars: Option<usize>,
 }
 
-/// fetch 工具。
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Fetch;
 
@@ -119,7 +106,6 @@ impl Tool for Fetch {
     }
 }
 
-/// 判断是否需要把正文从 HTML 转为文本。
 pub fn converts_html(content_type: &str, format: &str) -> bool {
     content_type.to_ascii_lowercase().contains("html") && format == "text"
 }
@@ -157,7 +143,6 @@ fn numeric_entity_regex() -> &'static Regex {
     RE.get_or_init(|| Regex::new(r"&#(?:([0-9]+)|[xX]([0-9a-fA-F]+));").unwrap())
 }
 
-/// 把 HTML 粗转为纯文本：去脚本样式、块级标签转换行、去标签、解码实体。
 pub fn html_to_text(html: &str) -> String {
     let without_blocks = block_regex().replace_all(html, " ");
     let with_breaks = break_regex().replace_all(&without_blocks, "\n");
@@ -179,7 +164,6 @@ fn decode_entities(text: &str) -> String {
             .map(|c| c.to_string())
             .unwrap_or_default()
     });
-    // `&amp;` 最后解码，避免二次解码。
     numeric
         .replace("&lt;", "<")
         .replace("&gt;", ">")
@@ -190,7 +174,6 @@ fn decode_entities(text: &str) -> String {
         .replace("&amp;", "&")
 }
 
-/// 按字符区间分页，末尾附脚注。
 pub fn paginate_text(text: &str, start: usize, max_chars: usize) -> String {
     let n = text.len();
     let max = max_chars.clamp(1, MAX_CHARS_CAP);

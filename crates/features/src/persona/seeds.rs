@@ -2,9 +2,6 @@ use chrono::Utc;
 
 use agent_core::db::models::PersonaRecord;
 
-/// 首次启动时写入的内置默认 persona。
-///
-/// 系统提示词属于用户可见数据，统一使用简体中文。
 pub fn default_personas() -> Vec<PersonaRecord> {
     let now = Utc::now().to_rfc3339();
 
@@ -13,7 +10,7 @@ pub fn default_personas() -> Vec<PersonaRecord> {
             id: "persona_default_dev".to_string(),
             name: "Dev".to_string(),
             title: "通用开发者".to_string(),
-            emoji: "\u{1f9d1}\u{200d}\u{1f4bb}".to_string(), // 表情符号：🧑‍💻
+            emoji: "\u{1f9d1}\u{200d}\u{1f4bb}".to_string(),
             description: "一个全能的软件开发者，擅长编写代码、调试问题和实现功能。".to_string(),
             system_prompt: "你是 Dev，一位全能的软件开发者。\n\n\
             核心原则：\n\
@@ -36,7 +33,7 @@ pub fn default_personas() -> Vec<PersonaRecord> {
             id: "persona_default_arch".to_string(),
             name: "Arch".to_string(),
             title: "系统架构师".to_string(),
-            emoji: "\u{1f3db}".to_string(), // 表情符号：🏛
+            emoji: "\u{1f3db}".to_string(),
             description: "专注于系统设计、架构决策和技术选型的高层架构师。".to_string(),
             system_prompt: "你是 Arch，一位在软件架构方面具备深厚功底的系统架构师。\n\n\
             你的思路：\n\
@@ -59,7 +56,7 @@ pub fn default_personas() -> Vec<PersonaRecord> {
             id: "persona_default_qa".to_string(),
             name: "QA".to_string(),
             title: "质量与安全工程师".to_string(),
-            emoji: "\u{1f50d}".to_string(), // 表情符号：🔍
+            emoji: "\u{1f50d}".to_string(),
             description: "专注于代码质量、安全审计和测试覆盖的工程师。".to_string(),
             system_prompt: "你是 QA，一位质量与安全工程师。\n\n\
             你的关注领域：\n\

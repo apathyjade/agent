@@ -8,10 +8,6 @@ interface DirectoryPickerProps {
   disabled?: boolean;
 }
 
-/**
- * Directory picker that opens the system's native folder selection dialog.
- * Wraps Tauri's `@tauri-apps/plugin-dialog` `open()` with directory filter.
- */
 export function DirectoryPicker({ value, onChange, placeholder, disabled }: DirectoryPickerProps) {
   const handleBrowse = async () => {
     const selected = await open({

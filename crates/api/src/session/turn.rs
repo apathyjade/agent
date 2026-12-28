@@ -1,8 +1,5 @@
-//! 回合入口：消息收发、取消与流式回合体。
-
 use super::*;
 
-/// 取消会话当前正在运行的回合，并等待其收尾（超时兜底写取消终态）。
 pub async fn cancel_session(state: &AppState, session_id: &str) -> Result<()> {
     if let Some(active) = state.turn_logs.turn_for_session(session_id) {
         state.turn_logs.cancel_session(session_id);
@@ -31,13 +28,6 @@ pub async fn cancel_session(state: &AppState, session_id: &str) -> Result<()> {
     Ok(())
 }
 
-/// 发送一条消息并同步等待完整回复（非流式）。
-///
-/// 返回落库后的 assistant 消息。前端拿不到任何中间过程，适合脚本化调用；
-/// 桌面聊天窗口应使用 [`send_message_stream`]。
-///
-/// `tools_enabled`：`None` 等价于 `true`。
-/// `active_persona_id`：`Some(id)` 覆盖会话绑定的人设，`None` 沿用会话设置。
 pub async fn send_message(
     state: &AppState,
     session_id: String,
@@ -45,7 +35,6 @@ pub async fn send_message(
     tools_enabled: Option<bool>,
     active_persona_id: Option<String>,
 ) -> Result<DbMessage> {
-    // 原子准入必须先于首个 await，避免并发发送同时看到空闲。
     let turn_id = match state.turn_logs.reserve(&session_id, None, &content, false) {
         Ok(id) => id,
         Err(_) => {
@@ -68,11 +57,9 @@ pub async fn send_message(
         tools_enabled,
         active_persona_id,
         Some(&turn_id),
-        // 非流式入口（脚本）只落库，不推实时日志事件。
         false,
     )
     .await;
-    // 路由/落库失败也要收尾，否则残留回合会让会话永久 busy。
     let turn = match prepared {
         Ok(turn) => turn,
         Err(error) => {
@@ -135,12 +122,6 @@ pub async fn send_message(
     Ok(assistant_msg)
 }
 
-/// 发送一条消息，把回复与执行过程通过 `stream_chunk` / `execution_log` /
-/// `plan_progress` 事件增量推给前端。
-///
-/// 返回最终拼接好的完整回复文本；调用方通常只把它当作「回合结束」的信号。
-/// 与 [`send_message`] 共用 [`prepare_turn`]，两条路径的路由与提示词不会
-/// 漂移。参数语义同 `send_message`。
 pub async fn send_message_stream(
     state: &AppState,
     session_id: String,
@@ -149,8 +130,6 @@ pub async fn send_message_stream(
     active_persona_id: Option<String>,
     turn_id: Option<String>,
 ) -> Result<String> {
-    // 拆解（decompose_message）与随后的普通聊天是同一逻辑回合，前端复用
-    // 同一个 `turn_id`；原子准入在同一把锁内检查并占位，先于首个 await。
     let turn_id = match state
         .turn_logs
         .reserve(&session_id, turn_id.as_deref(), &content, true)
@@ -212,7 +191,6 @@ pub async fn send_message_stream(
     }
 }
 
-/// [`send_message_stream`] 的实际回合体：成功后返回回答与路径标签。
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn run_stream_turn(
     state: &AppState,
@@ -223,11 +201,6 @@ pub(crate) async fn run_stream_turn(
     active_persona_id: Option<String>,
     turn_id: &str,
 ) -> Result<(String, String)> {
-    // 路由完成时才 emit；不要在工作开始前就先播报
-    // 一个「分类中」的阶段。
-
-    // 两个入口共用同一个解析器：流式与非流式的路由、配方、模型与上下文
-    // 不可能出现差异。
     let turn = prepare_turn(
         state,
         &session_id,
@@ -239,8 +212,6 @@ pub(crate) async fn run_stream_turn(
     )
     .await?;
 
-    // 调试视图：把组装好的请求存一份（fast 路径形状；deep 路径通过 planner
-    // 消费同一份会话/系统配置）。
     let messages_json = serde_json::to_string(&turn.fast_messages).unwrap_or_default();
     app_handle.emit(
         "debug_messages",

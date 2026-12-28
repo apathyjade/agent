@@ -1,23 +1,15 @@
-//! LLM 原文留痕（`session_llm_traces`）的读写。
-//!
-//! 与 `session_turn_logs` 的时间线解耦：一次 LLM 子调用一行，原始请求/响应
-//! 全文保存。仅对单字段施加 5MB 安全上限（防极端膨胀），不是常规截断。
-
 use rusqlite::{params, OptionalExtension};
 
 use crate::db::models::{LlmTraceRecord, LlmTraceSummary};
 use crate::db::repository::Database;
 use crate::error::Result;
 
-/// 单个 `request_json` / `response_json` 字段的字节安全上限。
 const LLM_TRACE_MAX_FIELD_BYTES: usize = 5 * 1024 * 1024;
 
-/// 超过上限时按字符边界截断并打标；返回（截断后的文本，是否截断）。
 fn sanitize_field(text: &str) -> (String, bool) {
     if text.len() <= LLM_TRACE_MAX_FIELD_BYTES {
         return (text.to_string(), false);
     }
-    // 不能直接按字节切片：中文会落在多字节字符中间导致 panic。
     let mut end = LLM_TRACE_MAX_FIELD_BYTES;
     while end > 0 && !text.is_char_boundary(end) {
         end -= 1;
@@ -29,7 +21,6 @@ fn sanitize_field(text: &str) -> (String, bool) {
 }
 
 impl Database {
-    /// 写入（或覆盖）一条 LLM 调用留痕。
     pub fn insert_llm_trace(&self, rec: &LlmTraceRecord) -> Result<()> {
         let (request_json, req_trunc) = sanitize_field(&rec.request_json);
         let (response_json, resp_trunc) = sanitize_field(&rec.response_json);
@@ -63,7 +54,6 @@ impl Database {
         Ok(())
     }
 
-    /// 列出某回合的全部调用摘要，按调用序号升序。
     pub fn list_llm_traces(&self, turn_id: &str) -> Result<Vec<LlmTraceSummary>> {
         let mut stmt = self.conn.prepare(
             "SELECT id, turn_id, session_id, seq, stage, round, model_id, started_at,
@@ -97,7 +87,6 @@ impl Database {
         Ok(out)
     }
 
-    /// 读取单条调用的完整原文；不存在时返回 `None`。
     pub fn get_llm_trace(&self, id: &str) -> Result<Option<LlmTraceRecord>> {
         let record = self
             .conn
@@ -182,7 +171,6 @@ mod tests {
     fn oversize_marks_truncated() {
         let db = Database::new_test().unwrap();
         let mut rec = record("big", "turn-1", "s1", 1);
-        // 略大于 5MB 的 ASCII，触发安全上限。
         rec.request_json = "a".repeat(LLM_TRACE_MAX_FIELD_BYTES + 1024);
         db.insert_llm_trace(&rec).unwrap();
 

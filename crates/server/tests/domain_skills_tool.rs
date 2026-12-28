@@ -1,5 +1,3 @@
-//! skills / tool 域的协议方法：happy path 与参数校验。
-
 use std::sync::{Arc, Mutex};
 
 use agent_api::state::{AppState, Paths};

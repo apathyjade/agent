@@ -13,7 +13,6 @@ async function getSetting(key: string): Promise<string | null> {
   }
 }
 
-/** 运行环境 Tab：运行时安装目录与网络代理。 */
 export function RuntimeTab() {
   const installDir = useStore((s) => s.installDir);
   const setInstallDir = useStore((s) => s.setInstallDir);
@@ -39,9 +38,7 @@ export function RuntimeTab() {
     try {
       await api.updateSettings('download_proxy', proxyUrl);
       setSavedProxyUrl(proxyUrl);
-    } catch {
-      // ignore
-    }
+    } catch {}
   };
 
   return (

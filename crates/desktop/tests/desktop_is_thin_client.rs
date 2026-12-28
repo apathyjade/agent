@@ -1,8 +1,3 @@
-//! 结构红线：桌面端是瘦客户端。
-//!
-//! 业务命令在 `agent-api` / `agent-server`；桌面端不得再构造或持有
-//! `AppState`，也不得注册除 `rpc` 与窗口控制之外的命令。
-
 #![allow(clippy::disallowed_methods)]
 
 use std::path::{Path, PathBuf};
@@ -19,7 +14,6 @@ fn rust_sources(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// 去掉注释后的代码部分。
 fn code_part(line: &str) -> &str {
     match line.find("//") {
         Some(index) => &line[..index],

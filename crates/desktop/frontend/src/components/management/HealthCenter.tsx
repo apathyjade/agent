@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   Heart,
   RefreshCw,
@@ -64,11 +64,11 @@ export function HealthCenter() {
   const [selectedUpdates, setSelectedUpdates] = useState<Set<string>>(new Set());
   const selectedCount = selectedUpdates.size;
 
-  const refresh = async () => {
+  const refresh = useCallback(async () => {
     setLoading(true);
     await Promise.all([checkUpdates(), fetchRuntimes(), fetchDiskUsage()]);
     setLoading(false);
-  };
+  }, [checkUpdates, fetchRuntimes, fetchDiskUsage]);
 
   const toggleSelect = (rt: string) => {
     setSelectedUpdates((prev) => {
@@ -93,14 +93,12 @@ export function HealthCenter() {
 
   useEffect(() => {
     refresh();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [refresh]);
 
   useEffect(() => {
     setSelectedUpdates(new Set(versionUpdates.map((u) => u.runtime_type)));
   }, [versionUpdates]);
 
-  // Build runtime status list from runtimes
   const runtimeStatuses = runtimes.map((rt) => {
     if (!rt.available) {
       return {
@@ -110,7 +108,6 @@ export function HealthCenter() {
         statusText: '\u672A\u5B89\u88C5',
       };
     }
-    // Check if there's an update for this runtime
     const update = versionUpdates.find((u) => u.runtime_type === rt.runtime_type);
     if (update) {
       return {
@@ -135,7 +132,6 @@ export function HealthCenter() {
 
   return (
     <div className="space-y-4">
-      {/* Header */}
       <div className="flex items-center justify-between">
         <p className="text-xs text-gray-500 dark:text-gray-400">运行时健康监控、版本更新提醒</p>
         <div className="flex items-center gap-2">
@@ -168,7 +164,6 @@ export function HealthCenter() {
         </div>
       </div>
 
-      {/* Loading state */}
       {loading && (
         <div className="flex items-center justify-center py-4 text-gray-400">
           <Loader2 size={16} className="animate-spin mr-2" />
@@ -176,7 +171,6 @@ export function HealthCenter() {
         </div>
       )}
 
-      {/* Version updates */}
       {versionUpdates.length > 0 && (
         <div>
           <h4 className="text-[10px] font-medium text-gray-400 uppercase tracking-wider mb-2 flex items-center gap-1">
@@ -249,7 +243,6 @@ export function HealthCenter() {
         </div>
       )}
 
-      {/* Runtime status */}
       <div>
         <h4 className="text-[10px] font-medium text-gray-400 uppercase tracking-wider mb-2 flex items-center gap-1">
           <Heart size={12} />
@@ -280,7 +273,6 @@ export function HealthCenter() {
         </div>
       </div>
 
-      {/* Disk usage */}
       <div>
         <h4 className="text-[10px] font-medium text-gray-400 uppercase tracking-wider mb-2 flex items-center gap-1">
           <HardDrive size={12} />
@@ -350,7 +342,6 @@ export function HealthCenter() {
         )}
       </div>
 
-      {/* Empty state when everything is healthy */}
       {allHealthy && (
         <div className="p-6 text-center">
           <CheckCircle2 size={32} className="mx-auto mb-2 text-green-500" />

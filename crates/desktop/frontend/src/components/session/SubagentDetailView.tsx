@@ -1,13 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Button, Empty, Popconfirm, Tag } from 'antd';
-import {
-  ArrowLeft,
-  Bot,
-  CheckCircle2,
-  Loader2,
-  Square,
-  XCircle,
-} from 'lucide-react';
+import { ArrowLeft, Bot, CheckCircle2, Loader2, Square, XCircle } from 'lucide-react';
 import { useStore } from '../../store';
 import * as api from '../../api/tauri';
 import type { Session } from '../../types';
@@ -50,7 +43,6 @@ function stripAgentPrefix(report: string): string {
   return report.replace(/^\[[^\]]+\]\s*/, '');
 }
 
-/** 子代理子页面：替换消息流区域展示子代理完整回复链路，顶部可返回。 */
 export function SubagentDetailView({
   item,
   backLabel,
@@ -63,18 +55,15 @@ export function SubagentDetailView({
   );
   const fetchChildMessages = useStore((s) => s.fetchChildMessages);
   const cancelChildSession = useStore((s) => s.cancelChildSession);
-  // 嵌套子代理的子会话列表（含运行状态）需按当前子会话单独查询，store 只缓存当前主会话的子列表。
   const [nestedChildSessions, setNestedChildSessions] = useState<Session[]>([]);
 
   const running = item.status === 'running' || item.status === 'calling';
 
   useEffect(() => {
     if (!childSessionId || childMessages !== undefined) return;
-    // 拉取失败由 store 记录日志；这里吞掉 reject 避免未处理异常，页面仍可返回。
     void Promise.resolve(fetchChildMessages(childSessionId)).catch(() => {});
   }, [childSessionId, childMessages, fetchChildMessages]);
 
-  // 运行中的子会话每 2 秒轮询一次消息，卸载或结束后停止。
   useEffect(() => {
     if (!running || !childSessionId) return;
     const timer = window.setInterval(() => {
@@ -89,7 +78,6 @@ export function SubagentDetailView({
       return;
     }
     let cancelled = false;
-    // 列表失败不影响子会话内容展示。
     api
       .listChildSessions(childSessionId)
       .then((list) => {
@@ -102,8 +90,7 @@ export function SubagentDetailView({
   }, [childSessionId]);
 
   const timeline = useMemo(
-    () =>
-      groupConsecutiveTools(buildSessionTimeline(childMessages ?? [], nestedChildSessions)),
+    () => groupConsecutiveTools(buildSessionTimeline(childMessages ?? [], nestedChildSessions)),
     [childMessages, nestedChildSessions],
   );
 
@@ -157,7 +144,13 @@ export function SubagentDetailView({
               okButtonProps={{ danger: true, size: 'small' }}
               cancelButtonProps={{ size: 'small' }}
             >
-              <Button type="text" size="small" danger title="停止任务" icon={<Square size={12} />} />
+              <Button
+                type="text"
+                size="small"
+                danger
+                title="停止任务"
+                icon={<Square size={12} />}
+              />
             </Popconfirm>
           </div>
         )}

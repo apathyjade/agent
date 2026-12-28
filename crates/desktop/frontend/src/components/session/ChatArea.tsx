@@ -22,7 +22,6 @@ import { SessionGitBadge } from '../chat/SessionGitBadge';
 
 interface SubagentStackEntry {
   item: TimelineSubagentItem;
-  /** 该项位于哪个会话的消息流：null 表示主时间线，否则为父级子会话 id。 */
   parentSessionId: string | null;
 }
 
@@ -46,10 +45,8 @@ const StreamingMessage = memo(function StreamingMessage({ content }: { content: 
   );
 });
 
-/** 长会话仅渲染末尾窗口内的轮次，其余通过「加载更早消息」按窗口增量展开。 */
 const VISIBLE_WINDOW = 50;
 
-/** 顶部状态栏：只订阅其自身展示所需字段，避免消息流更新触发重渲染。 */
 const ChatAreaHeader = memo(function ChatAreaHeader() {
   const currentSession = useStore((s) => s.currentSession);
   const personas = useStore((s) => s.personas);
@@ -115,7 +112,6 @@ export function ChatArea() {
   const fetchChildSessions = useStore((s) => s.fetchChildSessions);
   const refreshSessionGitStatus = useStore((s) => s.refreshSessionGitStatus);
 
-  // 切换会话时刷新该会话的 Git 状态。
   useEffect(() => {
     if (currentSession?.id) {
       void refreshSessionGitStatus(currentSession.id);
@@ -140,7 +136,6 @@ export function ChatArea() {
     [messages, childSessions, summaries],
   );
 
-  // 子页面优先取所属时间线中的最新项刷新状态与回报，避免停留在打开时的旧快照。
   const viewingSubagent = useMemo(() => {
     const top = subagentStack[subagentStack.length - 1];
     if (!top) return null;
@@ -148,7 +143,8 @@ export function ChatArea() {
     if (parentSessionId === null) {
       return (
         timeline.find(
-          (entry): entry is TimelineSubagentItem => entry.kind === 'subagent' && entry.id === item.id,
+          (entry): entry is TimelineSubagentItem =>
+            entry.kind === 'subagent' && entry.id === item.id,
         ) ?? item
       );
     }
@@ -173,12 +169,10 @@ export function ChatArea() {
   );
 
   const handleSubagentBack = useCallback(() => {
-    // 回到主会话这一跳要跳过自动滚底，否则会覆盖稍后恢复的滚动位置。
     if (subagentStack.length === 1) skipAutoScrollRef.current = true;
     setSubagentStack((stack) => stack.slice(0, -1));
   }, [subagentStack.length]);
 
-  // 仍在执行的调用转为实时时间线项，与已落库时间线合并后按轮次展示。
   const liveToolItems = useMemo<TimelineToolItem[]>(
     () =>
       activeToolCalls
@@ -232,11 +226,21 @@ export function ChatArea() {
     return () => {
       if (autoScrollTimeoutRef.current) clearTimeout(autoScrollTimeoutRef.current);
     };
-  }, [messages.length, streamingContent, activeToolCalls.length, isNearBottom, scrollToBottom, viewingSubagent]);
+  }, [
+    messages.length,
+    streamingContent,
+    activeToolCalls.length,
+    isNearBottom,
+    scrollToBottom,
+    viewingSubagent,
+  ]);
 
-  // 返回主会话时恢复打开子页面前的滚动位置，恢复后清空避免跨会话误用。
   useEffect(() => {
-    if (subagentStack.length === 0 && savedScrollTopRef.current > 0 && messagesContainerRef.current) {
+    if (
+      subagentStack.length === 0 &&
+      savedScrollTopRef.current > 0 &&
+      messagesContainerRef.current
+    ) {
       messagesContainerRef.current.scrollTop = savedScrollTopRef.current;
       savedScrollTopRef.current = 0;
     }
@@ -250,11 +254,11 @@ export function ChatArea() {
       setVisibleBlockCount(VISIBLE_WINDOW);
       fetchSummaries(currentSession.id);
     }
-  }, [currentSession?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [currentSession?.id]);
 
   useEffect(() => {
     if (currentSession?.id) void fetchChildSessions(currentSession.id);
-  }, [currentSession?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [currentSession?.id]);
 
   const handleChatSend = useCallback(async (content: string) => {
     setIsNearBottom(true);
@@ -271,151 +275,135 @@ export function ChatArea() {
   return (
     <div className="h-full min-w-0 flex flex-row bg-gray-50/50 dark:bg-gray-900 transition-colors">
       <div className="h-full min-w-0 flex-1 flex flex-col">
-      {/* Top status bar — session context badges */}
-      <ChatAreaHeader />
+        <ChatAreaHeader />
 
-      <TaskPanel />
+        <TaskPanel />
 
-      {/* Message stream */}
-      <div
-        ref={messagesContainerRef}
-        onScroll={handleScroll}
-        className="flex-1 overflow-y-auto relative"
-      >
-        <div className="px-6 py-6 max-w-4xl mx-auto">
-          {viewingSubagent ? (
-            <SubagentDetailView
-              item={viewingSubagent}
-              backLabel={subagentStack.length > 1 ? '返回上一级' : '返回主会话'}
-              onBack={handleSubagentBack}
-              onOpenSubagent={(item) => openSubagent(item, viewingSubagent.childSessionId)}
-            />
-          ) : messages.length === 0 && !isStreaming && !loading && !error ? (
-            <div className="flex flex-col items-center justify-center py-24 text-center select-none">
-              <Sparkles size={28} className="text-gray-300 dark:text-gray-600 mb-4" />
-              <p className="text-sm text-gray-400 dark:text-gray-500 mb-1">暂无消息</p>
-              <p className="text-xs text-gray-300 dark:text-gray-600">输入消息开始对话</p>
-            </div>
-          ) : (
-            /* 单一时间线容器：历史消息、工具、子代理、摘要与流式实时内容统一排布，避免脱离时间线。 */
-            <div className="space-y-3">
-              {hiddenBlockCount > 0 && (
-                <div className="flex justify-center">
-                  <button
-                    type="button"
-                    onClick={() => setVisibleBlockCount((count) => count + VISIBLE_WINDOW)}
-                    className="px-3 py-1.5 text-xs rounded-md border border-gray-200 dark:border-gray-700 text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800"
-                  >
-                    加载更早消息（还有 {hiddenBlockCount} 轮）
-                  </button>
-                </div>
-              )}
-              {visibleBlocks.map((block, index) => {
-                const isLastBlock = index === visibleBlocks.length - 1;
-                const showActivity = block.activity.length > 0 || (isLastBlock && isStreaming);
-                return (
-                  <Fragment key={block.id}>
-                    {block.user && (
-                      <MessageBubble key={block.user.message.id} message={block.user.message} />
-                    )}
-                    {showActivity && (
-                      <TurnActivity
-                        items={block.activity}
-                        active={isLastBlock && isStreaming}
-                        activeLabel={
-                          currentPhase ? phaseLabel(currentPhase) : '思考中…'
-                        }
-                        onOpenSubagent={(it) => openSubagent(it, null)}
-                      />
-                    )}
-                    {block.finalAssistant && (
-                      <MessageBubble
-                        key={block.finalAssistant.message.id}
-                        message={block.finalAssistant.message}
-                      />
-                    )}
-                  </Fragment>
-                );
-              })}
-
-              {/* Streaming content */}
-              {isStreaming && streamingContent && (
-                <StreamingMessage content={streamingContent} />
-              )}
-
-              {/* Loading */}
-              {loading && !isStreaming && (
-                <div className="flex items-center gap-2 px-1">
-                  <Loader2 size={12} className="animate-spin text-purple-500" />
-                  <span className="text-xs text-gray-400">思考中...</span>
-                </div>
-              )}
-
-              {/* Error */}
-              {error && (
-                <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 dark:border-red-800/60 dark:bg-red-900/20">
-                  <div className="flex items-center gap-2 text-xs font-medium text-red-600 dark:text-red-400">
-                    <XCircle size={13} />
-                    <span>Error</span>
-                  </div>
-                  <div className="mt-1 text-sm text-red-600 dark:text-red-300">
-                    {error}
+        <div
+          ref={messagesContainerRef}
+          onScroll={handleScroll}
+          className="flex-1 overflow-y-auto relative"
+        >
+          <div className="px-6 py-6 max-w-4xl mx-auto">
+            {viewingSubagent ? (
+              <SubagentDetailView
+                item={viewingSubagent}
+                backLabel={subagentStack.length > 1 ? '返回上一级' : '返回主会话'}
+                onBack={handleSubagentBack}
+                onOpenSubagent={(item) => openSubagent(item, viewingSubagent.childSessionId)}
+              />
+            ) : messages.length === 0 && !isStreaming && !loading && !error ? (
+              <div className="flex flex-col items-center justify-center py-24 text-center select-none">
+                <Sparkles size={28} className="text-gray-300 dark:text-gray-600 mb-4" />
+                <p className="text-sm text-gray-400 dark:text-gray-500 mb-1">暂无消息</p>
+                <p className="text-xs text-gray-300 dark:text-gray-600">输入消息开始对话</p>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {hiddenBlockCount > 0 && (
+                  <div className="flex justify-center">
                     <button
-                      onClick={handleRetry}
-                      className="ml-2 text-xs text-purple-600 hover:underline dark:text-purple-400"
+                      type="button"
+                      onClick={() => setVisibleBlockCount((count) => count + VISIBLE_WINDOW)}
+                      className="px-3 py-1.5 text-xs rounded-md border border-gray-200 dark:border-gray-700 text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800"
                     >
-                      重试
+                      加载更早消息（还有 {hiddenBlockCount} 轮）
                     </button>
                   </div>
-                </div>
-              )}
-            </div>
-          )}
+                )}
+                {visibleBlocks.map((block, index) => {
+                  const isLastBlock = index === visibleBlocks.length - 1;
+                  const showActivity = block.activity.length > 0 || (isLastBlock && isStreaming);
+                  return (
+                    <Fragment key={block.id}>
+                      {block.user && (
+                        <MessageBubble key={block.user.message.id} message={block.user.message} />
+                      )}
+                      {showActivity && (
+                        <TurnActivity
+                          items={block.activity}
+                          active={isLastBlock && isStreaming}
+                          activeLabel={currentPhase ? phaseLabel(currentPhase) : '思考中…'}
+                          onOpenSubagent={(it) => openSubagent(it, null)}
+                        />
+                      )}
+                      {block.finalAssistant && (
+                        <MessageBubble
+                          key={block.finalAssistant.message.id}
+                          message={block.finalAssistant.message}
+                        />
+                      )}
+                    </Fragment>
+                  );
+                })}
 
-          <div ref={messagesEndRef} />
+                {isStreaming && streamingContent && <StreamingMessage content={streamingContent} />}
+
+                {loading && !isStreaming && (
+                  <div className="flex items-center gap-2 px-1">
+                    <Loader2 size={12} className="animate-spin text-purple-500" />
+                    <span className="text-xs text-gray-400">思考中...</span>
+                  </div>
+                )}
+
+                {error && (
+                  <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 dark:border-red-800/60 dark:bg-red-900/20">
+                    <div className="flex items-center gap-2 text-xs font-medium text-red-600 dark:text-red-400">
+                      <XCircle size={13} />
+                      <span>Error</span>
+                    </div>
+                    <div className="mt-1 text-sm text-red-600 dark:text-red-300">
+                      {error}
+                      <button
+                        onClick={handleRetry}
+                        className="ml-2 text-xs text-purple-600 hover:underline dark:text-purple-400"
+                      >
+                        重试
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div ref={messagesEndRef} />
+          </div>
+
+          {showScrollButton && (
+            <button
+              onClick={() => {
+                scrollToBottom('smooth');
+                setIsNearBottom(true);
+                setShowScrollButton(false);
+              }}
+              className="absolute bottom-4 left-1/2 -translate-x-1/2 p-2 rounded-full bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 shadow-lg hover:bg-gray-50 dark:hover:bg-gray-700 transition-all z-10"
+            >
+              <ArrowDown size={18} className="text-gray-600 dark:text-gray-400" />
+            </button>
+          )}
         </div>
 
-        {/* Scroll button */}
-        {showScrollButton && (
-          <button
-            onClick={() => {
-              scrollToBottom('smooth');
-              setIsNearBottom(true);
-              setShowScrollButton(false);
-            }}
-            className="absolute bottom-4 left-1/2 -translate-x-1/2 p-2 rounded-full bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 shadow-lg hover:bg-gray-50 dark:hover:bg-gray-700 transition-all z-10"
-          >
-            <ArrowDown size={18} className="text-gray-600 dark:text-gray-400" />
-          </button>
+        {clarifyPrompt && (
+          <div className="border-t border-gray-100 dark:border-gray-700 bg-white dark:bg-gray-900 flex-shrink-0">
+            <div className="max-w-4xl mx-auto px-6 py-2">
+              <ClarifyPrompt
+                question={clarifyPrompt.question}
+                round={clarifyPrompt.round}
+                max_rounds={clarifyPrompt.max_rounds}
+                onDismiss={() => useStore.setState({ clarifyPrompt: null })}
+              />
+            </div>
+          </div>
         )}
-      </div>
 
-      {/* 澄清提示卡：需要澄清时展示在输入行上方 */}
-      {clarifyPrompt && (
-        <div className="border-t border-gray-100 dark:border-gray-700 bg-white dark:bg-gray-900 flex-shrink-0">
-          <div className="max-w-4xl mx-auto px-6 py-2">
-            <ClarifyPrompt
-              question={clarifyPrompt.question}
-              round={clarifyPrompt.round}
-              max_rounds={clarifyPrompt.max_rounds}
-              onDismiss={() => useStore.setState({ clarifyPrompt: null })}
-            />
+        <div className="border-t border-gray-100 dark:border-gray-700 bg-white dark:bg-gray-900 flex-shrink-0 transition-colors">
+          <div className="max-w-4xl mx-auto px-6 py-3">
+            <SessionShellProcessBar />
+            <ToolApprovalBar />
+            <ClarificationBar />
+            <ChatInput onSend={handleChatSend} disabled={isStreaming} />
           </div>
         </div>
-      )}
-
-      {/* Input area */}
-      <div className="border-t border-gray-100 dark:border-gray-700 bg-white dark:bg-gray-900 flex-shrink-0 transition-colors">
-        <div className="max-w-4xl mx-auto px-6 py-3">
-          {/* 后台进程：本会话运行中的 shell 进程，可展开关闭 */}
-          <SessionShellProcessBar />
-          {/* 工具审批：输入框上方的内联确认条，不弹窗 */}
-          <ToolApprovalBar />
-          {/* 澄清问题：非模态面板挂在输入框上方 */}
-          <ClarificationBar />
-          <ChatInput onSend={handleChatSend} disabled={isStreaming} />
-        </div>
-      </div>
       </div>
       <SessionLogPanel />
     </div>

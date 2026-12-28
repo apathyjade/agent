@@ -1,5 +1,3 @@
-//! 项目域（project / project_env）的协议方法：happy path 与参数校验。
-
 use std::path::Path;
 use std::process::Command;
 use std::sync::{Arc, Mutex};
@@ -60,7 +58,6 @@ fn error_code(outcome: &agent_server::dispatch::Outcome) -> i64 {
     }
 }
 
-/// 执行 git CLI 命令并返回 stdout（测试夹具，失败直接 panic）。
 fn git(dir: &Path, args: &[&str]) -> String {
     let output = Command::new("git")
         .arg("-C")
@@ -159,7 +156,6 @@ async fn project_git_rpc_roundtrip() {
         .await;
     assert_eq!(result_of(&before)["initialized"], false);
 
-    // 配置仓库局部身份，确保 git_init 的首次提交可落盘。
     git(&repo, &["init", "-b", "main"]);
     git(&repo, &["config", "user.name", "Test"]);
     git(&repo, &["config", "user.email", "test@example.com"]);

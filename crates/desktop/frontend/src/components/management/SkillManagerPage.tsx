@@ -337,9 +337,7 @@ export function SkillManagerPage() {
     try {
       await removeSkill(skill.name);
       if (selectedSkill?.name === skill.name) setSelectedSkill(null);
-    } catch {
-      // error handled in store
-    }
+    } catch {}
   };
 
   const handleReinstall = async (skill: InstalledSkill) => {
@@ -355,9 +353,7 @@ export function SkillManagerPage() {
         copy: false,
       });
       if (selectedSkill?.name === skill.name) setSelectedSkill(null);
-    } catch {
-      // error handled in store
-    }
+    } catch {}
   };
 
   const isCliUnavailable = cliStatus?.available === false;

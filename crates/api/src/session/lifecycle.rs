@@ -1,8 +1,5 @@
-//! 会话生命周期：归档、删除、风险预检与 git 清理。
-
 use super::*;
 
-/// 归档会话的结果。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum ArchiveOutcome {
@@ -30,7 +27,6 @@ pub enum ArchiveOutcome {
     },
 }
 
-/// `branch_merged` 事件负载。
 #[derive(Serialize)]
 pub(crate) struct BranchMergedPayload<'a> {
     target_branch: &'a str,
@@ -40,7 +36,6 @@ pub(crate) struct BranchMergedPayload<'a> {
     changed_paths: &'a [String],
 }
 
-/// 归档 Git 阶段的结果（同步阶段内创建并释放 git 句柄，不跨 await 持有）。
 pub(crate) enum ArchiveGitStep {
     Conflict {
         paths: Vec<String>,
@@ -53,10 +48,6 @@ pub(crate) enum ArchiveGitStep {
     },
 }
 
-/// 同步执行归档的 Git 阶段：提交 worktree 改动、预检主工作区、合并会话分支。
-///
-/// `GitIntegration` 持有非 `Send` 的 `git2::Repository`，必须在本函数内创建并
-/// 释放，不能跨 `.await` 持有。
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn prepare_archive_git(
     project_root: &std::path::Path,
@@ -71,7 +62,6 @@ pub(crate) fn prepare_archive_git(
     let main_git = GitIntegration::open(project_root)?;
     let worktree_git = GitIntegration::open(worktree_path)?;
 
-    // 1) 自动提交 worktree 未提交改动。
     if worktree_path.is_dir() && worktree_git.is_dirty()? {
         let message = commit_message
             .filter(|m| !m.trim().is_empty())
@@ -79,7 +69,6 @@ pub(crate) fn prepare_archive_git(
         worktree_git.commit_all(&message)?;
     }
 
-    // 2) 预检主工作区：必须在基线分支且干净（不自动 switch / stash）。
     let current = main_git.current_branch()?;
     if current.as_deref() != Some(base_branch) {
         return Err(AppError::Workspace(format!(
@@ -93,7 +82,6 @@ pub(crate) fn prepare_archive_git(
         ));
     }
 
-    // 3) 判断会话分支是否确有新提交。
     let worktree_head = worktree_git
         .head()?
         .unwrap_or_else(|| base_commit.to_string());
@@ -112,7 +100,6 @@ pub(crate) fn prepare_archive_git(
         return Ok(ArchiveGitStep::NothingToMerge);
     }
 
-    // 4) 合并会话分支回基线分支。
     match main_git.merge_branch(branch)? {
         MergeOutcome::Conflict { paths } => Ok(ArchiveGitStep::Conflict { paths }),
         MergeOutcome::UpToDate { head } => {
@@ -148,7 +135,6 @@ pub(crate) fn prepare_archive_git(
     }
 }
 
-/// 归档成功后清理 worktree 与分支（同步阶段，同样不跨 await）。
 pub(crate) fn cleanup_archive_git(
     project_root: &std::path::Path,
     worktree_path: &std::path::Path,
@@ -165,7 +151,6 @@ pub(crate) fn cleanup_archive_git(
     main_git.delete_branch(branch)
 }
 
-/// 在阻塞线程池清理归档后的 worktree 与分支。
 pub(crate) async fn cleanup_archive_git_blocking(
     project_root: std::path::PathBuf,
     worktree_path: std::path::PathBuf,
@@ -177,7 +162,6 @@ pub(crate) async fn cleanup_archive_git_blocking(
     .await
 }
 
-/// 发出 `branch_merged` 事件并通知概况服务记录变更信号。
 pub(crate) fn record_branch_merged(
     state: &AppState,
     project_root: &std::path::Path,
@@ -219,11 +203,6 @@ pub(crate) fn record_branch_merged(
     }
 }
 
-/// 归档会话：把会话 worktree 的改动合并回基线分支，成功后清理并标记归档。
-///
-/// 主工作区不在基线分支或有未提交改动时拒绝；合并冲突时回滚主工作区并保留
-/// 会话分支与 worktree，返回 [`ArchiveOutcome::Conflict`]。旧会话（无 worktree）
-/// 只标记归档。
 pub async fn archive_session(
     state: &AppState,
     id: String,
@@ -371,7 +350,6 @@ pub async fn archive_session(
     }
 }
 
-/// 只列出已归档会话，供归档视图使用；不含子代理子会话。
 pub async fn list_archived_sessions(state: &AppState) -> Result<Vec<DbSession>> {
     let db = state.db.lock().await;
     let all = db.list_sessions()?;
@@ -381,14 +359,11 @@ pub async fn list_archived_sessions(state: &AppState) -> Result<Vec<DbSession>> 
         .collect())
 }
 
-/// 按 id 读取单个会话；不存在时返回 `Ok(None)`（而不是错误），
-/// 便于前端在会话被删除后做幂等处理。
 pub async fn get_session(state: &AppState, id: String) -> Result<Option<DbSession>> {
     let db = state.db.lock().await;
     db.get_session(&id)
 }
 
-/// 删除 / 放弃会话前需要确认的风险信息。
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct SessionDeleteRisk {
     pub dirty_files: Vec<String>,
@@ -396,7 +371,6 @@ pub struct SessionDeleteRisk {
     pub has_worktree: bool,
 }
 
-/// 读取删除会话前需要确认的风险：worktree 未提交改动与未合并提交数。
 pub async fn session_delete_risk(state: &AppState, id: &str) -> Result<SessionDeleteRisk> {
     let session = crate::blocking::run_db(&state.db, {
         let lookup_id = id.to_string();
@@ -416,9 +390,6 @@ pub async fn session_delete_risk(state: &AppState, id: &str) -> Result<SessionDe
     })
 }
 
-/// 永久删除会话及其消息；存在未提交改动或未合并提交时需要 `force`。
-///
-/// 删除前清理会话 worktree（失败时退回直接删目录）与分支。
 pub async fn delete_session(state: &AppState, id: String, force: bool) -> Result<()> {
     if let Some(active) = state.turn_logs.turn_for_session(&id) {
         return Err(AppError::Busy(format!(

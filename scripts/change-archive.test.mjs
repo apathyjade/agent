@@ -1,6 +1,3 @@
-// change-archive 的单元测试：归档前校验（产物齐备 + tasks.md 全勾）。
-// 运行：node --test scripts/change-archive.test.mjs
-
 import test from 'node:test';
 import assert from 'node:assert/strict';
 

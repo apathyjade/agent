@@ -3,7 +3,6 @@ import { ChevronDown, ChevronRight } from 'lucide-react';
 import { useStore } from '../../store';
 import type { DagNodeStatus, TaskState, TodoItem } from '../../types';
 
-/** 看板正文的最大高度（rem）；超出部分内部滚动，避免挤占聊天区。 */
 const MAX_BODY_HEIGHT = 'max-h-40';
 
 const STATUS_MARK: Record<TodoItem['status'], string> = {
@@ -34,7 +33,6 @@ const DAG_STATUS_CLASS: Record<DagNodeStatus, string> = {
   skipped: 'text-gray-400 dark:text-gray-500 line-through',
 };
 
-/** 线性清单：按数组顺序即执行顺序。 */
 function TodoView({ todos }: { todos: TodoItem[] }) {
   return (
     <ul className="space-y-1">
@@ -52,7 +50,6 @@ function TodoView({ todos }: { todos: TodoItem[] }) {
 
 type DagTaskState = Extract<TaskState, { kind: 'dag' }>;
 
-/** 任务图：按依赖关系展示节点状态与输出摘要。 */
 function DagView({ task }: { task: DagTaskState }) {
   const nodes = task.nodes ?? [];
   const edges = task.edges ?? [];
@@ -82,7 +79,9 @@ function DagView({ task }: { task: DagTaskState }) {
                 <span className="font-mono text-[11px] text-gray-400 flex-shrink-0">
                   {DAG_STATUS_MARK[status]}
                 </span>
-                <span className="font-mono text-xs text-gray-700 dark:text-gray-200">{node.id}</span>
+                <span className="font-mono text-xs text-gray-700 dark:text-gray-200">
+                  {node.id}
+                </span>
                 <span className="rounded bg-gray-200/70 dark:bg-gray-700 px-1 text-[10px] text-gray-600 dark:text-gray-300">
                   {node.role}
                 </span>
@@ -113,12 +112,6 @@ function DagView({ task }: { task: DagTaskState }) {
   );
 }
 
-/**
- * 当前会话的任务面板。
- *
- * 没有任务状态时整块不渲染，避免占用聊天区；模式由 `TaskModeSwitch` 控制。
- * 看板正文限高滚动，并可收起为单行标题，避免长清单挤占聊天区。
- */
 export function TaskPanel() {
   const task = useStore((s) => s.taskState);
   const [collapsed, setCollapsed] = useState(false);
@@ -148,15 +141,8 @@ export function TaskPanel() {
         <span className="text-[10px] text-gray-400">{count}</span>
       </header>
       {!collapsed && (
-        <div
-          data-testid="task-panel-body"
-          className={`${MAX_BODY_HEIGHT} overflow-y-auto pr-1`}
-        >
-          {isDag ? (
-            <DagView task={task} />
-          ) : (
-            <TodoView todos={task.todos ?? []} />
-          )}
+        <div data-testid="task-panel-body" className={`${MAX_BODY_HEIGHT} overflow-y-auto pr-1`}>
+          {isDag ? <DagView task={task} /> : <TodoView todos={task.todos ?? []} />}
         </div>
       )}
     </section>

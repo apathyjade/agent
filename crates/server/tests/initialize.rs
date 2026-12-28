@@ -1,5 +1,3 @@
-//! `initialize` 握手：状态上报与 `since_seq` 补发。
-
 use std::sync::{Arc, Mutex};
 
 use agent_api::state::{AppState, Paths};
@@ -10,7 +8,6 @@ use agent_server::dispatch::Server;
 use agent_server::sink::{LineWriter, ProtocolEventSink};
 use serde_json::{json, Value};
 
-/// 收下所有写出的行，测试里不需要断言内容。
 #[derive(Default)]
 struct MemoryWriter {
     lines: Mutex<Vec<String>>,
@@ -25,7 +22,6 @@ impl LineWriter for MemoryWriter {
     }
 }
 
-/// 在隔离目录里装配真实 [`AppState`]，并挂上可补发的事件泵。
 fn test_server(dir: &std::path::Path) -> (Arc<Server>, Arc<ProtocolEventSink>, Arc<AppState>) {
     let paths = Paths {
         data_dir: dir.join("data"),
@@ -49,7 +45,6 @@ fn request(method: &str, params: Value) -> Message {
     })
 }
 
-/// 取响应里的 result 字段。
 fn result_of(outcome: &agent_server::dispatch::Outcome) -> Value {
     match outcome.response.as_ref().expect("response") {
         Message::Response { result, .. } => result.clone(),
@@ -100,7 +95,6 @@ async fn handshake_window_replays_events_emitted_before_subscribe() {
     let dir = tempfile::tempdir().unwrap();
     let (server, sink, _state) = test_server(dir.path());
 
-    // 第一次握手只建立游标，不补发历史。
     let first = server
         .handle(request("initialize", json!({ "client_version": "t" })))
         .await;
@@ -108,7 +102,6 @@ async fn handshake_window_replays_events_emitted_before_subscribe() {
     assert_eq!(first_result.last_seq, 0);
     assert!(first.replay.is_empty());
 
-    // 握手完成后到订阅补发前广播的事件落在窗口内。
     for i in 1..=3 {
         sink.emit("stream_chunk", None, None, json!({ "i": i }));
     }

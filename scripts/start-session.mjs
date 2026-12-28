@@ -1,17 +1,4 @@
 #!/usr/bin/env node
-/**
- * start-session.mjs — AI 开发流程：开始新 Session
- *
- * 从 master 创建 ai/<description> 分支并切换过去。
- * 若分支已存在则直接切换（可恢复中断的 session）。
- *
- * Usage:
- *   node scripts/start-session.mjs <description>
- *
- * Examples:
- *   node scripts/start-session.mjs add-model-sort
- *   node scripts/start-session.mjs fix-provider-crash
- */
 
 import { execSync } from 'child_process';
 import { platform } from 'os';
@@ -37,7 +24,6 @@ function error(msg) {
   process.exit(1);
 }
 
-// ── Parse args ──────────────────────────────────────────────
 const desc = process.argv[2];
 if (!desc) {
   console.error('Usage: node scripts/start-session.mjs <description>');
@@ -50,7 +36,6 @@ if (!/^[a-zA-Z0-9._-]+$/.test(desc)) {
 
 const branch = `ai/${desc}`;
 
-// ── Check worktree clean ───────────────────────────────────
 const status = run('git status --porcelain');
 if (status.trim()) {
   log('Worktree has uncommitted changes:', 'yellow');
@@ -58,7 +43,6 @@ if (status.trim()) {
   error('Please commit or stash them first');
 }
 
-// ── Branch exists? Switch to it ────────────────────────────
 if (quiet(`git rev-parse --verify "${branch}" 2>${NULL}`)) {
   run(`git checkout "${branch}"`);
   log(`✔ Switched to existing branch: ${branch}`, 'green');
@@ -66,7 +50,6 @@ if (quiet(`git rev-parse --verify "${branch}" 2>${NULL}`)) {
   process.exit(0);
 }
 
-// ── Create from master ─────────────────────────────────────
 log(`Creating branch '${branch}' from master...`, 'cyan');
 
 quiet(`git fetch origin master 2>${NULL}`);

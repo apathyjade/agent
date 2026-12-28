@@ -1,36 +1,22 @@
-//! LLM 原文留痕出口。
-//!
-//! 上层（api / agent / llm）在每次调用模型前后，把请求与响应组装成
-//! [`LlmTraceRecord`] 交给 [`LlmTraceSink`]；实现方负责缓冲/落库/推送，
-//! 调用方只投递。用 trait 而不是具体类型，避免下层 crate 反向依赖 api。
-
 use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
 
 use crate::db::models::LlmTraceRecord;
 
-/// LLM 原文留痕出口：实现方负责缓冲与持久化，调用方只投递。
 pub trait LlmTraceSink: Send + Sync {
-    /// 记录一次 LLM 子调用。实现方应尽量非阻塞。
     fn record(&self, rec: LlmTraceRecord);
 }
 
-/// 传给下层调用的上下文：谁在记录 + 属于哪个回合/阶段。
 #[derive(Clone)]
 pub struct TraceCtx {
-    /// 投递出口。
     pub sink: Arc<dyn LlmTraceSink>,
-    /// 所属回合。
     pub turn_id: String,
-    /// 所属会话。
     pub session_id: String,
-    /// 当前阶段（route/plan/execute/...）。
     pub stage: String,
 }
 
 impl TraceCtx {
-    /// 派生一个阶段不同的子上下文，共享同一出口与回合。
     pub fn child(&self, stage: &str) -> Self {
         Self {
             sink: self.sink.clone(),
@@ -40,10 +26,6 @@ impl TraceCtx {
         }
     }
 
-    /// 记录一次成功调用：请求/响应对象按 JSON 原文投递。
-    ///
-    /// `model_id` 由调用方给出（下层拿不到时可传 `None`）；`started_at` 是调用
-    /// 开始时间，`elapsed_ms` 由调用方计时。
     pub fn record_ok(
         &self,
         model_id: Option<&str>,
@@ -63,7 +45,6 @@ impl TraceCtx {
         );
     }
 
-    /// 记录一次失败调用：响应位置留空，错误信息单独存。
     pub fn record_err(
         &self,
         model_id: Option<&str>,
@@ -83,10 +64,6 @@ impl TraceCtx {
         );
     }
 
-    /// 记录一次工具轮次（由流事件重建，没有原始字节）。
-    ///
-    /// 与 [`Self::record_ok`] 的差别：`round` 带轮次序号，`elapsed_ms` 可为空
-    /// （重建无法精确计时），响应里带 `reconstructed: true` 由调用方标注。
     pub fn record_round(
         &self,
         round: usize,
@@ -115,7 +92,6 @@ impl TraceCtx {
         });
     }
 
-    /// 底层投递：补齐 id / 回合 / 阶段后交给 sink。
     #[allow(clippy::too_many_arguments)]
     pub fn record_meta(
         &self,
@@ -174,7 +150,6 @@ mod tests {
         assert_eq!(child.turn_id, "t1");
         assert_eq!(child.session_id, "s1");
         assert_eq!(child.stage, "plan");
-        // 共享同一出口：经由 child 投递会命中原 sink。
         child.sink.record(LlmTraceRecord {
             id: "x".to_string(),
             turn_id: child.turn_id.clone(),

@@ -25,16 +25,10 @@ function setup(initialMessages: Message[] = []) {
     setState: set,
     getState: get,
   }));
-  // 用真实 set/get 驱动；把缺省字段补齐为可选访问所需形态。
   return {
     store,
     apply: (chunk: Parameters<typeof applyStreamChunk>[2]) =>
-      applyStreamChunk(
-        store.setState as never,
-        store.getState as never,
-        chunk,
-        { id: session.id },
-      ),
+      applyStreamChunk(store.setState as never, store.getState as never, chunk, { id: session.id }),
   };
 }
 
@@ -128,7 +122,6 @@ describe('applyStreamChunk 会话过滤', () => {
       content: 'B 已有消息',
       created_at: '',
     };
-    // 模拟已切到会话 s2：B 正在展示自己的流式内容。
     store.setState({
       currentSession: { ...session, id: 's2' },
       messages: [bMessage],

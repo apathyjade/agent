@@ -10,29 +10,17 @@ export interface TabConfig {
 }
 
 interface ManagerPageLayoutProps {
-  /** Icon element displayed in the header gradient badge */
   icon: ReactNode;
-  /** Page title */
   title: string;
-  /** Subtitle shown below the title */
   subtitle?: string;
-  /** Optional action buttons rendered on the right side of the header */
   headerActions?: ReactNode;
-  /** Optional search / filter bar rendered below the header top row */
   searchBar?: ReactNode;
-  /** When provided, renders a back button on the left of the header */
   onBack?: () => void;
-  /** Additional classes applied to the outer container */
   className?: string;
-  /** Main scrollable content */
   children: ReactNode;
 
-  // ── Tabs configuration ──
-  /** Tab definitions — when provided, renders a horizontal tab bar in the header */
   tabs?: TabConfig[];
-  /** Controlled active tab key (defaults to first tab) */
   activeTab?: string;
-  /** Callback when active tab changes */
   onTabChange?: (key: string) => void;
 }
 
@@ -49,7 +37,6 @@ export function ManagerPageLayout({
   className = '',
   children,
 }: ManagerPageLayoutProps) {
-  // Uncontrolled fallback: manage active tab internally
   const [internalTab, setInternalTab] = useState(tabs?.[0]?.key ?? '');
   const isControlled = controlledTab !== undefined;
   const currentTab = isControlled ? controlledTab : internalTab;
@@ -61,10 +48,8 @@ export function ManagerPageLayout({
   return (
     <div className={`h-full bg-gray-50 dark:bg-gray-900/50 ${className}`}>
       <Col>
-        {/* Header */}
         <Col.Item $fixed>
           <div className="bg-white dark:bg-gray-800">
-            {/* Title + search section — border-b only when no tabs */}
             <div
               className={`px-6 py-4 ${tabs?.length ? '' : 'border-b border-gray-100 dark:border-gray-700/60'}`}
             >
@@ -96,7 +81,6 @@ export function ManagerPageLayout({
               {searchBar && <div className="mt-4">{searchBar}</div>}
             </div>
 
-            {/* Tab bar — sits flush below padding, its border-b separates header from content */}
             {tabs && tabs.length > 0 && (
               <div className="border-b border-gray-100 dark:border-gray-700/60 px-6">
                 <div className="flex items-center gap-2">
@@ -120,7 +104,6 @@ export function ManagerPageLayout({
           </div>
         </Col.Item>
 
-        {/* Content */}
         <Col.Item $scale={1}>
           <div className="px-6 py-5 overflow-auto h-full">{children}</div>
         </Col.Item>

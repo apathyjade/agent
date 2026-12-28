@@ -19,7 +19,6 @@ const SOURCE_LABELS: Record<string, string> = {
   project: '项目',
 };
 
-/** Agent 定义列表：来源、模式与可用状态，支持新建、编辑与删除。 */
 export function AgentsPanel() {
   const [agents, setAgents] = useState<AgentSummary[]>([]);
   const [loading, setLoading] = useState(true);
@@ -83,7 +82,8 @@ export function AgentsPanel() {
   };
 
   const subagents = useMemo(
-    () => agents.filter((agent) => agent.mode !== 'primary' && !agent.hidden && !agent.disabled).length,
+    () =>
+      agents.filter((agent) => agent.mode !== 'primary' && !agent.hidden && !agent.disabled).length,
     [agents],
   );
 
@@ -181,10 +181,7 @@ export function AgentsPanel() {
             编辑
           </Button>
           {row.source !== 'builtin' && (
-            <Popconfirm
-              title="确认删除该 agent 定义？"
-              onConfirm={() => handleDelete(row)}
-            >
+            <Popconfirm title="确认删除该 agent 定义？" onConfirm={() => handleDelete(row)}>
               <Button type="link" size="small" danger>
                 删除
               </Button>

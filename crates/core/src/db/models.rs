@@ -1,126 +1,85 @@
-//! 数据库层的领域模型。
-//!
-//! 这些结构体同时用于数据库读写与 IPC 序列化，因此字段名即对外契约：
-//! 重命名会破坏前端与已持久化的数据，只能新增或弃用。
-
 use serde::{Deserialize, Serialize};
 
-/// 虚拟人格：一个有名字、独立系统提示词、记忆与工具配置的身份。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PersonaRecord {
     pub id: String,
-    /// 唯一名称，供按名查找使用。
     pub name: String,
-    /// 展示用副标题（如职位），可为空。
     pub title: String,
-    /// 头像 emoji。
     pub emoji: String,
-    /// 简介。
     pub description: String,
-    /// 该人格的系统提示词正文。
     pub system_prompt: String,
-    /// 采样温度，默认 0.3。
     pub temperature: f64,
-    /// 回复风格标记（如 "concise"）；语义由上层定义。
     pub response_style: String,
-    /// 绑定的模型提供方；空串表示沿用会话或全局设置。
     pub model_provider: String,
-    /// 绑定的模型名；空串表示沿用会话或全局设置。
     pub model_name: String,
-    /// 是否为全局默认人格；同一时刻至多一个为真（由写入方维护）。
     pub is_default: bool,
     pub created_at: String,
     pub updated_at: String,
 }
 
-/// 项目：磁盘上一个有名字的目录。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Project {
     pub id: String,
     pub name: String,
-    /// 目录路径；不保证在磁盘上仍然存在。
     pub path: String,
     pub created_at: String,
     pub updated_at: String,
 }
 
-/// 会话：一串消息及其标题、模型与可选系统提示词。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Session {
     pub id: String,
     pub title: String,
     pub model_id: String,
-    /// 会话使用的 provider id；空串表示未知（运行时按缓存推断）。
     #[serde(default)]
     pub provider: String,
     pub system_prompt: Option<String>,
-    /// 绑定到本会话的人格；`None` 表示不绑定。
     pub persona_id: Option<String>,
-    /// 会话级配置的 JSON 字符串（如 enabled_tools）；`None` 表示使用默认配置。
     pub config: Option<String>,
-    /// 标题来源，合法值为 "manual"（用户手改）与 "auto_generated"（模型生成）。
-    /// 仅用于展示与统计，不影响标题本身。
     pub title_source: String,
-    /// 是否已归档；归档会话仍可被列表接口读到。
     pub archived: bool,
     pub created_at: String,
     pub updated_at: String,
-    /// 会话模式，合法值："chat"（普通对话）与 "autonomous"（自主执行）。
     #[serde(default)]
     pub mode: String,
-    /// 会话归属的项目；`None` 表示未归属任何项目。
     #[serde(default)]
     pub project_id: Option<String>,
-    /// 父会话 id；`None` 表示主会话（不是子代理会话）。
     #[serde(default)]
     pub parent_session_id: Option<String>,
-    /// 运行该会话的 agent id；`None` 表示未记录（历史会话或普通聊天）。
     #[serde(default)]
     pub agent_id: Option<String>,
-    /// 会话类型：`primary`（用户主会话）或 `subagent`（子代理会话）。
     #[serde(default = "default_session_kind")]
     pub kind: String,
-    /// 任务模式：`auto`（LLM 决定）、`todo`（线性清单）或 `dag`（图调度）。
     #[serde(default = "default_task_mode")]
     pub task_mode: String,
-    /// 子代理会话保存的任务简报 JSON；`None` 表示未提供或非子代理会话。
     #[serde(default)]
     pub subagent_brief: Option<String>,
-    /// 会话分支的基线分支名（创建会话时项目当前分支）；旧会话为 `None`。
     #[serde(default)]
     pub base_branch: Option<String>,
-    /// 会话分支的基线提交 sha；旧会话为 `None`。
     #[serde(default)]
     pub base_commit: Option<String>,
-    /// 会话独占的分支名（如 `ai/<session_id>`）；旧会话为 `None`。
     #[serde(default)]
     pub branch: Option<String>,
-    /// 会话 worktree 目录路径；旧会话为 `None`。
     #[serde(default)]
     pub worktree_path: Option<String>,
 }
 
-/// [`Session::kind`] 的默认值；旧数据与未显式设置时都是主会话。
 fn default_session_kind() -> String {
     "primary".to_string()
 }
 
-/// [`Session::task_mode`] 的默认值；旧会话一律按 `auto` 处理。
 pub fn default_task_mode() -> String {
     "auto".to_string()
 }
 
-/// 会话当前的任务表示与载荷；`payload` 是 `todo` 或 `dag` 的 JSON。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SessionTaskState {
     pub session_id: String,
-    /// 生效模式：`todo` 或 `dag`。
     pub mode: String,
     pub payload: String,
     pub updated_at: String,
 }
 
-/// 会话内一段消息区间的摘要。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SessionSummary {
     pub id: String,
@@ -128,140 +87,94 @@ pub struct SessionSummary {
     pub message_start_id: String,
     pub message_end_id: String,
     pub summary: String,
-    /// 要点列表的 JSON 数组字符串；`None` 表示未提取要点。
     pub key_points: Option<String>,
     pub original_token_count: i32,
     pub summary_token_count: i32,
-    /// 生成摘要时使用的模型；`None` 表示未记录。
     pub model_used: Option<String>,
     pub created_at: String,
 }
 
-/// 一条会话消息。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Message {
     pub id: String,
     pub session_id: String,
-    /// 角色，如 "user" / "assistant" / "tool"。
     pub role: String,
-    /// 消息正文。
     pub content: String,
-    /// 工具调用的 JSON 字符串；`None` 表示本条没有工具调用。
     pub tool_calls: Option<String>,
-    /// 本消息对应的工具调用 id（`role = "tool"` 时使用）。
     pub tool_call_id: Option<String>,
-    /// 工具消息对应的真实工具名；旧数据为 `None`，读取时回退到占位名。
     #[serde(default)]
     pub tool_name: Option<String>,
-    /// 该消息的 token 数；`None` 表示未统计。
     pub tokens: Option<i32>,
     pub created_at: String,
 }
 
-/// 键值设置项。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Setting {
     pub key: String,
-    /// 字符串值；需要结构化数据时由调用方自行解析（如 JSON）。
     pub value: String,
 }
 
-/// 可复用的系统提示词模板。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SystemPrompt {
     pub id: String,
     pub name: String,
     pub content: String,
-    /// 是否为全局默认提示词；同一时刻至多一个为真。
     pub is_default: bool,
     pub created_at: String,
 }
 
-/// 已绑定到应用的本地项目目录（用于项目环境扫描）。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BoundProjectModel {
     pub id: String,
-    /// 目录路径；在库中唯一。
     pub path: String,
     pub name: String,
-    /// 是否在启动或切换项目时自动扫描。
     pub auto_sync: bool,
-    /// 最近一次扫描时间（RFC 3339）；`None` 表示从未扫描。
     pub last_scan: Option<String>,
-    /// 项目依赖需求的 JSON 字符串；`None` 表示尚未解析。
     pub requirements: Option<String>,
     pub created_at: String,
     pub updated_at: String,
 }
 
-/// 某运行时（如 node、python）的可用版本缓存条目。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RuntimeVersionCache {
-    /// 运行时类型标识。
     pub runtime_type: String,
-    /// 版本号字符串；与 `runtime_type` 组合唯一。
     pub version: String,
     pub display_name: String,
-    /// 安装包下载地址。
     pub url: String,
-    /// LTS 代号（如 "iron"）；`None` 表示非 LTS。
     pub lts: Option<String>,
-    /// 是否为稳定版。
     pub is_stable: bool,
-    /// 官方发布日期字符串；格式随数据源而定。
     pub release_date: Option<String>,
-    /// 安装包大小（字节）；`None` 表示未知。
     pub file_size: Option<i64>,
-    /// 本条缓存最后一次从远端刷新的时间。
     pub fetched_at: String,
 }
 
-/// `workflow_runs` 表的记录：一次工作流执行的快照。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WorkflowRunRecord {
     pub id: String,
     pub workflow_name: String,
-    /// 运行状态，合法值："running" / "completed" / "failed" / "cancelled"。
     pub status: String,
-    /// 各步骤结果的 JSON 对象（HashMap<String, Value>）。
     pub step_results: Option<String>,
-    /// 步骤进度的 JSON 字符串；`None` 表示未上报。
     pub step_progress: Option<String>,
-    /// 失败原因；`None` 表示没有错误。
     pub error: Option<String>,
-    /// 触发方式，合法值："manual"（手动）与 "scheduled"（定时）。
     pub trigger_type: String,
     pub started_at: String,
-    /// 结束时间；`None` 表示仍在运行。
     pub finished_at: Option<String>,
 }
 
-/// 会话回合日志中的单条记录。
-///
-/// `detail` 只落库、不进实时事件，前端按需展开；`at` 为 RFC3339 时间。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TurnLogEntry {
-    /// 回合内自增序号，从 1 开始。
     pub seq: u32,
-    /// 条目产生时间（RFC3339）。
     pub at: String,
-    /// 阶段：question/understand/plan/confirm/route/prepare/execute/review/answer/notice。
     pub stage: String,
-    /// 级别：info/warn/error。
     pub level: String,
-    /// 人话标题。
     pub title: String,
-    /// 一行摘要。
     pub summary: String,
-    /// 相对于回合开始的耗时（毫秒）。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub elapsed_ms: Option<u64>,
-    /// 原始明细，仅落库。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<serde_json::Value>,
 }
 
-/// 历史回合列表用的摘要（不含条目）。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TurnLogSummary {
     pub turn_id: String,
@@ -275,7 +188,6 @@ pub struct TurnLogSummary {
     pub entry_count: i64,
 }
 
-/// 一个完整回合的日志记录（条目从 `entries_json` 反序列化）。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TurnLogRecord {
     pub turn_id: String,
@@ -292,47 +204,27 @@ pub struct TurnLogRecord {
     pub entries: Vec<TurnLogEntry>,
 }
 
-/// 一次 LLM 子调用的完整留痕（原始请求 + 原始响应）。
-///
-/// 与回合时间线的 `TurnLogEntry` 解耦：这里不做 8KB 截断，只受 5MB 安全上限约束。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LlmTraceRecord {
-    /// 记录主键（uuid）。
     pub id: String,
-    /// 所属回合。
     pub turn_id: String,
-    /// 所属会话。
     pub session_id: String,
-    /// 回合内调用序号，从 1 开始。
     pub seq: i64,
-    /// 阶段：route/plan/execute/review/worker:<name>/tool_round。
     pub stage: String,
-    /// 工具循环轮次（0 基）；非循环调用为 `None`。
     pub round: Option<i64>,
-    /// 模型标识。
     pub model_id: Option<String>,
-    /// 调用开始时间（RFC3339）。
     pub started_at: String,
-    /// 调用耗时（毫秒）。
     pub elapsed_ms: Option<i64>,
-    /// 输入 token 数（provider 用量优先，否则估算）。
     pub request_tokens: Option<i64>,
-    /// 输出 token 数。
     pub response_tokens: Option<i64>,
-    /// 完整请求原文（JSON 字符串）。
     pub request_json: String,
-    /// 完整响应原文（JSON 字符串）。
     pub response_json: String,
-    /// 是否因超过 5MB 安全上限被截断。
     pub is_truncated: bool,
-    /// 该次调用是否以错误结束。
     pub is_error: bool,
-    /// 错误信息（`is_error` 时）。
     pub error: Option<String>,
 }
 
 impl LlmTraceRecord {
-    /// 转成列表/实时事件用的摘要（不含原文）。
     pub fn to_summary(&self) -> LlmTraceSummary {
         LlmTraceSummary {
             id: self.id.clone(),
@@ -353,7 +245,6 @@ impl LlmTraceRecord {
     }
 }
 
-/// LLM 调用摘要（列表与实时事件用，不含原始请求/响应）。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LlmTraceSummary {
     pub id: String,
@@ -418,7 +309,6 @@ mod tests {
     fn session_json_without_legacy_intent_fields_still_deserializes() {
         let mut value = serde_json::to_value(sample_session()).unwrap();
         let object = value.as_object_mut().unwrap();
-        // 旧 JSON 可能携带已删除的意图领域字段，必须被忽略而不是报错。
         object.insert(
             "intent_domain_id".to_string(),
             serde_json::Value::String("domain-a".to_string()),

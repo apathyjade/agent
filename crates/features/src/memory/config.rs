@@ -1,55 +1,38 @@
-//! 记忆配置类型与校验（文件 / 通用 MCP 桥）。
-
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
 use agent_core::error::{AppError, Result};
 
-/// 记忆 provider 类型。
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum MemoryProviderKind {
-    /// 内置薄文件记忆（默认）。
     #[default]
     File,
-    /// 通用 MCP 桥。
     Mcp,
 }
 
-/// 顶层记忆配置，持久化在 `AppConfig.memory`。
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct MemoryConfig {
-    /// 使用的 provider。
     pub provider: MemoryProviderKind,
-    /// MCP provider 的映射配置。
     pub mcp: Option<McpMemoryConfig>,
 }
 
-/// MCP 桥配置：指向某个已连接 MCP 服务器上的召回 / 写入工具。
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct McpMemoryConfig {
-    /// MCP 服务器名（等于 `McpServerConfig.name`）。
     pub server: String,
-    /// 召回工具映射。
     pub recall: McpRecallConfig,
-    /// 写入工具映射。
     pub remember: McpRememberConfig,
 }
 
-/// 召回工具参数映射。
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct McpRecallConfig {
-    /// 服务器内工具名（不含服务器前缀）。
     pub tool: String,
-    /// 查询文本参数名。
     pub query_arg: String,
-    /// 结果条数参数名；`None` 表示不传。
     pub limit_arg: Option<String>,
-    /// 额外透传参数。
     pub extra_args: BTreeMap<String, serde_json::Value>,
 }
 
@@ -64,17 +47,12 @@ impl Default for McpRecallConfig {
     }
 }
 
-/// 写入工具参数映射。
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct McpRememberConfig {
-    /// 服务器内工具名（不含服务器前缀）。
     pub tool: String,
-    /// 记忆内容参数名。
     pub content_arg: String,
-    /// 内容参数形状。
     pub content_shape: ContentShape,
-    /// 额外透传参数。
     pub extra_args: BTreeMap<String, serde_json::Value>,
 }
 
@@ -89,31 +67,25 @@ impl Default for McpRememberConfig {
     }
 }
 
-/// 写入内容参数形状。
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum ContentShape {
-    /// 纯文本字符串（默认）。
     #[default]
     Text,
-    /// OpenAI 风格消息数组：`[{ role: "user", content }]`。
     Messages,
 }
 
 impl McpMemoryConfig {
-    /// 召回工具的完整注册名：`{server}__{tool}`。
     pub fn recall_tool_name(&self) -> String {
         format!("{}__{}", self.server, self.recall.tool)
     }
 
-    /// 写入工具的完整注册名：`{server}__{tool}`。
     pub fn remember_tool_name(&self) -> String {
         format!("{}__{}", self.server, self.remember.tool)
     }
 }
 
 impl MemoryConfig {
-    /// 校验配置；`File` 恒通过，`Mcp` 要求关键字段非空。
     pub fn validate(&self) -> Result<()> {
         if self.provider == MemoryProviderKind::File {
             return Ok(());

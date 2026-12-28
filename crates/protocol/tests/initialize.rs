@@ -1,5 +1,3 @@
-//! `initialize` 载荷与管道命名的契约测试。
-
 use agent_protocol::initialize::{pipe_name_for, InitializeParams, InitializeResult};
 use agent_protocol::PROTOCOL_VERSION;
 use serde_json::json;

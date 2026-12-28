@@ -5,7 +5,6 @@ import * as mgmt from '../../api/management';
 import type { ProjectFileChange, ProjectFilePair } from '../../types';
 import { DiffViewer } from './DiffViewer';
 
-/** 文件状态徽标样式：新增绿 / 修改琥珀 / 删除红 / 重命名蓝 / 未跟踪与类型变更灰。 */
 const statusStyles: Record<string, { label: string; className: string }> = {
   added: {
     label: '新增',
@@ -51,7 +50,6 @@ interface DirNode {
 
 type TreeNode = FileNode | DirNode;
 
-/** 目录树的中间结构，便于自底向上聚合增删行数。 */
 interface InternalDir {
   name: string;
   path: string;
@@ -59,7 +57,6 @@ interface InternalDir {
   files: FileNode[];
 }
 
-/** 把扁平的 path 列表按 `/` 分段构造成嵌套目录树。 */
 function buildFileTree(changes: ProjectFileChange[]): TreeNode[] {
   const root: InternalDir = { name: '', path: '', dirs: new Map(), files: [] };
 
@@ -118,7 +115,6 @@ function buildFileTree(changes: ProjectFileChange[]): TreeNode[] {
   return convert(root).nodes;
 }
 
-/** 右侧区块：项目改动文件目录树与按需展开的行内 diff。 */
 export function ProjectChangesSection() {
   const activeProjectId = useStore((s) => s.activeProjectId);
   const [changes, setChanges] = useState<ProjectFileChange[]>([]);

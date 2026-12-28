@@ -1,5 +1,3 @@
-//! 内置工具 `project_overview`：透传查询 / 刷新项目概况。
-
 use std::sync::Arc;
 
 use rig::completion::ToolAnnotations;
@@ -9,7 +7,6 @@ use serde::Deserialize;
 
 use crate::overview::{OverviewRequest, ProjectOverviewProvider};
 
-/// 合法的 5 个概况分节名。
 const SECTION_NAMES: [&str; 5] = [
     "overview",
     "structure",
@@ -18,7 +15,6 @@ const SECTION_NAMES: [&str; 5] = [
     "docs",
 ];
 
-/// `project_overview` 工具参数。
 #[derive(Clone, Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ProjectOverviewArgs {
@@ -28,7 +24,6 @@ pub struct ProjectOverviewArgs {
     pub refresh: bool,
 }
 
-/// 项目概况工具；绑定工作区、会话与审批通道后由模型调用。
 #[derive(Clone)]
 pub struct ProjectOverview {
     pub provider: Option<Arc<dyn ProjectOverviewProvider>>,
@@ -38,7 +33,6 @@ pub struct ProjectOverview {
 }
 
 impl ProjectOverview {
-    /// 构造全 `None` 的占位实例，仅供注册表目录展示。
     pub fn unbound() -> Self {
         Self {
             provider: None,

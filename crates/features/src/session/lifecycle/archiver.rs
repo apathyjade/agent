@@ -1,7 +1,6 @@
 use crate::session::lifecycle::LifecycleManager;
 use agent_core::error::Result;
 
-/// 启动时执行归档检查：把超过配置不活跃天数的会话标记为已归档。
 pub async fn run_archive_check(lifecycle: &LifecycleManager) -> Result<()> {
     let cfg = lifecycle.config.lock().await;
     if !cfg.auto_archive_enabled {

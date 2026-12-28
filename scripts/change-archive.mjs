@@ -1,20 +1,13 @@
-// 归档一个 change：校验分级产物与 tasks.md 勾选，再把目录移入 changes/archive/。
-// 用法：node scripts/change-archive.mjs <name>
-//
-// 只做本地目录移动，不碰 git；卡面归档另用 cargo make board-archive。
-
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
 import { countTasks } from './board-check.mjs';
 import { checkChangeArtifacts, gradeOf } from './flow-check.mjs';
 
-/** archive 下的目标路径（始终用 /，便于跨平台断言与输出）。 */
 export function archiveTarget(name) {
   return `openspec/changes/archive/${name}`;
 }
 
-/** 归档前校验：分级产物齐备 + tasks.md 可勾且全勾。 */
 export function checkArchivable(grade, files) {
   const errors = checkChangeArtifacts(grade, files);
   const { total, done } = countTasks(files.tasks ?? '');
@@ -25,8 +18,6 @@ export function checkArchivable(grade, files) {
   }
   return errors;
 }
-
-// ── 文件系统接线 ────────────────────────────────────────────
 
 function readText(file) {
   return existsSync(file) ? readFileSync(file, 'utf8') : null;

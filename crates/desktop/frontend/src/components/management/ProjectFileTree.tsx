@@ -4,7 +4,6 @@ import { useStore } from '../../store';
 import * as mgmt from '../../api/management';
 import type { ProjectTreeNode, ProjectFileContent, ProjectFileMatch } from '../../types';
 
-/** 递归渲染单个树节点，目录可展开/折叠，文件点击预览。 */
 function TreeNodeRow({
   node,
   depth,
@@ -70,7 +69,6 @@ function TreeNodeRow({
   );
 }
 
-/** 右侧「文件」页：项目目录树 + 文件名搜索 + 文件预览。 */
 export function ProjectFileTree() {
   const activeProjectId = useStore((s) => s.activeProjectId);
 
@@ -89,7 +87,6 @@ export function ProjectFileTree() {
   const [results, setResults] = useState<ProjectFileMatch[] | null>(null);
   const [searching, setSearching] = useState(false);
 
-  // 项目切换或挂载时拉取文件树，默认展开一层目录
   useEffect(() => {
     if (!activeProjectId) {
       setTree([]);
@@ -127,7 +124,6 @@ export function ProjectFileTree() {
     };
   }, [activeProjectId]);
 
-  // 搜索防抖 250ms，清空后回到树视图
   useEffect(() => {
     if (!activeProjectId) return;
     const keyword = query.trim();

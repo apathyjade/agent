@@ -1,12 +1,3 @@
-// 批量改写 Rust 源码中的 crate 路径前缀。
-// 用法：
-//   node scripts/rewrite-crate-paths.mjs "crate::error=crate::core::error" "crate::db=crate::core::db"
-//   node scripts/rewrite-crate-paths.mjs --map "a=b,c=d" --roots crates/desktop/src,crates/desktop/tests
-//
-// 规则：把 `From` 按字面量转义后匹配，并要求其后面不是单词字符
-// （等价于 PowerShell 版的 `(?![\w])`），避免 `crate::db` 命中 `crate::dbx`。
-// 文件按 UTF-8 读写，BOM 与行尾（CRLF/LF）原样保留。
-
 import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 

@@ -6,11 +6,6 @@ import type { ToolApprovalRequest } from '../../types';
 
 const SUMMARY_LIMIT = 120;
 
-/**
- * 单行审批摘要：优先取 shell 的 `command`，其次回退到参数 JSON。
- *
- * 只取第一行并截断，保证提示条不会把聊天区顶高；完整参数在「详情」里看。
- */
 export function approvalSummary(request: ToolApprovalRequest): string {
   const args = request.arguments;
   const command =
@@ -23,12 +18,6 @@ export function approvalSummary(request: ToolApprovalRequest): string {
   return firstLine.length > SUMMARY_LIMIT ? `${firstLine.slice(0, SUMMARY_LIMIT)}…` : firstLine;
 }
 
-/**
- * 工具审批内联提示条。
- *
- * 挂在聊天输入框上方，不遮挡、不拦截其它操作。并发请求按到达顺序排队，
- * 逐个确认；没有待确认请求时渲染为空。
- */
 export function ToolApprovalBar() {
   const queue = useStore((state) => state.approvalQueue);
   const submitting = useStore((state) => state.approvalSubmitting);
@@ -39,7 +28,6 @@ export function ToolApprovalBar() {
   const current = queue[0];
   const currentId = current?.id ?? null;
 
-  // 换到下一条请求时收起详情，避免把上一条的参数当成这一条。
   useEffect(() => {
     setShowDetails(false);
   }, [currentId]);
@@ -103,12 +91,7 @@ export function ToolApprovalBar() {
             <Button size="small" danger disabled={submitting} onClick={() => respond(false)}>
               拒绝
             </Button>
-            <Button
-              size="small"
-              type="primary"
-              loading={submitting}
-              onClick={() => respond(true)}
-            >
+            <Button size="small" type="primary" loading={submitting} onClick={() => respond(true)}>
               允许
             </Button>
             {queue.length > 1 && (

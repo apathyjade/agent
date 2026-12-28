@@ -1,6 +1,3 @@
-//! agent 目录装配：启动时必须载入全局目录里的 Markdown 定义，
-//! 且项目侧目录固定为 `<workspace>/agents`。
-
 use std::sync::Arc;
 
 use agent_api::state::{AppState, Paths};
@@ -33,14 +30,12 @@ fn global_agents_dir_is_loaded_at_startup() {
     assert_eq!(agent.def.description, "审阅代码");
     drop(catalog);
 
-    // 项目侧目录是工作区下的 `agents/`，不能拿工作区根去递归扫全部 Markdown。
     assert_eq!(
         state.agents_project_root,
         dir.path().join("config").join("workspace").join("agents")
     );
 }
 
-/// `skills` 与 `mcp_servers` 声明必须从 frontmatter 一路透传到 `AgentDef`。
 #[test]
 fn agent_skills_and_mcp_servers_load_from_frontmatter() {
     let dir = tempfile::tempdir().expect("tempdir");

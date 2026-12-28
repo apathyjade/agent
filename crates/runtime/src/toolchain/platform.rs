@@ -1,23 +1,5 @@
-//! 平台标识与压缩包扩展名映射。
-//!
-//! 各运行时下载源使用**不同格式**的平台标识，因此这里按“格式家族”提供
-//! 具名函数，而不是把字符串统一成一个值：
-//!
-//! - Node.js 官方 dist 使用 `win-x64` / `linux-x64` / `darwin-arm64`；
-//! - Rust、Python、uv 使用目标三元组，如 `x86_64-pc-windows-msvc`；
-//! - Go 使用 `windows-amd64` 这类“系统-架构”组合；
-//! - Java（Adoptium）只区分操作系统名 `windows` / `linux` / `mac`；
-//! - Bun、Deno 使用完整的资产文件名或后缀。
-//!
-//! 所有函数都只在编译期由 `cfg` 决定返回值，不做运行时探测。部分函数保留
-//! 了安装器与版本源在 macOS x86_64 上历史行为不一致的差异，调用方应按
-//! 注释选择，不要跨函数替换。
-
 use super::RuntimeType;
 
-/// Node.js 官方 dist 的平台标识（`win-x64` / `linux-x64` / `darwin-arm64`）。
-///
-/// macOS 无论 CPU 架构都返回 `darwin-arm64`，与既有实现保持一致。
 pub fn node_dist_platform() -> &'static str {
     #[cfg(target_os = "windows")]
     {
@@ -37,10 +19,6 @@ pub fn node_dist_platform() -> &'static str {
     }
 }
 
-/// Rust 风格的目标三元组（`x86_64-pc-windows-msvc` 等）。
-///
-/// Python（python-build-standalone）与 uv 的发布资产使用该格式。macOS 上
-/// 固定返回 `aarch64-apple-darwin`，与既有实现一致。
 pub fn rust_triple() -> &'static str {
     #[cfg(target_os = "windows")]
     {
@@ -60,7 +38,6 @@ pub fn rust_triple() -> &'static str {
     }
 }
 
-/// Go 官方下载使用的操作系统名（`windows` / `linux` / `darwin`）。
 pub fn go_platform_os() -> &'static str {
     #[cfg(target_os = "windows")]
     {
@@ -80,9 +57,6 @@ pub fn go_platform_os() -> &'static str {
     }
 }
 
-/// Go 官方下载使用的架构名（`amd64` / `arm64`）。
-///
-/// macOS 固定为 `arm64`，与既有实现一致。
 pub fn go_platform_arch() -> &'static str {
     #[cfg(target_os = "windows")]
     {
@@ -102,7 +76,6 @@ pub fn go_platform_arch() -> &'static str {
     }
 }
 
-/// Java（Adoptium）使用的操作系统名（`windows` / `linux` / `mac`）。
 pub fn java_platform_os() -> &'static str {
     #[cfg(target_os = "windows")]
     {
@@ -118,9 +91,6 @@ pub fn java_platform_os() -> &'static str {
     }
 }
 
-/// Bun 发布资产的完整文件名（版本源使用）。
-///
-/// 区分 macOS 的两种架构：`bun-darwin-arm64.zip` 与 `bun-darwin-x64.zip`。
 pub fn bun_asset_name() -> &'static str {
     #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
     {
@@ -151,10 +121,6 @@ pub fn bun_asset_name() -> &'static str {
     }
 }
 
-/// Bun 发布资产的完整文件名（安装器历史行为）。
-///
-/// 与 [`bun_asset_name`] 的唯一差别：macOS x86_64 会落入回退分支，得到
-/// `bun-windows-x64.zip`。保留该行为是为了不改变安装器当前产出的 URL。
 pub fn bun_asset_name_for_installer() -> &'static str {
     #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
     {
@@ -178,10 +144,6 @@ pub fn bun_asset_name_for_installer() -> &'static str {
     }
 }
 
-/// Deno 发布资产的文件名后缀，包含扩展名（版本源使用）。
-///
-/// 区分 macOS 的两种架构：`aarch64-apple-darwin.tar.gz` 与
-/// `x86_64-apple-darwin.tar.gz`。
 pub fn deno_asset_suffix() -> &'static str {
     #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
     {
@@ -212,10 +174,6 @@ pub fn deno_asset_suffix() -> &'static str {
     }
 }
 
-/// Deno 发布资产的文件名后缀（安装器历史行为）。
-///
-/// 与 [`deno_asset_suffix`] 的唯一差别：macOS x86_64 落入回退分支，得到
-/// `aarch64-apple-darwin.tar.gz`。保留该行为是为了不改变安装器当前产出的 URL。
 pub fn deno_asset_suffix_for_installer() -> &'static str {
     if cfg!(target_os = "windows") {
         "x86_64-pc-windows-msvc.zip"
@@ -226,10 +184,6 @@ pub fn deno_asset_suffix_for_installer() -> &'static str {
     }
 }
 
-/// 运行时的压缩包扩展名（`zip` 或 `tar.gz`）。
-///
-/// Windows 默认使用 `zip`；Python 的 python-build-standalone 资产在所有平台
-/// 都是 `tar.gz`，Bun 的发布资产在所有平台都是 `zip`，因此单独处理。
 pub fn archive_ext(rt: &RuntimeType) -> &'static str {
     match rt {
         RuntimeType::Python => "tar.gz",

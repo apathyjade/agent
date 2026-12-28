@@ -4,7 +4,6 @@ use std::time::Duration;
 use agent_client::Client;
 use serde_json::json;
 
-/// 用隔离目录拉起真实 `agent-server` 二进制。
 fn spawn_server(dir: &Path) -> Client {
     let mut cmd = tokio::process::Command::new(env!("CARGO_BIN_EXE_agent-server"));
     cmd.arg("--stdio")
@@ -50,7 +49,6 @@ async fn unknown_method_is_method_not_found() {
     assert_eq!(err.code(), -32601);
 }
 
-/// 客户端握手助手直接返回强类型结果，便于调用方判断兼容性。
 #[tokio::test]
 async fn initialize_helper_returns_compatible_result() {
     let dir = tempfile::tempdir().unwrap();

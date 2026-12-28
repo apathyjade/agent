@@ -22,18 +22,14 @@ export interface RuntimeSlice {
   runtimeLoading: boolean;
   runtimeError: string | null;
 
-  /** Current installation progress (null if not installing) */
   installProgress: InstallProgress | null;
   installingRuntime: RuntimeType | null;
 
-  /** Available versions for the runtime being installed */
   availableVersions: RuntimeVersion[];
   availableVersionsLoading: boolean;
 
-  /** Cached versions keyed by runtime_type */
   versionCache: Record<string, RuntimeVersion[]>;
 
-  /** Install directory path */
   installDir: string;
 
   fetchRuntimes: () => Promise<void>;
@@ -42,17 +38,13 @@ export interface RuntimeSlice {
   clearInstallProgress: () => void;
   clearRuntimeError: () => void;
 
-  /** Version management */
   fetchAvailableVersions: (rt: RuntimeType) => Promise<void>;
   refreshVersionCache: (rt: RuntimeType) => Promise<RuntimeVersion[]>;
   switchVersion: (rt: RuntimeType, version: string) => Promise<void>;
   uninstallVersion: (rt: RuntimeType, version: string) => Promise<void>;
 
-  /** Install directory */
   fetchInstallDir: () => Promise<void>;
   setInstallDir: (dir: string) => Promise<void>;
-
-  // ── Project Binding ──
 
   projectBindings: BoundProject[];
   projectBindingLoading: boolean;
@@ -63,15 +55,11 @@ export interface RuntimeSlice {
   syncProjectBinding: (id: string) => Promise<void>;
   scanProjectBinding: (path: string) => Promise<ProjectScanResult | null>;
 
-  // ── Health & Updates ──
-
   healthItems: HealthCheckItem[];
   versionUpdates: VersionUpdate[];
 
   fetchHealthStatus: () => Promise<void>;
   checkUpdates: () => Promise<void>;
-
-  // ── PATH Conflicts & Batch Install ──
 
   pathConflicts: PathConflict[];
   batchInstalling: boolean;
@@ -80,8 +68,6 @@ export interface RuntimeSlice {
   fetchPathConflicts: () => Promise<void>;
   batchInstallAll: (installs: { runtimeType: string; version: string | null }[]) => Promise<void>;
 
-  // ── Version Manager Integration ──
-
   managers: Record<string, VersionManager[]>;
   activeManagers: Record<string, string>;
   managersLoading: boolean;
@@ -89,8 +75,6 @@ export interface RuntimeSlice {
   fetchAllManagers: () => Promise<void>;
   setManager: (rt: string, managerId: string) => Promise<void>;
   installManagerTool: (managerId: string, downloadUrl: string) => Promise<string>;
-
-  // ── Disk Usage ──
 
   diskUsage: DiskUsageItem[];
   diskUsageLoading: boolean;
@@ -154,7 +138,6 @@ export const createRuntimeSlice: StateCreator<RuntimeSlice, [], [], RuntimeSlice
 
     try {
       await api.installRuntime(rt, version);
-      // Refresh full runtime list after install
       const runtimes = await api.listRuntimes();
       set({
         installingRuntime: null,
@@ -173,8 +156,6 @@ export const createRuntimeSlice: StateCreator<RuntimeSlice, [], [], RuntimeSlice
   },
 
   clearRuntimeError: () => set({ runtimeError: null }),
-
-  // ── Version Management ──
 
   fetchAvailableVersions: async (rt) => {
     set({ availableVersionsLoading: true });
@@ -233,8 +214,6 @@ export const createRuntimeSlice: StateCreator<RuntimeSlice, [], [], RuntimeSlice
     }
   },
 
-  // ── Install Directory ──
-
   fetchInstallDir: async () => {
     try {
       const dir = await api.getRuntimeInstallDir();
@@ -249,15 +228,12 @@ export const createRuntimeSlice: StateCreator<RuntimeSlice, [], [], RuntimeSlice
     try {
       const result = await api.setRuntimeInstallDir(dir);
       set({ installDir: result, runtimeLoading: false });
-      // Re-detect runtimes at new location
       const runtimes = await api.listRuntimes();
       set({ runtimes });
     } catch (err) {
       set({ runtimeError: String(err), runtimeLoading: false });
     }
   },
-
-  // ── Project Binding ──
 
   fetchProjectBindings: async () => {
     set({ projectBindingLoading: true });
@@ -295,7 +271,6 @@ export const createRuntimeSlice: StateCreator<RuntimeSlice, [], [], RuntimeSlice
   syncProjectBinding: async (id) => {
     try {
       await api.syncProject(id);
-      // Refresh runtimes after sync
       const runtimes = await api.listRuntimes();
       set({ runtimes });
     } catch (err) {
@@ -313,14 +288,10 @@ export const createRuntimeSlice: StateCreator<RuntimeSlice, [], [], RuntimeSlice
     }
   },
 
-  // ── Health & Updates ──
-
   fetchHealthStatus: async () => {
     try {
       const updates = await api.checkRuntimeUpdates();
-      // Build health items from updates
       const items: HealthCheckItem[] = [];
-      // For now, basic health info — will be enhanced
       set({ versionUpdates: updates, healthItems: items });
     } catch (err) {
       console.error(err);
@@ -331,12 +302,8 @@ export const createRuntimeSlice: StateCreator<RuntimeSlice, [], [], RuntimeSlice
     try {
       const updates = await api.checkRuntimeUpdates();
       set({ versionUpdates: updates });
-    } catch {
-      // ignore
-    }
+    } catch {}
   },
-
-  // ── PATH Conflicts & Batch Install ──
 
   fetchPathConflicts: async () => {
     try {
@@ -356,15 +323,12 @@ export const createRuntimeSlice: StateCreator<RuntimeSlice, [], [], RuntimeSlice
       }));
       const results = await api.batchInstallRuntimes(items);
       set({ batchInstallResults: results, batchInstalling: false });
-      // Refresh runtimes after batch install
       const runtimes = await api.listRuntimes();
       set({ runtimes });
     } catch (err) {
       set({ batchInstalling: false, runtimeError: String(err) });
     }
   },
-
-  // ── Version Manager Integration ──
 
   fetchManagers: async (rt) => {
     set({ managersLoading: true });
@@ -419,8 +383,6 @@ export const createRuntimeSlice: StateCreator<RuntimeSlice, [], [], RuntimeSlice
 
   installManagerTool: async (managerId, downloadUrl) =>
     api.installManagerTool(managerId, downloadUrl),
-
-  // ── Disk Usage ──
 
   fetchDiskUsage: async () => {
     set({ diskUsageLoading: true });

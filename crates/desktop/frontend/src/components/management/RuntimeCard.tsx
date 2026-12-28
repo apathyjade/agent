@@ -174,7 +174,6 @@ export function RuntimeCard({
 }: RuntimeCardProps) {
   return (
     <div className="bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 overflow-hidden">
-      {/* Header */}
       <div className="flex items-center gap-4 p-4">
         <div
           className={`w-9 h-9 rounded-lg flex items-center justify-center text-lg ${
@@ -236,7 +235,6 @@ export function RuntimeCard({
         </div>
       </div>
 
-      {/* Installed versions */}
       <div className="px-4 pb-4 border-t border-gray-100 dark:border-gray-700 pt-3 space-y-3">
         <div>
           <h4 className="text-[10px] font-medium text-gray-400 uppercase tracking-wider mb-2">

@@ -1,9 +1,3 @@
-//! 技能管理服务。
-//!
-//! 读写两侧都委托给官方 `skills` CLI：读取侧解析 `list --json` 输出并合并
-//! `SKILL.md` frontmatter，写入侧负责安装、删除、检查更新与旧版技能导入。
-//! 磁盘状态由 CLI 拥有，本模块不做本地状态缓存（环境探测除外）。
-
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -41,18 +35,12 @@ use mutation::accept_mutation;
 use mutation::mutation_failure_detail;
 use parse::{accept_listing, cli_failure_detail, combine_output, dedupe_entries, strip_ansi};
 
-/// 一次成功环境探测的缓存时长。
 const ENV_CACHE_TTL: Duration = Duration::from_secs(300);
-/// 只读 CLI 调用的超时。给得较宽，因为首次 `npx` 可能需要填充冷缓存。
 const CLI_LIST_TIMEOUT: Duration = Duration::from_secs(60);
-/// `add --list` 预览的超时（可能预热冷 npx 缓存）。
 const CLI_PREVIEW_TIMEOUT: Duration = Duration::from_secs(60);
-/// 安装与更新操作的超时。
 const CLI_MUTATION_TIMEOUT: Duration = Duration::from_secs(180);
-/// 删除操作的超时。
 const CLI_REMOVE_TIMEOUT: Duration = Duration::from_secs(60);
 
-/// 一次 `skills add` 调用的入参。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct InstallRequest {
     pub source: String,
@@ -63,22 +51,18 @@ pub struct InstallRequest {
     pub copy: bool,
 }
 
-/// 仓库来源提供的一个技能。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RepoSkill {
     pub name: String,
     pub description: Option<String>,
 }
 
-/// 安装前预览仓库来源的结果。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RepoSkillPreview {
     pub skills: Vec<RepoSkill>,
-    /// 已去除 ANSI 转义的 CLI 输出；作为手动录入的回退数据。
     pub raw: String,
 }
 
-/// 一次 `skills check` 的结果。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UpdateCheck {
     pub has_updates: bool,
@@ -86,17 +70,12 @@ pub struct UpdateCheck {
     pub output: String,
 }
 
-/// 已安装技能的只读视图，后端是官方 `skills` CLI。
-///
-/// CLI 拥有磁盘状态；本服务只解析其 JSON 输出并合并 `SKILL.md`
-/// frontmatter 元数据。
 pub struct SkillsService {
     cli: cli::CliCommand,
     env_cache: Mutex<Option<(Instant, cli::CliStatus)>>,
 }
 
 impl SkillsService {
-    /// 解析 CLI 命令并创建空的环境缓存。
     pub fn new() -> Self {
         Self {
             cli: cli::resolve_command(),
@@ -104,14 +83,10 @@ impl SkillsService {
         }
     }
 
-    /// 报告 CLI / Node 可用性。
-    ///
-    /// 成功探测结果缓存五分钟；失败结果不缓存，使环境修复后能立刻被发现。
     pub async fn env_status(&self) -> cli::CliStatus {
         self.env_status_with(|| cli::probe(&self.cli)).await
     }
 
-    /// 带可注入探测函数的环境检查：锁内只读/写缓存，探测在锁外进行。
     async fn env_status_with<F, Fut>(&self, probe: F) -> cli::CliStatus
     where
         F: FnOnce() -> Fut,
@@ -136,10 +111,6 @@ impl SkillsService {
         status
     }
 
-    /// 列出某个作用域下已安装的技能。
-    ///
-    /// 项目作用域会校验 `project_path` 并把它作为 CLI 工作目录；全局作用域
-    /// 忽略该参数。
     pub async fn list_installed(
         &self,
         scope: &str,
@@ -179,8 +150,6 @@ impl SkillsService {
 
         let entries = dedupe_entries(entries);
 
-        // 补充元数据会为每个条目访问文件系统，因此即使 CLI 调用是 await 的，
-        // 也要放到阻塞线程池，避免占用异步运行时。
         tokio::task::spawn_blocking(move || {
             entries.into_iter().map(list::enrich).collect::<Vec<_>>()
         })
@@ -188,7 +157,6 @@ impl SkillsService {
         .map_err(|err| AppError::Skill(format!("skill enrichment task failed: {err}")))
     }
 
-    /// 读取一个已安装技能的 `SKILL.md` 正文。
     pub async fn content(
         &self,
         name: &str,
@@ -221,13 +189,7 @@ impl Default for SkillsService {
     }
 }
 
-// ── 写入侧：通过 CLI 安装、删除、检查与更新 ──
-
 impl SkillsService {
-    /// 询问 CLI 某个仓库来源提供哪些技能。
-    ///
-    /// 列表格式面向人类、不是稳定接口：无法解析或运行失败时返回空
-    /// `skills` 加原始输出，界面回退为「安装整个仓库」。
     pub async fn preview_source(&self, source: &str) -> Result<RepoSkillPreview> {
         if !cli::is_valid_source(source) {
             return Err(AppError::SkillValidation(format!(
@@ -262,7 +224,6 @@ impl SkillsService {
         })
     }
 
-    /// 从某个来源安装一个或多个技能。
     pub async fn install(&self, req: InstallRequest) -> Result<String> {
         let scope = normalize_scope(&req.scope)?;
         let args = build_add_args(&req)?;
@@ -272,7 +233,6 @@ impl SkillsService {
         accept_mutation(output)
     }
 
-    /// 从指定作用域删除一个技能。
     pub async fn remove(
         &self,
         name: &str,
@@ -287,10 +247,6 @@ impl SkillsService {
         accept_mutation(output)
     }
 
-    /// 检查技能更新。
-    ///
-    /// 退出码 1 是 CLI 契约的一部分（有更新或检查失败），因此不当作错误；
-    /// 两个标志由 [`interpret_check`] 从合并输出中推导。
     pub async fn check_updates(
         &self,
         scope: &str,
@@ -312,7 +268,6 @@ impl SkillsService {
         })
     }
 
-    /// 更新指定作用域下所有已安装技能。
     pub async fn update(&self, scope: &str, project_path: Option<&str>) -> Result<String> {
         let scope = normalize_scope(scope)?;
         let cwd = project_workdir(scope, project_path)?;
@@ -416,12 +371,10 @@ mod tests {
 
     #[test]
     fn rejects_failed_listing_only_when_empty() {
-        // 成功运行可能合法地报告没有技能。
         assert!(accept_listing(true, vec![], "ignored".into())
             .unwrap()
             .is_empty());
 
-        // 失败但仍有输出的运行保持可用。
         let entries = vec![raw_entry("one", "global", Some("p".into()))];
         assert_eq!(
             accept_listing(false, entries, "ignored".into())
@@ -430,7 +383,6 @@ mod tests {
             1
         );
 
-        // 失败且输出为空的运行必须暴露错误。
         let err = accept_listing(false, vec![], "boom".into()).unwrap_err();
         assert!(matches!(err, AppError::Skill(_)));
         assert!(err.to_string().contains("boom"));
@@ -438,7 +390,6 @@ mod tests {
 
     #[test]
     fn project_scope_requires_an_existing_directory() {
-        // 全局作用域从不传工作目录。
         assert!(project_workdir("global", None).unwrap().is_none());
 
         assert!(project_workdir("project", None).is_err());
@@ -881,7 +832,6 @@ mod env_status_tests {
         let status = joined.unwrap_or_else(|e| panic!("env_status join error: {e}"));
         assert!(status.available);
 
-        // 成功结果缓存命中，不再触发探测。
         let cached = service
             .env_status_with(|| async { panic!("cache hit expected") })
             .await;

@@ -1,5 +1,3 @@
-//! 子代理会话可见性：主列表隐藏，父会话内可按父会话查询。
-
 use std::sync::Arc;
 
 use agent_api::state::{AppState, Paths};

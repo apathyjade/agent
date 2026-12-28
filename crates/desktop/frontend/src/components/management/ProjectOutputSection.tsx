@@ -1,7 +1,6 @@
 import { useStore } from '../../store';
 import { formatTime } from '../session/SessionLogContent';
 
-/** 统一的输出行结构。 */
 interface OutputRow {
   key: string;
   timestamp: string;
@@ -23,7 +22,6 @@ export function ProjectOutputSection() {
   const executionLogs = useStore((s) => s.executionLogs);
   const liveTurnLog = useStore((s) => s.liveTurnLog);
 
-  // 合并全局执行日志与实时 execute 阶段条目
   const rows: OutputRow[] = [
     ...executionLogs.map((log, index) => ({
       key: `exec-${index}-${log.timestamp}`,

@@ -1,12 +1,8 @@
-// ── Toolchain Tests: Lifecycle, VersionSource, and Type Detection ──
-
 #![allow(clippy::disallowed_methods)]
 
 use agent_runtime::toolchain::lifecycle;
 use agent_runtime::toolchain::lifecycle::VersionLifecycle;
 use agent_runtime::toolchain::RuntimeType;
-
-// ── Node.js Lifecycle Tests ──
 
 #[test]
 fn test_node_lifecycle_lts() {
@@ -32,8 +28,6 @@ fn test_node_lifecycle_active() {
     assert!(matches!(lc, VersionLifecycle::Eol { .. }));
 }
 
-// ── Python Lifecycle Tests ──
-
 #[test]
 fn test_python_lifecycle_latest() {
     let lc = lifecycle::python_lifecycle("3.13.0");
@@ -51,8 +45,6 @@ fn test_python_lifecycle_active() {
     let lc = lifecycle::python_lifecycle("3.13.0");
     assert_eq!(lc, VersionLifecycle::Latest);
 }
-
-// ── Go Lifecycle Tests ──
 
 #[test]
 fn test_go_lifecycle_latest() {
@@ -72,8 +64,6 @@ fn test_go_lifecycle_active() {
     assert!(matches!(lc, VersionLifecycle::Active));
 }
 
-// ── Rust Lifecycle Tests ──
-
 #[test]
 fn test_rust_lifecycle_stable() {
     let lc = lifecycle::rust_lifecycle("stable");
@@ -92,8 +82,6 @@ fn test_rust_lifecycle_1_85() {
     assert!(matches!(lc, VersionLifecycle::Active));
 }
 
-// ── Java Lifecycle Tests ──
-
 #[test]
 fn test_java_lifecycle_lts() {
     let lc = lifecycle::java_lifecycle("21.0.7");
@@ -106,15 +94,11 @@ fn test_java_lifecycle_23() {
     assert_eq!(lc, VersionLifecycle::Latest);
 }
 
-// ── Deno Lifecycle Tests ──
-
 #[test]
 fn test_deno_lifecycle() {
     let lc = lifecycle::deno_lifecycle("2.2.0");
     assert_eq!(lc, VersionLifecycle::Active);
 }
-
-// ── Bun Lifecycle Tests ──
 
 #[test]
 fn test_bun_lifecycle() {
@@ -127,8 +111,6 @@ fn test_bun_lifecycle_old() {
     let lc = lifecycle::bun_lifecycle("0.8.1");
     assert_eq!(lc, VersionLifecycle::Active);
 }
-
-// ── Ruby Lifecycle Tests ──
 
 #[test]
 fn test_ruby_lifecycle_3_4() {
@@ -154,8 +136,6 @@ fn test_ruby_lifecycle_3_0() {
     assert!(matches!(lc, VersionLifecycle::Eol { .. }));
 }
 
-// ── for_runtime Dispatch Tests ──
-
 #[test]
 fn test_for_runtime_dispatches_correctly() {
     let lc = lifecycle::for_runtime(&RuntimeType::Node, "22.14.0", Some("Jod"));
@@ -179,8 +159,6 @@ fn test_for_runtime_ruby() {
     let lc = lifecycle::for_runtime(&RuntimeType::Ruby, "3.4.2", None);
     assert!(matches!(lc, VersionLifecycle::Active));
 }
-
-// ── VersionLifecycle UI Tests ──
 
 #[test]
 fn test_version_lifecycle_label() {
@@ -218,8 +196,6 @@ fn test_version_lifecycle_emoji() {
     );
     assert_eq!(VersionLifecycle::Active.emoji(), "🟢");
 }
-
-// ── RuntimeType Detection Tests ──
 
 #[test]
 fn test_runtime_type_from_str() {
@@ -294,15 +270,11 @@ fn test_runtime_type_all_contains_new() {
     assert!(all.contains(&RuntimeType::Ruby));
 }
 
-// ── Version Source Tests ──
-
 #[test]
 fn test_bun_version_source_fallback() {
     use agent_runtime::toolchain::registry::VersionSource;
     use agent_runtime::toolchain::sources::bun::BunVersionSource;
 
-    // We can't easily test fetch_versions (needs network), but we can test the
-    // fallback logic by checking that the source compiles and is constructible.
     let source = BunVersionSource;
     assert_eq!(source.runtime_type(), RuntimeType::Bun);
 }
@@ -316,13 +288,9 @@ fn test_ruby_version_source_curated() {
     assert_eq!(source.runtime_type(), RuntimeType::Ruby);
 }
 
-// ── HTTP Client Tests ──
-
 #[test]
 fn test_init_http_client_no_proxy() {
-    // Should not panic
     agent_runtime::toolchain::http_client::init_http_client(None);
     let client = agent_runtime::toolchain::http_client::get_http_client();
-    // Just verify it returns a client
     let _ = client;
 }

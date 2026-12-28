@@ -1,5 +1,3 @@
-//! agent 文件发现、解析与合并。
-
 use std::path::{Path, PathBuf};
 
 use agent_engine::agents_catalog::agent_def::{
@@ -9,7 +7,6 @@ use serde::Deserialize;
 
 use super::frontmatter;
 
-/// frontmatter 的字段子集；缺省值由 `AgentDef` 的默认语义补齐。
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 struct AgentFrontmatter {
@@ -27,14 +24,12 @@ struct AgentFrontmatter {
     disabled: bool,
 }
 
-/// 路径相对根目录的 id：去掉 `.md`，分隔符统一为 `/`。
 pub fn id_from_path(root: &Path, file: &Path) -> String {
     let rel = file.strip_prefix(root).unwrap_or(file);
     let text = rel.to_string_lossy().replace('\\', "/");
     text.strip_suffix(".md").unwrap_or(&text).to_string()
 }
 
-/// 解析单个 agent 文档；frontmatter 缺失或字段非法时返回错误。
 pub fn parse_agent(text: &str, id_hint: &str, source: AgentSource) -> Result<AgentDef, String> {
     let (data, body) =
         frontmatter::split(text).ok_or_else(|| "missing or malformed frontmatter".to_string())?;
@@ -59,7 +54,6 @@ pub fn parse_agent(text: &str, id_hint: &str, source: AgentSource) -> Result<Age
     })
 }
 
-/// 项目与全局目录的全部文件定义：全局在前、项目在后。
 pub fn discover(project_root: &Path, global_root: &Path) -> Vec<AgentDef> {
     let mut out = collect(global_root, AgentSource::Global);
     out.extend(collect(
@@ -69,12 +63,10 @@ pub fn discover(project_root: &Path, global_root: &Path) -> Vec<AgentDef> {
     out
 }
 
-/// 合并两组定义；同名 id 由 `AgentCatalog::from_defs` 保证后到覆盖。
 pub fn merge(global: Vec<AgentDef>, project: Vec<AgentDef>) -> Vec<AgentDef> {
     global.into_iter().chain(project).collect()
 }
 
-/// 种子 + 全局 + 项目，构建完整目录。
 pub fn load_catalog(project_root: &Path, global_root: &Path) -> AgentCatalog {
     let mut defs = AgentCatalog::builtin_seeds();
     defs.extend(collect(global_root, AgentSource::Global));
@@ -126,7 +118,6 @@ fn walk(root: &Path, dir: &Path, source: &AgentSource, out: &mut Vec<AgentDef>) 
     }
 }
 
-/// 让定义路径满足类型引用，避免未使用告警。
 pub type AgentPath = PathBuf;
 
 #[cfg(test)]

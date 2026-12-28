@@ -3,7 +3,6 @@ import { useStore } from '../../../store';
 import { PromptCatalogSection } from '../PromptCatalogSection';
 import { PromptForm } from '../PromptForm';
 
-/** 提示词 Tab：会话系统提示词 + 内置提示词目录。 */
 export function PromptsTab() {
   const systemPrompts = useStore((s) => s.systemPrompts);
   const deleteSystemPrompt = useStore((s) => s.deleteSystemPrompt);

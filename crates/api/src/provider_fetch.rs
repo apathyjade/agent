@@ -1,8 +1,3 @@
-//! 从 provider 的 `/models` 拉取模型清单并规范化。
-//!
-//! 各家返回形状不同：OpenAI 兼容是 `{"data":[{"id":..}]}`，Gemini 是
-//! `{"models":[{"name":"models/.."}]}`，Ollama 是 `{"models":[{"name":".."}]}`。
-
 use std::collections::BTreeMap;
 
 use agent_llm::catalog::ClientKind;
@@ -10,11 +5,6 @@ use serde_json::Value;
 
 use crate::config::CachedModel;
 
-/// 把 provider 返回的模型清单 JSON 规范化成 [`CachedModel`]。
-///
-/// 按 [`ClientKind`] 分派形状：OpenAI 系（含 Anthropic 的 `data[].id`）用
-/// `data[].id`；Gemini 用 `models[].name`（去掉 `models/` 前缀）；Ollama 用
-/// `models[].name`。字段缺失或形状不符时返回空 vec，不 panic。
 pub fn normalize_models(client: ClientKind, body: &Value) -> Vec<CachedModel> {
     let pick = |arr: &[Value], key: &str, strip: Option<&str>| -> Vec<CachedModel> {
         arr.iter()
@@ -44,7 +34,6 @@ pub fn normalize_models(client: ClientKind, body: &Value) -> Vec<CachedModel> {
             .and_then(Value::as_array)
             .map(|arr| pick(arr, "name", None))
             .unwrap_or_default(),
-        // OpenAI / Anthropic / Groq / DeepSeek / Moonshot / OpenAiCompatible / OpenCodeGo 都用 `data[].id`。
         ClientKind::OpenAi
         | ClientKind::Anthropic
         | ClientKind::Groq
@@ -59,7 +48,6 @@ pub fn normalize_models(client: ClientKind, body: &Value) -> Vec<CachedModel> {
     }
 }
 
-/// 从 URL 取出 `scheme://host[:port]`，用于拼接原生模型清单端点。
 fn origin_of(url: &str) -> String {
     match url.find("://") {
         Some(scheme_end) => {
@@ -73,7 +61,6 @@ fn origin_of(url: &str) -> String {
     }
 }
 
-/// OpenAI 兼容的模型清单前缀：去掉已知的 `/chat/completions` 后缀。
 fn openai_models_base(url: &str) -> String {
     let trimmed = url.trim_end_matches('/');
     match trimmed.strip_suffix("/chat/completions") {
@@ -82,7 +69,6 @@ fn openai_models_base(url: &str) -> String {
     }
 }
 
-/// Anthropic 的模型清单前缀：去掉 `/messages` 后缀。
 fn anthropic_models_base(url: &str) -> String {
     let trimmed = url.trim_end_matches('/');
     match trimmed.strip_suffix("/messages") {
@@ -91,9 +77,6 @@ fn anthropic_models_base(url: &str) -> String {
     }
 }
 
-/// 把附加请求头追加到请求构造器上（后写覆盖同名头）。
-///
-/// header 值属于只写凭证，调用方不得把它写入日志或错误信息。
 fn apply_headers(
     mut request: reqwest::RequestBuilder,
     headers: &BTreeMap<String, String>,
@@ -104,10 +87,6 @@ fn apply_headers(
     request
 }
 
-/// 从 provider 的 `/models` 拉取模型清单。
-///
-/// `base_url` 为空时直接报错（预设默认地址由调用方补齐）。失败返回错误，
-/// 调用方应保留旧缓存。
 pub async fn fetch_models(
     client_kind: ClientKind,
     base_url: &str,

@@ -1,17 +1,13 @@
-//! `now` 工具：返回当前时间（UTC、本地、偏移、Unix 毫秒）。
-
 use chrono::{DateTime, Local};
 use rig::completion::ToolAnnotations;
 use rig::tool::{Tool, ToolContext, ToolExecutionError};
 use schemars::JsonSchema;
 use serde::Deserialize;
 
-/// `now` 无参数。
 #[derive(Clone, Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct NowArgs {}
 
-/// 当前时间工具。
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Now;
 
@@ -46,7 +42,6 @@ impl Tool for Now {
     }
 }
 
-/// 渲染四行时间信息。
 pub fn render_now(now: DateTime<Local>) -> String {
     let utc = now.with_timezone(&chrono::Utc);
     format!(

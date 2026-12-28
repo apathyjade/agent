@@ -1,8 +1,3 @@
-//! 数据库连接、表结构与迁移，以及项目、绑定项目、运行时版本缓存和工作流运行记录的读写。
-//!
-//! 会话、人格相关的 `impl Database` 分别位于 `session_repo`、`persona_repo`；
-//! 调用方统一通过 [`Database`] 使用，无需感知文件划分。
-
 use std::collections::HashMap;
 use std::path::PathBuf;
 
@@ -13,27 +8,15 @@ use crate::db::models::{
 };
 use crate::error::Result;
 
-/// SQLite 连接持有者，所有持久化操作的入口。
-///
-/// 连接由上层以 `Arc<Mutex<Database>>` 共享，因此这里的方法都只借用 `&self`：
-/// 单条语句依赖 SQLite 自身的串行化，需要多语句原子性的方法在内部显式开事务。
 pub struct Database {
     pub(crate) conn: Connection,
 }
 
 impl Database {
-    /// 打开（必要时创建）磁盘上的数据库文件，并保证表结构与迁移就绪。
-    ///
-    /// 副作用：创建父目录、建表、执行迁移。`migrate_tables` 的每一步都可重复执行，
-    /// 因此重复调用是安全的。
     pub fn new() -> Result<Self> {
         Self::open_at(Self::default_db_path())
     }
 
-    /// 打开指定路径的数据库文件，并保证表结构与迁移就绪。
-    ///
-    /// 与 [`Database::new`] 的唯一区别是路径由调用方注入，供 daemon 的
-    /// `--data-dir` 与隔离测试使用。
     pub fn open_at(db_path: PathBuf) -> Result<Self> {
         if let Some(parent) = db_path.parent() {
             std::fs::create_dir_all(parent)?;
@@ -47,16 +30,12 @@ impl Database {
         Ok(Self { conn })
     }
 
-    /// 配置连接级 PRAGMA：先设忙等待超时，再开启 WAL，降低并发写时出现
-    /// `SQLITE_BUSY` 的概率；两者都是连接打开后只需执行一次的状态。
     fn configure_connection(conn: &Connection) -> Result<()> {
         conn.busy_timeout(std::time::Duration::from_millis(5000))?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         Ok(())
     }
 
-    /// 数据库文件的固定位置：`<系统数据目录>/agent/agent.db`。
-    /// 取不到系统数据目录时退化为当前目录，便于受限环境下启动。
     pub fn default_db_path() -> PathBuf {
         let mut path = dirs::data_dir().unwrap_or_else(|| PathBuf::from("."));
         path.push("agent");
@@ -64,9 +43,6 @@ impl Database {
         path
     }
 
-    /// 创建一个仅存在于内存中的测试数据库，表结构与迁移与真实库一致。
-    /// 只在测试构建中可用（本 crate 单测或下游 crate 开启 `test-util` 特性时），
-    /// 测试之间互不共享数据。
     #[cfg(any(test, feature = "test-util"))]
     pub fn new_test() -> Result<Self> {
         let conn = rusqlite::Connection::open_in_memory()?;
@@ -76,9 +52,6 @@ impl Database {
         Ok(Self { conn })
     }
 
-    /// 建立全部表、索引、FTS5 虚表与触发器（均带 `IF NOT EXISTS`，可重复执行）。
-    ///
-    /// 注意：这里刻意保持 `PRAGMA foreign_keys = OFF`，级联删除由各仓储方法显式处理。
     fn init_tables(conn: &Connection) -> Result<()> {
         conn.execute_batch(
             "
@@ -164,7 +137,6 @@ impl Database {
                 updated_at TEXT NOT NULL DEFAULT (datetime('now'))
             );
 
-
             CREATE TABLE IF NOT EXISTS personas (
                 id TEXT PRIMARY KEY,
                 name TEXT NOT NULL UNIQUE,
@@ -181,7 +153,6 @@ impl Database {
                 updated_at TEXT NOT NULL
             );
 
-
             CREATE TABLE IF NOT EXISTS persona_projects (
                 persona_id TEXT NOT NULL REFERENCES personas(id) ON DELETE CASCADE,
                 project_path TEXT NOT NULL,
@@ -193,7 +164,6 @@ impl Database {
             ",
         )?;
 
-        // 会话摘要表，用于对话生命周期管理（压缩历史消息）。
         conn.execute_batch(
             "
             CREATE TABLE IF NOT EXISTS session_summaries (
@@ -287,13 +257,6 @@ impl Database {
         Ok(())
     }
 
-    /// 清理 v1 重建失败留下的 `sessions_old` 残留表。
-    ///
-    /// - `sessions` 为空：直接丢弃空壳并把旧表改名回来（原结构、原数据）。
-    /// - `sessions` 已有新数据：按列名把旧表里缺失的行补进来，再删旧表。
-    ///
-    /// 旧表若不含 `provider` 列（v14 之前的结构），说明不是本次中断留下的，
-    /// 保留给后续迁移处理。
     fn recover_sessions_old(conn: &Connection) -> Result<()> {
         let has_old = conn
             .query_row(
@@ -328,8 +291,6 @@ impl Database {
             return Ok(());
         }
 
-        // `provider` 是最后新增的列：主表若有它，其余列必然齐全。
-        // 主表缺 provider 说明还停留在重建后的空壳阶段，只能按核心列合并。
         let has_new_provider = conn
             .query_row(
                 "SELECT COUNT(*) FROM pragma_table_info('sessions') WHERE name='provider'",
@@ -360,9 +321,6 @@ impl Database {
         Ok(())
     }
 
-    /// 读取旧 `memories` 表中全部记忆正文，按创建时间升序。
-    ///
-    /// 旧库可能没有 `memories` 表（全新安装或表已被清理），此时返回空列表。
     pub fn legacy_memory_contents(&self) -> Result<Vec<String>> {
         let has_table: i32 = self.conn.query_row(
             "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='memories'",
@@ -381,9 +339,6 @@ impl Database {
         Ok(rows)
     }
 
-    /// 测试辅助：建立最小旧 `memories` 表并插入一条正文。
-    ///
-    /// 只用于验证一次性导出逻辑；`created_at` 用单调计数保证升序稳定。
     #[cfg(any(test, feature = "test-util"))]
     pub fn insert_legacy_memory_for_test(&self, content: &str) -> Result<()> {
         use std::sync::atomic::{AtomicU64, Ordering};
@@ -413,19 +368,9 @@ impl Database {
         Ok(())
     }
 
-    /// 按版本逐项补齐历史库缺失的列与表，并在需要时重建 FTS 索引。
-    ///
-    /// 每一步都先探测目标列/表是否存在，因此对已是最新结构的库是空操作。
-    /// 迁移失败时错误向上传播，不会继续执行后续步骤。
     fn migrate_tables(conn: &Connection) -> Result<()> {
-        // 修复历史中断：v1 重建若在 INSERT 阶段失败，真实数据会留在
-        // `sessions_old`，而 `sessions` 只剩空壳；之后每次启动都会卡在
-        // 重命名上。先把残留表并回主表。
         Self::recover_sessions_old(conn)?;
 
-        // 迁移 v1：把远古库的 `model` 列改名为 `model_id`。
-        // 不能用「有 provider 列」判断旧结构——v14 之后 sessions 本来就带
-        // provider，否则每次启动都会误触发重建。
         let has_legacy_model = conn
             .query_row(
                 "SELECT COUNT(*) FROM pragma_table_info('sessions') WHERE name='model'",
@@ -457,7 +402,6 @@ impl Database {
             )?;
         }
 
-        // 迁移 v3：为 workflow_runs 增加 trigger_type 与 step_progress 列。
         let has_trigger_type = conn
             .query_row(
                 "SELECT COUNT(*) FROM pragma_table_info('workflow_runs') WHERE name='trigger_type'",
@@ -473,7 +417,6 @@ impl Database {
             )?;
         }
 
-        // 迁移 v4：把 sessersations 改名为 sessions、sessersation_id 改名为 session_id。
         let has_old_table = conn
             .query_row(
                 "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='sessersations'",
@@ -512,7 +455,6 @@ impl Database {
             )?;
         }
 
-        // 迁移 v6：为 sessions 增加 title_source 与 archived 列。
         let has_title_source = conn
             .query_row(
                 "SELECT COUNT(*) FROM pragma_table_info('sessions') WHERE name='title_source'",
@@ -528,7 +470,6 @@ impl Database {
             )?;
         }
 
-        // 迁移 v7：为 sessions 增加 persona_id 列。
         let has_persona_id = conn
             .query_row(
                 "SELECT COUNT(*) FROM pragma_table_info('sessions') WHERE name='persona_id'",
@@ -543,7 +484,6 @@ impl Database {
             )?;
         }
 
-        // 迁移 v8：为 sessions 增加 config 列。
         let has_config = conn
             .query_row(
                 "SELECT COUNT(*) FROM pragma_table_info('sessions') WHERE name='config'",
@@ -556,7 +496,6 @@ impl Database {
             conn.execute_batch("ALTER TABLE sessions ADD COLUMN config TEXT;")?;
         }
 
-        // 迁移 v9：为 sessions 增加 mode、execution_status 与 active_plan_id 列。
         let has_mode = conn
             .query_row(
                 "SELECT COUNT(*) FROM pragma_table_info('sessions') WHERE name='mode'",
@@ -573,7 +512,6 @@ impl Database {
             )?;
         }
 
-        // 迁移 v10：为 sessions 增加 project_id 列。
         let has_project_id = conn
             .query_row(
                 "SELECT COUNT(*) FROM pragma_table_info('sessions') WHERE name='project_id'",
@@ -588,8 +526,6 @@ impl Database {
             )?;
         }
 
-        // 迁移 v14：为 sessions 增加 provider 列（凭证与模型解耦后按 provider 选择）。
-        // 旧行留空串，运行时按模型缓存推断。
         let has_provider_col = conn
             .query_row(
                 "SELECT COUNT(*) FROM pragma_table_info('sessions') WHERE name='provider'",
@@ -604,9 +540,6 @@ impl Database {
             )?;
         }
 
-        // 迁移 v15：为 sessions 增加父子关系与 agent 归属。
-        // 旧行保持主会话语义（kind='primary'、parent_session_id 为 NULL），
-        // 因此升级不改变既有会话的可读性与归属。
         let has_parent_col = conn
             .query_row(
                 "SELECT COUNT(*) FROM pragma_table_info('sessions') WHERE name='parent_session_id'",
@@ -624,7 +557,6 @@ impl Database {
             )?;
         }
 
-        // 迁移 v12：为 messages 增加工具名，避免历史里的工具结果只能叫 "tool"。
         let has_tool_name = conn
             .query_row(
                 "SELECT COUNT(*) FROM pragma_table_info('messages') WHERE name='tool_name'",
@@ -637,7 +569,6 @@ impl Database {
             conn.execute_batch("ALTER TABLE messages ADD COLUMN tool_name TEXT;")?;
         }
 
-        // 迁移 v15：为 sessions 增加任务模式；旧会话一律按 auto 处理。
         let has_task_mode = conn
             .query_row(
                 "SELECT COUNT(*) FROM pragma_table_info('sessions') WHERE name='task_mode'",
@@ -652,7 +583,6 @@ impl Database {
             )?;
         }
 
-        // 迁移 v16：为 sessions 增加子代理任务简报列；旧会话一律为 NULL。
         let has_subagent_brief = conn
             .query_row(
                 "SELECT COUNT(*) FROM pragma_table_info('sessions') WHERE name='subagent_brief'",
@@ -665,7 +595,6 @@ impl Database {
             conn.execute_batch("ALTER TABLE sessions ADD COLUMN subagent_brief TEXT;")?;
         }
 
-        // 迁移 v17：为 sessions 增加会话 Git 绑定列；旧会话一律为 NULL。
         let has_git_binding = conn
             .query_row(
                 "SELECT COUNT(*) FROM pragma_table_info('sessions') WHERE name='base_branch'",
@@ -683,8 +612,6 @@ impl Database {
             )?;
         }
 
-        // 迁移 v18：删除执行计划存储，并移除 sessions 上已废弃的两列。
-        // 旧库可能仍有这些表与列，按存在性判断，重复执行是空操作。
         conn.execute_batch(
             "DROP INDEX IF EXISTS idx_exec_plans_session;
              DROP INDEX IF EXISTS idx_exec_steps_plan;
@@ -714,9 +641,6 @@ impl Database {
             conn.execute("ALTER TABLE sessions DROP COLUMN active_plan_id", [])?;
         }
 
-        // 迁移 v20：彻底删除意图管理遗留的旧表与列（幂等）。
-        // 先删三张旧表（索引随表一起删除）；再按列存在性删除 sessions 与
-        // session_turn_logs 上的旧列，重复执行是空操作。
         conn.execute_batch(
             "DROP INDEX IF EXISTS idx_intents_domain;
              DROP TABLE IF EXISTS intents;
@@ -751,9 +675,6 @@ impl Database {
         Ok(())
     }
 
-    // ── 工作流运行记录 ──
-
-    /// 插入一条工作流运行记录；不做去重，`id` 冲突会返回数据库错误。
     pub fn insert_workflow_run(&self, run: &WorkflowRunRecord) -> Result<()> {
         self.conn.execute(
             "INSERT INTO workflow_runs (id, workflow_name, status, step_results, step_progress, error, trigger_type, started_at, finished_at)
@@ -763,11 +684,6 @@ impl Database {
         Ok(())
     }
 
-    /// 更新运行状态、步骤结果与错误信息。
-    ///
-    /// `step_results` 会被序列化为 JSON，序列化失败时写入空字符串而不是报错。
-    /// `status == "running"` 时 `finished_at` 置 NULL，否则写入当前时间，
-    /// 因此同一方法既能表示“开始”也能表示“结束”。
     pub fn update_workflow_run_status(
         &self,
         id: &str,
@@ -789,7 +705,6 @@ impl Database {
         Ok(())
     }
 
-    /// 按 `started_at` 倒序列出最近的运行记录，`limit` 为硬上限。
     pub fn list_workflow_runs(&self, limit: i64) -> Result<Vec<WorkflowRunRecord>> {
         let mut stmt = self.conn.prepare(
             "SELECT id, workflow_name, status, step_results, step_progress, error, trigger_type, started_at, finished_at
@@ -813,7 +728,6 @@ impl Database {
         Ok(runs)
     }
 
-    /// 按 id 取运行记录；不存在时返回 `None`（不报错）。
     pub fn get_workflow_run(&self, id: &str) -> Result<Option<WorkflowRunRecord>> {
         let mut stmt = self.conn.prepare(
             "SELECT id, workflow_name, status, step_results, step_progress, error, trigger_type, started_at, finished_at
@@ -837,9 +751,6 @@ impl Database {
         Ok(run)
     }
 
-    // ── 运行时版本缓存 ──
-
-    /// 取某运行时类型的全部缓存版本，按 `version` 字符串倒序（字典序，不做语义化版本比较）。
     pub fn get_cached_versions(&self, rt: &str) -> Result<Vec<RuntimeVersionCache>> {
         let mut stmt = self.conn.prepare(
             "SELECT runtime_type, version, display_name, url, lts, is_stable, release_date, file_size, fetched_at
@@ -865,7 +776,6 @@ impl Database {
         Ok(entries)
     }
 
-    /// 以 (`runtime_type`, `version`) 为键写入或覆盖缓存条目；自增的 `id` 列不参与。
     pub fn upsert_version_cache(&self, entry: &RuntimeVersionCache) -> Result<()> {
         self.conn.execute(
             "INSERT INTO runtime_version_cache (runtime_type, version, display_name, url, lts, is_stable, release_date, file_size, fetched_at)
@@ -893,7 +803,6 @@ impl Database {
         Ok(())
     }
 
-    /// 清空某运行时类型的版本缓存；返回后该类型没有任何缓存条目。
     pub fn clear_version_cache(&self, rt: &str) -> Result<()> {
         self.conn.execute(
             "DELETE FROM runtime_version_cache WHERE runtime_type = ?1",
@@ -902,12 +811,6 @@ impl Database {
         Ok(())
     }
 
-    // ── 绑定项目 ──
-
-    /// 绑定一个本地项目目录并返回新记录。
-    ///
-    /// `path` 在库中唯一，重复绑定会返回数据库错误；新记录默认 `auto_sync = true`，
-    /// `last_scan` 与 `requirements` 为 NULL。
     pub fn add_bound_project(&self, path: &str, name: &str) -> Result<BoundProjectModel> {
         let id = uuid::Uuid::new_v4().to_string();
         let now = chrono::Utc::now().to_rfc3339();
@@ -928,7 +831,6 @@ impl Database {
         })
     }
 
-    /// 列出全部绑定项目，按 `updated_at` 倒序。
     pub fn list_bound_projects(&self) -> Result<Vec<BoundProjectModel>> {
         let mut stmt = self.conn.prepare(
             "SELECT id, path, name, auto_sync, last_scan, requirements, created_at, updated_at
@@ -951,14 +853,12 @@ impl Database {
         Ok(projects)
     }
 
-    /// 解除绑定；记录不存在时静默成功。
     pub fn remove_bound_project(&self, id: &str) -> Result<()> {
         self.conn
             .execute("DELETE FROM bound_projects WHERE id = ?1", params![id])?;
         Ok(())
     }
 
-    /// 按 id 取绑定项目；不存在返回 `None`。
     pub fn get_bound_project(&self, id: &str) -> Result<Option<BoundProjectModel>> {
         let mut stmt = self.conn.prepare(
             "SELECT id, path, name, auto_sync, last_scan, requirements, created_at, updated_at
@@ -981,8 +881,6 @@ impl Database {
         Ok(project)
     }
 
-    /// 覆盖除 `id`/`created_at` 外的字段，并把 `updated_at` 刷新为当前时间。
-    /// 记录不存在时静默成功（不报错）。
     pub fn update_bound_project(&self, project: &BoundProjectModel) -> Result<()> {
         let now = chrono::Utc::now().to_rfc3339();
         self.conn.execute(
@@ -1000,9 +898,6 @@ impl Database {
         Ok(())
     }
 
-    // ── 项目增删改查 ──
-
-    /// 插入项目记录；`id` 冲突会返回数据库错误。
     pub fn create_project(&self, project: &Project) -> Result<()> {
         self.conn.execute(
             "INSERT INTO projects (id, name, path, created_at, updated_at)
@@ -1018,7 +913,6 @@ impl Database {
         Ok(())
     }
 
-    /// 列出全部项目，按 `updated_at` 倒序。
     pub fn list_projects(&self) -> Result<Vec<Project>> {
         let mut stmt = self.conn.prepare(
             "SELECT id, name, path, created_at, updated_at
@@ -1038,7 +932,6 @@ impl Database {
         Ok(projects)
     }
 
-    /// 按 id 取项目；不存在返回 `None`。
     pub fn get_project(&self, id: &str) -> Result<Option<Project>> {
         let mut stmt = self.conn.prepare(
             "SELECT id, name, path, created_at, updated_at
@@ -1058,14 +951,12 @@ impl Database {
         Ok(project)
     }
 
-    /// 删除项目记录。不会级联处理会话，调用方应先执行 [`Self::set_sessions_project_null`]。
     pub fn delete_project(&self, id: &str) -> Result<()> {
         self.conn
             .execute("DELETE FROM projects WHERE id = ?1", params![id])?;
         Ok(())
     }
 
-    /// 把归属该项目的会话的 `project_id` 置 NULL（外键关闭，必须显式解绑）。
     pub fn set_sessions_project_null(&self, project_id: &str) -> Result<()> {
         self.conn.execute(
             "UPDATE sessions SET project_id = NULL WHERE project_id = ?1",
@@ -1074,7 +965,6 @@ impl Database {
         Ok(())
     }
 
-    /// 取归属某项目的会话，按 `updated_at` 倒序。
     pub fn get_sessions_by_project(&self, project_id: &str) -> Result<Vec<Session>> {
         let mut stmt = self.conn.prepare(
             "SELECT id, title, model_id, system_prompt, persona_id, config, title_source, archived, created_at, updated_at, mode, project_id, provider, parent_session_id, agent_id, kind, task_mode, subagent_brief, base_branch, base_commit, branch, worktree_path
@@ -1216,7 +1106,6 @@ mod tests {
     #[test]
     fn legacy_memory_contents_returns_empty_without_table() {
         let db = Database::new_test().expect("in-memory db");
-        // 模拟全新库/已清理旧表的库：memories 表不存在。
         db.conn
             .execute_batch(
                 "DROP TRIGGER IF EXISTS memories_ai;
@@ -1256,7 +1145,6 @@ mod tests {
             .expect("read busy_timeout");
         assert_eq!(busy_timeout, 5000);
 
-        // 第一个连接持有写锁时，第二个连接应等待而不是立刻返回 SQLITE_BUSY。
         db.conn
             .execute_batch("BEGIN IMMEDIATE")
             .expect("begin write transaction");
@@ -1291,7 +1179,6 @@ mod tests {
     fn migration_drops_legacy_intent_tables_and_columns_idempotently() {
         let conn = Connection::open_in_memory().unwrap();
         Database::init_tables(&conn).unwrap();
-        // 模拟旧库：意图三张表、sessions 的两列与回合日志的 intent_json 都存在且有数据。
         conn.execute_batch(
             "ALTER TABLE sessions ADD COLUMN intent_domain_id TEXT;
              ALTER TABLE sessions ADD COLUMN intent_domain_mode TEXT NOT NULL DEFAULT 'none';
@@ -1332,7 +1219,6 @@ mod tests {
         .unwrap();
 
         Database::migrate_tables(&conn).unwrap();
-        // 第二次执行必须是空操作。
         Database::migrate_tables(&conn).unwrap();
 
         let tables: i64 = conn
@@ -1422,7 +1308,6 @@ mod tests {
         .unwrap();
 
         Database::migrate_tables(&conn).unwrap();
-        // 与既有迁移一致：第二次执行必须是空操作。
         Database::migrate_tables(&conn).unwrap();
 
         let columns: i64 = conn
@@ -1547,7 +1432,6 @@ mod tests {
             Some("/tmp/worktrees/git-parent")
         );
 
-        // 子会话继承父会话的 Git 绑定字段与 project_id。
         let child = db
             .create_subagent_session("git-parent", "reviewer", "子会话", "model-a", "test", None)
             .expect("create child");
@@ -1559,7 +1443,6 @@ mod tests {
             Some("/tmp/worktrees/git-parent")
         );
 
-        // set_session_git_binding 覆盖 4 列并可读回。
         db.set_session_git_binding(
             "git-parent",
             Some("ai/new"),
@@ -1623,7 +1506,6 @@ mod tests {
         )
         .unwrap();
 
-        // 复现 v1 重建在 INSERT 阶段失败后的现场：真实表被改名，主表只剩空壳。
         conn.execute_batch(
             "ALTER TABLE sessions RENAME TO sessions_old;
              CREATE TABLE sessions (
@@ -1671,7 +1553,6 @@ mod tests {
         )
         .unwrap();
 
-        // 真实表被改名；主表保留并已写入一条新行。
         conn.execute("ALTER TABLE sessions RENAME TO sessions_old", [])
             .unwrap();
         Database::init_tables(&conn).unwrap();
@@ -1698,7 +1579,6 @@ mod tests {
     fn migration_drops_execution_plan_storage_and_legacy_session_columns() {
         let conn = Connection::open_in_memory().unwrap();
         Database::init_tables(&conn).unwrap();
-        // 模拟 v18 之前的库：补上已废弃的两列、两张计划表与索引。
         conn.execute_batch(
             "ALTER TABLE sessions ADD COLUMN mode TEXT NOT NULL DEFAULT 'chat';
              ALTER TABLE sessions ADD COLUMN execution_status TEXT NOT NULL DEFAULT 'idle';
@@ -1749,7 +1629,6 @@ mod tests {
         .unwrap();
 
         Database::migrate_tables(&conn).unwrap();
-        // 与既有迁移一致：第二次执行必须是空操作。
         Database::migrate_tables(&conn).unwrap();
 
         let tables: i64 = conn

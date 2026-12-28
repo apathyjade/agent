@@ -1,11 +1,5 @@
 import { useEffect, useState } from 'react';
-import {
-  Cpu,
-  MessageSquare,
-  FileText,
-  Server,
-  Settings as SettingsIcon,
-} from 'lucide-react';
+import { Cpu, MessageSquare, FileText, Server, Settings as SettingsIcon } from 'lucide-react';
 import { Row } from '@jelper/component';
 import { useStore } from '../../store';
 import { ManagerPageLayout } from '../common/ManagerPageLayout';
@@ -17,13 +11,10 @@ import { ConversationTab } from './tabs/ConversationTab';
 type TabId = 'providers' | 'prompts' | 'runtime' | 'conversation';
 
 interface SettingsContentProps {
-  /** 页面模式带侧栏与整页布局；弹窗模式只输出顶部 Tab 与内容区。 */
   mode: 'page' | 'modal';
-  /** 为 true（或变化为 true）时刷新设置数据。 */
   active?: boolean;
 }
 
-/** 设置页与设置弹窗共享的内容实现：Tab 导航、数据加载与各设置面板。 */
 export function SettingsContent({ mode, active = true }: SettingsContentProps) {
   const [activeTab, setActiveTab] = useState<TabId>('providers');
 
@@ -33,7 +24,6 @@ export function SettingsContent({ mode, active = true }: SettingsContentProps) {
   const fetchInstallDir = useStore((s) => s.fetchInstallDir);
   const fetchLifecycleConfig = useStore((s) => s.fetchLifecycleConfig);
 
-  // 依赖完整（含 active 与各加载函数），避免弹窗重开时读取旧闭包。
   useEffect(() => {
     if (!active) return;
     void fetchProviders();
@@ -41,7 +31,14 @@ export function SettingsContent({ mode, active = true }: SettingsContentProps) {
     void fetchSystemPrompts();
     void fetchInstallDir();
     void fetchLifecycleConfig();
-  }, [active, fetchProviders, fetchModels, fetchSystemPrompts, fetchInstallDir, fetchLifecycleConfig]);
+  }, [
+    active,
+    fetchProviders,
+    fetchModels,
+    fetchSystemPrompts,
+    fetchInstallDir,
+    fetchLifecycleConfig,
+  ]);
 
   const tabGroups: {
     label: string;
@@ -108,7 +105,6 @@ export function SettingsContent({ mode, active = true }: SettingsContentProps) {
       subtitle="模型提供商、提示词和运行环境配置"
     >
       <Row style={{ height: '100%' }}>
-        {/* Sidebar tabs — vertical with categories */}
         <Row.Item $width={176} $fixed>
           <div
             style={{ borderRight: '1px solid #e5e7eb', paddingRight: 24 }}

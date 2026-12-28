@@ -4,10 +4,6 @@ import { Switch, InputNumber } from 'antd';
 import { useStore } from '../../../store';
 import * as api from '../../../api/tauri';
 
-/**
- * 默认工作空间：按系统生成占位默认值（~ 或 %USERPROFILE%）。
- * 未设置时不把占位值写回后端，由后端使用应用数据目录兜底。
- */
 function getDefaultWorkspacePath(): string {
   const ua = navigator.platform.toLowerCase();
   if (ua.includes('win')) return '%USERPROFILE%\\Code';
@@ -23,7 +19,6 @@ async function getSetting(key: string): Promise<string | null> {
   }
 }
 
-/** 对话管理 Tab：默认工作空间与自动生命周期配置。 */
 export function ConversationTab() {
   const lifecycleConfig = useStore((s) => s.lifecycleConfig);
   const updateLifecycleConfig = useStore((s) => s.updateLifecycleConfig);
@@ -60,9 +55,7 @@ export function ConversationTab() {
         await api.updateSettings('default_workspace', path);
         setSavedWorkspace(path);
       }
-    } catch {
-      // Not in Tauri
-    }
+    } catch {}
   };
 
   return (

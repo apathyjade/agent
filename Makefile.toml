@@ -1,13 +1,3 @@
-# cargo-make 任务定义 —— 项目统一构建入口
-#
-# 用法：
-#   cargo make                  # 列出全部任务
-#   cargo make <task>           # 执行任务，例如 cargo make ci
-#   cargo make --list-all-steps # 查看任务与分类
-#
-# 注意：workspace 根在仓库根，桌面端真实包在 crates/desktop/。
-# 桌面相关任务用 cwd 切换进去；server 任务直接跑在 workspace 根。
-
 [config]
 default_to_workspace = false
 skip_core_tasks = true
@@ -15,8 +5,6 @@ skip_core_tasks = true
 [env]
 RUST_DIR = "crates/desktop"
 CARGO_TERM_COLOR = "always"
-
-# ─────────────────────────── Rust ───────────────────────────
 
 [tasks.rust-fmt]
 description = "检查整个 workspace 的 Rust 代码格式（cargo fmt --all --check）"
@@ -83,8 +71,6 @@ description = "Rust 侧全部检查：fmt + clippy + test"
 category = "rust"
 dependencies = ["rust-fmt", "rust-clippy", "rust-test"]
 
-# ─────────────────────────── 前端 ───────────────────────────
-
 [tasks.ui-install]
 description = "安装前端依赖（pnpm install --frozen-lockfile）"
 category = "ui"
@@ -110,6 +96,11 @@ description = "前端 Prettier 格式检查"
 category = "ui"
 script = ["cd crates/desktop/frontend && npm run format"]
 
+[tasks.ui-format-fix]
+description = "前端 Prettier 自动修复格式"
+category = "ui"
+script = ["cd crates/desktop/frontend && npm run format:fix"]
+
 [tasks.ui-test]
 description = "前端单元测试（vitest run）"
 category = "ui"
@@ -132,8 +123,6 @@ description = "前端侧全部检查：typecheck + lint + test"
 category = "ui"
 dependencies = ["ui-typecheck", "ui-lint", "ui-test"]
 
-# ─────────────────────────── Tauri ──────────────────────────
-
 [tasks.daemon-reset]
 description = "结束常驻 agent-server，确保开发时拉起刚构建的二进制"
 category = "tauri"
@@ -155,8 +144,6 @@ command = "cargo"
 args = ["tauri", "build"]
 cwd = "${RUST_DIR}"
 
-# ─────────────────────────── 组合任务 ────────────────────────
-
 [tasks.check]
 description = "全项目快速检查：Rust check + 前端类型检查"
 category = "composite"
@@ -173,20 +160,29 @@ category = "composite"
 dependencies = ["tauri-build"]
 
 [tasks.ci]
-description = "本地复现 CI 质量门：fmt + clippy + typecheck + eslint + 前端测试 + workspace 测试 + 前端构建"
+description = "本地复现 CI 质量门：无代码注释 + fmt + clippy + typecheck + eslint + 前端测试 + workspace 测试 + 前端构建"
 category = "composite"
-dependencies = ["rust-fmt", "rust-clippy", "ui-typecheck", "ui-lint", "ui-test", "rust-test", "ui-build"]
+dependencies = ["no-comments-check", "rust-fmt", "rust-clippy", "ui-typecheck", "ui-lint", "ui-test", "rust-test", "ui-build"]
 
 [tasks.docs-check]
-description = "文档与注释规范检查（注释语言 + IPC 文档 + 提示词字面量 + 任务看板 + change 阶段门）"
+description = "文档与约束检查（无代码注释 + 提示词字面量 + 任务看板 + change 阶段门）"
 category = "docs"
 script = [
-    "node scripts/check-comment-language.mjs",
-    "node scripts/check-ipc-docs.mjs",
+    "node scripts/check-no-comments.mjs",
     "node scripts/check-prompt-literals.mjs",
     "node scripts/board-check.mjs",
     "node scripts/flow-check.mjs",
 ]
+
+[tasks.no-comments-check]
+description = "检查项目代码与配置中不存在任何注释"
+category = "docs"
+script = ["node scripts/check-no-comments.mjs"]
+
+[tasks.no-comments-test]
+description = "运行无代码注释守卫的单元测试"
+category = "docs"
+script = ["node --test scripts/check-no-comments.test.mjs"]
 
 [tasks.prompt-check]
 description = "检查代码里是否还硬编码着提示词正文"
@@ -218,8 +214,6 @@ description = "归档一个 change（cargo make change-archive <name>）"
 category = "docs"
 command = "node"
 args = ["scripts/change-archive.mjs", "${@}"]
-
-# ─────────────────────────── 默认任务 ────────────────────────
 
 [tasks.default]
 description = "列出全部任务"

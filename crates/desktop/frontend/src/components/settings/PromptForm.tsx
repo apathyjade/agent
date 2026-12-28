@@ -2,7 +2,6 @@ import { useState } from 'react';
 import { Plus } from 'lucide-react';
 import { useStore } from '../../store';
 
-/** 新建会话系统提示词的表单。 */
 export function PromptForm() {
   const createSystemPrompt = useStore((s) => s.createSystemPrompt);
   const [name, setName] = useState('');

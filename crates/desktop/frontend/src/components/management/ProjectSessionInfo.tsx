@@ -9,14 +9,12 @@ const modeLabels: Record<string, string> = {
   autonomous: '自主',
 };
 
-/** 取最近一条日志（按 started_at 倒序）的人设名。 */
 function latestPersona(logs: TurnLogSummary[]): string {
   if (logs.length === 0) return '—';
   const latest = [...logs].sort((a, b) => b.started_at.localeCompare(a.started_at))[0];
   return latest.persona_name ?? '—';
 }
 
-/** 按 model_id 计数，降序取前 3。 */
 function topModels(logs: TurnLogSummary[]): Array<{ model: string; count: number }> {
   const counts = new Map<string, number>();
   for (const log of logs) {
@@ -35,7 +33,6 @@ export function ProjectSessionInfo() {
   const fetchSessionLogs = useStore((s) => s.fetchSessionLogs);
   const [refreshing, setRefreshing] = useState(false);
 
-  // 切换项目 / 会话后刷新日志列表
   useEffect(() => {
     void fetchSessionLogs();
   }, [currentSession?.id, fetchSessionLogs]);
@@ -67,7 +64,6 @@ export function ProjectSessionInfo() {
 
   return (
     <div className="p-3 space-y-3">
-      {/* 基本信息 */}
       <div className="space-y-1.5">
         <div className="flex items-center justify-between">
           <span className="text-xs font-medium text-gray-700 dark:text-gray-200">基本信息</span>
@@ -93,7 +89,6 @@ export function ProjectSessionInfo() {
         </dl>
       </div>
 
-      {/* 用量汇总 */}
       <div className="space-y-1">
         <span className="text-xs font-medium text-gray-700 dark:text-gray-200">用量汇总</span>
         <div className="grid grid-cols-2 gap-1.5 text-xs">
@@ -119,7 +114,6 @@ export function ProjectSessionInfo() {
         </p>
       </div>
 
-      {/* 模型分布 Top 3 */}
       {models.length > 0 && (
         <div className="space-y-1">
           <span className="text-xs font-medium text-gray-700 dark:text-gray-200">

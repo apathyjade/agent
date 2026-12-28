@@ -6,10 +6,6 @@ interface SettingsModalProps {
   onClose: () => void;
 }
 
-/**
- * 设置弹窗：外壳只负责遮罩/标题栏，内容与设置页共享 SettingsContent。
- * 每次打开（isOpen 变为 true）都会重新挂载并触发数据刷新。
- */
 export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
   if (!isOpen) return null;
 

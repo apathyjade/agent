@@ -1,9 +1,3 @@
-//! 记忆域的纯 Rust 实现。
-//!
-//! 记忆是工作区/全局目录下的薄 Markdown 文件（`memory/MEMORY.md`），
-//! 也可通过配置选择通用 MCP 桥 provider。`desktop` 与 `agent-server`
-//! 都只做参数转发，不复制这里的逻辑。
-
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -20,14 +14,10 @@ use agent_features::memory::{
 
 use crate::state::AppState;
 
-/// 每轮记忆召回的硬超时（秒）；超时按「无记忆」降级，不阻塞回合。
 pub(crate) const MEMORY_RECALL_TIMEOUT_SECS: u64 = 10;
 
-/// 让 `remember` 工具经当前共享配置调用 [`MemoryService`] 的适配器。
 pub struct StateMemoryWriter {
-    /// 共享应用配置；每次写入时现取 `memory` 段，改配置立即生效。
     pub config: Arc<Mutex<crate::config::AppConfig>>,
-    /// 共享记忆服务。
     pub memory: MemoryService,
 }
 
@@ -42,33 +32,21 @@ impl MemoryWriter for StateMemoryWriter {
     }
 }
 
-/// 记忆文件的作用域。
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum MemoryFileScope {
-    /// 当前工作区级记忆文件。
     Project,
-    /// 全局记忆文件。
     Global,
 }
 
-/// 读写记忆文件时返回的视图。
 #[derive(Clone, Debug, Serialize)]
 pub struct MemoryFilesView {
-    /// 全局记忆文件路径。
     pub global_path: String,
-    /// 全局记忆文件内容；不存在时为空串。
     pub global_content: String,
-    /// 工作区记忆文件路径；无法解析工作区时为 `None`。
     pub project_path: Option<String>,
-    /// 工作区记忆文件内容；无工作区时为 `None`。
     pub project_content: Option<String>,
 }
 
-/// 一次性把旧 SQLite `memories` 表导出到全局记忆文件。
-///
-/// 幂等：setting `legacy_memory_exported` 为 `"1"` 时直接跳过（返回 `false`）；
-/// 首次运行无论有没有旧数据都会写入标记，避免重复检查。返回是否实际导出了内容。
 pub fn export_legacy_memories(db: &Database, global_config_dir: &Path) -> Result<bool> {
     if db.get_setting("legacy_memory_exported")?.as_deref() == Some("1") {
         return Ok(false);
@@ -82,15 +60,11 @@ pub fn export_legacy_memories(db: &Database, global_config_dir: &Path) -> Result
     Ok(!contents.is_empty())
 }
 
-/// 读取当前记忆配置。
 pub async fn get_memory_config(state: &AppState) -> MemoryConfig {
     let guard = state.config.lock().await;
     guard.memory.clone()
 }
 
-/// 更新并持久化记忆配置。
-///
-/// 先校验新配置，再替换内存中的值并保存；保存失败时回滚旧值并返回错误。
 pub async fn update_memory_config(state: &AppState, config: MemoryConfig) -> Result<MemoryConfig> {
     config.validate()?;
     let mut guard = state.config.lock().await;
@@ -102,10 +76,6 @@ pub async fn update_memory_config(state: &AppState, config: MemoryConfig) -> Res
     Ok(guard.memory.clone())
 }
 
-/// 解析记忆文件使用的额外工作区路径。
-///
-/// 参数指向存在的目录时直接采用；否则回退到全局 `default_workspace`（若存在目录）；
-/// 都没有则返回 `None`。
 pub async fn resolve_memory_workspace(
     state: &AppState,
     workspace: Option<String>,
@@ -125,7 +95,6 @@ pub async fn resolve_memory_workspace(
         .filter(|candidate| candidate.is_dir())
 }
 
-/// 读取全局与（可选）工作区记忆文件。
 pub async fn read_memory_files(
     state: &AppState,
     workspace: Option<String>,
@@ -149,9 +118,6 @@ pub async fn read_memory_files(
     })
 }
 
-/// 覆盖写指定作用域的记忆文件，返回实际写入路径。
-///
-/// `project` 作用域必须先解析出工作区，否则返回 `InvalidInput`。
 pub async fn write_memory_file_for_scope(
     state: &AppState,
     scope: MemoryFileScope,

@@ -1,8 +1,3 @@
-//! Deno 版本源。
-//!
-//! 通过 GitHub Releases API 获取可用的 Deno 版本，过滤掉预发布版本，
-//! 并按当前平台拼出下载地址。
-
 use async_trait::async_trait;
 use serde::Deserialize;
 
@@ -13,7 +8,6 @@ use crate::toolchain::version::sort_versions_desc;
 use crate::toolchain::RuntimeType;
 use agent_core::error::Result;
 
-/// GitHub release 条目。
 #[derive(Debug, Deserialize)]
 struct GitHubRelease {
     tag_name: String,
@@ -26,7 +20,6 @@ struct GitHubRelease {
     assets: Option<Vec<GitHubAsset>>,
 }
 
-/// GitHub release 中的单个资产。
 #[derive(Debug, Deserialize)]
 struct GitHubAsset {
     #[allow(dead_code)]
@@ -37,7 +30,6 @@ struct GitHubAsset {
     size: Option<u64>,
 }
 
-/// Deno 版本源：从 GitHub Releases 拉取稳定版本。
 pub struct DenoVersionSource;
 
 #[async_trait]
@@ -50,7 +42,6 @@ impl VersionSource for DenoVersionSource {
         let suffix = platform::deno_asset_suffix();
         let ext = platform::archive_ext(&RuntimeType::Deno);
 
-        // GitHub API 要求携带 User-Agent 头
         let client = get_http_client();
         let response = client
             .get("https://api.github.com/repos/denoland/deno/releases?per_page=20")
@@ -74,7 +65,6 @@ impl VersionSource for DenoVersionSource {
                     .unwrap_or(&r.tag_name)
                     .to_string();
 
-                // 下载地址按 Deno 固定的发布命名规则拼接
                 let url = format!(
                     "https://github.com/denoland/deno/releases/download/v{}/deno-{}",
                     tag, suffix
@@ -93,10 +83,8 @@ impl VersionSource for DenoVersionSource {
             })
             .collect();
 
-        // 排序：新版本在前（逐段数值比较）
         sort_versions_desc(&mut versions);
 
-        // API 没有返回任何版本时使用内置回退列表
         if versions.is_empty() {
             return Ok(Self::fallback_versions(ext, suffix));
         }

@@ -1,9 +1,3 @@
-//! 请求多路复用器。
-//!
-//! 一个 [`Client`] 背后只有一条连接：写任务独占写半边，读任务独占读半边。
-//! 调用方并发发起请求时，各自拿到递增 id 与一个 oneshot 通道；读任务把
-//! 响应按 id 交还，把事件推给广播频道。
-
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -16,25 +10,19 @@ use agent_protocol::methods;
 
 use crate::transport::{Transport, TransportRead, TransportWrite};
 
-/// 客户端调用失败的原因。
 #[derive(Debug, thiserror::Error)]
 pub enum ClientError {
-    /// 服务端返回了 JSON-RPC 错误。
     #[error("rpc error {0:?}")]
     Rpc(RpcError),
-    /// 传输层读写失败。
     #[error("io error: {0}")]
     Io(#[from] std::io::Error),
-    /// 连接已关闭（EOF、进程退出或写端失效）。
     #[error("connection closed")]
     Closed,
-    /// 载荷与协议类型不匹配（编解码失败）。
     #[error("protocol error: {0}")]
     Protocol(String),
 }
 
 impl ClientError {
-    /// 统一成 JSON-RPC 错误码，便于上层无差别处理。
     pub fn code(&self) -> i64 {
         match self {
             ClientError::Rpc(e) => e.code,
@@ -43,10 +31,8 @@ impl ClientError {
     }
 }
 
-/// 单个请求的等待结果。
 type PendingResult = Result<serde_json::Value, ClientError>;
 
-/// 连接状态：未完成请求与关闭标志放在同一临界区，避免关闭竞态。
 struct ConnectionState {
     pending: HashMap<u64, oneshot::Sender<PendingResult>>,
     closed: bool,
@@ -54,7 +40,6 @@ struct ConnectionState {
 
 type SharedState = Arc<Mutex<ConnectionState>>;
 
-/// 与单个服务端进程/管道通信的客户端。
 pub struct Client {
     tx: mpsc::Sender<String>,
     state: SharedState,
@@ -64,7 +49,6 @@ pub struct Client {
 }
 
 impl Client {
-    /// 在给定传输上启动客户端。必须在 tokio 运行时内调用。
     pub fn spawn<T: Transport>(transport: T) -> Self {
         let (read, write) = transport.split();
         Self::spawn_halves(Box::new(read), Box::new(write))
@@ -90,9 +74,6 @@ impl Client {
         }
     }
 
-    /// 握手：提交客户端版本与最后已收事件序号，返回服务端状态。
-    ///
-    /// 调用方应先检查 [`InitializeResult::is_compatible`]，再决定是否继续交互。
     pub async fn initialize(
         &self,
         client_version: &str,
@@ -107,22 +88,18 @@ impl Client {
         let result = self.request(methods::INITIALIZE, params).await?;
         let result: InitializeResult = serde_json::from_value(result)
             .map_err(|error| ClientError::Protocol(format!("decode initialize result: {error}")))?;
-        // 记录服务端事件流末尾序号，供事件泵衔接订阅窗口。
         self.last_seq.store(result.last_seq, Ordering::SeqCst);
         Ok(result)
     }
 
-    /// 最近一次握手报告的事件流末尾序号。
     pub fn last_seq(&self) -> u64 {
         self.last_seq.load(Ordering::SeqCst)
     }
 
-    /// 订阅服务端推送的事件。
     pub fn subscribe(&self) -> broadcast::Receiver<EventFrame> {
         self.events.subscribe()
     }
 
-    /// 发起一次调用并等待结果。
     pub async fn request(
         &self,
         method: &str,
@@ -156,7 +133,6 @@ impl Client {
     }
 }
 
-/// 统一的关闭路径：置位关闭标志并唤醒全部 pending 请求，幂等。
 async fn close(state: &SharedState) {
     let pending = {
         let mut guard = state.lock().await;
@@ -207,7 +183,6 @@ async fn read_loop(
                     log::warn!("server sent unexpected request `{}`", req.method);
                 }
                 Err(e) => {
-                    // 单帧损坏不应中断整条连接。
                     log::warn!("dropping malformed frame: {e}");
                 }
             },
@@ -219,7 +194,6 @@ async fn read_loop(
         }
     }
 
-    // 读端结束也走统一关闭路径，唤醒全部未完成请求。
     close(&state).await;
 }
 

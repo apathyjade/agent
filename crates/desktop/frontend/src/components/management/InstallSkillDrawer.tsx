@@ -48,7 +48,6 @@ export function InstallSkillDrawer({ open, onClose, initialSource }: InstallSkil
       setScopeState(storeScope);
       if (initialSource) {
         setSource(initialSource);
-        // Trigger preview on next tick after state flush
         setTimeout(() => previewSource(initialSource), 0);
       }
     }
@@ -135,7 +134,6 @@ export function InstallSkillDrawer({ open, onClose, initialSource }: InstallSkil
       }
       handleClose();
     } catch {
-      // error handled in store
     } finally {
       setInstalling(false);
     }
@@ -170,7 +168,6 @@ export function InstallSkillDrawer({ open, onClose, initialSource }: InstallSkil
       </div>
 
       <div className="flex-1 overflow-y-auto p-5 space-y-5">
-        {/* Source */}
         <div>
           <label className="text-xs font-medium text-gray-500 dark:text-gray-400 mb-1.5 block">
             来源（GitHub owner/repo 或完整 URL）
@@ -205,7 +202,6 @@ export function InstallSkillDrawer({ open, onClose, initialSource }: InstallSkil
           </div>
         </div>
 
-        {/* Preview skills */}
         {preview && (
           <div>
             <div className="flex items-center justify-between mb-1.5">
@@ -261,7 +257,6 @@ export function InstallSkillDrawer({ open, onClose, initialSource }: InstallSkil
           </div>
         )}
 
-        {/* Agents */}
         <div>
           <label className="text-xs font-medium text-gray-500 dark:text-gray-400 mb-1.5 block">
             目标 Agent
@@ -321,7 +316,6 @@ export function InstallSkillDrawer({ open, onClose, initialSource }: InstallSkil
           )}
         </div>
 
-        {/* Scope */}
         <div>
           <label className="text-xs font-medium text-gray-500 dark:text-gray-400 mb-1.5 block">
             安装范围
@@ -358,7 +352,6 @@ export function InstallSkillDrawer({ open, onClose, initialSource }: InstallSkil
           )}
         </div>
 
-        {/* Copy toggle */}
         <label className="flex items-center gap-2 cursor-pointer">
           <input
             type="checkbox"

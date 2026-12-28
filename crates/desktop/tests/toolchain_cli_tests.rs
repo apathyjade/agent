@@ -1,12 +1,7 @@
-// ── CLI Toolchain Tests ──
-//
-// Tests that CLI types compile and construct correctly.
-
 #![allow(clippy::disallowed_methods)]
 
 #[test]
 fn test_cli_compiles() {
-    // Verify the CLI types exist and are constructible
     use agent_lib::app::cli::toolchain::ToolchainAction;
     let _ls = ToolchainAction::Ls {
         runtime_type: None,
@@ -69,11 +64,9 @@ fn test_cli_toolchain_command_and_runtime_alias() {
     let cli = Cli::try_parse_from(["agent", "toolchain", "ls"]).unwrap();
     assert!(matches!(cli.command, Some(Command::Toolchain { .. })));
 
-    // `runtime` is kept as a compatibility alias.
     let cli = Cli::try_parse_from(["agent", "runtime", "ls"]).unwrap();
     assert!(matches!(cli.command, Some(Command::Toolchain { .. })));
 
-    // No subcommand still means "start the desktop app".
     let cli = Cli::try_parse_from(["agent"]).unwrap();
     assert!(cli.command.is_none());
 }

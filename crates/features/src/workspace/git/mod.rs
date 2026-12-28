@@ -1,5 +1,3 @@
-//! 工作区 git 集成：按 libgit2 查询、CLI 变更、身份配置拆分为子模块。
-
 mod cli;
 mod identity;
 
@@ -10,29 +8,22 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-/// 工作区中单个文件的 git 状态。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GitFileStatus {
     pub path: String,
-    /// 取值："modified"、"added"、"deleted"、"renamed"、"untracked"、"typechange"
     pub status: String,
-    /// 是否存在已暂存的改动
     pub staged: bool,
 }
 
-/// 相对 HEAD 的一个改动文件。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GitFileChange {
     pub path: String,
-    /// 取值："added"、"modified"、"deleted"、"renamed"、"untracked"、"typechange"
     pub status: String,
-    /// 是否存在已暂存的改动
     pub staged: bool,
     pub additions: u32,
     pub deletions: u32,
 }
 
-/// 一条提交记录。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CommitInfo {
     pub hash: String,
@@ -41,7 +32,6 @@ pub struct CommitInfo {
     pub message: String,
 }
 
-/// blame 结果中的一行。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BlameLine {
     pub line: usize,
@@ -51,7 +41,6 @@ pub struct BlameLine {
     pub timestamp: String,
 }
 
-/// 工作区 Git 概览状态。
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct GitStatusInfo {
     pub initialized: bool,
@@ -63,7 +52,6 @@ pub struct GitStatusInfo {
     pub behind: usize,
 }
 
-/// 分支列表中的一项。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BranchInfo {
     pub name: String,
@@ -71,7 +59,6 @@ pub struct BranchInfo {
     pub is_remote: bool,
 }
 
-/// 合并操作的结果。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum MergeOutcome {
     MergeCommit { merge_commit: String },
@@ -80,18 +67,12 @@ pub enum MergeOutcome {
     Conflict { paths: Vec<String> },
 }
 
-/// 基于 git2 与系统 `git` CLI 的工作区 git 集成。
-///
-/// 打开路径不在仓库内时不报错，而是退化为「非仓库」状态，所有查询返回空
-/// 结果，使调用方无需区分两种情况。
 pub struct GitIntegration {
     repo: Option<git2::Repository>,
-    /// 命令行 git 的工作目录（仓库根）；非仓库为 `None`。
     root: Option<PathBuf>,
 }
 
 impl GitIntegration {
-    /// 打开路径所属的仓库；找不到仓库时返回一个空的集成实例。
     pub fn open(path: &Path) -> Result<Self> {
         match git2::Repository::discover(path) {
             Ok(repo) => {
@@ -111,7 +92,6 @@ impl GitIntegration {
         }
     }
 
-    /// 当前分支名；非仓库或游离 HEAD 返回 `None`。
     pub fn current_branch(&self) -> Result<Option<String>> {
         let repo = match &self.repo {
             Some(r) => r,
@@ -124,7 +104,6 @@ impl GitIntegration {
                 None
             }),
             Err(_) => {
-                // 尚无提交（unborn）：从头引用的符号目标解析分支名。
                 let head_ref = repo
                     .find_reference("HEAD")
                     .map_err(|e| AppError::Workspace(format!("Git head error: {e}")))?;
@@ -136,7 +115,6 @@ impl GitIntegration {
         }
     }
 
-    /// 当前 HEAD 提交 sha；无提交或非仓库返回 `None`。
     pub fn head(&self) -> Result<Option<String>> {
         let repo = match &self.repo {
             Some(r) => r,
@@ -148,7 +126,6 @@ impl GitIntegration {
         }
     }
 
-    /// 汇总工作区状态：分支、HEAD、脏文件数、远端与 ahead/behind。
     pub fn status_summary(&self) -> Result<GitStatusInfo> {
         let repo = match &self.repo {
             Some(r) => r,
@@ -197,7 +174,6 @@ impl GitIntegration {
         })
     }
 
-    /// 列出全部本地与远端分支，并标记当前分支。
     pub fn list_branches(&self) -> Result<Vec<BranchInfo>> {
         let repo = match &self.repo {
             Some(r) => r,
@@ -225,17 +201,14 @@ impl GitIntegration {
         Ok(results)
     }
 
-    /// 工作区是否存在未提交改动（含未跟踪文件）。
     pub fn is_dirty(&self) -> Result<bool> {
         Ok(!self.status()?.is_empty())
     }
 
-    /// 返回有改动的文件路径列表。
     pub fn dirty_files(&self) -> Result<Vec<String>> {
         Ok(self.status()?.into_iter().map(|item| item.path).collect())
     }
 
-    /// 暂存并提交工作区全部改动；与 HEAD 无变化时返回 `Ok(None)`。
     pub fn commit_all(&self, message: &str) -> Result<Option<String>> {
         let repo = match &self.repo {
             Some(r) => r,
@@ -244,7 +217,6 @@ impl GitIntegration {
         Self::commit_all_in_repo(repo, message)
     }
 
-    /// 在指定仓库上执行 `commit_all` 的逻辑。
     fn commit_all_in_repo(repo: &git2::Repository, message: &str) -> Result<Option<String>> {
         let mut index = repo
             .index()
@@ -262,7 +234,6 @@ impl GitIntegration {
         let head_commit = repo.head().ok().and_then(|head| head.peel_to_commit().ok());
 
         if let Some(parent) = &head_commit {
-            // 与 HEAD 树一致时不做空提交。
             if parent.tree_id() == tree_id {
                 return Ok(None);
             }
@@ -289,9 +260,6 @@ impl GitIntegration {
         Ok(Some(oid.to_string()))
     }
 
-    /// 调用系统 `git` CLI；统一委托到 [`cli::run_git`]。
-    ///
-    /// 已初始化的仓库幂等返回当前 HEAD 提交；空目录会创建空树初始提交。
     pub fn init_repo(root: &Path, initial_message: &str) -> Result<String> {
         std::fs::create_dir_all(root)
             .map_err(|e| AppError::Workspace(format!("Create directory error: {e}")))?;
@@ -318,12 +286,10 @@ impl GitIntegration {
         }
     }
 
-    /// 调用系统 `git` CLI；统一委托到 [`cli::run_git`]。
     fn run_git(&self, args: &[&str]) -> Result<GitCommandOutput> {
         cli::run_git(self.root.as_deref(), args)
     }
 
-    /// 从 `base_commit` 创建新分支并检出到独立 worktree。
     pub fn create_worktree(&self, path: &Path, branch: &str, base_commit: &str) -> Result<()> {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)
@@ -337,7 +303,6 @@ impl GitIntegration {
         Ok(())
     }
 
-    /// 移除 worktree 并清理残留元数据；目录不存在视为成功。
     pub fn remove_worktree(&self, path: &Path) -> Result<()> {
         if path.exists() {
             let path_str = path.to_string_lossy().into_owned();
@@ -350,7 +315,6 @@ impl GitIntegration {
         Ok(())
     }
 
-    /// 强制删除分支；分支不存在视为成功。
     pub fn delete_branch(&self, branch: &str) -> Result<()> {
         let out = self.run_git(&["branch", "-D", branch])?;
         if out.success {
@@ -363,7 +327,6 @@ impl GitIntegration {
         Err(AppError::Workspace(out.stderr.trim().to_string()))
     }
 
-    /// 把 `branch` 合并进当前分支；冲突时回滚并返回冲突路径。
     pub fn merge_branch(&self, branch: &str) -> Result<MergeOutcome> {
         if let Some(repo) = &self.repo {
             identity::ensure_identity(repo)?;
@@ -396,7 +359,6 @@ impl GitIntegration {
         Ok(MergeOutcome::Conflict { paths })
     }
 
-    /// 创建分支。
     pub fn create_branch(&self, name: &str) -> Result<()> {
         let out = self.run_git(&["branch", name])?;
         if !out.success {
@@ -405,7 +367,6 @@ impl GitIntegration {
         Ok(())
     }
 
-    /// 切换到指定分支。
     pub fn switch_branch(&self, name: &str) -> Result<()> {
         let out = self.run_git(&["checkout", name])?;
         if !out.success {
@@ -414,7 +375,6 @@ impl GitIntegration {
         Ok(())
     }
 
-    /// 仅快进拉取远端更新。
     pub fn pull(&self) -> Result<String> {
         let out = self.run_git(&["pull", "--ff-only"])?;
         if !out.success {
@@ -423,7 +383,6 @@ impl GitIntegration {
         Ok(out.stdout)
     }
 
-    /// 推送当前分支到远端；只应由用户显式点击触发。
     pub fn push(&self) -> Result<String> {
         let out = self.run_git(&["push"])?;
         if !out.success {
@@ -432,7 +391,6 @@ impl GitIntegration {
         Ok(out.stdout)
     }
 
-    /// 返回 `from` 到 `to` 之间改动过的路径（去重排序）。
     pub fn changed_paths_between(&self, from: &str, to: &str) -> Result<Vec<String>> {
         let repo = match &self.repo {
             Some(r) => r,
@@ -462,15 +420,10 @@ impl GitIntegration {
         Ok(paths.into_iter().collect())
     }
 
-    /// 打开的路径是否位于 git 仓库内。
     pub fn is_repo(&self) -> bool {
         self.repo.is_some()
     }
 
-    /// 列出工作区中所有有状态变化的文件。
-    ///
-    /// 同时包含暂存区与工作区改动；状态优先级为新增、修改、删除、重命名、
-    /// 类型变化，其他状态（如忽略）跳过。
     pub fn status(&self) -> Result<Vec<GitFileStatus>> {
         let repo = match &self.repo {
             Some(r) => r,
@@ -528,9 +481,6 @@ impl GitIntegration {
         Ok(results)
     }
 
-    /// 输出工作区相对暂存区的 diff，可按路径过滤。
-    ///
-    /// 返回带 `+` / `-` / 空格前缀的补丁文本；非仓库返回占位字符串。
     pub fn diff(&self, path: Option<&str>) -> Result<String> {
         let repo = match &self.repo {
             Some(r) => r,
@@ -557,7 +507,6 @@ impl GitIntegration {
                 _ => " ",
             };
             if let Ok(content) = std::str::from_utf8(line.content()) {
-                // 丢弃原有的 +/-/空格 前缀，改用我们自己加的前缀
                 let content = content.trim_end_matches('\n');
                 result.push_str(&format!("{}{}\n", prefix, content));
             }
@@ -570,10 +519,6 @@ impl GitIntegration {
         Ok(result)
     }
 
-    /// 列出相对 HEAD（无 HEAD 时相对索引）有改动的文件及增删行数。
-    ///
-    /// 状态和暂存标记沿用 `status()` 的结果；仅 `WT_NEW` 的未跟踪文件
-    /// 记为 `untracked`。
     pub fn changes(&self) -> Result<Vec<GitFileChange>> {
         let repo = match &self.repo {
             Some(r) => r,
@@ -583,7 +528,6 @@ impl GitIntegration {
         let stats = self.head_stats()?;
         let mut results = Vec::new();
         for entry in self.status()? {
-            // 未跟踪判断需要原始状态位，`status()` 已把 WT_NEW 归入 added
             let untracked = repo
                 .status_file(Path::new(&entry.path))
                 .map(|flags| flags.contains(git2::Status::WT_NEW))
@@ -610,10 +554,6 @@ impl GitIntegration {
         Ok(results)
     }
 
-    /// 以 HEAD tree 为基准输出工作区 diff，可按路径过滤。
-    ///
-    /// 覆盖已暂存与未暂存改动，未跟踪文件按整文件新增输出；空仓库退化为
-    /// 「索引 vs 工作区」。前缀约定与 `diff()` 一致。
     pub fn diff_vs_head(&self, path: Option<&str>) -> Result<String> {
         let repo = match &self.repo {
             Some(r) => r,
@@ -629,7 +569,6 @@ impl GitIntegration {
 
         let mut result = String::new();
         let head_tree = repo.head().ok().and_then(|h| h.peel_to_tree().ok());
-        // HEAD → 索引：已暂存改动
         if let Some(tree) = &head_tree {
             let diff = repo
                 .diff_tree_to_index(Some(tree), None, Some(&mut opts))
@@ -638,7 +577,6 @@ impl GitIntegration {
                 })?;
             Self::append_patch(&diff, &mut result)?;
         }
-        // 索引 → 工作区：未暂存改动与未跟踪文件
         let diff = repo
             .diff_index_to_workdir(None, Some(&mut opts))
             .map_err(|e| {
@@ -649,7 +587,6 @@ impl GitIntegration {
         Ok(result)
     }
 
-    /// 按既有前缀约定把补丁追加到输出。
     fn append_patch(diff: &git2::Diff, result: &mut String) -> Result<()> {
         diff.print(git2::DiffFormat::Patch, |_delta, _hunk, line| {
             let prefix = match line.origin() {
@@ -669,7 +606,6 @@ impl GitIntegration {
         Ok(())
     }
 
-    /// 统计每个路径相对 HEAD 的增删行数；返回 (路径, 新增, 删除)。
     fn head_stats(&self) -> Result<Vec<(String, u32, u32)>> {
         let repo = match &self.repo {
             Some(r) => r,
@@ -701,7 +637,6 @@ impl GitIntegration {
         Ok(stats)
     }
 
-    /// 逐行累计 +/- 行数。
     fn accumulate_stats(diff: &git2::Diff, stats: &mut Vec<(String, u32, u32)>) -> Result<()> {
         diff.print(git2::DiffFormat::Patch, |delta, _hunk, line| {
             let path = delta
@@ -710,12 +645,10 @@ impl GitIntegration {
                 .or_else(|| delta.old_file().path())
                 .map(|p| p.to_string_lossy().to_string())
                 .unwrap_or_default();
-            // 行回调中按需创建条目，避免多处借用
             if !stats.iter().any(|(p, _, _)| *p == path) {
                 stats.push((path.clone(), 0, 0));
             }
             let content = std::str::from_utf8(line.content()).unwrap_or("");
-            // 跳过 "+++ b/x" / "--- a/x" 文件头
             let is_header = content.starts_with("+++ ") || content.starts_with("--- ");
             if let Some(entry) = stats.iter_mut().find(|(p, _, _)| *p == path) {
                 if !is_header {
@@ -734,7 +667,6 @@ impl GitIntegration {
         Ok(())
     }
 
-    /// 按时间倒序返回最近 `n` 条提交。
     pub fn log(&self, n: usize) -> Result<Vec<CommitInfo>> {
         let repo = match &self.repo {
             Some(r) => r,
@@ -781,10 +713,6 @@ impl GitIntegration {
         Ok(commits)
     }
 
-    /// 对指定文件做逐行 blame。
-    ///
-    /// 未被任何提交覆盖的行（例如未跟踪内容）以全零 hash 与 `unknown`
-    /// 作者占位。
     pub fn blame(&self, path: &str) -> Result<Vec<BlameLine>> {
         let repo = match &self.repo {
             Some(r) => r,
@@ -808,7 +736,6 @@ impl GitIntegration {
             let hunk_count = blame.len();
             let mut found_hunk = None;
 
-            // 找到该行所属的 hunk
             for hunk_idx in 0..hunk_count {
                 if let Some(hunk) = blame.get_index(hunk_idx) {
                     let start = hunk.final_start_line();
@@ -865,16 +792,14 @@ mod tests {
         let dir = TempDir::new().unwrap();
         let repo = git2::Repository::init(dir.path()).unwrap();
 
-        // 配置测试用户
         let mut config = repo.config().unwrap();
         config.set_str("user.name", "test").unwrap();
         config.set_str("user.email", "test@test.com").unwrap();
 
-        // 创建初始提交
         fs::write(dir.path().join("README.md"), "# Test\n").unwrap();
         let mut index = repo.index().unwrap();
         index.add_path(Path::new("README.md")).unwrap();
-        index.write().unwrap(); // 把索引写回 .git/index
+        index.write().unwrap();
         let tree_id = index.write_tree().unwrap();
         let tree = repo.find_tree(tree_id).unwrap();
         let signature = git2::Signature::now("test", "test@test.com").unwrap();
@@ -888,10 +813,8 @@ mod tests {
         )
         .unwrap();
 
-        // 修改一个文件
         fs::write(dir.path().join("README.md"), "# Test\nModified content\n").unwrap();
 
-        // 新增一个未跟踪文件
         fs::write(dir.path().join("new.rs"), "fn main() {}\n").unwrap();
 
         dir
@@ -916,12 +839,10 @@ mod tests {
             "should have at least one changed file"
         );
 
-        // README.md 应为 modified
         let readme = statuses.iter().find(|s| s.path == "README.md");
         assert!(readme.is_some(), "README.md should be in status");
         assert_eq!(readme.unwrap().status, "modified");
 
-        // new.rs 应为未跟踪
         let new_file = statuses.iter().find(|s| s.path == "new.rs");
         assert!(new_file.is_some(), "new.rs should be in status");
     }
@@ -964,7 +885,6 @@ mod tests {
     fn test_changes_reports_modified_untracked_and_staged() {
         let dir = init_test_repo();
 
-        // 追加一个已暂存的新文件
         let repo = git2::Repository::open(dir.path()).unwrap();
         fs::write(dir.path().join("staged.rs"), "let a = 1;\nlet b = 2;\n").unwrap();
         let mut index = repo.index().unwrap();
@@ -974,17 +894,14 @@ mod tests {
         let git = GitIntegration::open(dir.path()).unwrap();
         let changes = git.changes().unwrap();
 
-        // 已修改：README.md 新增 1 行
         let readme = changes.iter().find(|c| c.path == "README.md").unwrap();
         assert_eq!(readme.status, "modified");
         assert_eq!((readme.additions, readme.deletions), (1, 0));
 
-        // 未跟踪：new.rs 整文件计为新增
         let new_file = changes.iter().find(|c| c.path == "new.rs").unwrap();
         assert_eq!(new_file.status, "untracked");
         assert_eq!((new_file.additions, new_file.deletions), (1, 0));
 
-        // 已暂存：staged.rs 两行
         let staged = changes.iter().find(|c| c.path == "staged.rs").unwrap();
         assert_eq!(staged.status, "added");
         assert!(staged.staged);
@@ -1001,7 +918,6 @@ mod tests {
             output.contains("+Modified content"),
             "modified line should be added: {output}"
         );
-        // 未跟踪文件按整文件新增输出
         assert!(
             output.contains("+fn main() {}"),
             "untracked file content should be added: {output}"
@@ -1024,13 +940,11 @@ mod tests {
         fs::write(dir.path().join("a.txt"), "hello\n").unwrap();
 
         let git = GitIntegration::open(dir.path()).unwrap();
-        // 无 HEAD 不应报错，未跟踪文件仍可见
         let output = git.diff_vs_head(None).unwrap();
         assert!(output.contains("+hello"), "empty repo diff: {output}");
         assert!(git.changes().unwrap().iter().any(|c| c.path == "a.txt"));
     }
 
-    /// 预写入 .git/config 提供测试身份，让 init_repo 的自建仓库可直接提交。
     fn seed_git_config(dir: &TempDir) {
         let git_dir = dir.path().join(".git");
         fs::create_dir_all(&git_dir).unwrap();
@@ -1041,7 +955,6 @@ mod tests {
         .unwrap();
     }
 
-    /// 创建带一次干净初始提交的仓库夹具。
     fn init_clean_repo() -> TempDir {
         let dir = TempDir::new().unwrap();
         let repo = git2::Repository::init(dir.path()).unwrap();
@@ -1096,7 +1009,6 @@ mod tests {
         let _repo = git2::Repository::init(dir.path()).unwrap();
         fs::write(dir.path().join("a.txt"), "a\n").unwrap();
         let git = GitIntegration::open(dir.path()).unwrap();
-        // 本地未配置 user.name/user.email 时也应能提交（使用仓库本地兜底身份）。
         let sha = git.commit_all("init without identity").unwrap();
         assert!(sha.is_some());
         assert!(!git.is_dirty().unwrap());
@@ -1179,12 +1091,10 @@ mod tests {
             .create_worktree(&wt_path, "ai/conflict", &base_commit)
             .unwrap();
 
-        // 分支侧修改并提交
         let wt_git = GitIntegration::open(&wt_path).unwrap();
         fs::write(wt_path.join("base.txt"), "branch side\n").unwrap();
         wt_git.commit_all("branch change").unwrap().unwrap();
 
-        // 主工作区修改同一文件并提交
         fs::write(main_dir.path().join("base.txt"), "main side\n").unwrap();
         main_git.commit_all("main change").unwrap().unwrap();
 

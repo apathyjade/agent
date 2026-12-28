@@ -1,5 +1,3 @@
-//! 人格（personas）及其与记忆、项目绑定关系的读写。
-
 use rusqlite::{params, OptionalExtension};
 
 use crate::db::models::PersonaRecord;
@@ -7,7 +5,6 @@ use crate::db::repository::Database;
 use crate::error::Result;
 
 impl Database {
-    /// 把 SQL 行映射为 [`PersonaRecord`]；所有查询必须使用同一列顺序。
     fn map_persona_row(row: &rusqlite::Row) -> rusqlite::Result<PersonaRecord> {
         Ok(PersonaRecord {
             id: row.get(0)?,
@@ -26,9 +23,6 @@ impl Database {
         })
     }
 
-    // ── 人格 CRUD ──
-
-    /// 插入人格记录。`name` 唯一，重复会返回数据库错误；不会清理其他默认标记。
     pub fn insert_persona(&self, p: &PersonaRecord) -> Result<()> {
         self.conn.execute(
             "INSERT INTO personas (id, name, title, emoji, description, system_prompt, temperature, response_style, model_provider, model_name, is_default, created_at, updated_at)
@@ -38,7 +32,6 @@ impl Database {
         Ok(())
     }
 
-    /// 列出全部人格，按 `name` 升序。
     pub fn list_personas(&self) -> Result<Vec<PersonaRecord>> {
         let mut stmt = self.conn.prepare(
             "SELECT id, name, title, emoji, description, system_prompt, temperature, response_style, model_provider, model_name, is_default, created_at, updated_at
@@ -50,7 +43,6 @@ impl Database {
         Ok(personas)
     }
 
-    /// 按 id 取人格；不存在返回 `None`。
     pub fn get_persona(&self, id: &str) -> Result<Option<PersonaRecord>> {
         let mut stmt = self.conn.prepare(
             "SELECT id, name, title, emoji, description, system_prompt, temperature, response_style, model_provider, model_name, is_default, created_at, updated_at
@@ -62,7 +54,6 @@ impl Database {
         Ok(p)
     }
 
-    /// 按唯一名称取人格；不存在返回 `None`。
     pub fn get_persona_by_name(&self, name: &str) -> Result<Option<PersonaRecord>> {
         let mut stmt = self.conn.prepare(
             "SELECT id, name, title, emoji, description, system_prompt, temperature, response_style, model_provider, model_name, is_default, created_at, updated_at
@@ -74,7 +65,6 @@ impl Database {
         Ok(p)
     }
 
-    /// 取默认人格；没有默认项时返回 `None`。
     pub fn get_default_persona(&self) -> Result<Option<PersonaRecord>> {
         let mut stmt = self.conn.prepare(
             "SELECT id, name, title, emoji, description, system_prompt, temperature, response_style, model_provider, model_name, is_default, created_at, updated_at
@@ -84,7 +74,6 @@ impl Database {
         Ok(p)
     }
 
-    /// 覆盖人格的可编辑字段（含 `is_default`），不修改 `created_at`。
     pub fn update_persona(&self, p: &PersonaRecord) -> Result<()> {
         self.conn.execute(
             "UPDATE personas SET name=?2, title=?3, emoji=?4, description=?5, system_prompt=?6, temperature=?7, response_style=?8, model_provider=?9, model_name=?10, is_default=?11, updated_at=?12
@@ -94,17 +83,12 @@ impl Database {
         Ok(())
     }
 
-    /// 删除人格。
-    ///
-    /// `persona_projects` 依赖外键级联，但本项目默认关闭外键，
-    /// 因此关联行需要调用方自行清理。
     pub fn delete_persona(&self, id: &str) -> Result<()> {
         self.conn
             .execute("DELETE FROM personas WHERE id = ?1", params![id])?;
         Ok(())
     }
 
-    /// 清空所有默认标记，使系统回到“没有默认人格”的状态。
     pub fn clear_persona_default(&self) -> Result<()> {
         self.conn.execute(
             "UPDATE personas SET is_default = 0 WHERE is_default = 1",
@@ -113,9 +97,6 @@ impl Database {
         Ok(())
     }
 
-    // ── 人格与项目的绑定 ──
-
-    /// 建立人格与项目路径的绑定；同一 (`persona_id`, `project_path`) 会被覆盖（含 `auto_select`）。
     pub fn bind_persona_to_project(
         &self,
         persona_id: &str,
@@ -129,7 +110,6 @@ impl Database {
         Ok(())
     }
 
-    /// 解除人格与项目路径的绑定；不存在时静默成功。
     pub fn unbind_persona_from_project(&self, persona_id: &str, project_path: &str) -> Result<()> {
         self.conn.execute(
             "DELETE FROM persona_projects WHERE persona_id = ?1 AND project_path = ?2",
@@ -138,7 +118,6 @@ impl Database {
         Ok(())
     }
 
-    /// 取绑定到某项目路径的人格：`auto_select` 为真者优先，其余按 `name` 升序。
     pub fn get_personas_for_project(&self, project_path: &str) -> Result<Vec<PersonaRecord>> {
         let mut stmt = self.conn.prepare(
             "SELECT p.id, p.name, p.title, p.emoji, p.description, p.system_prompt, p.temperature, p.response_style, p.model_provider, p.model_name, p.is_default, p.created_at, p.updated_at

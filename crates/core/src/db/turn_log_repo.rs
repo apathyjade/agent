@@ -1,8 +1,3 @@
-//! 会话回合日志（`session_turn_logs`）的读写。
-//!
-//! 条目以 JSON 整体存在 `entries_json`：写入发生在回合结束时，查询按需
-//! 反序列化，不做条目级查询。方法沿用 `impl Database` 的 `&self` 模式。
-
 use rusqlite::{params, OptionalExtension};
 
 use crate::db::models::{TurnLogEntry, TurnLogRecord, TurnLogSummary};
@@ -10,10 +5,6 @@ use crate::db::repository::Database;
 use crate::error::Result;
 
 impl Database {
-    /// 写入（或覆盖）一条回合日志。
-    ///
-    /// 同一 `turn_id` 重复写入是幂等的：正常流程中 `finish` 只会调用一次，
-    /// 这里用 `INSERT OR REPLACE` 兜住极端重试。
     pub fn insert_turn_log(&self, record: &TurnLogRecord) -> Result<()> {
         let entries_json = serde_json::to_string(&record.entries)?;
         self.conn.execute(
@@ -39,7 +30,6 @@ impl Database {
         Ok(())
     }
 
-    /// 列出某会话的回合摘要，按开始时间倒序（最新在前）。
     pub fn list_turn_logs(&self, session_id: &str) -> Result<Vec<TurnLogSummary>> {
         let mut stmt = self.conn.prepare(
             "SELECT turn_id, status, path, question, model_id, persona_name,
@@ -68,7 +58,6 @@ impl Database {
         Ok(out)
     }
 
-    /// 读取单个回合的完整日志；不存在时返回 `None`。
     pub fn get_turn_log(&self, turn_id: &str) -> Result<Option<TurnLogRecord>> {
         let record = self
             .conn

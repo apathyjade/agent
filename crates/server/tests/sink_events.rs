@@ -1,5 +1,3 @@
-//! 事件历史与多连接扇出的契约测试。
-
 use std::sync::{Arc, Mutex};
 
 use agent_core::events::EventSink;
@@ -7,7 +5,6 @@ use agent_protocol::jsonrpc::EventFrame;
 use agent_server::sink::{BroadcastWriter, LineWriter, ProtocolEventSink};
 use serde_json::json;
 
-/// 把写完的行收集到内存，便于断言。
 #[derive(Clone, Default)]
 struct MemoryWriter {
     lines: Arc<Mutex<Vec<String>>>,

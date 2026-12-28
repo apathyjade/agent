@@ -1,6 +1,3 @@
-// board-archive 的单元测试：挑选已完成任务、月份归属、归档改写。
-// 运行：node --test scripts/board-archive.test.mjs
-
 import test from 'node:test';
 import assert from 'node:assert/strict';
 

@@ -1,8 +1,5 @@
-//! 统一 harness 回合循环、段收尾与流式事件适配。
-
 use super::*;
 
-/// 一段执行的汇总结果，供段循环构造 [`SegmentSummary`]。
 pub(crate) struct SegmentOutcome {
     text: String,
     end: SegmentEnd,
@@ -11,7 +8,6 @@ pub(crate) struct SegmentOutcome {
     last_failure: Option<String>,
 }
 
-/// 合并流事件对应的段结束原因：`Failed` 为粘性，不会被后续 `TurnLimitReached` 覆盖。
 pub(crate) fn merge_stream_end(current: SegmentEnd, incoming: SegmentEnd) -> SegmentEnd {
     match incoming {
         SegmentEnd::Failed(_) => incoming,
@@ -80,7 +76,6 @@ mod turn_counter_tests {
     }
 }
 
-/// 用段结果与当前待办构造决策摘要。
 pub(crate) fn segment_summary(outcome: &SegmentOutcome, pending: Vec<String>) -> SegmentSummary {
     SegmentSummary {
         end: outcome.end.clone(),
@@ -92,7 +87,6 @@ pub(crate) fn segment_summary(outcome: &SegmentOutcome, pending: Vec<String>) ->
     }
 }
 
-/// 构造流启动失败时的段结果，使错误进入统一的 tracker 决策与终态路径。
 pub(crate) fn failed_outcome(error: &AppError) -> SegmentOutcome {
     SegmentOutcome {
         text: String::new(),
@@ -103,7 +97,6 @@ pub(crate) fn failed_outcome(error: &AppError) -> SegmentOutcome {
     }
 }
 
-/// 段内模型回合计数：一条模型回复（含同轮多个并行工具调用）只计 1 回合。
 #[derive(Debug, Default)]
 pub(crate) struct SegmentTurnCounter {
     turns: usize,
@@ -111,17 +104,14 @@ pub(crate) struct SegmentTurnCounter {
 }
 
 impl SegmentTurnCounter {
-    /// 文本增量属于当前回合；若上一回合已结束则开始新回合。
     fn on_content(&mut self) {
         self.begin_if_idle();
     }
 
-    /// 工具调用属于当前回合（同一回复里的多个调用不重复计回合）。
     fn on_tool_call(&mut self) {
         self.begin_if_idle();
     }
 
-    /// 工具结果返回意味着本轮助手回复结束，下一条文本/工具调用进入下一回合。
     fn on_tool_result(&mut self) {
         self.in_round = false;
     }
@@ -133,14 +123,11 @@ impl SegmentTurnCounter {
         }
     }
 
-    /// 可计费回合数：至少 1，避免无模型输出的异常段零计费。
     fn turns(&self) -> usize {
         self.turns.max(1)
     }
 }
 
-/// 消费一段流式事件：落库工具调用/结果并写日志；`app_handle` 为 `None` 时
-/// 不向前端推任何实时事件（非流式路径复用同一套持久化逻辑）。
 pub(crate) async fn consume_segment_stream(
     state: &AppState,
     app_handle: Option<&Ui>,
@@ -173,8 +160,6 @@ pub(crate) async fn consume_segment_stream(
             }
             StreamEvent::ToolCall(tool_call) => {
                 turn_counter.on_tool_call();
-                // 先把 assistant 的工具调用落库，保证顺序是
-                // assistant(call) → tool(result) → assistant(final)。
                 tool_starts.insert(
                     tool_call.id.clone(),
                     (
@@ -201,7 +186,6 @@ pub(crate) async fn consume_segment_stream(
             }
             StreamEvent::ToolResult(tool_result) => {
                 turn_counter.on_tool_result();
-                // 工具结果落库后才能进入会话历史。
                 persist_tool_result(state, &sess_id, &tool_result).await;
                 if tool_result.is_error {
                     failed_tools += 1;
@@ -260,7 +244,6 @@ pub(crate) async fn consume_segment_stream(
                         },
                         None,
                     );
-                    // 工具结果返回后模型会继续思考 —— 重新上报 thinking 阶段。
                     emit_phase(ui, &sess_id, "thinking");
                 }
             }
@@ -270,7 +253,6 @@ pub(crate) async fn consume_segment_stream(
                 end = merge_stream_end(end, SegmentEnd::Failed(message));
             }
             StreamEvent::TurnLimitReached => {
-                // 工具循环触达上限：按段结束处理，等待随后的 Done。
                 log::warn!("streaming segment reached max turns limit");
                 end = merge_stream_end(end, SegmentEnd::HitTurnLimit);
             }
@@ -281,7 +263,6 @@ pub(crate) async fn consume_segment_stream(
         }
     }
 
-    // 通道异常关闭且未收到 Done：不得当作成功收尾。
     if !saw_done {
         log::error!("streaming segment closed without Done event");
         if last_failure.is_none() {
@@ -293,7 +274,6 @@ pub(crate) async fn consume_segment_stream(
         );
     }
 
-    // 模型生成耗时（含多轮工具往返）与输出规模。
     let elapsed_ms = model_started.elapsed().as_millis() as u64;
     log_turn(
         state,
@@ -329,7 +309,6 @@ pub(crate) async fn consume_segment_stream(
     }
 }
 
-/// 下一段简报的模板类型。
 #[derive(Clone, Copy)]
 pub(crate) enum BriefingKind {
     Continuation,
@@ -337,7 +316,6 @@ pub(crate) enum BriefingKind {
     Retry,
 }
 
-/// 根据决策与当前进度生成下一段简报（续跑 / 收尾核对 / 瞬时错误重试模板）。
 pub(crate) fn next_briefing(
     turn: &PreparedTurn,
     budget: &HarnessBudget,
@@ -366,7 +344,6 @@ pub(crate) fn next_briefing(
     )
 }
 
-/// 把续跑简报追加到消息列表：有上一段输出时先补 assistant 文本，再追加 user 简报。
 pub(crate) fn append_briefing(messages: &mut Vec<Message>, last_text: &str, briefing: &str) {
     if !last_text.trim().is_empty() {
         messages.push(Message::assistant(last_text.to_string()));
@@ -374,16 +351,12 @@ pub(crate) fn append_briefing(messages: &mut Vec<Message>, last_text: &str, brie
     *messages = next_segment_messages(messages, briefing);
 }
 
-/// 统一回合执行核心：流式与非流式共用段循环与收尾决策。
-///
-/// `ui` 为 `Some` 时推送实时事件，为 `None` 时只返回最终回答。
 async fn run_harness(state: &AppState, ui: Option<&Ui>, turn: &PreparedTurn) -> Result<String> {
     let budget = harness_budget(state).await;
     let mut tracker = HarnessTracker::new(turn.user_content.clone(), budget);
     let started = std::time::Instant::now();
 
     if ui.is_some() {
-        // 记录完整提示词：模型调用的完整输入（messages）。
         log_turn(
             state,
             Some(&turn.turn_id),
@@ -465,7 +438,6 @@ async fn run_harness(state: &AppState, ui: Option<&Ui>, turn: &PreparedTurn) -> 
             HarnessDecision::Finish { text, completed } => {
                 let (final_text, tail) = compose_finish_content(&outcome.text, &text, completed);
                 if let Some(app_handle) = ui {
-                    // 流式已输出本段正文；未完成收尾只补发提示，避免重复正文。
                     if !tail.is_empty() {
                         emit_content(app_handle, &turn.session.id, tail);
                     }
@@ -489,7 +461,6 @@ async fn run_harness(state: &AppState, ui: Option<&Ui>, turn: &PreparedTurn) -> 
     }
 }
 
-/// 统一回合执行器的流式路径：按段循环运行工具循环并推送实时事件。
 pub(crate) async fn execute_harness_streaming(
     state: &AppState,
     app_handle: &Ui,
@@ -498,7 +469,6 @@ pub(crate) async fn execute_harness_streaming(
     run_harness(state, Some(app_handle), turn).await
 }
 
-/// 统一回合执行器的非流式路径：复用同一核心但不推实时事件。
 pub(crate) async fn execute_harness_non_streaming(
     state: &AppState,
     turn: &PreparedTurn,
@@ -506,10 +476,6 @@ pub(crate) async fn execute_harness_non_streaming(
     run_harness(state, None, turn).await
 }
 
-/// 合并本段正文与收尾提示，返回（最终内容，需额外补发给流的尾部）。
-///
-/// 未完成收尾保留模型最后一段输出，只把提示追加在末尾；流式路径正文已发过，
-/// 尾部只返回提示部分，避免整段重复。正常完成时收尾文本就是最终回答。
 pub(crate) fn compose_finish_content(
     segment_text: &str,
     finish_text: &str,
@@ -536,10 +502,6 @@ pub(crate) fn compose_finish_content(
     (final_text, finish_text.to_string())
 }
 
-/// 根据工具是否失败，计算上报给前端的工具调用状态。
-///
-/// 状态值与前端 `ChatArea.tsx` 的渲染分支一一对应：
-/// `completed` 显示绿色对勾，`failed` 显示红色叉号。
 pub(crate) fn tool_status(is_error: bool) -> &'static str {
     if is_error {
         "failed"
@@ -548,9 +510,6 @@ pub(crate) fn tool_status(is_error: bool) -> &'static str {
     }
 }
 
-///
-/// 先于工具结果落库，历史顺序才能保持
-/// `assistant(call)` → `tool(result)` → `assistant(final)`。
 pub(crate) async fn persist_tool_call(
     state: &AppState,
     session_id: &str,
@@ -588,10 +547,6 @@ pub(crate) async fn persist_tool_call(
     }
 }
 
-/// 把一条工具结果写入消息表。
-///
-/// 写入失败不中断流式响应，但必须留下日志：静默丢弃会让工具输出从会话
-/// 历史里消失，模型下一轮就看不到自己刚查到的内容。
 pub(crate) async fn persist_tool_result(
     state: &AppState,
     session_id: &str,
@@ -618,7 +573,6 @@ pub(crate) async fn persist_tool_result(
     }
 }
 
-/// 发送一个只携带阶段名的空 chunk（文本与工具调用字段都为空）。
 pub(crate) fn emit_phase(app_handle: &Ui, session_id: &str, phase: &str) {
     app_handle.emit(
         "stream_chunk",
@@ -632,7 +586,6 @@ pub(crate) fn emit_phase(app_handle: &Ui, session_id: &str, phase: &str) {
     );
 }
 
-/// 发送一个增量文本 chunk，不改变当前阶段。
 pub(crate) fn emit_content(app_handle: &Ui, session_id: &str, text: String) {
     app_handle.emit(
         "stream_chunk",
@@ -646,7 +599,6 @@ pub(crate) fn emit_content(app_handle: &Ui, session_id: &str, text: String) {
     );
 }
 
-/// 发送一次工具调用状态变化，`phase` 为 `None` 时保持前端当前阶段。
 pub(crate) fn emit_tool_status(
     app_handle: &Ui,
     session_id: &str,
@@ -665,7 +617,6 @@ pub(crate) fn emit_tool_status(
     );
 }
 
-/// 发送结束 chunk；`phase` 取 `completed` 或 `failed`。
 pub(crate) fn emit_done(app_handle: &Ui, session_id: &str, content: String, phase: &str) {
     app_handle.emit(
         "stream_chunk",
@@ -679,9 +630,6 @@ pub(crate) fn emit_done(app_handle: &Ui, session_id: &str, content: String, phas
     );
 }
 
-// ── 零散共享辅助 ──────────────────────────────────────────────────────────
-
-/// 从人设解析结果中取出人设本体；未命中时返回 `None`。
 pub(crate) fn persona_info(resolution: &PersonaResolution) -> Option<&PersonaInfo> {
     match resolution {
         PersonaResolution::Manual(persona)
@@ -691,7 +639,6 @@ pub(crate) fn persona_info(resolution: &PersonaResolution) -> Option<&PersonaInf
     }
 }
 
-/// 人设提示词块：`你的当前角色：<emoji> <title>` 加人设正文。
 pub(crate) fn persona_block(resolution: &PersonaResolution) -> Option<String> {
     persona_info(resolution).map(|persona| {
         format!(
@@ -701,14 +648,12 @@ pub(crate) fn persona_block(resolution: &PersonaResolution) -> Option<String> {
     })
 }
 
-/// 人设自带的模型名；空串视为未指定。
 pub(crate) fn persona_model_name(resolution: &PersonaResolution) -> Option<String> {
     persona_info(resolution)
         .map(|persona| persona.model_name.trim().to_string())
         .filter(|model| !model.is_empty())
 }
 
-/// 通过 `execution_log` 事件把一条执行日志推给前端。
 pub(crate) fn emit_execution_log(app_handle: &Ui, level: &str, step: &str, message: String) {
     let entry = ExecutionLogEntry::new(level, step, message);
     app_handle.emit("execution_log", entry);

@@ -5,8 +5,6 @@ import { ManagerPageLayout } from '../common/ManagerPageLayout';
 import { listTools, toggleTool, resetTools } from '../../api/config';
 import type { ToolInfo } from '../../types';
 
-// ── 分类配置 ──
-
 const CATEGORY_ORDER = ['file', 'exec', 'net', 'time', 'mcp', 'other'];
 
 const CATEGORY_LABELS: Record<string, string> = {
@@ -21,8 +19,6 @@ const CATEGORY_LABELS: Record<string, string> = {
 function normalizeCategory(category: string): string {
   return CATEGORY_ORDER.includes(category) ? category : 'other';
 }
-
-// ── 徽标 ──
 
 interface BadgeConfig {
   label: string;
@@ -57,8 +53,6 @@ function getBadges(tool: ToolInfo): BadgeConfig[] {
   }
   return badges;
 }
-
-// ── 主页面 ──
 
 export function ToolManagerPage() {
   const { addToast, setCurrentView } = useStore();
@@ -171,7 +165,6 @@ export function ToolManagerPage() {
       }
     >
       <div className="max-w-3xl mx-auto space-y-4">
-        {/* 外部工具入口：扩展工具通过 MCP 服务器接入，添加后自动出现在"外部"分组 */}
         <div className="flex items-center justify-between gap-3 p-3 bg-purple-50 dark:bg-purple-900/20 border border-purple-100 dark:border-purple-800 rounded-lg">
           <div className="text-xs text-gray-600 dark:text-gray-300">
             需要更多工具？通过 MCP 服务器添加外部工具，添加后会自动出现在&quot;外部&quot;分组。
@@ -184,7 +177,6 @@ export function ToolManagerPage() {
           </button>
         </div>
 
-        {/* 错误状态 */}
         {error && (
           <div className="flex items-center gap-2 p-3 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg text-sm text-red-600 dark:text-red-400">
             <AlertTriangle size={15} />
@@ -192,7 +184,6 @@ export function ToolManagerPage() {
           </div>
         )}
 
-        {/* 加载状态 */}
         {loading && (
           <div className="flex items-center justify-center gap-2 p-8 text-sm text-gray-400 dark:text-gray-500">
             <Loader2 size={16} className="animate-spin" />
@@ -200,7 +191,6 @@ export function ToolManagerPage() {
           </div>
         )}
 
-        {/* 空状态 */}
         {!loading && !error && groups.length === 0 && (
           <div className="p-8 text-center text-gray-400 dark:text-gray-500">
             <Wrench size={32} className="mx-auto mb-2 opacity-50" />
@@ -208,7 +198,6 @@ export function ToolManagerPage() {
           </div>
         )}
 
-        {/* 分类分组 */}
         {!loading &&
           groups.map((group) => (
             <div key={group.category} className="space-y-2">

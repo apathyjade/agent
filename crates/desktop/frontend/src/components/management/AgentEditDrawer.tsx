@@ -1,14 +1,5 @@
 import { useEffect, useState } from 'react';
-import {
-  Button,
-  Drawer,
-  Input,
-  InputNumber,
-  Segmented,
-  Select,
-  Switch,
-  message,
-} from 'antd';
+import { Button, Drawer, Input, InputNumber, Segmented, Select, Switch, message } from 'antd';
 import { parseAgent, renderAgent, saveAgent } from '../../api/agents';
 import type {
   AgentDetail,
@@ -108,7 +99,6 @@ function normalizeFields(fields: AgentFields): AgentFields {
   };
 }
 
-/** 校验表单；返回错误文案，通过时返回 null。 */
 function validateForm(id: string, fields: AgentFields): string | null {
   const trimmedId = id.trim();
   if (trimmedId === '') return 'ID 不能为空';
@@ -129,7 +119,6 @@ function validateForm(id: string, fields: AgentFields): string | null {
   return null;
 }
 
-/** Agent 编辑抽屉：表单与 Markdown 源码双模式，支持内置定义复制覆盖。 */
 export function AgentEditDrawer({ open, mode, detail, onClose, onSaved }: AgentEditDrawerProps) {
   const [view, setView] = useState<View>('form');
   const [source, setSource] = useState<Source>('project');
@@ -184,9 +173,7 @@ export function AgentEditDrawer({ open, mode, detail, onClose, onSaved }: AgentE
         next[key] = value;
       }
       const empty =
-        next.provider === '' &&
-        next.model === '' &&
-        (next.variant === null || next.variant === '');
+        next.provider === '' && next.model === '' && (next.variant === null || next.variant === '');
       return { ...prev, model: empty ? null : next };
     });
   };
@@ -194,9 +181,7 @@ export function AgentEditDrawer({ open, mode, detail, onClose, onSaved }: AgentE
   const updatePermission = (index: number, patch: Partial<AgentPermissionRule>) => {
     setFields((prev) => ({
       ...prev,
-      permissions: prev.permissions.map((rule, i) =>
-        i === index ? { ...rule, ...patch } : rule,
-      ),
+      permissions: prev.permissions.map((rule, i) => (i === index ? { ...rule, ...patch } : rule)),
     }));
   };
 
@@ -238,7 +223,6 @@ export function AgentEditDrawer({ open, mode, detail, onClose, onSaved }: AgentE
   const handleSave = async () => {
     const trimmedId = id.trim();
     if (validateForm(id, fields) !== null) {
-      // 源码模式下说明与模型以原文为准，只校验 ID。
       if (view === 'form') {
         message.error(validateForm(id, fields) ?? '');
         return;
@@ -342,14 +326,7 @@ export function AgentEditDrawer({ open, mode, detail, onClose, onSaved }: AgentE
   );
 
   return (
-    <Drawer
-      open={open}
-      onClose={onClose}
-      size={720}
-      destroyOnHidden
-      title={title}
-      footer={footer}
-    >
+    <Drawer open={open} onClose={onClose} size={720} destroyOnHidden title={title} footer={footer}>
       <div className="flex flex-col gap-4">
         <div className="flex items-center justify-between">
           <Segmented
@@ -564,18 +541,14 @@ export function AgentEditDrawer({ open, mode, detail, onClose, onSaved }: AgentE
                     placeholder="action（如 edit）"
                     value={rule.action}
                     disabled={readOnly}
-                    onChange={(event) =>
-                      updatePermission(index, { action: event.target.value })
-                    }
+                    onChange={(event) => updatePermission(index, { action: event.target.value })}
                   />
                   <Input
                     aria-label="agent-permission-resource"
                     placeholder="resource（如 *）"
                     value={rule.resource}
                     disabled={readOnly}
-                    onChange={(event) =>
-                      updatePermission(index, { resource: event.target.value })
-                    }
+                    onChange={(event) => updatePermission(index, { resource: event.target.value })}
                   />
                   <Select
                     aria-label="agent-permission-effect"

@@ -4,7 +4,6 @@ import { useStore } from '../../store';
 import { subscribeShellProcessChanged } from '../../store/shellProcessSlice';
 import type { ShellProcessInfo } from '../../api/shellProcess';
 
-/** 会话后台进程入口：只显示本会话运行中的 shell 进程，展开可手动关闭。 */
 export function SessionShellProcessBar() {
   const processes = useStore((s) => s.processes);
   const loadProcesses = useStore((s) => s.loadProcesses);
@@ -33,7 +32,6 @@ export function SessionShellProcessBar() {
     };
   }, [loadProcesses]);
 
-  // 进程归属会话：只保留本会话、运行中的条目，按启动时间排序。
   const running: ShellProcessInfo[] = processes
     .filter((p) => p.session_id === currentSessionId && p.status.state === 'running')
     .sort((a, b) => a.started_at_ms - b.started_at_ms);
@@ -78,20 +76,14 @@ export function SessionShellProcessBar() {
               >
                 {p.command}
               </span>
-              <span className="flex-shrink-0 text-[10px] text-gray-400">
-                {p.pid ?? '-'}
-              </span>
+              <span className="flex-shrink-0 text-[10px] text-gray-400">{p.pid ?? '-'}</span>
               <button
                 type="button"
                 disabled={pendingId === p.id}
                 onClick={() => void handleKill(p.id)}
                 className="flex-shrink-0 rounded px-1.5 py-0.5 text-[10px] text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/30 disabled:opacity-50 transition-colors"
               >
-                {pendingId === p.id ? (
-                  <Loader2 size={10} className="animate-spin" />
-                ) : (
-                  '关闭'
-                )}
+                {pendingId === p.id ? <Loader2 size={10} className="animate-spin" /> : '关闭'}
               </button>
             </li>
           ))}

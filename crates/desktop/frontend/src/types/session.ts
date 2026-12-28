@@ -1,4 +1,3 @@
-/** 回合日志阶段。 */
 export type TurnLogStage =
   | 'question'
   | 'understand'
@@ -70,14 +69,12 @@ export interface LlmTraceEvent {
   trace: LlmTraceSummary;
 }
 
-/** 实时推送的 session_log 事件负载（detail 为空）。 */
 export interface SessionLogEvent {
   session_id: string;
   turn_id: string;
   entry: TurnLogEntry;
 }
 
-/** 回合结束时推送的 session_log_done 事件负载。 */
 export interface SessionLogDoneEvent {
   session_id: string;
   turn_id: string;

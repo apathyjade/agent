@@ -105,10 +105,20 @@ describe('sessionSlice 会话日志', () => {
       },
     });
     const trace: LlmTraceSummary = {
-      id: 'trace-1', turn_id: 'turn-1', session_id: 'session-1', seq: 2,
-      stage: 'execute', round: 1, model_id: 'm', started_at: '2026-01-01T00:00:00Z',
-      elapsed_ms: 20, request_tokens: 4, response_tokens: 8,
-      is_truncated: false, is_error: false, error: null,
+      id: 'trace-1',
+      turn_id: 'turn-1',
+      session_id: 'session-1',
+      seq: 2,
+      stage: 'execute',
+      round: 1,
+      model_id: 'm',
+      started_at: '2026-01-01T00:00:00Z',
+      elapsed_ms: 20,
+      request_tokens: 4,
+      response_tokens: 8,
+      is_truncated: false,
+      is_error: false,
+      error: null,
     };
     const event: LlmTraceEvent = { session_id: 'session-1', turn_id: 'turn-1', trace };
 

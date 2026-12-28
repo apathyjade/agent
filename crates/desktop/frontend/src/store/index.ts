@@ -1,4 +1,4 @@
-﻿import { create } from 'zustand';
+import { create } from 'zustand';
 import type { StreamChunk, Message, PersonaInfo, SessionSummary, TaskMode } from '../types';
 import * as api from '../api/tauri';
 import { applyStreamChunk } from './streamChunk';
@@ -21,7 +21,6 @@ import { type ProjectSlice, createProjectSlice } from './projectSlice';
 
 export type { Toast } from './uiSlice';
 
-// Cross-slice method for streaming (spans messages + UI state)
 export interface StreamSlice {
   sendMessageStream: (
     content: string,
@@ -53,7 +52,6 @@ export type AppState = UISlice &
     setActivePersona: (info: PersonaInfo | null) => void;
     pendingProjectId: string | null;
     setPendingProjectId: (id: string | null) => void;
-    /** 欢迎页（无会话）选中的任务模式，建会话时生效。 */
     pendingTaskMode: TaskMode;
     setPendingTaskMode: (mode: TaskMode) => void;
   };
@@ -105,12 +103,7 @@ export const useStore = create<AppState>()((set, get, store) => ({
     set({ pendingTaskMode: mode });
   },
 
-  // sendMessageStream spans both conversation and UI state
-  sendMessageStream: async (
-    content: string,
-    toolsEnabled?: boolean,
-    activePersonaId?: string,
-  ) => {
+  sendMessageStream: async (content: string, toolsEnabled?: boolean, activePersonaId?: string) => {
     const { currentSession } = get();
     if (!currentSession) return;
     const sendSessionId = currentSession.id;
@@ -145,8 +138,6 @@ export const useStore = create<AppState>()((set, get, store) => ({
         turnId,
       );
 
-      // 回合结束：实时区收起，事件侧（session_log_done）负责刷新历史列表。
-      // 已切到别的会话时不得改写当前会话的回合状态。
       if (get().currentSession?.id === sendSessionId) {
         set({ activeTurnId: null, liveTurnLog: null });
       }

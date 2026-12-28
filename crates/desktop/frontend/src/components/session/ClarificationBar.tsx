@@ -10,9 +10,6 @@ interface QuestionAnswer {
   freeform: string;
 }
 
-/**
- * 非模态澄清面板。请求按到达顺序排队，用户可继续使用聊天区其它功能。
- */
 export function ClarificationBar() {
   const queue = useStore((state) => state.clarificationQueue);
   const submitting = useStore((state) => state.clarificationSubmitting);
@@ -26,7 +23,6 @@ export function ClarificationBar() {
   }>({ requestId: null, answers: {} });
   const currentSessionId = useStore((state) => state.currentSession?.id);
 
-  // 刷新或切换会话后重放该会话尚未回答的澄清请求，避免面板消失后回合永久挂起。
   useEffect(() => {
     if (!currentSessionId) {
       return;
@@ -38,9 +34,7 @@ export function ClarificationBar() {
           mergeRequests(items);
         }
       })
-      .catch(() => {
-        // 重放失败不阻塞其它功能；事件通道仍可接收后续请求。
-      });
+      .catch(() => {});
     return () => {
       disposed = true;
     };

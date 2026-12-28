@@ -1,24 +1,11 @@
-//! 角色产出的固定 metadata schema 与上游上下文渲染。
-//!
-//! 约定：
-//! - 角色回答末尾以 ` ```metadata ` 围栏块返回符合 `output_schema` 的 JSON；
-//! - [`build_metadata`] 把它包装成 `{schema_version, role, <根字段>: payload}`；
-//! - 模型没有按约定返回时根字段为 `null`，只记 warn，不中断任务。
-
 use serde_json::{json, Value};
 
 use crate::agents_catalog::profile::AgentProfile;
 
-/// metadata 的格式版本；字段语义变化时必须递增。
 pub const METADATA_SCHEMA_VERSION: &str = "1";
 
-/// metadata 围栏块的语言标记。
 const METADATA_FENCE_LANG: &str = "metadata";
 
-/// 从角色的 `output_schema` 推导根字段名。
-///
-/// 例：`files_changed[{path,kind,summary}]` → `files_changed`；没有任何结构
-/// 时回落到 `output`。
 pub fn schema_root(profile: &AgentProfile) -> &str {
     let schema = profile.output_schema;
     let end = schema
@@ -34,7 +21,6 @@ pub fn schema_root(profile: &AgentProfile) -> &str {
     }
 }
 
-/// 角色系统提示的产出约定：要求模型以围栏块返回 metadata。
 pub fn metadata_instruction(profile: &AgentProfile) -> String {
     format!(
         "## 输出元数据\n\
@@ -50,7 +36,6 @@ pub fn metadata_instruction(profile: &AgentProfile) -> String {
     )
 }
 
-/// 判断一行是否是 metadata 围栏块的起始行（支持 ```metadata 与 ```json metadata）。
 fn is_metadata_fence(line: &str) -> bool {
     line.trim()
         .strip_prefix("```")
@@ -64,14 +49,10 @@ fn is_metadata_fence(line: &str) -> bool {
         .unwrap_or(false)
 }
 
-/// 判断一行是否是围栏块的结束行。
 fn is_closing_fence(line: &str) -> bool {
     line.trim() == "```"
 }
 
-/// 从回答中截出 metadata 围栏块，返回「去掉块的正文 + 解析后的 payload」。
-///
-/// 多个围栏块时只取第一个 metadata 块；解析失败按「没有 metadata」处理。
 pub fn split_metadata(content: &str) -> (String, Option<Value>) {
     let mut kept: Vec<&str> = Vec::new();
     let mut payload: Option<Value> = None;
@@ -103,7 +84,6 @@ pub fn split_metadata(content: &str) -> (String, Option<Value>) {
         kept.push(line);
     }
 
-    // 未闭合的围栏块不当作 metadata，保留原文，避免吞掉正常内容。
     if in_block {
         if let Some(fence) = fence_line {
             kept.push(fence);
@@ -115,10 +95,6 @@ pub fn split_metadata(content: &str) -> (String, Option<Value>) {
     (content.trim_end().to_string(), payload)
 }
 
-/// 把角色产出包装成固定 schema 的 metadata。
-///
-/// 缺失或无法解析的 payload 记为 `null` 并记 warn，保证下游始终能读到
-/// `schema_version` 与 `role`。
 pub fn build_metadata(profile: &AgentProfile, payload: Option<Value>) -> Value {
     if payload.is_none() {
         log::warn!(
@@ -128,7 +104,6 @@ pub fn build_metadata(profile: &AgentProfile, payload: Option<Value>) -> Value {
     }
     let root = schema_root(profile);
 
-    // 约定是 `{"<root>": ...}`；模型偶尔直接给根值，这里容错地按原样收下。
     let payload = payload.map(|value| match value {
         Value::Object(mut object) => object.remove(root).unwrap_or(Value::Object(object)),
         other => other,
@@ -141,9 +116,6 @@ pub fn build_metadata(profile: &AgentProfile, payload: Option<Value>) -> Value {
     Value::Object(object)
 }
 
-/// 渲染上游上下文：结构化 metadata 的 JSON + 可选文本摘要。
-///
-/// 两者都为空时返回 `None`，调用方据此避免注入空段落。
 pub fn context_prompt(context: Option<&Value>, summary: Option<&str>) -> Option<String> {
     let summary = summary.map(str::trim).filter(|text| !text.is_empty());
     let mut parts: Vec<String> = Vec::new();
@@ -237,7 +209,6 @@ mod tests {
 
     #[test]
     fn build_metadata_keeps_a_direct_payload() {
-        // 模型没按围栏约定包根字段时，按原样收下而不是丢掉。
         let metadata = build_metadata(&EXPLORER, Some(json!([{"path": "lib.rs"}])));
 
         assert_eq!(metadata["findings"][0]["path"], "lib.rs");

@@ -117,9 +117,7 @@ describe('ClarificationBar', () => {
   });
 
   it('multi question records several options', async () => {
-    render(
-      <ClarificationBar />,
-    );
+    render(<ClarificationBar />);
     await emit(
       request({
         questions: [
@@ -173,17 +171,13 @@ describe('ClarificationBar', () => {
       id: 'clarification-1',
       outcome: {
         kind: 'answered',
-        answers: [
-          { question_id: 'question-1', selected: ['方案一'], freeform: '需要兼容旧版' },
-        ],
+        answers: [{ question_id: 'question-1', selected: ['方案一'], freeform: '需要兼容旧版' }],
       },
     });
   });
 
   it('disables submit until every question is answered', async () => {
-    render(
-      <ClarificationBar />,
-    );
+    render(<ClarificationBar />);
     await emit(
       request({
         questions: [
@@ -300,11 +294,9 @@ describe('ClarificationBar', () => {
       session_id: 'sess-1',
     });
 
-    // 同一请求的事件晚到，不应重复入队。
     await emit(request({ id: 'clarification-1', session_id: 'sess-1' }));
     expect(screen.queryByText(/还有 \d+ 个问题等待回答/)).toBeNull();
 
-    // 不同 id 的事件正常入队。
     await emit(request({ id: 'clarification-2', title: '第二个请求', session_id: 'sess-1' }));
     expect(screen.getByText('还有 1 个问题等待回答')).toBeTruthy();
   });
@@ -348,7 +340,6 @@ describe('ClarificationBar', () => {
     await userEvent.click(screen.getByTestId('clarification-skip'));
 
     expect(await screen.findByTestId('clarification-error')).toBeTruthy();
-    // 请求仍保留在队列中，按钮可再次点击。
     expect(screen.getByTestId('clarification-bar')).toBeTruthy();
     expect(screen.getByTestId('clarification-skip').hasAttribute('disabled')).toBe(false);
 

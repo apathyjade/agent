@@ -1,13 +1,8 @@
-//! agent 定义文件的 id 校验与落盘辅助。
-
 use std::path::{Path, PathBuf};
 
-/// 单个 id 允许的最大长度（字符数）。
 const MAX_ID_CHARS: usize = 200;
-/// Windows 与通配符语义下不允许出现在路径段里的字符。
 const ILLEGAL_CHARS: &[char] = &['\\', ':', '*', '?', '"', '<', '>', '|'];
 
-/// 校验 id：相对路径、以 `/` 分段、不含越界或非法字符。
 pub fn validate_id(id: &str) -> Result<(), String> {
     if id.is_empty() {
         return Err("agent id must not be empty".to_string());
@@ -44,7 +39,6 @@ pub fn validate_id(id: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// 计算 id 在根目录下的 Markdown 文件路径，并确认仍在根目录之内。
 pub fn agent_file_path(root: &Path, id: &str) -> Result<PathBuf, String> {
     validate_id(id)?;
     let mut path = root.to_path_buf();
@@ -62,14 +56,12 @@ pub fn agent_file_path(root: &Path, id: &str) -> Result<PathBuf, String> {
     Ok(path)
 }
 
-/// 读取 agent 文件原文；不存在或读取失败都返回错误。
 pub fn read_agent_file(root: &Path, id: &str) -> Result<String, String> {
     let path = agent_file_path(root, id)?;
     std::fs::read_to_string(&path)
         .map_err(|error| format!("cannot read agent file `{}`: {error}", path.display()))
 }
 
-/// 原子写入 agent 文件：同目录临时文件 + rename，失败时清理临时文件。
 pub fn write_agent_file(root: &Path, id: &str, raw: &str) -> Result<PathBuf, String> {
     let path = agent_file_path(root, id)?;
     if let Some(parent) = path.parent() {
@@ -96,7 +88,6 @@ pub fn write_agent_file(root: &Path, id: &str, raw: &str) -> Result<PathBuf, Str
     }
 
     if let Err(first_error) = std::fs::rename(&temp, &path) {
-        // Windows 下 rename 不能直接覆盖已存在的目标：先删再试一次。
         if path.exists() {
             if let Err(remove_error) = std::fs::remove_file(&path) {
                 let _ = std::fs::remove_file(&temp);
@@ -123,7 +114,6 @@ pub fn write_agent_file(root: &Path, id: &str, raw: &str) -> Result<PathBuf, Str
     Ok(path)
 }
 
-/// 删除 agent 文件；文件本来不存在返回 `Ok(false)`。
 pub fn delete_agent_file(root: &Path, id: &str) -> Result<bool, String> {
     let path = agent_file_path(root, id)?;
     match std::fs::remove_file(&path) {

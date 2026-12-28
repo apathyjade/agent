@@ -1,12 +1,9 @@
-//! 项目概况提示词组装与分节解析。
-
 use std::collections::BTreeMap;
 
 use super::facts::Facts;
 use super::fingerprint::sha256_hex;
 use super::store::SECTION_NAMES;
 
-/// 按固定 `## <section>` 标题切分；未知标题忽略，缺失节补空串。
 pub fn parse_sections(markdown: &str) -> BTreeMap<String, String> {
     let mut sections: BTreeMap<String, String> = SECTION_NAMES
         .iter()
@@ -45,7 +42,6 @@ fn facts_json(facts: &Facts) -> String {
     serde_json::to_string_pretty(facts).unwrap_or_default()
 }
 
-/// 首次生成 user prompt：L1 事实 JSON + 关键文档摘录。
 pub fn build_initial_user_prompt(facts: &Facts, docs_excerpt: &str) -> String {
     format!(
         "# 项目事实（L1）\n```json\n{}\n```\n\n# 关键文档摘录\n{}\n",
@@ -54,7 +50,6 @@ pub fn build_initial_user_prompt(facts: &Facts, docs_excerpt: &str) -> String {
     )
 }
 
-/// 增量修订 user prompt：新 L1 事实 + 旧 L2 分节 + 变更信号 + 文档摘录。
 pub fn build_update_user_prompt(
     facts: &Facts,
     old_sections: &BTreeMap<String, String>,
@@ -73,7 +68,6 @@ pub fn build_update_user_prompt(
     )
 }
 
-/// 输入摘要：facts JSON + docs_excerpt 的 sha256（写 inputs_digest）。
 pub fn inputs_digest(facts: &Facts, docs_excerpt: &str) -> String {
     let input = format!("{}\n{}", facts_json(facts), docs_excerpt);
     sha256_hex(input.as_bytes())

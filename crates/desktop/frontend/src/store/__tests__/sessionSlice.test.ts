@@ -24,7 +24,6 @@ function testStore() {
   const sendMessageStream = vi.fn().mockResolvedValue(undefined);
   const store = create<SessionSlice>((...args) => ({
     ...createSessionSlice(...(args as Parameters<typeof createSessionSlice>)),
-    // 流式发送由另一个 slice 提供，这里注入替身以便断言「消息是否发送」。
     ...({
       sendMessageStream,
       setLoading: vi.fn(),
@@ -136,8 +135,7 @@ describe('sessionSlice clarify prompt', () => {
 
   it('旧会话迟到的任务状态不覆盖新会话', async () => {
     let resolveATask:
-      | ((value: Awaited<ReturnType<typeof api.getSessionTaskState>>) => void)
-      | undefined;
+      ((value: Awaited<ReturnType<typeof api.getSessionTaskState>>) => void) | undefined;
     const makeSession = (id: string): Session => ({
       id,
       title: id,

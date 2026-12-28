@@ -139,7 +139,6 @@ export function WorkflowManagerPage() {
           </div>
         ))}
 
-        {/* Execution history */}
         {workflowRuns.length > 0 && (
           <div className="mt-4">
             <h4 className="text-xs font-medium text-gray-500 dark:text-gray-400 mb-2 flex items-center gap-1">
@@ -200,7 +199,6 @@ export function WorkflowManagerPage() {
           </div>
         )}
 
-        {/* Variables & Secrets */}
         <div className="mt-4">
           <h4 className="text-xs font-medium text-gray-500 dark:text-gray-400 mb-2">工作流变量</h4>
           <div className="space-y-1 mb-3">
@@ -246,7 +244,6 @@ export function WorkflowManagerPage() {
           <AddSecretForm onAdd={(k, v) => setWorkflowSecret(k, v)} />
         </div>
 
-        {/* AI Generate Dialog */}
         {generateDialogOpen && (
           <div className="fixed inset-0 bg-black/40 backdrop-blur-sm flex items-center justify-center z-50">
             <div className="bg-white dark:bg-gray-800 rounded-2xl w-[520px] shadow-2xl animate-in fade-in zoom-in-95 duration-200">

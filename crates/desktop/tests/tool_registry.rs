@@ -1,5 +1,3 @@
-//! 注册表策略层测试：目录元数据、别名归一、勾选语义与调用结果形态。
-
 #![allow(clippy::disallowed_methods)]
 
 use agent_engine::tools::convert::{into_dynamic, ToolEntry};
@@ -11,11 +9,9 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::json;
 
-/// 返回纯文本的工具参数（空对象）。
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
 struct TextArgs {}
 
-/// 返回纯文本结果的工具，用于验证 `execute()` 不做强制 JSON 解析。
 #[derive(Debug, Clone)]
 struct TextTool;
 
@@ -49,7 +45,6 @@ impl Tool for TextTool {
     }
 }
 
-/// 返回 JSON 文本的工具，用于验证 `execute()` 会解析 JSON。
 #[derive(Debug, Clone)]
 struct JsonTool;
 
@@ -116,7 +111,6 @@ fn test_active_keeps_all_enabled_tools_regardless_of_selection() {
         registry.active(None).len(),
         "空白名单也不应移出工具"
     );
-    // 内置工具 = rig_tools 提供的条目 + 本项目注册的 shell/shell_output/shell_kill/fetch/now/toolchain_status/project_overview/remember。
     let expected = agent_engine::tools::rig_tools::tool_entries().len() + 8;
     assert_eq!(
         registry.active(None).len(),
@@ -166,7 +160,6 @@ fn test_builtin_enabled_follows_config_but_mcp_not() {
     );
 }
 
-/// 构造一个指定注册名的动态工具，用来模拟 MCP 工具。
 fn named_text_tool(name: &str) -> ToolEntry {
     ToolEntry::from_dynamic(rig::tool::DynamicTool::new(
         rig::message::ToolName::new(name).expect("合法工具名"),

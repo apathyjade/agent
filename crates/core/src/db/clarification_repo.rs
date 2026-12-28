@@ -1,8 +1,3 @@
-//! 跨消息澄清会话的持久化。
-//!
-//! 一次澄清会话对应「一条待补齐的用户消息 + 最多 N 轮问答」。回合层只负责
-//! 判定该问还是该停，这里只做存取：追加问答、记录轮次、结束会话。
-
 use chrono::Utc;
 use rusqlite::{params, OptionalExtension};
 use uuid::Uuid;
@@ -10,14 +5,10 @@ use uuid::Uuid;
 use crate::db::repository::Database;
 use crate::error::Result;
 
-/// 澄清会话当前所处的阶段。
 pub const PHASE_CLARIFYING: &str = "clarifying";
-/// 用户补齐了信息，已产出执行计划。
 pub const PHASE_RESOLVED: &str = "resolved";
-/// 用户切换话题或放弃，旧会话作废。
 pub const PHASE_CANCELLED: &str = "cancelled";
 
-/// 一条跨消息澄清会话。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClarificationSession {
     pub id: String,
@@ -34,7 +25,6 @@ pub struct ClarificationSession {
     pub updated_at: String,
 }
 
-/// 新建澄清会话的入参。
 pub struct NewClarification<'a> {
     pub session_id: &'a str,
     pub turn_id: &'a str,
@@ -44,7 +34,6 @@ pub struct NewClarification<'a> {
 }
 
 impl Database {
-    /// 开启一条澄清会话，轮次从 0 开始。
     pub fn create_clarification(&self, new: NewClarification<'_>) -> Result<ClarificationSession> {
         let now = Utc::now().to_rfc3339();
         let session = ClarificationSession {
@@ -84,7 +73,6 @@ impl Database {
         Ok(session)
     }
 
-    /// 按 id 读取澄清会话。
     pub fn get_clarification(&self, id: &str) -> Result<Option<ClarificationSession>> {
         let session = self
             .conn
@@ -99,7 +87,6 @@ impl Database {
         Ok(session)
     }
 
-    /// 取会话最近一条仍在澄清中的记录。
     pub fn latest_pending_clarification(
         &self,
         session_id: &str,
@@ -119,9 +106,6 @@ impl Database {
         Ok(session)
     }
 
-    /// 追加一轮问答：`round` 加一，`answers_json` 末尾补一条。
-    ///
-    /// `answer` 为 `None` 表示问题刚发出、用户还没回答（例如失败重试）。
     pub fn push_clarification_round(
         &self,
         id: &str,
@@ -158,10 +142,6 @@ impl Database {
         Ok(session)
     }
 
-    /// 把用户对最后一个问题的回答补进 `answers_json`。
-    ///
-    /// 最后一个问题由 [`Self::push_clarification_round`] 以空回答写入，这里只填
-    /// 答，不新增轮次。
     pub fn record_clarification_answer(&self, id: &str, answer: &str) -> Result<()> {
         let Some(mut session) = self.get_clarification(id)? else {
             return Err(crate::error::AppError::NotFound(format!(
@@ -187,7 +167,6 @@ impl Database {
         Ok(())
     }
 
-    /// 结束澄清会话：写入最终阶段，必要时附带解析结果 JSON。
     pub fn finish_clarification(
         &self,
         id: &str,
@@ -203,7 +182,6 @@ impl Database {
         Ok(())
     }
 
-    /// 把超过 `older_than_hours` 仍未完成的澄清会话标记为过期，返回条数。
     pub fn cancel_stale_clarifications(&self, older_than_hours: u32) -> Result<usize> {
         let cutoff = Utc::now() - chrono::Duration::hours(i64::from(older_than_hours));
         let cutoff = cutoff.to_rfc3339();
@@ -308,7 +286,6 @@ mod tests {
             .create_clarification(new_session("s4", "新"))
             .expect("create fresh");
 
-        // 手工把一条改成 48 小时前，另一条保持当前时间。
         db.conn
             .execute(
                 "UPDATE clarification_sessions SET updated_at = ?2 WHERE id = ?1",

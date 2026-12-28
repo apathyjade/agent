@@ -1,6 +1,3 @@
-//! 项目概况快照存储：按 `<data_dir>/project-overviews/<root hash>.json`
-//! 分文件，内部再按分支分区，写入采用临时文件 + rename 原子替换。
-
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -9,7 +6,6 @@ use serde::{Deserialize, Serialize};
 
 use super::fingerprint::{self, sha256_hex, Fingerprints};
 
-/// 固定的 5 个语义分节名。
 pub const SECTION_NAMES: [&str; 5] = [
     "overview",
     "structure",
@@ -18,21 +14,15 @@ pub const SECTION_NAMES: [&str; 5] = [
     "docs",
 ];
 
-/// 单个分支的概况快照。
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct OverviewProfile {
-    /// 快照结构版本，固定 1。
     pub schema_version: u32,
-    /// 生成时间（RFC3339）。
     pub generated_at: String,
-    /// `initial` | `refresh` | `promoted`。
     pub trigger: String,
     pub generated_from_branch: Option<String>,
     pub generated_from_commit: Option<String>,
     pub fingerprints: Fingerprints,
-    /// L1 事实与文档摘录的输入摘要。
     pub inputs_digest: String,
-    /// 5 个固定节。
     pub sections: BTreeMap<String, String>,
     #[serde(default)]
     pub stale_marked: bool,
@@ -46,23 +36,19 @@ pub struct OverviewProfile {
     pub failed_attempts: u32,
 }
 
-/// 一个工作区根的按分支快照集合。
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct BranchProfiles {
     pub schema_version: u32,
     pub root: String,
-    /// key 为分支名或 `"*"`。
     pub branches: BTreeMap<String, OverviewProfile>,
 }
 
-/// 项目概况快照存储。
 #[derive(Debug, Clone)]
 pub struct OverviewStore {
     base_dir: PathBuf,
 }
 
 impl OverviewStore {
-    /// 根目录为 `<data_dir>/project-overviews`；按需创建。
     pub fn new(data_dir: &Path) -> Self {
         Self {
             base_dir: data_dir.join("project-overviews"),
@@ -75,7 +61,6 @@ impl OverviewStore {
         self.base_dir.join(format!("{hash}.json"))
     }
 
-    /// 读取某个工作区根的全部分支快照；文件不存在返回空集合。
     pub fn load(&self, root: &Path) -> Result<BranchProfiles, AppError> {
         let path = self.file_path(root);
         if !path.exists() {
@@ -86,7 +71,6 @@ impl OverviewStore {
             .map_err(|e| AppError::Workspace(format!("Corrupted overview store: {e}")))
     }
 
-    /// 原子写入整份分支快照集合。
     pub fn save(&self, root: &Path, profiles: &BranchProfiles) -> Result<(), AppError> {
         std::fs::create_dir_all(&self.base_dir)?;
         let path = self.file_path(root);
@@ -103,13 +87,11 @@ impl OverviewStore {
         Ok(())
     }
 
-    /// 读取某个分支的快照。
     pub fn get(&self, root: &Path, branch: &str) -> Result<Option<OverviewProfile>, AppError> {
         let profiles = self.load(root)?;
         Ok(profiles.branches.get(branch).cloned())
     }
 
-    /// 读-改-写整份文件（由调用方串行化）。
     pub fn put(
         &self,
         root: &Path,
@@ -125,8 +107,6 @@ impl OverviewStore {
         self.save(root, &profiles)
     }
 
-    /// 合并成功后调用：会话快照指纹与当前树一致时把 `from_branch` 提升为
-    /// `to_branch` 并删除源条目；不一致或不存在时把目标标 stale 并写入变更信号。
     pub fn on_merge(
         &self,
         root: &Path,
@@ -162,7 +142,6 @@ impl OverviewStore {
     }
 }
 
-/// 规范化 root 为绝对、正斜杠、无尾部斜杠的路径字符串。
 fn normalize_root(root: &Path) -> String {
     let abs = if root.is_absolute() {
         root.to_path_buf()

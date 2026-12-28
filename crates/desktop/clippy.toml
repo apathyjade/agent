@@ -1,4 +1,3 @@
-# Disallow unwrap/expect in production code
 disallowed-methods = [
   { path = "std::option::Option::unwrap", reason = "use ? or proper error handling" },
   { path = "std::result::Result::unwrap", reason = "use ? or proper error handling" },

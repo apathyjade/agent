@@ -36,7 +36,6 @@ describe('InstallProgressBar', () => {
     });
     expect(screen.getByText('node 完成')).toBeTruthy();
 
-    // 进度对象再次变化（例如尾部日志更新），不应重置已完成定时器
     act(() => {
       useStore.setState({ installProgress: progress(1.0, '完成，清理中') });
     });

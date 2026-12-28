@@ -1,17 +1,9 @@
-//! Ruby 版本源。
-//!
-//! Ruby 没有便于解析的下载版本 JSON API，因此使用一份人工维护的稳定版本
-//! 列表，下载地址来自 ruby-lang.org。
-//!
-//! 后续改进：可以解析 https://www.ruby-lang.org/en/downloads/releases/ 。
-
 use async_trait::async_trait;
 
 use crate::toolchain::registry::{RuntimeVersion, VersionSource};
 use crate::toolchain::RuntimeType;
 use agent_core::error::Result;
 
-/// Ruby 版本源：返回人工维护的稳定版本列表。
 pub struct RubyVersionSource;
 
 #[async_trait]
@@ -26,7 +18,6 @@ impl VersionSource for RubyVersionSource {
 }
 
 impl RubyVersionSource {
-    /// 返回已知的稳定 Ruby 版本列表，源码包来自 ruby-lang.org。
     fn curated_versions() -> Vec<RuntimeVersion> {
         let known_versions = [
             ("3.4.2", "3.4"),

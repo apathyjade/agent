@@ -1,7 +1,17 @@
 import { useState, memo, useCallback } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { User, Sparkles, Wrench, ChevronDown, ChevronRight, Copy, Check, Loader2, XCircle } from 'lucide-react';
+import {
+  User,
+  Sparkles,
+  Wrench,
+  ChevronDown,
+  ChevronRight,
+  Copy,
+  Check,
+  Loader2,
+  XCircle,
+} from 'lucide-react';
 import { CodeBlock } from '../common/CodeBlock';
 import type { Message } from '../../types';
 
@@ -147,7 +157,6 @@ export interface ToolCallCardProps {
   createdAt?: string;
 }
 
-/** 工具调用卡片：折叠展示摘要，展开查看参数与结果。 */
 export function ToolCallCard({
   name,
   args = '',
@@ -177,9 +186,7 @@ export function ToolCallCard({
       await navigator.clipboard.writeText(prettyResult);
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
-    } catch {
-      /* 剪贴板不可用时忽略 */
-    }
+    } catch {}
   }, [prettyResult]);
 
   return (
@@ -265,8 +272,7 @@ const ToolMessage = memo(function ToolMessage({ message }: MessageBubbleProps) {
   const toolName = parsed?.name || message.tool_name || message.tool_call_id || 'tool_call';
   const resultContent = parsed?.result ?? message.content;
   const status =
-    parsed?.status ??
-    (/^Tool execution error:/.test(resultContent) ? 'failed' : 'completed');
+    parsed?.status ?? (/^Tool execution error:/.test(resultContent) ? 'failed' : 'completed');
 
   return (
     <ToolCallCard

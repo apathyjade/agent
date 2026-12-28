@@ -1,4 +1,4 @@
-﻿import React from 'react';
+import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App';
 import { ErrorBoundary } from './components/common/ErrorBoundary';
@@ -6,9 +6,7 @@ import { ErrorBoundary } from './components/common/ErrorBoundary';
 const logError = (msg: string) => {
   try {
     localStorage.setItem('agent_error', new Date().toISOString() + ': ' + msg);
-  } catch {
-    // localStorage 不可用（隐私模式/配额满）时忽略，错误日志不是关键路径
-  }
+  } catch {}
 };
 
 window.onerror = (msg, url, line, col, err) => {

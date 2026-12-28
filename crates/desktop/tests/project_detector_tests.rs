@@ -1,5 +1,3 @@
-// ── Project Detector Tests ──
-
 #![allow(clippy::disallowed_methods)]
 
 use agent_runtime::project_env::ProjectDetector;

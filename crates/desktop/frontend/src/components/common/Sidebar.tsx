@@ -19,21 +19,15 @@ export function Sidebar() {
   const projects = useStore((s) => s.projects);
   const fetchProjects = useStore((s) => s.fetchProjects);
 
-  // ── Local state ──
-
-  // Session editing
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingTitle, setEditingTitle] = useState('');
 
-  // Archive filter
   const [showArchived, setShowArchived] = useState(false);
 
-  // 删除归档会话前的风险预检
   const [deleteTargetId, setDeleteTargetId] = useState<string | null>(null);
   const [deleteRisk, setDeleteRisk] = useState<SessionDeleteRisk | null>(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
 
-  // ── Session risk-aware delete ──
   const handleOpenDelete = async (id: string) => {
     let risk: SessionDeleteRisk | null = null;
     try {
@@ -55,13 +49,10 @@ export function Sidebar() {
     setDeleteRisk(null);
   };
 
-  // ── Load projects ──
-  // Load projects on mount
   useEffect(() => {
     (async () => {
       try {
         const list = await fetchProjects();
-        // Auto-activate the most recent project
         if (list.length > 0) {
           const sorted = [...list].sort(
             (a, b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime(),
@@ -81,13 +72,10 @@ export function Sidebar() {
             store.setPendingProjectId(latest.id);
           }
         }
-      } catch {
-        // Backend command not yet available
-      }
+      } catch {}
     })();
   }, [fetchProjects]);
 
-  // ── Session grouping ──
   const filteredSessions = sessions.filter(
     (s) => s.kind !== 'subagent' && (showArchived ? s.archived : !s.archived),
   );
@@ -100,14 +88,12 @@ export function Sidebar() {
     }
     sessionsByProject.get(pid)!.push(sess);
   }
-  // Sort sessions within each project: most recent first
   for (const [, sessList] of sessionsByProject) {
     sessList.sort((a, b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime());
   }
 
   const projectMap = new Map(projects.map((p) => [p.id, p]));
 
-  // Active project first, then rest sorted by last updated (most recent first)
   const projectIds = [...projects]
     .sort((a, b) => {
       if (a.id === activeProjectId) return -1;
@@ -118,8 +104,6 @@ export function Sidebar() {
 
   const hasSessionsWithoutProject =
     sessionsByProject.has(null) && sessionsByProject.get(null)!.length > 0;
-
-  // ── Handlers ──
 
   const handleStartEdit = (sess: { id: string; title: string }) => {
     setEditingId(sess.id);
@@ -141,7 +125,6 @@ export function Sidebar() {
       if (!selected) return;
       const folderPath = selected as string;
 
-      // Check if a project with this path already exists
       const existing = projects.find((p) => p.path === folderPath);
       if (existing) {
         setActiveProjectId(existing.id);
@@ -167,21 +150,16 @@ export function Sidebar() {
       useStore.getState().setPendingProjectId(project.id);
       useStore.getState().setCurrentView('chat');
       useStore.getState().newChat();
-    } catch {
-      // Not running in Tauri
-    }
+    } catch {}
   };
 
   const handleCreateSession = async (projectId?: string) => {
     if (projectId) setActiveProjectId(projectId);
-    // Set pending project so WelcomePage can create session under it
     useStore.getState().setPendingProjectId(projectId ?? null);
-    // Navigate to welcome page
     useStore.getState().setCurrentView('chat');
     useStore.getState().newChat();
   };
 
-  // Helper: get most recent session for a project (or null)
   const getMostRecentSession = useCallback(
     (projectId: string): Session | undefined => {
       return sessions
@@ -191,15 +169,14 @@ export function Sidebar() {
     [sessions],
   );
 
-  const handleDeleteProject = async (projectId: string) => {    try {
+  const handleDeleteProject = async (projectId: string) => {
+    try {
       await mgmt.deleteProject(projectId);
       await fetchProjects();
     } catch (err) {
       console.error('Failed to delete project:', err);
     }
   };
-
-  // ── Render helpers ──
 
   const renderSessionItem = (sess: Session) => (
     <div
@@ -251,8 +228,7 @@ export function Sidebar() {
             }
             onConfirm={() => handleConfirmDelete(sess.id)}
             okText={
-              deleteRisk &&
-              (deleteRisk.dirty_files.length > 0 || deleteRisk.unmerged_commits > 0)
+              deleteRisk && (deleteRisk.dirty_files.length > 0 || deleteRisk.unmerged_commits > 0)
                 ? '仍要放弃'
                 : '确认删除'
             }
@@ -290,7 +266,6 @@ export function Sidebar() {
 
     return (
       <div key={project.id} className="mb-2">
-        {/* Project header — actions via right-click dropdown menu */}
         <Dropdown
           menu={{
             items: [
@@ -329,7 +304,6 @@ export function Sidebar() {
           </div>
         </Dropdown>
 
-        {/* Sessions nested under project */}
         <div className="sessions">{projectSessions.map(renderSessionItem)}</div>
       </div>
     );
@@ -352,7 +326,6 @@ export function Sidebar() {
       <Col className="h-full bg-white dark:bg-gray-800/70 border-r border-purple-100/50 dark:border-purple-900/30 transition-colors backdrop-blur-sm">
         <Col.Item $scale={1}>
           <div className="overflow-y-auto h-full px-2 flex flex-col">
-            {/* Filter toggle */}
             <div className="flex items-center gap-1 px-3 py-2">
               <button
                 onClick={() => setShowArchived(false)}
@@ -376,7 +349,6 @@ export function Sidebar() {
               </button>
             </div>
 
-            {/* Empty state */}
             {!hasAnyContent && (
               <div className="flex flex-col items-center justify-center py-12 px-4 text-center">
                 <Kanban size={32} className="text-gray-300 dark:text-gray-600 mb-3" />
@@ -385,19 +357,16 @@ export function Sidebar() {
               </div>
             )}
 
-            {/* Active project at top */}
             {activeProjectId && projectMap.has(activeProjectId) && (
               <div key={activeProjectId} className="mb-2 animate-project-active">
                 {renderProject(projectMap.get(activeProjectId)!)}
               </div>
             )}
 
-            {/* Spacer to push inactive projects to bottom */}
             {projectIds.filter((pid) => pid !== activeProjectId).length > 0 && (
               <div className="flex-1 min-h-[8px]" />
             )}
 
-            {/* All other projects at bottom (collapsed) */}
             {projectIds
               .filter((pid) => pid !== activeProjectId)
               .map((pid) => {
@@ -405,7 +374,6 @@ export function Sidebar() {
                 return renderProject(p);
               })}
 
-            {/* Uncategorized sessions */}
             {hasSessionsWithoutProject && (
               <div className="mb-1">
                 <div className="flex items-center gap-2 px-3 py-2 rounded-lg">
@@ -420,7 +388,6 @@ export function Sidebar() {
           </div>
         </Col.Item>
 
-        {/* Bottom bar */}
         <Col.Item $fixed>
           <div className="p-3 border-t border-purple-100/50 dark:border-purple-900/30 space-y-2">
             <button

@@ -1,13 +1,3 @@
-//! 会话 IPC 命令：会话 CRUD、消息收发与「回合」装配。
-//!
-//! 这里是整个应用最核心的对外接口。两个发送入口共用
-//! [`prepare_turn`] 完成路由、模型解析与提示词组装，再按
-//! 直接走 fast 执行路径——流式与非流式的区别
-//! 只在于是否把中间过程 emit 给前端。
-//!
-//! 边界：本模块负责「一个回合」的编排，具体推理在 `agent::fast_loop` 与
-//! `agent::orchestrator`；本模块不实现工具、不直接调用 LLM provider。
-
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -48,10 +38,8 @@ pub use lifecycle::{
 };
 pub use turn::{cancel_session, send_message, send_message_stream};
 
-/// 回合执行路径标签：持久化与协议字段兼容值，勿改为其他字面量。
 pub(crate) const TURN_PATH_FAST: &str = "fast";
 
-/// 解析持久化的工具调用 JSON（`[{id, name, arguments}]` 或 Rig 的 ToolCall 形态）。
 fn parse_tool_calls(raw: Option<&str>) -> Vec<rig::message::ToolCall> {
     let Some(raw) = raw else {
         return Vec::new();
@@ -59,12 +47,6 @@ fn parse_tool_calls(raw: Option<&str>) -> Vec<rig::message::ToolCall> {
     serde_json::from_str::<Vec<rig::message::ToolCall>>(raw).unwrap_or_default()
 }
 
-/// 把数据库消息还原成 Rig 的对话消息。
-///
-/// - assistant 行还原 `AssistantContent::ToolCall`；
-/// - tool 行用真实工具名还原 `Message::tool_result`；
-/// - 没有对应 assistant 调用的 tool 行直接跳过（旧数据可能残留孤立行）；
-/// - user / system 原样还原。
 fn history_messages(messages: &[DbMessage]) -> Vec<Message> {
     use rig::message::{AssistantContent, AssistantMessage, CallId, ToolName};
     use std::collections::HashSet;
@@ -91,7 +73,6 @@ fn history_messages(messages: &[DbMessage]) -> Vec<Message> {
                 let Some(call_id) = message.tool_call_id.clone() else {
                     continue;
                 };
-                // 孤立的工具结果无法对应任何调用，喂给模型只会报错。
                 if !pending_calls.remove(&call_id) {
                     continue;
                 }
@@ -115,17 +96,11 @@ fn history_messages(messages: &[DbMessage]) -> Vec<Message> {
     out
 }
 
-/// 把一轮 transcript 展开成待落库的消息行。
-///
-/// 只遍历 **content 变体**：`Assistant` 行写文本 + `tool_calls`；`User` 里的
-/// `ToolResult` 写 `role="tool"` 行；本轮 prompt / 重问反馈跳过。
 #[allow(dead_code)]
 fn transcript_rows(session_id: &str, messages: &[Message]) -> Vec<DbMessage> {
     use rig::message::{AssistantContent, UserContent};
 
     let mut rows: Vec<DbMessage> = Vec::new();
-    // 同一轮的多行几乎同时创建；给每行加一点微秒偏移，保证
-    // `ORDER BY created_at` 还原出 transcript 的顺序。
     let base = Utc::now();
 
     for message in messages {
@@ -192,7 +167,6 @@ fn transcript_rows(session_id: &str, messages: &[Message]) -> Vec<DbMessage> {
     rows
 }
 
-/// 把 transcript 行按顺序写入数据库；单行失败只记日志，不中断整轮。
 #[allow(dead_code)]
 async fn persist_transcript_rows(state: &AppState, rows: &[DbMessage]) {
     let db = state.db.lock().await;
@@ -208,11 +182,7 @@ async fn persist_transcript_rows(state: &AppState, rows: &[DbMessage]) {
     }
 }
 
-/// 结束一个长时间无活动的回合（异常退出残留），避免会话永久卡在 busy。
-///
-/// 返回被结束的回合 id；没有可清理的回合时返回 `None`。
 pub(crate) async fn settle_stale_turn(state: &AppState, session_id: &str) -> Option<String> {
-    /// 超过这个空闲时长就视为残留；正常执行中的回合会不断产生日志。
     const MAX_IDLE: std::time::Duration = std::time::Duration::from_secs(15 * 60);
 
     let turn_id = state
@@ -234,7 +204,6 @@ pub(crate) async fn settle_stale_turn(state: &AppState, session_id: &str) -> Opt
     Some(turn_id)
 }
 
-/// 组装一条用户消息行；拆解与发送入口共用同一构造，避免字段漂移。
 pub(crate) fn user_row(session_id: &str, content: &str) -> DbMessage {
     DbMessage {
         id: Uuid::new_v4().to_string(),
@@ -249,7 +218,6 @@ pub(crate) fn user_row(session_id: &str, content: &str) -> DbMessage {
     }
 }
 
-/// 组装一条最终的 assistant 行（transcript 为空时的兜底）。
 pub(crate) fn assistant_row(session_id: &str, content: String) -> DbMessage {
     DbMessage {
         id: Uuid::new_v4().to_string(),
@@ -264,14 +232,8 @@ pub(crate) fn assistant_row(session_id: &str, content: String) -> DbMessage {
     }
 }
 
-/// 写入提示词的记忆条数（与 fast 路径保持一致）。
 const MEMORY_PROMPT_LIMIT: i64 = 5;
 
-/// 新建会话。
-///
-/// 会话必须绑定项目，并从项目当前分支与 HEAD 建立独立 worktree 与会话分支
-/// `ai/<id>`。`persona_id` 为 `None` 时表示不绑定人设。返回值是
-/// **落库后重新读取**的行。
 pub async fn create_session(
     state: &AppState,
     title: String,
@@ -284,7 +246,6 @@ pub async fn create_session(
     let project_id = project_id
         .ok_or_else(|| AppError::InvalidInput("session must bind a project".to_string()))?;
 
-    // 先读项目路径，再在锁外完成 Git 准备，避免长时间占用数据库锁。
     let project_path = {
         let db = state.db.lock().await;
         let project = db
@@ -344,7 +305,6 @@ pub async fn create_session(
     {
         let db = state.db.lock().await;
         if let Err(error) = db.create_session(&sess) {
-            // 落库失败：尽力回滚 worktree 与分支，不覆盖原始错误。
             drop(db);
             if let Err(cleanup) = git.remove_worktree(&worktree_path) {
                 log::warn!("failed to remove worktree after create failure: {cleanup}");
@@ -360,15 +320,10 @@ pub async fn create_session(
     Ok(stored)
 }
 
-/// 子代理会话只在父会话内查看，不出现在任何主列表。
 fn is_subagent(session: &DbSession) -> bool {
     session.kind == "subagent"
 }
 
-/// 列出会话，默认不含已归档；子代理子会话永远不返回。
-///
-/// - `include_archived`：`Some(true)` 时连同归档会话一起返回，`None`/`false` 只返回未归档。
-/// - `project_id`：`Some(id)` 时只返回该项目下的会话，`None` 表示不按项目过滤。
 pub async fn list_sessions(
     state: &AppState,
     include_archived: Option<bool>,
@@ -388,7 +343,6 @@ pub async fn list_sessions(
     }
 }
 
-/// 子会话列表项：会话字段平铺，附加该子会话当前是否有后台任务在跑。
 #[derive(Debug, Clone, Serialize)]
 pub struct ChildSessionInfo {
     #[serde(flatten)]
@@ -396,9 +350,6 @@ pub struct ChildSessionInfo {
     pub running: bool,
 }
 
-/// 列出某个父会话的全部子会话（按创建时间升序），并标注运行状态。
-///
-/// 父会话不存在或没有子会话时返回空数组，不报错。
 pub async fn list_child_sessions(
     state: &AppState,
     parent_session_id: String,
@@ -416,13 +367,11 @@ pub async fn list_child_sessions(
         .collect())
 }
 
-/// 修改会话标题（会同时把 `title_source` 标记为手动）。
 pub async fn update_session_title(state: &AppState, id: String, title: String) -> Result<()> {
     let db = state.db.lock().await;
     db.update_session_title(&id, &title)
 }
 
-/// 修改会话使用的模型 id。
 pub async fn update_session_model(
     state: &AppState,
     id: String,
@@ -433,7 +382,6 @@ pub async fn update_session_model(
     db.update_session_model(&id, &provider, &model_id)
 }
 
-/// 覆盖会话的系统提示词。传空串表示回到内置默认提示词。
 pub async fn update_session_system_prompt(
     state: &AppState,
     id: String,
@@ -443,18 +391,11 @@ pub async fn update_session_system_prompt(
     db.update_session_system_prompt(&id, &system_prompt)
 }
 
-/// 覆盖会话的 JSON 配置（当前用于 `enabled_tools` 勾选免确认列表）。
-///
-/// `config` 是序列化后的 JSON 字符串，后端不校验结构，读取方按需解析。
 pub async fn update_session_config(state: &AppState, id: String, config: String) -> Result<()> {
     let db = state.db.lock().await;
     db.update_session_config(&id, &config)
 }
 
-/// 修改会话任务模式；只接受 `auto` / `todo` / `dag`。
-///
-/// 手动选择优先于模型自选：写入后下一回合直接按该模式锁定工具与提示片段，
-/// 进行中的回合不受影响。
 pub async fn update_session_task_mode(state: &AppState, id: String, mode: String) -> Result<()> {
     let normalized = mode.trim();
     if TaskMode::parse(normalized).is_none() {
@@ -466,10 +407,6 @@ pub async fn update_session_task_mode(state: &AppState, id: String, mode: String
     db.update_session_task_mode(&id, normalized)
 }
 
-/// 读取会话当前任务状态；没有记录返回 `None`。
-///
-/// 载荷是工具写入的 JSON 字符串，前端自行解析；这里不做结构校验，
-/// 以免旧版本写入的载荷因 schema 演进读不出来。
 pub async fn get_session_task_state(
     state: &AppState,
     session_id: String,
@@ -478,19 +415,16 @@ pub async fn get_session_task_state(
     db.load_session_task_state(&session_id)
 }
 
-/// 清空会话内的全部消息，保留会话本身。
 pub async fn clear_session(state: &AppState, session_id: String) -> Result<()> {
     let db = state.db.lock().await;
     db.clear_messages(&session_id)
 }
 
-/// 按时间顺序读取会话的全部消息，供聊天窗口回填历史。
 pub async fn get_messages(state: &AppState, session_id: String) -> Result<Vec<DbMessage>> {
     let db = state.db.lock().await;
     db.get_messages(&session_id)
 }
 
-/// 列出某会话的历史回合摘要（按开始时间倒序，最新在前）。
 pub async fn get_session_turn_logs(
     state: &AppState,
     session_id: String,
@@ -499,7 +433,6 @@ pub async fn get_session_turn_logs(
     db.list_turn_logs(&session_id)
 }
 
-/// 读取单个回合的完整日志；不存在时返回 `None`。
 pub async fn get_session_turn_log(
     state: &AppState,
     turn_id: String,
@@ -508,7 +441,6 @@ pub async fn get_session_turn_log(
     db.get_turn_log(&turn_id)
 }
 
-/// 列出某回合的全部 LLM 调用摘要，按调用序号升序。
 pub async fn get_session_llm_traces(
     state: &AppState,
     turn_id: String,
@@ -517,7 +449,6 @@ pub async fn get_session_llm_traces(
     db.list_llm_traces(&turn_id)
 }
 
-/// 读取单次 LLM 调用的完整原文；不存在时返回 `None`。
 pub async fn get_session_llm_trace(
     state: &AppState,
     id: String,
@@ -526,9 +457,6 @@ pub async fn get_session_llm_trace(
     db.get_llm_trace(&id)
 }
 
-/// 覆盖保存「上一次请求上下文」的调试快照（key 为 `request_ctx:<session_id>`）。
-///
-/// 仅用于排查提示词问题，不参与推理。
 pub async fn save_request_context(
     state: &AppState,
     session_id: String,
@@ -538,15 +466,11 @@ pub async fn save_request_context(
     db.set_setting(&format!("request_ctx:{}", session_id), &messages_json)
 }
 
-/// 读取调试用的请求上下文快照；从未保存过时返回 `None`。
 pub async fn get_request_context(state: &AppState, session_id: String) -> Result<Option<String>> {
     let db = state.db.lock().await;
     db.get_setting(&format!("request_ctx:{}", session_id))
 }
 
-/// 异步触发回合后的生命周期钩子：自动标题与自动摘要。
-///
-/// 两者都是尽力而为：失败只丢弃结果，不影响已经返回给用户的回复。
 fn spawn_lifecycle_hooks(state: &AppState, session_id: &str, model_id: &str) {
     let lifecycle = state.lifecycle.clone();
     let sid = session_id.to_string();
@@ -690,7 +614,6 @@ mod tests {
             intersect_ceiling(ceiling, &allowed),
             Some(vec!["read".to_string()])
         );
-        // 没有既有上限时，角色集合本身成为上限。
         assert_eq!(
             intersect_ceiling(None, &allowed),
             Some(vec!["Read".to_string(), "write".to_string()])
@@ -728,7 +651,6 @@ mod tests {
         );
     }
 
-    /// 子代理测试用 agent 定义；id 固定 `reviewer`。
     fn reviewer_def(
         model: Option<agent_engine::agents_catalog::agent_def::ModelSpec>,
         steps: Option<usize>,
@@ -919,7 +841,6 @@ mod tests {
         );
         assert_eq!(append_skill_appendix("只有提示", None), "只有提示");
     }
-    // ── task 6：transcript 落库与历史还原 ────────────────────────────────
 
     fn tool_call(id: &str, name: &str, args: serde_json::Value) -> rig::message::ToolCall {
         use rig::message::{ToolCall, ToolFunction, ToolName};
@@ -1053,7 +974,6 @@ mod tests {
         assert!(fast_reasoning_scaffold(&catalog, &"a".repeat(FAST_SCAFFOLD_MIN_CHARS)).is_some());
     }
 
-    /// 待办解析：从会话任务状态载荷中取出 pending/in_progress 项。
     #[tokio::test]
     async fn pending_todos_reads_unfinished_items_from_session_task_state() {
         use crate::state::{AppState, Paths};
@@ -1108,7 +1028,6 @@ mod tests {
         (dir, state)
     }
 
-    /// 在 `repo_dir` 下建一个已初始化 Git 的项目，返回其 id（供 create_session 绑定）。
     async fn git_project_id(state: &AppState, repo_dir: &std::path::Path) -> String {
         std::fs::create_dir_all(repo_dir).expect("repo dir");
         let run = |args: &[&str]| {
@@ -1141,7 +1060,6 @@ mod tests {
         .id
     }
 
-    /// 构造最简回合输入，仅覆盖任务工具注入所需字段。
     fn task_test_turn(state: &AppState, task_mode: &str) -> PreparedTurn {
         let mut session = test_session();
         session.task_mode = task_mode.to_string();
@@ -1158,7 +1076,6 @@ mod tests {
         }
     }
 
-    /// 只记录保存调用的任务存储。
     #[derive(Default)]
     struct RecordingTaskStore {
         saves: std::sync::Mutex<Vec<(String, TaskMode, String)>>,
@@ -1180,7 +1097,6 @@ mod tests {
         }
     }
 
-    /// 不应被调用的 DAG 执行器替身。
     struct NeverDagRunner;
 
     #[async_trait::async_trait]
@@ -1233,7 +1149,6 @@ mod tests {
         );
     }
 
-    /// 规划回合注入 `ask_user` 时，子代理会话仍不暴露任何任务工具。
     #[tokio::test]
     async fn task_tool_entries_subagent_has_no_ask_user() {
         let (_dir, state) = task_test_state();
@@ -1297,7 +1212,6 @@ mod tests {
         ));
         let runner: Arc<dyn agent_engine::tools::task_executor::TaskExecutor> =
             Arc::new(NeverDagRunner);
-        // todo 不注入执行器：本测试只验证两工具共享模式锁。
         let broker = Arc::new(agent_engine::clarify::ClarificationBroker::new(Arc::new(
             agent_core::events::RecordingSink::default(),
         )));
@@ -1341,7 +1255,6 @@ mod tests {
         );
     }
 
-    /// 任务 3：工作区根优先取会话 worktree，目录缺失时回退项目路径。
     #[tokio::test]
     async fn workspaces_follow_session_worktree() {
         let (dir, state) = task_test_state();

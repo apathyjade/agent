@@ -2,8 +2,6 @@
   "version": "2.0.0",
   "tasks": [
     {
-      // Background Vite dev server used by the Tauri debug configs.
-      // Ends when Vite prints "ready in ...", so the debugger can start.
       "label": "ui: dev",
       "type": "shell",
       "command": "npm",
@@ -76,7 +74,6 @@
       "problemMatcher": ["$rustc"]
     },
     {
-      // Full Tauri dev loop (start Vite + build + run) without a debugger.
       "label": "tauri: dev",
       "type": "shell",
       "command": "cargo",

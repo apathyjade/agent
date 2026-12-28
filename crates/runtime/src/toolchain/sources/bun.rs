@@ -1,8 +1,3 @@
-//! Bun 版本源。
-//!
-//! 通过 GitHub Releases API 获取可用的 Bun 版本。Bun 没有 LTS 概念，
-//! 所有稳定版本都视为 Active。
-
 use async_trait::async_trait;
 use serde::Deserialize;
 
@@ -13,7 +8,6 @@ use crate::toolchain::version::sort_versions_desc;
 use crate::toolchain::RuntimeType;
 use agent_core::error::Result;
 
-/// GitHub release 条目。
 #[derive(Debug, Deserialize)]
 struct GitHubRelease {
     tag_name: String,
@@ -22,7 +16,6 @@ struct GitHubRelease {
     published_at: Option<String>,
 }
 
-/// Bun 版本源：从 GitHub Releases 拉取稳定版本。
 pub struct BunVersionSource;
 
 #[async_trait]
@@ -53,7 +46,6 @@ impl VersionSource for BunVersionSource {
             .filter(|r| !r.prerelease)
             .map(|r| {
                 let tag = r.tag_name.clone();
-                // 标签形如 "bun-v1.2.0"，需要去掉 "bun-v" 前缀
                 let version = tag
                     .strip_prefix("bun-v")
                     .or_else(|| tag.strip_prefix('v'))
@@ -78,10 +70,8 @@ impl VersionSource for BunVersionSource {
             })
             .collect();
 
-        // 排序：新版本在前（逐段数值比较）
         sort_versions_desc(&mut versions);
 
-        // API 没有返回任何版本时使用内置回退列表
         if versions.is_empty() {
             return Ok(Self::fallback_versions(ext, asset_name));
         }

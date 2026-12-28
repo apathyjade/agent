@@ -22,7 +22,6 @@ function statusLabel(status: TimelineSubagentItem['status']): string {
   }
 }
 
-/** 主消息流内的子代理状态条：只展示一行执行状态，点击进入子页面查看完整链路。 */
 export function SubagentCard({
   item,
   onOpen,

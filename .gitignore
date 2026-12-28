@@ -1,47 +1,33 @@
-﻿# Rust
-# 任意层级的 target/ 都忽略（历史上 crates/desktop/target 曾残留 79GB 产物）
 target/
 
-# Node
-# 前端目录名历史上有过 src-ui / ui 等变体，用通配避免重命名时漏改
 **/node_modules
 **/dist
 
-# IDE
 .idea
 *.swp
 *.swo
-# Obsidian 本地配置（看板等插件设置，不入库）
 .obsidian/
-# Shared VS Code configs (debug + workspace settings) are tracked
 .vscode/*
 !.vscode/extensions.json
 !.vscode/launch.json
 !.vscode/settings.json
 !.vscode/tasks.json
 
-# OS
 .DS_Store
 Thumbs.db
 
-# Agent tools & temp
 .omo/
 .opencode/
 .superpowers/
 openspec/
 **/capture_errors.mjs
-# 仅忽略前端截图产物；crates/desktop/icons/ 的应用图标必须保持跟踪
 crates/desktop/frontend/*.png
 
-# Lint / format cache
 **/.eslintcache
 
-# Test artifacts
 **/test-results/
 **/playwright-report/
 
-# Log files
 *.log
 log/
-# Playwright CLI
 .playwright-cli/

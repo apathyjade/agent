@@ -1,6 +1,5 @@
 import type { Message, Session, SessionSummary } from '../../types';
 
-/** 子代理卡片状态；`running` 表示子会话仍有后台任务。 */
 export type SubagentStatus = 'calling' | 'running' | 'completed' | 'failed' | 'stopped';
 
 export interface TimelineMessageItem {
@@ -24,7 +23,6 @@ export interface TimelineSubagentItem {
   id: string;
   callId?: string;
   agent: string;
-  /** 一句话目标；优先取 brief.goal，其次 prompt 首行。 */
   goal: string;
   prompt: string;
   status: SubagentStatus;
@@ -43,18 +41,13 @@ export interface TimelineSummaryItem {
 }
 
 export type TimelineItem =
-  | TimelineMessageItem
-  | TimelineToolItem
-  | TimelineSubagentItem
-  | TimelineSummaryItem;
+  TimelineMessageItem | TimelineToolItem | TimelineSubagentItem | TimelineSummaryItem;
 
-/** 工具组内某工具名的调用次数。 */
 export interface ToolCount {
   name: string;
   count: number;
 }
 
-/** 连续工具调用合并后的展示项。 */
 export interface TimelineToolGroupItem {
   kind: 'tool-group';
   id: string;
@@ -70,7 +63,6 @@ export type TurnActivityItem =
   | TimelineSubagentItem
   | TimelineSummaryItem;
 
-/** 以一条用户消息开头的轮次块。 */
 export interface TurnBlock {
   id: string;
   user: TimelineMessageItem | null;
@@ -90,7 +82,6 @@ interface ParsedToolEnvelope {
   status: string;
 }
 
-/** 解析 JSON；失败返回 `null`。 */
 function parseJson(raw: string): unknown {
   try {
     return JSON.parse(raw);
@@ -109,7 +100,6 @@ function stringifyArgs(value: unknown): string {
   }
 }
 
-/** 解析助手行持久化的 `tool_calls`（兼容 `{id, function:{name, arguments}}` 与扁平形态）。 */
 function collectToolCalls(message: Message, calls: Map<string, CallInfo>): number {
   const raw = message.tool_calls;
   if (!raw) return 0;
@@ -123,11 +113,7 @@ function collectToolCalls(message: Message, calls: Map<string, CallInfo>): numbe
     const name = typeof fn.name === 'string' ? fn.name : '';
     if (!name) continue;
     const id =
-      typeof item.id === 'string'
-        ? item.id
-        : typeof item.call_id === 'string'
-          ? item.call_id
-          : '';
+      typeof item.id === 'string' ? item.id : typeof item.call_id === 'string' ? item.call_id : '';
     if (id) {
       calls.set(id, { name, args: stringifyArgs(fn.arguments) });
     }
@@ -136,7 +122,6 @@ function collectToolCalls(message: Message, calls: Map<string, CallInfo>): numbe
   return count;
 }
 
-/** 判断实时工具消息是否使用 `{name,args,result,status}` envelope。 */
 function parseToolEnvelope(content: string): ParsedToolEnvelope | null {
   const parsed = parseJson(content);
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
@@ -179,13 +164,6 @@ function parseChildSessionId(result: string): string | null {
 
 const LEGACY_REPORT_RE = /^\[([^\]]+)\]\s*([\s\S]*)$/;
 
-/**
- * 把父会话消息折叠为按时间/调用顺序排列的展示项：
- * - 跳过仅承载 `tool_calls` 的空助手行；
- * - 统一实时 envelope 与历史 `tool_name` 工具行为工具卡；
- * - `subagent` 调用提升为子代理项，按 `tool_call_id = child_session_id` 吸收回报，
- *   旧数据无标记时按 `[agent_id] ` 前缀回退匹配最近未关联的子代理项。
- */
 export function buildSessionTimeline(
   messages: Message[],
   childSessions: Session[] = [],
@@ -232,7 +210,6 @@ export function buildSessionTimeline(
       const content = message.content ?? '';
       if (!content.trim()) continue;
 
-      // 旧数据回报：无 tool_name 标记的 `[agent_id] 结果` 归属到尚未收报告的同类子代理。
       const legacy = LEGACY_REPORT_RE.exec(content);
       if (legacy) {
         const [, agentId, body] = legacy;
@@ -266,8 +243,7 @@ export function buildSessionTimeline(
       const args = envelope ? envelope.args : (call?.args ?? '');
       const result = envelope ? envelope.result : message.content;
       const status =
-        envelope?.status ??
-        (/^Tool execution error:/.test(result) ? 'failed' : 'completed');
+        envelope?.status ?? (/^Tool execution error:/.test(result) ? 'failed' : 'completed');
 
       if (name === 'subagent') {
         const { agent, prompt, goal } = parseSubagentArgs(args);
@@ -320,7 +296,6 @@ export function buildSessionTimeline(
     items.push(...summaryItemsFor(message.id));
   }
 
-  // 摘要区间对应消息不在当前列表时兜底展示，避免摘要丢失。
   for (const summary of summaries) {
     if (placedSummaries.has(summary.id)) continue;
     items.push({
@@ -335,7 +310,6 @@ export function buildSessionTimeline(
   return items;
 }
 
-/** 把连续的工具项合并为一个工具组，非工具项原样通过。 */
 export function groupConsecutiveTools(items: TimelineItem[]): TurnActivityItem[] {
   const result: TurnActivityItem[] = [];
   let i = 0;
@@ -368,9 +342,7 @@ export function groupConsecutiveTools(items: TimelineItem[]): TurnActivityItem[]
     } else if (
       calls.some(
         (call) =>
-          call.status === 'failed' ||
-          call.status === 'rejected' ||
-          call.status === 'policy_denied',
+          call.status === 'failed' || call.status === 'rejected' || call.status === 'policy_denied',
       )
     ) {
       status = 'failed';
@@ -386,17 +358,14 @@ export function groupConsecutiveTools(items: TimelineItem[]): TurnActivityItem[]
   return result;
 }
 
-/** 按用户消息把时间线切分为轮次块，并提取每轮最后一条助手消息为最终回复。 */
 export function buildTurnBlocks(items: TimelineItem[]): TurnBlock[] {
   const blocks: TurnBlock[] = [];
   let user: TimelineMessageItem | null = null;
   let pending: TimelineItem[] = [];
 
   const flush = () => {
-    // 既无用户消息也无内容的空块不产出。
     if (user === null && pending.length === 0) return;
     let finalAssistant: TimelineMessageItem | null = null;
-    // 尾部可能紧跟摘要项：最后一条非摘要项若为助手正文，仍应作为本轮最终回复直接可见。
     let lastNonSummary = pending.length - 1;
     while (lastNonSummary >= 0 && pending[lastNonSummary].kind === 'summary') {
       lastNonSummary -= 1;

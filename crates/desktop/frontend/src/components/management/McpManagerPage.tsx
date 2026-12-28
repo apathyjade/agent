@@ -21,8 +21,6 @@ import { useStore } from '../../store';
 import { ManagerPageLayout } from '../common/ManagerPageLayout';
 import type { McpConnectionStatus } from '../../types';
 
-// ── Status helpers ──
-
 const STATUS_CONFIG: Record<
   McpConnectionStatus,
   { icon: typeof Plug; color: string; label: string }
@@ -65,8 +63,6 @@ function formatUptime(seconds: number): string {
   return `${h}h ${m}m`;
 }
 
-// ── Log Viewer Modal ──
-
 function LogViewerModal({ serverId, serverName }: { serverId: string; serverName: string }) {
   const logEntries = useStore((s) => s.logEntries);
   const logLoading = useStore((s) => s.logLoading);
@@ -83,7 +79,6 @@ function LogViewerModal({ serverId, serverName }: { serverId: string; serverName
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm">
       <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-2xl border border-gray-200 dark:border-gray-700 w-[640px] max-h-[480px] flex flex-col">
-        {/* Header */}
         <div className="flex items-center justify-between px-5 py-3 border-b border-gray-100 dark:border-gray-700">
           <div className="flex items-center gap-2">
             <Terminal size={16} className="text-gray-400" />
@@ -108,7 +103,6 @@ function LogViewerModal({ serverId, serverName }: { serverId: string; serverName
           </div>
         </div>
 
-        {/* Log content */}
         <div
           ref={scrollRef}
           className="flex-1 overflow-y-auto p-4 font-mono text-xs space-y-0.5 bg-gray-950 text-gray-300 rounded-b-2xl"
@@ -142,8 +136,6 @@ function LogViewerModal({ serverId, serverName }: { serverId: string; serverName
   );
 }
 
-// ── Main Page ──
-
 export function McpManagerPage() {
   const mcpConnections = useStore((s) => s.mcpConnections);
   const fetchMcpConnections = useStore((s) => s.fetchMcpConnections);
@@ -174,7 +166,6 @@ export function McpManagerPage() {
   const [expandedConnId, setExpandedConnId] = useState<string | null>(null);
   const [pollError, setPollError] = useState<string | null>(null);
 
-  // 仅页面可见时每 5 秒刷新连接状态；隐藏时暂停，轮询失败被捕获并展示，不产生未处理 rejection。
   useEffect(() => {
     const POLL_INTERVAL_MS = 5000;
     let interval: number | null = null;
@@ -249,7 +240,6 @@ export function McpManagerPage() {
       }
     >
       <div className="max-w-3xl mx-auto space-y-3">
-        {/* Empty state */}
         {mcpConnections.length === 0 && !mcpLoading && (
           <div className="p-8 text-center text-gray-400 dark:text-gray-500">
             <PlugZap size={32} className="mx-auto mb-2 opacity-50" />
@@ -260,7 +250,6 @@ export function McpManagerPage() {
           </div>
         )}
 
-        {/* Connection cards */}
         {mcpConnections.map((conn) => {
           const statusCfg = getStatusConfig(conn.status);
           const StatusIcon = statusCfg.icon;
@@ -270,9 +259,7 @@ export function McpManagerPage() {
               key={conn.id}
               className="p-4 bg-gray-50 dark:bg-gray-700/50 rounded-xl border border-gray-100 dark:border-gray-700"
             >
-              {/* Top row */}
               <div className="flex items-center gap-4">
-                {/* Status icon */}
                 <div
                   className={`w-9 h-9 rounded-lg flex items-center justify-center flex-shrink-0 ${statusCfg.color}`}
                 >
@@ -283,7 +270,6 @@ export function McpManagerPage() {
                   )}
                 </div>
 
-                {/* Name + Status */}
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center gap-2">
                     <h4 className="text-sm font-medium text-gray-900 dark:text-gray-100 truncate">
@@ -307,14 +293,12 @@ export function McpManagerPage() {
                     </span>
                   </div>
 
-                  {/* Status detail (error message, etc.) */}
                   {conn.status_detail && (
                     <p className="text-xs text-red-500 dark:text-red-400 mt-1 truncate max-w-md">
                       {conn.status_detail}
                     </p>
                   )}
 
-                  {/* Action buttons */}
                   <div className="flex items-center gap-1 mt-1">
                     <button
                       onClick={() => setExpandedConnId(expandedConnId === conn.id ? null : conn.id)}
@@ -332,7 +316,6 @@ export function McpManagerPage() {
                   </div>
                 </div>
 
-                {/* Action buttons */}
                 <div className="flex items-center gap-1 flex-shrink-0">
                   {conn.status === 'ready' || conn.status === 'degraded' ? (
                     <>
@@ -372,7 +355,6 @@ export function McpManagerPage() {
                 </div>
               </div>
 
-              {/* Stats bar (when ready or degraded) */}
               {(conn.status === 'ready' || conn.status === 'degraded') && (
                 <div className="mt-2 pt-2 border-t border-gray-100 dark:border-gray-600">
                   <div className="flex gap-4 text-[10px] text-gray-400">
@@ -388,7 +370,6 @@ export function McpManagerPage() {
                 </div>
               )}
 
-              {/* Expandable tools */}
               {expandedConnId === conn.id && conn.tools?.length > 0 && (
                 <div className="mt-3 pt-3 border-t border-gray-100 dark:border-gray-600 space-y-1">
                   {conn.tools.map((tool) => (
@@ -427,7 +408,6 @@ export function McpManagerPage() {
           );
         })}
 
-        {/* Loading */}
         {mcpLoading && (
           <div className="flex items-center justify-center py-4 text-gray-400">
             <Loader2 size={16} className="animate-spin mr-2" />
@@ -435,7 +415,6 @@ export function McpManagerPage() {
           </div>
         )}
 
-        {/* Auto-refresh error banner */}
         {pollError && (
           <div
             role="status"
@@ -445,7 +424,6 @@ export function McpManagerPage() {
           </div>
         )}
 
-        {/* Error banner */}
         {mcpError && (
           <div className="p-3 bg-red-50 dark:bg-red-900/20 border border-red-100 dark:border-red-800 rounded-lg text-sm text-red-600 dark:text-red-400 flex items-center justify-between">
             <span>{mcpError}</span>
@@ -463,7 +441,6 @@ export function McpManagerPage() {
         />
       )}
 
-      {/* Add MCP Server Dialog */}
       {addMcpDialogOpen && (
         <div className="fixed inset-0 bg-black/40 backdrop-blur-sm flex items-center justify-center z-50">
           <div className="bg-white dark:bg-gray-800 rounded-2xl w-[480px] shadow-2xl animate-in fade-in zoom-in-95 duration-200">
@@ -529,7 +506,6 @@ export function McpManagerPage() {
                 </div>
               )}
 
-              {/* Runtime hint */}
               {newMcpCommand.trim() && (
                 <>
                   {mcpRuntimeChecking ? (

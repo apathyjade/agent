@@ -1,5 +1,3 @@
-//! `todo_write` 工具：维护会话的线性任务清单。
-
 use std::sync::Arc;
 
 use rig::completion::ToolAnnotations;
@@ -12,39 +10,29 @@ use agent_core::task_mode::TaskMode;
 use crate::tools::task::{TaskStateStore, TaskTurn};
 use crate::tools::task_executor::{TaskExecutor, TaskPlan};
 
-/// 合法状态值。
 const STATUSES: [&str; 3] = ["pending", "in_progress", "completed"];
 
-/// `todo_write` 参数：每次调用重写整张表。
 #[derive(Clone, Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TodoWriteArgs {
-    /// 完整任务清单，顺序即展示顺序。
     pub todos: Vec<TodoItem>,
 }
 
-/// 单个清单项。
 #[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TodoItem {
-    /// 稳定 id，同一清单内唯一。
     pub id: String,
-    /// 任务说明。
     pub content: String,
-    /// `pending` / `in_progress` / `completed`。
     pub status: String,
 }
 
-/// 绑定单回合状态的 `todo_write` 工具。
 #[derive(Clone)]
 pub struct TodoWrite {
     turn: Arc<TaskTurn>,
-    /// 任务执行器；注入后清单落库即执行，未注入时只落库（测试/旁路）。
     executor: Option<Arc<dyn TaskExecutor>>,
 }
 
 impl TodoWrite {
-    /// 用回合状态构造。
     pub fn new(turn: Arc<TaskTurn>) -> Self {
         Self {
             turn,
@@ -52,13 +40,11 @@ impl TodoWrite {
         }
     }
 
-    /// 注入任务执行器：清单落库后由它执行到终态。
     pub fn with_executor(mut self, executor: Arc<dyn TaskExecutor>) -> Self {
         self.executor = Some(executor);
         self
     }
 
-    /// 校验并持久化清单；成功返回渲染后的文本。
     pub async fn apply(&self, args: TodoWriteArgs) -> Result<String, String> {
         validate(&args)?;
         self.turn.claim(TaskMode::Todo).await?;
@@ -86,7 +72,6 @@ impl TodoWrite {
     }
 }
 
-/// 校验 id 唯一、状态合法、至多一个 `in_progress`。
 fn validate(args: &TodoWriteArgs) -> Result<(), String> {
     let mut seen = std::collections::HashSet::new();
     let mut in_progress = 0usize;
@@ -113,7 +98,6 @@ fn validate(args: &TodoWriteArgs) -> Result<(), String> {
     Ok(())
 }
 
-/// 渲染成模型可读的文本。
 fn render(todos: &[TodoItem]) -> String {
     let mut out = String::from("待办清单：");
     for item in todos {

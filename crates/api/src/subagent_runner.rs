@@ -1,9 +1,3 @@
-//! 子代理后台运行：创建子会话、后台跑一个完整回合，并把结果回报父会话。
-//!
-//! `agent` 层只认识 [`SubagentRunner`] 抽象；真正的执行依赖整个 `AppState`，
-//! 因此实现放在 `api`。`AppState` 与运行器之间用 `Weak` 反向引用，避免
-//! 「状态持有运行器、运行器持有状态」的引用环。
-
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
@@ -16,13 +10,10 @@ use async_trait::async_trait;
 
 use crate::state::AppState;
 
-/// 父会话忙碌时，回报最多等待的轮次（每轮 200ms）。
 const DELIVERY_ATTEMPTS: usize = 600;
 
-/// 已结束任务的会话登记上限：登记只用于续跑，超限后按 task id 丢弃最老的。
 const MAX_TRACKED_TASKS: usize = 512;
 
-/// 一个子任务的内存登记项。
 #[derive(Debug, Clone)]
 struct TaskSlot {
     session_id: String,
@@ -30,7 +21,6 @@ struct TaskSlot {
     agent_id: String,
 }
 
-/// 被取消的任务信息：用于向父会话回报「已取消」。
 #[derive(Debug, Clone)]
 pub struct CancelledTask {
     pub session_id: String,
@@ -38,30 +28,23 @@ pub struct CancelledTask {
     pub agent_id: String,
 }
 
-/// 子代理后台任务表。
 #[derive(Default)]
 pub struct BackgroundRuns {
-    /// 装配完成后回填：运行器需要 `AppState` 才能跑完整回合。
     state: OnceLock<Weak<AppState>>,
-    /// `task_id → 子会话登记`；同时充当续跑索引。
     tasks: Mutex<HashMap<String, TaskSlot>>,
-    /// `task_id → 后台句柄`；退出时统一 abort。
     handles: Mutex<HashMap<String, tokio::task::JoinHandle<()>>>,
     counter: AtomicU64,
 }
 
 impl BackgroundRuns {
-    /// 新建一个空的运行表。
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// 回填宿主状态；重复调用只保留第一次。
     pub fn attach(&self, state: &Arc<AppState>) {
         let _ = self.state.set(Arc::downgrade(state));
     }
 
-    /// 取消全部在跑的子任务；用于进程退出与测试收尾。
     pub fn cancel_all(&self) {
         if let Ok(mut handles) = self.handles.lock() {
             for (_, handle) in handles.drain() {
@@ -70,7 +53,6 @@ impl BackgroundRuns {
         }
     }
 
-    /// 该子会话当前是否有后台任务在跑。
     pub fn is_running(&self, session_id: &str) -> bool {
         let task_ids: Vec<String> = self
             .tasks
@@ -94,10 +76,6 @@ impl BackgroundRuns {
             .unwrap_or(false)
     }
 
-    /// 取消某个子会话上仍在跑的任务；没有在跑的任务（或已结束）返回 `None`。
-    ///
-    /// 会话登记保留：用户之后仍可用同一个 `task_id` 在该子会话里续跑。
-    /// 返回被取消任务的信息，调用方负责向父会话回报。
     pub fn cancel_session(&self, session_id: &str) -> Option<CancelledTask> {
         let (task_id, slot) = self.tasks.lock().ok().and_then(|tasks| {
             tasks
@@ -133,7 +111,6 @@ impl SubagentRunner for BackgroundRuns {
     async fn run(&self, request: SubagentRequest) -> Result<SubagentSpawn> {
         let state = self.app()?;
 
-        // 未知 agent 或不允许的 mode 一律失败关闭，不创建子会话。
         let resolved = state
             .agents
             .read()
@@ -156,7 +133,6 @@ impl SubagentRunner for BackgroundRuns {
             )));
         }
 
-        // 任务简报落库：新建子会话时随行写入，续跑时用新简报覆盖。
         let brief_json = request
             .brief
             .as_ref()
@@ -164,7 +140,6 @@ impl SubagentRunner for BackgroundRuns {
             .transpose()
             .map_err(|error| AppError::Execution(format!("invalid subagent brief: {error}")))?;
 
-        // 续跑：同一 task_id 复用原子会话，但提示词仍要在该会话里执行。
         let existing = request.task_id.as_deref().and_then(|task_id| {
             self.tasks.lock().ok().and_then(|tasks| {
                 tasks
@@ -265,7 +240,6 @@ impl SubagentRunner for BackgroundRuns {
             };
             deliver_report(&state_for_task, &parent_id, &child_id_for_report, &report).await;
 
-            // 任务已结束：句柄本身没有保留价值，及时回收。
             if let Ok(mut handles) = state_for_task.background.handles.lock() {
                 handles.remove(&task_id_for_cleanup);
             }
@@ -279,7 +253,6 @@ impl SubagentRunner for BackgroundRuns {
     }
 }
 
-/// 会话登记超限时按 task id 字典序丢弃最老的；保留近期任务以支撑续跑。
 fn prune_tasks(tasks: &mut HashMap<String, TaskSlot>) {
     if tasks.len() <= MAX_TRACKED_TASKS {
         return;
@@ -291,15 +264,11 @@ fn prune_tasks(tasks: &mut HashMap<String, TaskSlot>) {
     }
 }
 
-/// 协议入口：按子会话取消后台任务，并立刻向父会话回报「已取消」。
-///
-/// 返回 `false` 表示该会话当前没有在跑的任务。
 pub async fn cancel_task(state: &AppState, session_id: &str) -> bool {
     let Some(cancelled) = state.background.cancel_session(session_id) else {
         return false;
     };
     let report = format!("[{}] 已取消", cancelled.agent_id);
-    // 取消是用户主动操作：立刻回报，不排队等父回合空闲。
     deliver_now(
         state,
         &cancelled.parent_session_id,
@@ -310,7 +279,6 @@ pub async fn cancel_task(state: &AppState, session_id: &str) -> bool {
     true
 }
 
-/// 把子代理结果写进父会话并通知前端；父回合进行中时排队等待。
 async fn deliver_report(
     state: &AppState,
     parent_session_id: &str,
@@ -330,7 +298,6 @@ async fn deliver_report(
     deliver_now(state, parent_session_id, child_session_id, report).await;
 }
 
-/// 不等待父回合空闲，直接落库并通知。
 async fn deliver_now(
     state: &AppState,
     parent_session_id: &str,
@@ -355,8 +322,6 @@ async fn deliver_now(
         }
     }
 
-    // 独立 topic：`stream_chunk` 没有会话维度（桌面端转发时会丢掉帧上的 session_id），
-    // 后台任务如果复用它会串进用户正在看的任意会话。这里把 session_id 放进 payload。
     let payload = serde_json::json!({
         "session_id": parent_session_id,
         "child_session_id": child_session_id,
@@ -382,7 +347,6 @@ mod tests {
             .expect("AppState should build")
     }
 
-    /// 在 `dir` 下建一个已初始化 Git 的项目，返回其 id（供 create_session 绑定）。
     async fn git_project_id(state: &AppState, repo_dir: &std::path::Path) -> String {
         std::fs::create_dir_all(repo_dir).expect("repo dir");
         let run = |args: &[&str]| {
@@ -451,7 +415,6 @@ mod tests {
     async fn primary_agent_cannot_be_started_as_subagent() {
         let dir = tempfile::tempdir().unwrap();
         let state = test_state(dir.path());
-        // 内置 planner 是 primary-only。
         let error = state
             .background
             .run(request("planner"))
@@ -464,7 +427,6 @@ mod tests {
     async fn known_task_id_reuses_existing_child_session() {
         let dir = tempfile::tempdir().unwrap();
         let state = test_state(dir.path());
-        // 直接登记一个已完成的任务，验证续跑不再新建子会话。
         state.background.tasks.lock().unwrap().insert(
             "task-existing".to_string(),
             TaskSlot {
@@ -497,7 +459,6 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let state = test_state(dir.path());
         let (tx, rx) = tokio::sync::oneshot::channel::<()>();
-        // 永不结束的后台任务，模拟正在跑的子代理。
         let handle = tokio::spawn(async move {
             let _ = rx.await;
         });
@@ -526,7 +487,6 @@ mod tests {
                 .contains_key("task-live"),
             "取消后句柄必须移出任务表"
         );
-        // 重复取消不应再次成功。
         assert!(state.background.cancel_session("child-live").is_none());
         drop(tx);
     }
@@ -641,7 +601,6 @@ mod tests {
             .expect("resume task");
         assert_eq!(spawn.session_id, child.id, "续跑必须复用原子会话");
 
-        // 续跑不能只是返回 id：提示词要在子会话里执行（用户消息立即落库）。
         let mut executed = false;
         for _ in 0..100 {
             let messages = {

@@ -73,7 +73,6 @@ describe('skillSlice', () => {
     expect('checkSkillUpdates' in slice.getState()).toBe(true);
     expect('checkUpdates' in slice.getState()).toBe(false);
 
-    // The combined store must resolve to the skill action, not the runtime one.
     vi.mocked(api.checkSkillUpdates).mockClear();
     await useStore.getState().checkSkillUpdates();
     expect(api.checkSkillUpdates).toHaveBeenCalled();

@@ -1,5 +1,3 @@
-//! L1 事实扫描：代码库索引、目录树与关键文档清单。
-
 use std::path::{Path, PathBuf};
 
 use agent_core::error::AppError;
@@ -11,23 +9,17 @@ use crate::workspace::indexer::{CodebaseIndex, CodebaseIndexer};
 use crate::workspace::search::is_excluded_dir;
 use crate::workspace::tree::{build_tree, ProjectTreeNode};
 
-/// 关键文档清单上限。
 const MAX_DOCS: usize = 100;
-/// 单篇文档摘录字符上限。
 const MAX_DOC_EXCERPT_CHARS: usize = 4000;
-/// 全部文档摘录总字符上限。
 const MAX_TOTAL_EXCERPT_CHARS: usize = 24000;
 
-/// 项目 L1 事实。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Facts {
     pub index: CodebaseIndex,
     pub tree: String,
-    /// 关键文档相对路径，最多 100 条，排序。
     pub docs: Vec<String>,
 }
 
-/// 实时扫描 root：代码库索引 + 目录树 + 关键文档清单。
 pub fn collect(root: &Path, max_depth: usize) -> Result<Facts, AppError> {
     let index = CodebaseIndexer::index(root).map_err(|e| AppError::Workspace(e.to_string()))?;
     let nodes = build_tree(root, Some(max_depth as u32))?;
@@ -91,7 +83,6 @@ fn collect_docs_inner(root: &Path, dir: &Path, out: &mut Vec<String>) -> Result<
     Ok(())
 }
 
-/// 读取关键文档开头（每个最多 4000 字符，总上限 24000 字符），供 L2 生成。
 pub fn read_docs_excerpt(root: &Path, docs: &[String]) -> String {
     let mut out = String::new();
     for rel in docs {

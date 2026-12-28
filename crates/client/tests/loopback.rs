@@ -51,7 +51,6 @@ async fn send(write: &mut WriteHalf<DuplexStream>, msg: &Message) {
     write.flush().await.unwrap();
 }
 
-/// 模拟服务端：initialize 回版本号；send 先回 accepted 再推两条事件。
 async fn serve_happy(stream: DuplexStream) {
     let (read, mut write) = tokio::io::split(stream);
     let mut reader = BufReader::new(read);
@@ -103,7 +102,6 @@ async fn serve_happy(stream: DuplexStream) {
     }
 }
 
-/// 模拟服务端：任何调用都回 busy。
 async fn serve_busy(stream: DuplexStream) {
     let (read, mut write) = tokio::io::split(stream);
     let mut reader = BufReader::new(read);
@@ -173,7 +171,6 @@ async fn error_response_maps_to_rpc_error() {
     assert_eq!(err.code(), 1001);
 }
 
-/// 连接关闭时所有在途请求都必须被唤醒并返回 `Closed`，之后的新请求立即失败。
 #[tokio::test]
 async fn close_wakes_all_pending_requests_without_hanging() {
     let (client_half, server_half) = duplex(64 * 1024);
@@ -189,7 +186,6 @@ async fn close_wakes_all_pending_requests_without_hanging() {
                 Ok(_) => seen += 1,
             }
         }
-        // 收齐请求后直接断开，不发送任何响应。
         drop(write);
         drop(reader);
     });

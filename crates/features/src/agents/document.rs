@@ -1,9 +1,3 @@
-//! agent 定义的结构化字段模型：校验、Markdown 渲染与解析。
-//!
-//! 供管理页表单与源码双模式共用：表单一侧经 [`validate_fields`] /
-//! [`render_markdown`] 落成 Markdown，源码一侧经 [`parse_markdown`] /
-//! [`validate_raw_for_id`] 校验。
-
 use agent_engine::agents_catalog::agent_def::{
     AgentDef, AgentMode, AgentSource, ModelSpec, PermissionRule,
 };
@@ -12,7 +6,6 @@ use serde_yaml::{Mapping, Value};
 
 use super::discovery::parse_agent;
 
-/// 管理页表单可编辑的字段集合。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentFields {
     pub description: String,
@@ -39,7 +32,6 @@ pub struct AgentFields {
     pub system: String,
 }
 
-/// 从已解析的 [`AgentDef`] 提取可编辑字段。
 pub fn fields_from_def(def: &AgentDef) -> AgentFields {
     AgentFields {
         description: def.description.clone(),
@@ -57,7 +49,6 @@ pub fn fields_from_def(def: &AgentDef) -> AgentFields {
     }
 }
 
-/// 校验表单字段：说明非空、步数至少 1、模型两端非空、权限规则非空。
 pub fn validate_fields(fields: &AgentFields) -> Result<(), String> {
     if fields.description.trim().is_empty() {
         return Err("description must not be empty".to_string());
@@ -82,9 +73,6 @@ fn key(name: &str) -> Value {
     Value::String(name.to_string())
 }
 
-/// 把字段渲染为 Markdown 文档（YAML frontmatter + 正文）。
-///
-/// 不写 `name`；默认值（`false` / 空数组 / 无）省略；正文字符串归一化换行并去掉前导空行。
 pub fn render_markdown(fields: &AgentFields) -> Result<String, String> {
     validate_fields(fields)?;
 
@@ -151,7 +139,6 @@ pub fn render_markdown(fields: &AgentFields) -> Result<String, String> {
     Ok(format!("---\n{yaml}---\n{body}"))
 }
 
-/// 解析 Markdown 文档为字段并校验。
 pub fn parse_markdown(raw: &str) -> Result<AgentFields, String> {
     let def = parse_agent(raw, "", AgentSource::Builtin)?;
     let fields = fields_from_def(&def);
@@ -159,7 +146,6 @@ pub fn parse_markdown(raw: &str) -> Result<AgentFields, String> {
     Ok(fields)
 }
 
-/// 校验源码模式文本：语法合法且 frontmatter 若含 `name` 必须与目标 id 一致。
 pub fn validate_raw_for_id(raw: &str, id: &str) -> Result<(), String> {
     let def = parse_agent(raw, id, AgentSource::Global)?;
     if def.id != id {

@@ -1,5 +1,3 @@
-//! 澄清域（clarification）的协议方法：参数校验与待答查询。
-
 use std::sync::{Arc, Mutex};
 
 use agent_api::state::{AppState, Paths};
@@ -63,7 +61,6 @@ async fn pending_without_session_is_null() {
     let dir = tempfile::tempdir().unwrap();
     let server = test_server(dir.path());
 
-    // 会话没有待答澄清时返回 null。
     let outcome = server
         .handle(request(
             "clarification.get_pending",
@@ -78,7 +75,6 @@ async fn pending_missing_session_id_is_invalid_params() {
     let dir = tempfile::tempdir().unwrap();
     let server = test_server(dir.path());
 
-    // 缺少 session_id 返回参数错误。
     let outcome = server
         .handle(request("clarification.get_pending", json!({})))
         .await;

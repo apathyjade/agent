@@ -22,7 +22,6 @@ export interface SkillSlice {
   marketSkills: MarketSkill[];
   skillContent: string | null;
   skillLoading: boolean;
-  /** Short name of the operation currently running, or null. */
   busy: string | null;
   skillError: string | null;
   updates: UpdateCheck | null;
@@ -46,8 +45,6 @@ export interface SkillSlice {
 }
 
 export const createSkillSlice: StateCreator<SkillSlice, [], [], SkillSlice> = (set, get) => {
-  // Internal refresh helpers. Composite actions use these so that a delegated
-  // refresh can never reset `busy` or wipe a `skillError` set by the caller.
   const refreshInstalled = async () => {
     try {
       const { scope, projectPath } = get();
@@ -131,9 +128,6 @@ export const createSkillSlice: StateCreator<SkillSlice, [], [], SkillSlice> = (s
         });
         await get().fetchInstalled();
       } catch (err) {
-        // A failed or timed-out install may still have written a partial
-        // result. Re-list so the real on-disk state is visible and can be
-        // removed, then surface the original error (the refresh has its own).
         await refreshInstalled();
         set({ skillError: String(err) });
         throw err;
@@ -231,10 +225,7 @@ export const createSkillSlice: StateCreator<SkillSlice, [], [], SkillSlice> = (s
     },
 
     setScope: async (scope) => {
-      // Update results belong to the previous scope; drop them on switch.
       set({ scope, updates: null });
-      // Project scope without a chosen directory is an empty state, not an
-      // error: there is nothing to list yet and the backend would reject it.
       if (scope === 'project' && !get().projectPath) {
         set({ installed: [], skillError: null, skillLoading: false });
         return;

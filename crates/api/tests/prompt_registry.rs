@@ -1,5 +1,3 @@
-//! 提示词注册表的 API 层：列表、保存覆盖、恢复默认。
-
 use std::sync::Arc;
 
 use agent_api::prompt_registry;

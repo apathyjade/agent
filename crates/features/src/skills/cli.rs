@@ -1,8 +1,3 @@
-//! 官方 `skills` CLI（skills.sh）的薄封装。
-//!
-//! 所有调用都由参数数组构造——CLI 从不通过 shell 字符串执行。子进程会关闭
-//! 颜色与遥测，Windows 下不弹出控制台窗口。
-
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -13,17 +8,12 @@ use tokio::process::Command;
 
 use agent_core::error::{AppError, Result};
 
-/// 固定的 CLI 版本——本模块针对该版本构建。
 pub const SKILLS_CLI_VERSION: &str = "1.7.6";
-/// CLI 要求的最低 Node.js 版本。
 pub const MIN_NODE_VERSION: (u64, u64, u64) = (22, 20, 0);
-/// 探测超时：只做本地检查，绝不下载。
 const PROBE_TIMEOUT: Duration = Duration::from_secs(8);
-/// `CREATE_NO_WINDOW` —— 避免 CLI shim 闪出控制台窗口。
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-/// 本地环境探测结果（显示在技能页面）。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CliStatus {
     pub available: bool,
@@ -33,7 +23,6 @@ pub struct CliStatus {
     pub error: Option<String>,
 }
 
-/// 解析出的 CLI 调用方式：直接 `skills` 或 `npx skills@x`。
 #[derive(Debug, Clone)]
 pub struct CliCommand {
     pub program: PathBuf,
@@ -41,7 +30,6 @@ pub struct CliCommand {
     pub display: String,
 }
 
-/// 一次 CLI 调用的捕获结果。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CliOutput {
     pub stdout: String,
@@ -70,9 +58,6 @@ const NODE_EXE: &str = "node.exe";
 #[cfg(not(windows))]
 const NODE_EXE: &str = "node";
 
-/// 解析 CLI 命令，首个命中者胜出：
-/// 1. PATH 上的 `skills`；2. PATH 上的 `npx`；3. fnm 默认别名目录；
-/// 4. 裸 `npx`（后续 spawn 失败时由 `probe` 报告）。
 pub fn resolve_command() -> CliCommand {
     if let Some(program) = find_in_path(SKILLS_NAMES) {
         return CliCommand {
@@ -95,15 +80,9 @@ pub fn resolve_command() -> CliCommand {
         }
     }
 
-    // 最后手段：交给进程启动器通过 PATH 解析 `npx`。
     npx_command(PathBuf::from(if cfg!(windows) { "npx.cmd" } else { "npx" }))
 }
 
-/// 把解析出的命令翻译成具体的 `(program, argv)` 对。
-///
-/// Windows 的 `.cmd` / `.bat` shim 不能直接 spawn，因此包一层
-/// `cmd.exe /c`。shim 路径会加引号，使 `cmd.exe` 即使遇到含空格的路径
-/// （`C:\Program Files\nodejs\npx.cmd`）也只看到一个 token。
 pub fn spawn_parts(command: &CliCommand) -> (String, Vec<String>) {
     let mut args = command.prefix_args.clone();
     let is_script = command
@@ -124,11 +103,6 @@ pub fn spawn_parts(command: &CliCommand) -> (String, Vec<String>) {
     }
 }
 
-/// 以给定参数运行 CLI。
-///
-/// `cwd` 用于项目级操作；全局操作传 `None`。子进程的 PATH 会前置 Node
-/// 安装目录，使 `.cmd` shim 在 GUI 进程 PATH 里没有 Node 时也能找到
-/// `node`。
 pub async fn run(
     command: &CliCommand,
     args: &[String],
@@ -150,10 +124,6 @@ pub async fn run(
     .await
 }
 
-/// 探测本地环境，不下载任何内容。
-///
-/// 检查 `node --version` 与 `<cli> --version`；失败不会返回错误，而是把可
-/// 操作的提示写进 [`CliStatus::error`]。
 pub async fn probe(command: &CliCommand) -> CliStatus {
     let node_dir = node_dir_for(command);
     let mut status = CliStatus {
@@ -164,7 +134,6 @@ pub async fn probe(command: &CliCommand) -> CliStatus {
         error: None,
     };
 
-    // ── Node.js 环境 ──
     let node_program = node_program(node_dir.as_deref());
     let node_args = vec!["--version".to_string()];
     let node_result = execute(
@@ -192,14 +161,11 @@ pub async fn probe(command: &CliCommand) -> CliStatus {
         return status;
     }
 
-    // npx 形式固定使用 `skills@1.7.6`，在这里运行会在冷缓存时访问网络。
-    // 只要 Node 可用即可判定为可用；版本由固定版本的调用本身验证。
     if !is_direct_skills(command) {
         status.available = true;
         return status;
     }
 
-    // ── skills CLI（仅直接二进制） ──
     let (program, mut cli_args) = spawn_parts(command);
     cli_args.push("--version".to_string());
     let cli_result = execute(
@@ -254,7 +220,6 @@ pub async fn probe(command: &CliCommand) -> CliStatus {
     status
 }
 
-/// 把 `1.7.6`、`v1.7.6` 或 `v22.20.0` 解析成可比较的元组。
 pub fn parse_version(raw: &str) -> Option<(u64, u64, u64)> {
     let trimmed = raw.trim();
     let without_prefix = trimmed
@@ -273,11 +238,6 @@ pub fn parse_version(raw: &str) -> Option<(u64, u64, u64)> {
     Some((major, minor, patch))
 }
 
-/// 在来源进入 CLI 前拒绝空、类参数、含引号与控制字符的值。
-///
-/// 字面量 `"` 被拒绝，因为 `\"` 不是 cmd.exe 的转义：在 Windows 的
-/// `cmd.exe /c` 路径上，引号后跟 `&`/`|` 可能突破参数引号。`&`、`?`、`=`
-/// 对 URL 仍保持有效。
 pub fn is_valid_source(source: &str) -> bool {
     if source.chars().any(char::is_control) || source.contains('"') {
         return false;
@@ -286,11 +246,8 @@ pub fn is_valid_source(source: &str) -> bool {
     if trimmed.is_empty() {
         return false;
     }
-    // 开头的 `-` 会被 CLI 当作参数。
     !trimmed.starts_with('-')
 }
-
-// ── 内部实现 ──
 
 async fn execute(
     program: &str,
@@ -324,7 +281,6 @@ async fn execute(
 
     #[cfg(windows)]
     {
-        // Windows 上由 `tokio::process::Command` 自身提供。
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
 
@@ -347,12 +303,6 @@ async fn execute(
     }
 }
 
-/// 把 `args` 传给子进程，并对 `cmd.exe /c` 包装做特殊处理。
-///
-/// `spawn_parts` 已给 shim 路径加引号；[`build_cmd_line`] 会给其余每个 token
-/// 加引号并用 `raw_arg` 追加，使 `cmd.exe` 永远看不到来自用户来源或技能名的
-/// 未加引号 `&`、`|`、`^`、`<`、`>`。用 raw 追加还能让引号保持字面量，而
-/// 不会被 Windows argv 构造器转义成 `\"`（cmd.exe 无法理解）。
 fn append_args(cmd: &mut Command, program: &str, args: &[String]) {
     #[cfg(windows)]
     {
@@ -369,11 +319,6 @@ fn append_args(cmd: &mut Command, program: &str, args: &[String]) {
     cmd.args(args);
 }
 
-/// 组装 `cmd.exe` 命令行，每个 token 都加双引号。
-///
-/// `tokens[0]` 是 [`spawn_parts`] 已加过引号的 shim 路径；先去掉这层引号，
-/// 避免结果出现双重引号。内嵌引号按 cmd 风格转义为 `\"`。整行再包一层
-/// 引号：`cmd /c` 解析前会剥掉最外层，剩下的带引号 token 因而保持完整。
 #[cfg(windows)]
 fn build_cmd_line(tokens: &[String]) -> String {
     let quoted: Vec<String> = tokens
@@ -395,7 +340,6 @@ fn build_cmd_line(tokens: &[String]) -> String {
     format!("\"{}\"", quoted.join(" "))
 }
 
-/// 解析出的程序是 `skills` 二进制而非 npx shim 时返回 true。
 fn is_direct_skills(command: &CliCommand) -> bool {
     command
         .program
@@ -426,7 +370,6 @@ fn find_in_path(names: &[&str]) -> Option<PathBuf> {
     None
 }
 
-/// fnm 稳定的 "default" 别名目录，存放 Node shim。
 fn fnm_default_dir() -> Option<PathBuf> {
     #[cfg(windows)]
     {
@@ -456,7 +399,6 @@ fn fnm_default_dir() -> Option<PathBuf> {
     }
 }
 
-/// 必须出现在子进程 PATH 上的目录（也用于定位 `node`）。
 fn node_dir_for(command: &CliCommand) -> Option<PathBuf> {
     if let Some(parent) = command.program.parent() {
         if !parent.as_os_str().is_empty() && parent.is_dir() {
@@ -585,7 +527,6 @@ mod tests {
             line.starts_with("\"\"C:\\node\\npx.cmd\""),
             "shim path must stay one token: {line}"
         );
-        // cmd /c 会剥掉最外层引号，使完整带引号的命令行保持原样。
         assert!(line.starts_with("\"\""), "line: {line}");
         assert!(line.ends_with("\"\""), "line: {line}");
     }

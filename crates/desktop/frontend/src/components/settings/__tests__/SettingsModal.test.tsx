@@ -60,7 +60,6 @@ describe('SettingsModal', () => {
     const callsAfterFirstOpen = vi.mocked(api.listProviders).mock.calls.length;
     expect(callsAfterFirstOpen).toBeGreaterThan(0);
 
-    // 关闭期间后端数据发生变化
     vi.mocked(api.listProviders).mockResolvedValue([provider('deepseek', 'DeepSeek')]);
     rerender(<SettingsModal isOpen={false} onClose={() => {}} />);
     expect(screen.queryByText('设置')).toBeNull();

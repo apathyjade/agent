@@ -1,9 +1,16 @@
 import type { TurnLogEntry, TurnLogStage, TurnLogSummary } from '../../types';
 
 const stageLabels: Record<TurnLogStage, string> = {
-  question: '提问', understand: '理解', plan: '计划', confirm: '确认',
-  route: '路径', prepare: '准备', execute: '执行', review: '评审',
-  answer: '回答', notice: '提示',
+  question: '提问',
+  understand: '理解',
+  plan: '计划',
+  confirm: '确认',
+  route: '路径',
+  prepare: '准备',
+  execute: '执行',
+  review: '评审',
+  answer: '回答',
+  notice: '提示',
 };
 
 const levelClasses: Record<TurnLogEntry['level'], string> = {
@@ -21,7 +28,10 @@ export function formatStartedAt(value: string): string {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
   return date.toLocaleString('zh-CN', {
-    month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
   });
 }
 
@@ -29,7 +39,9 @@ export function formatTime(value: string): string {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
   return date.toLocaleTimeString('zh-CN', {
-    hour: '2-digit', minute: '2-digit', second: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
   });
 }
 
@@ -46,18 +58,32 @@ export function EntryTimeline({ entries }: { entries: TurnLogEntry[] }) {
     <div className="space-y-1.5">
       {entries.map((entry) => (
         <div key={`${entry.seq}-${entry.at}`} className="flex items-start gap-2 text-xs">
-          <span className="w-6 flex-shrink-0 pt-0.5 text-right text-[10px] text-gray-300 dark:text-gray-600">{entry.seq}</span>
-          <span className="flex-shrink-0 pt-0.5 text-[10px] text-gray-400 dark:text-gray-500">{formatTime(entry.at)}</span>
+          <span className="w-6 flex-shrink-0 pt-0.5 text-right text-[10px] text-gray-300 dark:text-gray-600">
+            {entry.seq}
+          </span>
+          <span className="flex-shrink-0 pt-0.5 text-[10px] text-gray-400 dark:text-gray-500">
+            {formatTime(entry.at)}
+          </span>
           <StageBadge stage={entry.stage} level={entry.level} />
           <div className="min-w-0 flex-1">
             <div className="flex items-baseline gap-2">
               <span className="text-gray-700 dark:text-gray-200">{entry.title}</span>
-              {entry.elapsed_ms != null && <span className="text-[10px] text-gray-400">{formatDuration(entry.elapsed_ms)}</span>}
+              {entry.elapsed_ms != null && (
+                <span className="text-[10px] text-gray-400">
+                  {formatDuration(entry.elapsed_ms)}
+                </span>
+              )}
             </div>
-            {entry.summary && <div className="break-words text-[11px] text-gray-500 dark:text-gray-400">{entry.summary}</div>}
+            {entry.summary && (
+              <div className="break-words text-[11px] text-gray-500 dark:text-gray-400">
+                {entry.summary}
+              </div>
+            )}
             {entry.detail != null && (
               <details className="mt-1">
-                <summary className="cursor-pointer select-none text-[10px] text-gray-400 hover:text-gray-600 dark:text-gray-500 dark:hover:text-gray-300">原始数据</summary>
+                <summary className="cursor-pointer select-none text-[10px] text-gray-400 hover:text-gray-600 dark:text-gray-500 dark:hover:text-gray-300">
+                  原始数据
+                </summary>
                 <pre className="mt-1 max-h-[240px] overflow-auto whitespace-pre-wrap rounded border border-gray-200 bg-gray-50 p-2 font-mono text-[10px] text-gray-600 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300">
                   {JSON.stringify(entry.detail, null, 2)}
                 </pre>
@@ -72,8 +98,11 @@ export function EntryTimeline({ entries }: { entries: TurnLogEntry[] }) {
 
 export function getTurnPathLabel(path: TurnLogSummary['path']): string {
   const labels: Record<TurnLogSummary['path'], string> = {
-    fast: '快速回答', deep: '深度执行', planned: '计划执行',
-    autonomous: '自主执行', unknown: '未知',
+    fast: '快速回答',
+    deep: '深度执行',
+    planned: '计划执行',
+    autonomous: '自主执行',
+    unknown: '未知',
   };
   return labels[path];
 }

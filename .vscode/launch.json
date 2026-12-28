@@ -1,14 +1,7 @@
 {
-  // VS Code debugging for the Tauri app.
-  //
-  // The Rust backend is a Cargo project (crates/desktop/Cargo.toml); a debug build
-  // compiles `tauri` without the `custom-protocol` feature, so the binary loads
-  // the Vite dev server at http://localhost:1420 (see crates/desktop/tauri.conf.json).
   "version": "0.2.0",
   "configurations": [
     {
-      // Recommended: builds the Rust backend with Cargo and starts Vite first.
-      // Requires the CodeLLDB extension (vadimcn.vscode-lldb).
       "name": "Tauri: Debug (start Vite)",
       "type": "lldb",
       "request": "launch",
@@ -35,7 +28,6 @@
       "console": "integratedTerminal"
     },
     {
-      // Same as above, but reuse a Vite server that is already running.
       "name": "Tauri: Debug (Vite already running)",
       "type": "lldb",
       "request": "launch",
@@ -61,7 +53,6 @@
       "console": "integratedTerminal"
     },
     {
-      // Attach to an app started outside VS Code, e.g. `cargo tauri dev`.
       "name": "Tauri: Attach to Rust process",
       "type": "lldb",
       "request": "attach",
@@ -69,8 +60,6 @@
       "sourceLanguages": ["rust"]
     },
     {
-      // Windows-only alternative to CodeLLDB, uses the MSVC debugger.
-      // Requires the C/C++ extension (ms-vscode.cpptools).
       "name": "Tauri: Debug (MSVC, Windows)",
       "type": "cppvsdbg",
       "request": "launch",
@@ -85,7 +74,6 @@
       "console": "integratedTerminal"
     },
     {
-      // Debug the frontend itself in Chrome/Edge.
       "name": "UI: Chrome (Vite)",
       "type": "chrome",
       "request": "launch",

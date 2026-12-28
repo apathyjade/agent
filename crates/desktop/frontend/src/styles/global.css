@@ -1,8 +1,6 @@
-﻿@tailwind base;
+@tailwind base;
 @tailwind components;
 @tailwind utilities;
-
-/* ── TUI Stream Styles (structural only, colors use Tailwind theme) ── */
 
 .tui-divider {
   border: none;
@@ -83,7 +81,6 @@ body {
   overflow: hidden;
 }
 
-/* Dark mode base overrides */
 .dark .prose {
   color: #cbd5e1;
 }
@@ -239,7 +236,6 @@ body {
   }
 }
 
-/* Text truncation utility — apply to any text that might overflow its container */
 @layer utilities {
   .text-break {
     overflow-wrap: break-word;
@@ -269,7 +265,6 @@ body {
   }
 }
 
-/* ── Custom Scrollbar ── */
 ::-webkit-scrollbar {
   width: 5px;
   height: 5px;
@@ -296,7 +291,6 @@ body {
   background: rgba(255, 255, 255, 0.25);
 }
 
-/* Firefox */
 * {
   scrollbar-width: thin;
   scrollbar-color: rgba(0, 0, 0, 0.15) transparent;
@@ -306,7 +300,6 @@ body {
   scrollbar-color: rgba(255, 255, 255, 0.15) transparent;
 }
 
-/* ── 会话/项目列表样式 ── */
 .project {
   display: flex;
   align-items: center;

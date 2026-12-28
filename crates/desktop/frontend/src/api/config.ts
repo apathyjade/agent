@@ -14,8 +14,6 @@ export async function setWindowPosition(x: number, y: number): Promise<void> {
   return invoke('set_window_position', { x, y });
 }
 
-// ── Provider Commands ──
-
 export async function listProviders(): Promise<ProviderStatus[]> {
   return rpc('provider.list_providers');
 }
@@ -26,7 +24,6 @@ export async function getProviderModels(
   return rpc('provider.get_provider_models', { provider });
 }
 
-/** 让 provider 重新拉取 `/models`，返回最新缓存。失败时后端保留旧缓存。 */
 export async function fetchProviderModels(
   provider: string,
 ): Promise<Array<{ id: string; name: string; context_window?: number }>> {
@@ -69,8 +66,6 @@ export async function removeProvider(provider: string): Promise<void> {
   return rpc('provider.remove_provider', { provider });
 }
 
-// ── Model Commands ──
-
 export async function getModels(): Promise<ModelConfig[]> {
   return rpc('model.get_models');
 }
@@ -89,8 +84,6 @@ export async function getAvailableModels(): Promise<
   return rpc('provider.get_available_models');
 }
 
-// ── Settings Commands ──
-
 export async function updateSettings(key: string, value: string): Promise<void> {
   return rpc('settings.update_settings', { settings: { [key]: value } });
 }
@@ -98,8 +91,6 @@ export async function updateSettings(key: string, value: string): Promise<void> 
 export async function getSettings(): Promise<Record<string, string>> {
   return rpc('settings.get_settings');
 }
-
-// ── Tool Commands ──
 
 export async function listTools(): Promise<ToolInfo[]> {
   return rpc('tool.list_tools');
@@ -112,8 +103,6 @@ export async function toggleTool(name: string, enabled: boolean): Promise<void> 
 export async function resetTools(): Promise<ToolInfo[]> {
   return rpc('tool.reset_tools');
 }
-
-// ── System Prompt Commands ──
 
 export async function createSystemPrompt(
   name: string,
@@ -138,8 +127,6 @@ export async function setDefaultSystemPrompt(id: string): Promise<void> {
 export async function getDefaultSystemPrompt(): Promise<SystemPrompt | null> {
   return rpc('prompt.get_default_system_prompt');
 }
-
-// ── Lifecycle Commands ──
 
 export async function getLifecycleConfig(): Promise<LifecycleConfig> {
   return rpc('lifecycle.get_lifecycle_config');

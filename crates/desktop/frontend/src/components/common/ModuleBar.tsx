@@ -89,7 +89,6 @@ export function ModuleBar() {
   return (
     <div className="w-[50px] h-full bg-white dark:bg-gray-800 border-r border-gray-200 dark:border-gray-700 select-none">
       <Col style={{ height: '100%' }} $align="center">
-        {/* Module icons */}
         <Col.Item $scale={1}>
           <div className="flex flex-col items-center gap-1 py-3">
             <Tooltip title="项目" placement="right">
@@ -170,7 +169,6 @@ export function ModuleBar() {
           </div>
         </Col.Item>
 
-        {/* Bottom: Theme + Settings */}
         <Col.Item $fixed>
           <div className="flex flex-col items-center gap-1 pb-3">
             <Tooltip title={darkMode ? '切换浅色模式' : '切换深色模式'} placement="right">

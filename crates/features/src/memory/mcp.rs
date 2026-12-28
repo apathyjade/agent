@@ -1,5 +1,3 @@
-//! 通用 MCP 桥记忆 provider：把已连接 MCP 服务器的工具包装成记忆源。
-
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
@@ -15,7 +13,6 @@ use agent_engine::tools::registry::{ToolRegistry, ToolResolver};
 use super::config::{ContentShape, McpMemoryConfig, McpRecallConfig, McpRememberConfig};
 use super::provider::MemoryProvider;
 
-/// 构造召回工具的参数对象：先放 `extra_args`，后写查询与上限（后者覆盖前者）。
 pub fn build_recall_args(cfg: &McpRecallConfig, query: &str, limit: usize) -> Value {
     let mut map: Map<String, Value> = BTreeMap::new()
         .into_iter()
@@ -28,7 +25,6 @@ pub fn build_recall_args(cfg: &McpRecallConfig, query: &str, limit: usize) -> Va
     Value::Object(map)
 }
 
-/// 构造写入工具的参数对象：先放 `extra_args`，再按内容形状写内容参数。
 pub fn build_remember_args(cfg: &McpRememberConfig, content: &str) -> Value {
     let mut map: Map<String, Value> = BTreeMap::new()
         .into_iter()
@@ -44,7 +40,6 @@ pub fn build_remember_args(cfg: &McpRememberConfig, content: &str) -> Value {
     Value::Object(map)
 }
 
-/// MCP 桥记忆 provider。
 pub struct McpMemoryProvider {
     tools: Arc<Mutex<ToolRegistry>>,
     resolver: Option<Arc<dyn ToolResolver>>,
@@ -52,7 +47,6 @@ pub struct McpMemoryProvider {
 }
 
 impl McpMemoryProvider {
-    /// 用共享工具注册表、可选按需解析钩子与 MCP 配置构造。
     pub fn new(
         tools: Arc<Mutex<ToolRegistry>>,
         resolver: Option<Arc<dyn ToolResolver>>,
@@ -65,7 +59,6 @@ impl McpMemoryProvider {
         }
     }
 
-    /// 查找工具；查不到时先释放注册表锁再经 `resolver` 按需解析，再查一次。
     async fn resolve_entry(&self, full_name: &str) -> Result<ToolEntry> {
         let first = {
             let guard = self.tools.lock().await;

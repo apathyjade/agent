@@ -1,5 +1,3 @@
-//! 热加载必须覆盖「目录后创建」：启动时 `agents/` 还不存在，用户新建后也要生效。
-
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -24,7 +22,6 @@ fn creating_the_agents_dir_after_startup_triggers_a_reload() {
         }),
     );
 
-    // 等监听线程挂上祖先目录，再创建 agent 目录并写入定义。
     std::thread::sleep(Duration::from_millis(400));
     std::fs::create_dir_all(&project_agents).expect("create agents dir");
     std::fs::write(

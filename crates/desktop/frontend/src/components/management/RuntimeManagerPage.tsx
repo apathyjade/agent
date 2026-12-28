@@ -20,8 +20,6 @@ import type { RuntimeType } from '../../types';
 import { ProjectBindingPanel } from './ProjectBindingPanel';
 import { HealthCenter } from './HealthCenter';
 
-// ── Runtime display config ──
-
 const RUNTIME_LABELS: Record<RuntimeType, { icon: string; color: string }> = {
   node: { icon: '⚡', color: 'text-green-600' },
   python: { icon: '🐍', color: 'text-blue-600' },
@@ -32,8 +30,6 @@ const RUNTIME_LABELS: Record<RuntimeType, { icon: string; color: string }> = {
   java: { icon: '☕', color: 'text-red-600' },
   deno: { icon: '🦕', color: 'text-green-700' },
 };
-
-// ── Install Dialog ──
 
 function InstallDialog({ rt: runtimeType, onClose }: { rt: RuntimeType; onClose: () => void }) {
   const installRuntime = useStore((s) => s.installRuntime);
@@ -58,8 +54,6 @@ function InstallDialog({ rt: runtimeType, onClose }: { rt: RuntimeType; onClose:
     />
   );
 }
-
-// ── Install Progress Bar ──
 
 export function InstallProgressBar() {
   const installProgress = useStore((s) => s.installProgress);
@@ -158,8 +152,6 @@ export function InstallProgressBar() {
   );
 }
 
-// ── Main Page ──
-
 export function RuntimeManagerPage() {
   const {
     runtimes,
@@ -188,7 +180,6 @@ export function RuntimeManagerPage() {
   const [searchQuery, setSearchQuery] = useState('');
   const searchInputRef = useRef<HTMLInputElement>(null);
 
-  // Filtered lists
   const q = searchQuery.toLowerCase();
   const filteredRuntimes = q
     ? runtimes.filter(
@@ -206,7 +197,6 @@ export function RuntimeManagerPage() {
       )
     : pathConflicts;
 
-  // Generate diagnostic report
   const generateReport = useCallback(async () => {
     const lines: string[] = [];
     lines.push('# Runtime Diagnostic Report');
@@ -239,7 +229,6 @@ export function RuntimeManagerPage() {
     await navigator.clipboard.writeText(lines.join('\n'));
   }, [runtimes, pathConflicts, installDir]);
 
-  // Keyboard shortcuts
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       const isMeta = e.metaKey || e.ctrlKey;
@@ -261,7 +250,6 @@ export function RuntimeManagerPage() {
     return () => window.removeEventListener('keydown', handler);
   }, [fetchRuntimes, fetchPathConflicts, searchQuery]);
 
-  // Auto-select first runtime when runtimes load
   useEffect(() => {
     if (!selectedRuntime && runtimes.length > 0) {
       setSelectedRuntime(runtimes[0].runtime_type);
@@ -275,7 +263,6 @@ export function RuntimeManagerPage() {
     fetchAllManagers();
   }, [fetchRuntimes, fetchPathConflicts, fetchInstallDir, fetchAllManagers]);
 
-  // Auto-dismiss error after 8 seconds
   useEffect(() => {
     if (runtimeError) {
       const timer = setTimeout(() => clearRuntimeError(), 8000);
@@ -330,7 +317,6 @@ export function RuntimeManagerPage() {
       onTabChange={setActiveTab}
     >
       <div className="h-full">
-        {/* 运行时列表 tab — 全高左右布局，独立滚动 */}
         {activeTab === 'versions' &&
           (() => {
             if (filteredRuntimes.length === 0) {
@@ -352,7 +338,6 @@ export function RuntimeManagerPage() {
 
             return (
               <div className="flex gap-0 h-full">
-                {/* 左侧运行时 tab 列表 */}
                 <div className="w-44 flex-shrink-0 border-r border-gray-200 dark:border-gray-700 pr-2 space-y-0.5 overflow-y-auto">
                   {filteredRuntimes.map((runtime) => {
                     const isSelected = runtime.runtime_type === current;
@@ -389,7 +374,6 @@ export function RuntimeManagerPage() {
                   })}
                 </div>
 
-                {/* 右侧详情区域 — 独立滚动 */}
                 <div className="flex-1 pl-4 min-w-0 overflow-y-auto">
                   {selectedInfo ? (
                     <RuntimeCard
@@ -416,7 +400,6 @@ export function RuntimeManagerPage() {
             );
           })()}
 
-        {/* 非 versions tab 保持 max-width 约束 */}
         {activeTab !== 'versions' && (
           <div className="max-w-3xl mx-auto space-y-4">
             {activeTab === 'projects' && <ProjectBindingPanel />}
@@ -451,7 +434,6 @@ export function RuntimeManagerPage() {
 
                 return (
                   <div className="space-y-4">
-                    {/* PATH conflicts */}
                     {conflicts.length > 0 && (
                       <div>
                         <div className="flex items-center justify-between mb-2">
@@ -527,7 +509,6 @@ export function RuntimeManagerPage() {
                       </div>
                     )}
 
-                    {/* System runtimes */}
                     <div>
                       <h4 className="text-[10px] font-medium text-gray-400 uppercase tracking-wider mb-2 flex items-center gap-1">
                         <CheckCircle2 size={12} />
@@ -587,7 +568,6 @@ export function RuntimeManagerPage() {
           </div>
         )}
 
-        {/* Empty state */}
         {!runtimeLoading && runtimes.length === 0 && (
           <div className="p-8 text-center text-gray-400 dark:text-gray-500">
             <Server size={32} className="mx-auto mb-2 opacity-50" />
@@ -596,7 +576,6 @@ export function RuntimeManagerPage() {
           </div>
         )}
 
-        {/* Skeleton loading */}
         {runtimeLoading && !runtimeError && runtimes.length === 0 && (
           <div className="flex gap-4 p-4 animate-pulse">
             <div className="w-44 space-y-2">
@@ -621,7 +600,6 @@ export function RuntimeManagerPage() {
           </div>
         )}
 
-        {/* Error toast at top-right */}
         {runtimeError && (
           <div className="fixed top-4 right-4 z-50 slide-in-from-right-4 max-w-xs">
             <div className="bg-red-50 dark:bg-red-900/30 border border-red-200 dark:border-red-800 rounded-xl shadow-lg p-3">
@@ -656,12 +634,10 @@ export function RuntimeManagerPage() {
         )}
       </div>
 
-      {/* Install dialog */}
       {installDialogRt && (
         <InstallDialog rt={installDialogRt} onClose={() => setInstallDialogRt(null)} />
       )}
 
-      {/* Install progress bar */}
       <InstallProgressBar />
     </ManagerPageLayout>
   );

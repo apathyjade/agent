@@ -10,7 +10,6 @@ vi.mock('../../../api/management', () => ({
   getProjectFilePair: (...args: unknown[]) => getProjectFilePair(...args),
 }));
 
-// 替身 diff 组件只回显内容对，避免在测试环境加载真实高亮实现。
 vi.mock('../DiffViewer', () => ({
   DiffViewer: ({ path, pair }: { path: string; pair: ProjectFilePair }) => (
     <div data-testid="diff-viewer">
@@ -22,7 +21,6 @@ vi.mock('../DiffViewer', () => ({
 import { useStore } from '../../../store';
 import { ProjectChangesSection } from '../ProjectChangesSection';
 
-/** 构造一个默认的内容对，按需覆盖字段。 */
 function makePair(overrides: Partial<ProjectFilePair> = {}): ProjectFilePair {
   return {
     path: 'src/a.ts',
@@ -87,7 +85,6 @@ describe('ProjectChangesSection', () => {
     fireEvent.click(await screen.findByText('a.ts'));
     await screen.findByTestId('diff-viewer');
 
-    // 收起后重新展开，应复用缓存。
     fireEvent.click(screen.getByText('a.ts'));
     fireEvent.click(screen.getByText('a.ts'));
 
@@ -109,7 +106,6 @@ describe('ProjectChangesSection', () => {
     expect(screen.getByText('a.ts')).toBeTruthy();
     expect(screen.getByText('README.md')).toBeTruthy();
 
-    // 目录节点可折叠
     fireEvent.click(screen.getByText('src'));
     expect(screen.queryByText('a.ts')).toBeNull();
     fireEvent.click(screen.getByText('src'));

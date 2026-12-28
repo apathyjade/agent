@@ -23,7 +23,6 @@ export function ChatInput({ onSend, disabled, placeholder }: ChatInputProps) {
   const activePersonaInfo = useStore((s) => s.activePersonaInfo);
   const setActivePersona = useStore((s) => s.setActivePersona);
 
-  // Model state
   const currentSession = useStore((s) => s.currentSession);
   const providers = useStore((s) => s.providers);
   const fetchProviders = useStore((s) => s.fetchProviders);
@@ -34,16 +33,14 @@ export function ChatInput({ onSend, disabled, placeholder }: ChatInputProps) {
   useEffect(() => {
     if (personas.length === 0) fetchPersonas();
     if (providers.length === 0) fetchProviders();
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  }, []);
 
-  // Sync model selector with session when it changes
   useEffect(() => {
     if (!currentSession?.model_id) return;
     if (currentSession.provider) {
       setSelectedModel(toModelValue(currentSession.provider, currentSession.model_id));
       return;
     }
-    // 旧会话没有 provider：尝试按裸 model_id 匹配当前缓存，匹配不到就保留原值。
     const match = buildModelOptions(providers).find(
       (option) => option.modelId === currentSession.model_id,
     );
@@ -190,10 +187,8 @@ export function ChatInput({ onSend, disabled, placeholder }: ChatInputProps) {
         </div>
       </Dropdown>
 
-      {/* Bottom toolbar — task mode + model selector */}
       <div className="flex items-center justify-start gap-2.5 pt-2 mt-2 border-t border-gray-100 dark:border-gray-700/50">
         <TaskModeSwitch />
-        {/* Model selector pill */}
         <div className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-gray-50 dark:bg-gray-800/60 border border-gray-150 dark:border-gray-700/50 rounded-full">
           <Sparkles size={11} className="text-purple-500 flex-shrink-0" />
           <Select

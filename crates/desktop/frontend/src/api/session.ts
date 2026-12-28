@@ -41,7 +41,6 @@ export async function listSessions(
   return rpc('session.list_sessions', { include_archived: includeArchived, project_id: projectId });
 }
 
-/** 列出某个父会话的全部子代理子会话（含运行状态）。 */
 export async function listChildSessions(sessionId: string): Promise<Session[]> {
   return rpc('session.list_children', { session_id: sessionId });
 }
@@ -74,14 +73,10 @@ export async function updateSessionConfig(id: string, config: string): Promise<v
   return rpc('session.update_session_config', { id, config });
 }
 
-export async function updateSessionTaskMode(
-  id: string,
-  mode: TaskMode,
-): Promise<void> {
+export async function updateSessionTaskMode(id: string, mode: TaskMode): Promise<void> {
   return rpc('session.update_session_task_mode', { id, mode });
 }
 
-/** 读取会话当前任务状态；没有记录返回 null。 */
 export async function getSessionTaskState(sessionId: string): Promise<SessionTaskRecord | null> {
   return rpc('session.get_session_task_state', { session_id: sessionId });
 }
@@ -126,7 +121,8 @@ export async function sendMessageStream(
   }
 }
 
-export async function getMessages(sessionId: string): Promise<Message[]> {  return rpc('session.get_messages', { session_id: sessionId });
+export async function getMessages(sessionId: string): Promise<Message[]> {
+  return rpc('session.get_messages', { session_id: sessionId });
 }
 
 export async function getRequestContext(sessionId: string): Promise<string | null> {
@@ -141,19 +137,14 @@ export async function forceGenerateSummary(sessionId: string): Promise<void> {
   return rpc('lifecycle.force_generate_summary', { session_id: sessionId });
 }
 
-export async function archiveSession(
-  id: string,
-  commitMessage?: string,
-): Promise<ArchiveOutcome> {
+export async function archiveSession(id: string, commitMessage?: string): Promise<ArchiveOutcome> {
   return rpc('session.archive_session', { id, commit_message: commitMessage });
 }
 
-/** 查询单个会话 worktree 的分支、未提交改动与未合并提交数。 */
 export async function getSessionGitStatus(sessionId: string): Promise<SessionGitStatus> {
   return rpc('session.git_status', { session_id: sessionId });
 }
 
-/** 删除会话前的风险预检（未提交文件与未合并提交）。 */
 export async function getSessionDeleteRisk(sessionId: string): Promise<SessionDeleteRisk> {
   return rpc('session.delete_preflight', { session_id: sessionId });
 }

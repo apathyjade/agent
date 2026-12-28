@@ -1,5 +1,3 @@
-//! `remember` 工具：把一条长期记忆追加到当前记忆源（内置文件或 MCP 桥）。
-
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -11,22 +9,17 @@ use serde::Deserialize;
 use agent_core::error::Result;
 use agent_core::tool_names;
 
-/// `remember` 工具参数。
 #[derive(Clone, Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RememberArgs {
-    /// 要记住的内容。
     pub content: String,
 }
 
-/// 记忆写入通道：由上层（api）注入具体实现（文件 provider 或 MCP 桥）。
 #[async_trait::async_trait]
 pub trait MemoryWriter: Send + Sync {
-    /// 追加一条记忆；`workspace` 为当前会话工作区。
     async fn remember(&self, content: &str, workspace: Option<&Path>) -> Result<()>;
 }
 
-/// `remember` 工具；绑定写入通道与工作区后由模型调用。
 #[derive(Clone, Default)]
 pub struct Remember {
     pub writer: Option<Arc<dyn MemoryWriter>>,
@@ -34,7 +27,6 @@ pub struct Remember {
 }
 
 impl Remember {
-    /// 构造未绑定写入通道的占位实例，仅供注册表目录展示。
     pub fn unbound() -> Self {
         Self::default()
     }
@@ -84,7 +76,6 @@ mod tests {
     use super::*;
     use std::sync::Mutex;
 
-    /// 记录调用的测试写入器。
     struct RecordingWriter {
         calls: Mutex<Vec<(String, Option<PathBuf>)>>,
     }

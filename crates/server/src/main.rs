@@ -1,12 +1,3 @@
-//! `agent-server` 入口：NDJSON + JSON-RPC 上的常驻 agent。
-//!
-//! 两种传输后端：`--stdio` 给测试与编辑器嵌入用，`--pipe` 给常驻 daemon 用
-//! （Windows 命名管道 / Unix 域套接字，经 `interprocess` 统一）。
-//! stdout 只在 stdio 模式下是协议通道，日志与诊断一律走 stderr。
-//!
-//! 退出码：`2` 参数错误或传输不可用，`3` 同名端点已被占用。抢占端点发生在
-//! 打开数据库之前，因此第二个实例不会碰同一个 SQLite 文件。
-
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -28,22 +19,16 @@ use agent_server::sink::{BroadcastWriter, ProtocolEventSink, StdoutLineWriter, H
     about = "Standalone agent daemon speaking JSON-RPC"
 )]
 struct Args {
-    /// 使用 stdin/stdout 通信。
     #[arg(long, conflicts_with = "pipe")]
     stdio: bool,
-    /// 监听本地 IPC 端点 `<NAME>`（Windows 命名管道 / Unix socket 路径）。
     #[arg(long, value_name = "NAME")]
     pipe: Option<String>,
-    /// 启动后运行后台初始化；`--pipe` 默认开启，`--stdio` 默认关闭。
     #[arg(long)]
     bootstrap: bool,
-    /// 数据根目录；实际数据在 `<DIR>/agent`。
     #[arg(long, value_name = "DIR")]
     data_dir: Option<PathBuf>,
-    /// 配置根目录；实际配置在 `<DIR>/agent`。
     #[arg(long, value_name = "DIR")]
     config_dir: Option<PathBuf>,
-    /// 资源目录；缺省时用可执行文件所在目录。
     #[arg(long, value_name = "DIR")]
     resource_dir: Option<PathBuf>,
 }
@@ -86,7 +71,6 @@ async fn run(args: Args) -> Result<ExitCode, Box<dyn std::error::Error>> {
     }
 }
 
-/// 是否运行后台初始化：`--bootstrap` 显式开启，pipe 默认开启；环境变量可强制关闭。
 fn bootstrap_enabled(explicit: bool, default_on: bool) -> bool {
     if std::env::var_os("AGENT_SERVER_NO_BOOTSTRAP").is_some() {
         return false;
@@ -94,7 +78,6 @@ fn bootstrap_enabled(explicit: bool, default_on: bool) -> bool {
     explicit || default_on
 }
 
-/// stdio 后端：一条连接，出口就是 stdout。
 async fn run_stdio(paths: Paths, bootstrap: bool) -> Result<ExitCode, Box<dyn std::error::Error>> {
     let out = StdoutLineWriter::shared();
     let sink = Arc::new(ProtocolEventSink::new(out.clone(), HISTORY_CAPACITY));
@@ -102,7 +85,6 @@ async fn run_stdio(paths: Paths, bootstrap: bool) -> Result<ExitCode, Box<dyn st
     state.spawn_agents_watcher();
     state.spawn_prompts_watcher();
     spawn_bootstrap(&state, bootstrap);
-    // 退出前取消仍在跑的子代理任务，避免后台回合继续写库。
     let background = state.background.clone();
     let shell_processes = state.shell_processes.clone();
     let server = Arc::new(Server::new(state, sink));
@@ -117,7 +99,6 @@ async fn run_stdio(paths: Paths, bootstrap: bool) -> Result<ExitCode, Box<dyn st
     Ok(ExitCode::SUCCESS)
 }
 
-/// 本地 IPC 后端（Windows 命名管道 / Unix 域套接字）：先抢端点，再开库；抢不到直接以 3 退出。
 async fn run_pipe(
     name: String,
     paths: Paths,
@@ -141,7 +122,6 @@ async fn run_pipe(
     state.spawn_agents_watcher();
     state.spawn_prompts_watcher();
     spawn_bootstrap(&state, bootstrap);
-    // 退出前取消仍在跑的子代理任务，避免后台回合继续写库。
     let background = state.background.clone();
     let shell_processes = state.shell_processes.clone();
     let server = Arc::new(Server::new(state, sink));
@@ -160,7 +140,6 @@ async fn run_pipe(
     Ok(ExitCode::SUCCESS)
 }
 
-/// 后台初始化不阻塞监听：daemon 先对外可用，订阅与探测在后台完成。
 fn spawn_bootstrap(state: &Arc<AppState>, enabled: bool) {
     if !enabled {
         return;
@@ -171,10 +150,6 @@ fn spawn_bootstrap(state: &Arc<AppState>, enabled: bool) {
     });
 }
 
-/// 把 CLI 参数翻译成装配根需要的三个目录。
-///
-/// `--data-dir` / `--config-dir` 是「根」，真正的数据/配置在 `<root>/agent`，
-/// 与桌面端 `dirs::data_dir()/agent` 的结构保持一致。
 fn resolve_paths(args: &Args) -> Paths {
     let data_dir = args.data_dir.as_ref().map_or_else(
         || {

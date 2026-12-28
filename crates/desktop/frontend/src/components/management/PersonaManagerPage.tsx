@@ -241,7 +241,10 @@ function PersonaDialog({
               onChange={(e) => setIsDefault(e.target.checked)}
               className="rounded border-gray-300 dark:border-gray-600"
             />
-            <label htmlFor="is-default-persona" className="text-sm text-gray-600 dark:text-gray-300">
+            <label
+              htmlFor="is-default-persona"
+              className="text-sm text-gray-600 dark:text-gray-300"
+            >
               设为默认虚拟人
             </label>
           </div>
@@ -290,21 +293,18 @@ export function PersonaManagerPage() {
         </button>
       }
     >
-      {/* Error state */}
       {personaError && (
         <div className="flex items-center gap-2 p-3 mb-4 text-sm text-red-600 bg-red-50 dark:bg-red-900/20 dark:text-red-400 rounded-lg">
           <AlertTriangle size={14} /> {personaError}
         </div>
       )}
 
-      {/* Loading */}
       {personaLoading && personas.length === 0 && (
         <div className="flex items-center justify-center py-20">
           <Loader2 size={32} className="animate-spin text-purple-500" />
         </div>
       )}
 
-      {/* Empty state */}
       {!personaLoading && personas.length === 0 && (
         <div className="flex flex-col items-center justify-center py-20 text-gray-400 dark:text-gray-500">
           <Users size={48} className="mb-3 opacity-50" />
@@ -313,7 +313,6 @@ export function PersonaManagerPage() {
         </div>
       )}
 
-      {/* Persona cards grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
         {personas.map((p) => {
           const iconCfg = getPersonaIcon(p);
@@ -322,14 +321,12 @@ export function PersonaManagerPage() {
               key={p.id}
               className="group relative bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl p-5 hover:shadow-md transition-shadow"
             >
-              {/* Default badge */}
               {p.is_default && (
                 <div className="absolute top-3 right-3 flex items-center gap-1 px-2 py-0.5 text-xs text-amber-600 bg-amber-50 dark:bg-amber-900/30 dark:text-amber-400 rounded-full">
                   <Star size={10} /> 默认
                 </div>
               )}
 
-              {/* Header: icon + name */}
               <div className="flex items-start gap-3 mb-3">
                 <div
                   className={`w-10 h-10 rounded-lg bg-gray-100 dark:bg-gray-700 flex items-center justify-center ${iconCfg.color}`}
@@ -344,27 +341,23 @@ export function PersonaManagerPage() {
                 </div>
               </div>
 
-              {/* Description */}
               {p.description && (
                 <p className="text-xs text-gray-500 dark:text-gray-400 mb-3 line-clamp-2">
                   {p.description}
                 </p>
               )}
 
-              {/* System prompt preview */}
               <div className="mb-3 p-2 bg-gray-50 dark:bg-gray-900/50 rounded-lg">
                 <p className="text-xs text-gray-400 dark:text-gray-500 line-clamp-2 font-mono">
                   {p.system_prompt}
                 </p>
               </div>
 
-              {/* Meta info */}
               <div className="flex items-center gap-3 text-xs text-gray-400 dark:text-gray-500">
                 <span>温度 {p.temperature.toFixed(1)}</span>
                 <span>{RESPONSE_STYLE_LABELS[p.response_style] || p.response_style}</span>
               </div>
 
-              {/* Actions */}
               <div className="flex items-center gap-2 mt-4 pt-3 border-t border-gray-100 dark:border-gray-700">
                 <button
                   onClick={() => setEditing(p)}
@@ -384,7 +377,6 @@ export function PersonaManagerPage() {
         })}
       </div>
 
-      {/* Dialogs */}
       <PersonaDialog
         open={creating}
         persona={null}
@@ -398,7 +390,6 @@ export function PersonaManagerPage() {
         onSaved={() => {}}
       />
 
-      {/* Delete confirmation */}
       {deleting && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/40"

@@ -1,8 +1,3 @@
-/**
- * 流式阶段到中文文案的映射。
- *
- * 未知阶段回落到通用文案，避免前端升级滞后时显示原始英文或空白。
- */
 const PHASE_LABELS: Record<string, string> = {
   building_context: '正在构建上下文...',
   thinking: '正在思考...',
@@ -16,7 +11,6 @@ const PHASE_LABELS: Record<string, string> = {
   incomplete: '未完成',
 };
 
-/** 返回阶段的展示文案；未登记阶段回落为「处理中...」。 */
 export function phaseLabel(phase: string | null | undefined): string {
   if (!phase) return '处理中...';
   return PHASE_LABELS[phase] ?? '处理中...';

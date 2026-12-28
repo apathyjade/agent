@@ -1,5 +1,3 @@
-//! agent 管理操作：新建、更新、改名、源码保存与删除（含目录重载与来源回退）。
-
 use std::sync::Arc;
 
 use agent_api::agents::{

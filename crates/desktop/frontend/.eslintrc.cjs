@@ -1,4 +1,3 @@
-/** @type {import('eslint').Linter.Config} */
 module.exports = {
   root: true,
   parser: '@typescript-eslint/parser',
@@ -11,6 +10,7 @@ module.exports = {
   ],
   rules: {
     'no-unused-vars': 'off',
+    'no-empty': ['error', { allowEmptyCatch: true }],
     '@typescript-eslint/no-unused-vars': ['warn', { argsIgnorePattern: '^_' }],
     'no-console': 'warn',
     'react/react-in-jsx-scope': 'off',

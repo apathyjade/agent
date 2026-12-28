@@ -1,9 +1,3 @@
-//! 工作流执行引擎。
-//!
-//! 按顺序执行 YAML 定义的步骤，把每步状态通过 `event_tx` 推给前端，并把
-//! 运行记录写进数据库。步骤失败会立即终止整次运行；`on_error: skip` 的
-//! 步骤在重试耗尽后返回 `Null` 而不是中断。
-
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -17,23 +11,17 @@ use agent_core::error::{AppError, Result};
 use agent_engine::tools::registry::{ToolRegistry, ToolResolver};
 use agent_llm::provider::ProviderRegistry;
 
-/// 单个工作流允许的最大步骤数，防止配置错误导致无限执行。
 const MAX_STEPS: usize = 50;
-/// 步骤结果摘要写入事件时保留的字符数（按字符而非字节，避免切断中文）。
 const SUMMARY_CHARS: usize = 100;
 
-/// 执行工作流定义，只依赖注入的 [`StepRunner`] 与数据库句柄。
 pub struct PipelineEngine {
     runner: Arc<dyn StepRunner>,
     db: Arc<Mutex<agent_core::db::repository::Database>>,
     event_tx: tokio::sync::mpsc::Sender<StepProgress>,
-    /// 本次运行的免确认工具勾选列表；`None` 表示不限制（仍按运行时策略确认）。
     allowed_tools: Option<Vec<String>>,
 }
 
 impl PipelineEngine {
-    /// 用共享注册表句柄构造引擎（内部包装为 [`RegistryStepRunner`]）；
-    /// `event_tx` 用于向调用方推送步骤进度。
     pub fn new(
         tools: Arc<Mutex<ToolRegistry>>,
         db: Arc<Mutex<agent_core::db::repository::Database>>,
@@ -44,7 +32,6 @@ impl PipelineEngine {
         Self::with_runner(runner, db, event_tx)
     }
 
-    /// 注入自定义步骤执行器（测试或上层会话装配使用）。
     pub fn with_runner(
         runner: Arc<dyn StepRunner>,
         db: Arc<Mutex<agent_core::db::repository::Database>>,
@@ -58,22 +45,16 @@ impl PipelineEngine {
         }
     }
 
-    /// 收窄本次运行的可用工具；`None` 表示不限制。
     pub fn with_scope(mut self, allowed_tools: Option<Vec<String>>) -> Self {
         self.allowed_tools = allowed_tools;
         self
     }
 
-    /// 注入按需解析钩子；解析在获取注册表锁之前调用，避免互锁。
     pub fn with_resolver(self, resolver: Arc<dyn ToolResolver>) -> Self {
         self.runner.set_resolver(resolver);
         self
     }
 
-    /// 执行整条工作流，返回按步骤 id 索引的结果。
-    ///
-    /// 开始时会插入一条 `running` 运行记录；成功结束后改写为 `completed`，
-    /// 任一步失败则改写为 `failed` 并返回该错误。
     pub async fn run(&self, workflow: &WorkflowDef) -> Result<HashMap<String, Value>> {
         let run_id = uuid::Uuid::new_v4().to_string();
         let now = chrono::Utc::now().to_rfc3339();
@@ -88,7 +69,6 @@ impl PipelineEngine {
             .await;
 
         let mut step_results: HashMap<String, Value> = HashMap::new();
-        // 工作流变量与密钥用于模板渲染，当前由调用方在外部注入。
         let workflow_vars: HashMap<String, String> = HashMap::new();
         let workflow_secrets: HashMap<String, String> = HashMap::new();
         let mut step_progress_list: Vec<StepProgress> = Vec::new();
@@ -237,7 +217,6 @@ impl PipelineEngine {
             }
         }
 
-        // 成功结束：写入完整步骤进度。
         let step_progress_json = serde_json::to_string(&step_progress_list).ok();
         let db = self.db.lock().await;
         let _ = db.update_workflow_run_status(
@@ -251,7 +230,6 @@ impl PipelineEngine {
         Ok(step_results)
     }
 
-    /// 插入一条 `running` 状态的运行记录；持久化失败只记日志，不阻断执行。
     async fn insert_run_record(
         &self,
         workflow: &WorkflowDef,
@@ -276,7 +254,6 @@ impl PipelineEngine {
         }
     }
 
-    /// 推送一次步骤状态；接收端已关闭时静默忽略。
     async fn emit_progress(
         &self,
         step_id: &str,
@@ -297,7 +274,6 @@ impl PipelineEngine {
             .await;
     }
 
-    /// 推送步骤成功事件，并把结果值截断成摘要。
     async fn emit_step_completed(&self, step_id: &str, start: Instant, value: &Value) {
         let summary = value
             .as_str()
@@ -312,7 +288,6 @@ impl PipelineEngine {
         .await;
     }
 
-    /// 记录失败步骤：推入本地进度列表并把运行记录改写为 `failed`。
     async fn record_step_failure(
         &self,
         run_id: &str,
@@ -339,9 +314,6 @@ impl PipelineEngine {
         );
     }
 
-    /// 按重试配置执行单个步骤，支持超时。
-    ///
-    /// 重试耗尽后，`on_error: skip` 返回 `Null`，其他值返回最后一次错误。
     async fn execute_with_retry<F, Fut>(
         &self,
         step_id: &str,
@@ -391,7 +363,6 @@ impl PipelineEngine {
         }
     }
 
-    /// 对工具参数里的字符串值做模板渲染，非字符串值原样透传。
     fn render_params(
         &self,
         params: &HashMap<String, Value>,
@@ -413,7 +384,6 @@ impl PipelineEngine {
     }
 }
 
-/// 取出步骤的 id；三种步骤定义都要求 `id`。
 fn step_id_of(step: &StepDef) -> String {
     match step {
         StepDef::ToolCall { id, .. } => id.clone(),
@@ -441,7 +411,6 @@ mod tests {
     use agent_engine::tools::convert::ToolEntry;
     use agent_llm::provider::{ProviderBox, ToolRuntime, TurnOutcome};
 
-    /// 可控的慢 provider：prompt 发出 started 后等待 release 才返回。
     struct SlowProvider {
         started: Arc<Notify>,
         release: Arc<Notify>,
@@ -531,7 +500,6 @@ mod tests {
         }
     }
 
-    /// 可控的慢工具：执行时发出 started 后等待 release 才返回。
     fn slow_tool_entry(started: Arc<Notify>, release: Arc<Notify>) -> ToolEntry {
         let Ok(tool_name) = ToolName::new("slow_tool") else {
             panic!("invalid tool name");
@@ -669,7 +637,6 @@ mod tests {
         assert_eq!(result.get("tool").and_then(Value::as_str), Some("slow-ok"));
     }
 
-    /// 注入执行器：引擎不接触任何注册表，步骤结果完全由 runner 决定。
     struct MockRunner;
 
     impl StepRunner for MockRunner {

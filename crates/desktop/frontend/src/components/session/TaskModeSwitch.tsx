@@ -1,25 +1,18 @@
 import { useStore } from '../../store';
 import type { TaskMode } from '../../types';
 
-/** 三档任务模式；顺序与后端枚举一致。 */
 const MODES: Array<{ value: TaskMode; label: string; hint: string }> = [
   { value: 'auto', label: '自动', hint: '由模型选择清单或任务图' },
   { value: 'todo', label: '清单', hint: '强制线性任务清单' },
   { value: 'dag', label: 'DAG', hint: '按依赖图调度' },
 ];
 
-/**
- * 会话任务模式切换。
- *
- * 切换只影响下一回合：进行中的回合已按启动时的模式锁定工具与提示片段。
- */
 export function TaskModeSwitch() {
   const currentSession = useStore((s) => s.currentSession);
   const setTaskMode = useStore((s) => s.setTaskMode);
   const pendingTaskMode = useStore((s) => s.pendingTaskMode);
   const setPendingTaskMode = useStore((s) => s.setPendingTaskMode);
 
-  // 无会话（欢迎页）时切换的是待生效模式，建会话后应用。
   const mode: TaskMode = currentSession?.task_mode ?? pendingTaskMode;
 
   return (

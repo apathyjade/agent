@@ -29,10 +29,12 @@ const PROVIDER_COLORS: Record<string, string> = {
 };
 
 function getProviderColor(providerId: string): string {
-  return PROVIDER_COLORS[providerId] || 'bg-gray-100 text-gray-700 dark:bg-gray-700/60 dark:text-gray-300';
+  return (
+    PROVIDER_COLORS[providerId] ||
+    'bg-gray-100 text-gray-700 dark:bg-gray-700/60 dark:text-gray-300'
+  );
 }
 
-// Provider metadata for Rig-backed configuration hints
 const PROVIDER_HINTS: Record<string, { hint: string; docs?: string }> = {
   openai: { hint: '使用 OPENAI_API_KEY 环境变量或手动输入密钥' },
   anthropic: { hint: '使用 ANTHROPIC_API_KEY 环境变量或手动输入密钥' },
@@ -54,7 +56,6 @@ const PROVIDER_HINTS: Record<string, { hint: string; docs?: string }> = {
   },
 };
 
-/** 模型提供商 Tab：默认模型、provider 列表与编辑/新增表单。 */
 export function ProvidersTab() {
   const providers = useStore((s) => s.providers);
   const setupProvider = useStore((s) => s.setupProvider);
@@ -84,8 +85,6 @@ export function ProvidersTab() {
   const [formModels, setFormModels] = useState<ProviderModelInput[]>([]);
   const [refreshingModels, setRefreshingModels] = useState(false);
 
-  // 已配置的提供商与未配置的预设模板严格分开：左栏只列已配置项，
-  // 预设模板只在「添加提供商」选择器里出现。
   const configuredProviders = providers.filter((p) => p.configured || p.is_custom);
   const templateProviders = providers.filter((p) => !p.configured && !p.is_custom);
   const selected = providers.find((p) => p.id === selectedProvider);
@@ -110,7 +109,6 @@ export function ProvidersTab() {
     setSaveError(null);
   };
 
-  /** 用 provider 已有信息填充表单（编辑/配置共用）。 */
   const fillForm = (provider: ProviderStatus) => {
     setFormId(provider.id);
     setFormIdError(null);
@@ -164,11 +162,9 @@ export function ProvidersTab() {
     setFormModels([]);
   };
 
-  /** Headers 提交：编辑时用户未填任何值则省略（后端保留原值）；否则整体替换。 */
   const buildHeadersPayload = (): Record<string, string> | undefined => {
     const map = headerRowsToMap(formHeaders);
     if (Object.keys(map).length === 0) return undefined;
-    // 预填自已有 provider 时，仅当用户填了值才整体替换，否则保持后端原值。
     if (!isAddingCustom && !formHeaders.some((r) => r.value.trim() !== '')) return undefined;
     return map;
   };
@@ -264,7 +260,6 @@ export function ProvidersTab() {
     }
   };
 
-  // 未使用的引用占位，保持原有导出/依赖结构
   void useEffect;
 
   return (
@@ -318,7 +313,9 @@ export function ProvidersTab() {
                       : 'hover:bg-gray-50 dark:hover:bg-gray-700/50 text-gray-700 dark:text-gray-300'
                   }`}
                 >
-                  <span className={`text-xs px-2 py-0.5 rounded-full ${getProviderColor(provider.id)}`}>
+                  <span
+                    className={`text-xs px-2 py-0.5 rounded-full ${getProviderColor(provider.id)}`}
+                  >
                     {provider.name}
                   </span>
                   {provider.is_custom && (
@@ -411,7 +408,6 @@ export function ProvidersTab() {
                 )}
               </div>
 
-              {/* Provider-specific hint */}
               {PROVIDER_HINTS[selected.id] && (
                 <p className="text-xs text-gray-500 dark:text-gray-400 flex items-start gap-1.5">
                   <span className="text-gray-300 dark:text-gray-600 mt-0.5">ℹ</span>
@@ -504,7 +500,6 @@ export function ProvidersTab() {
                 </h3>
               </div>
 
-              {/* Provider hint */}
               {PROVIDER_HINTS[formId] && (
                 <p className="text-xs text-gray-500 dark:text-gray-400">
                   {PROVIDER_HINTS[formId].hint}

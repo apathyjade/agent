@@ -1,22 +1,4 @@
 #!/usr/bin/env node
-/**
- * checkpoint.mjs — AI 开发流程：暂存所有变更为 checkpoint 提交
- *
- * 自动 git add -A 并以指定前缀提交到当前分支。
- *
- * Usage:
- *   node scripts/checkpoint.mjs [options] <description>
- *
- * Options:
- *   --type <type>    提交类型前缀（默认 checkpoint）
- *                   可选: checkpoint, wip, feat, fix, refactor, chore, docs
- *   --allow-empty    工作区干净时也允许提交（默认不允许）
- *
- * Examples:
- *   node scripts/checkpoint.mjs "实现模型列表排序"
- *   node scripts/checkpoint.mjs --type feat "添加排序后端的冒泡算法"
- *   node scripts/checkpoint.mjs --type docs "更新 API 文档" --allow-empty
- */
 
 import { execSync } from 'child_process';
 
@@ -29,7 +11,6 @@ function log(msg, color = '') {
   console.log(`${colors[color] || ''}${msg}\x1B[0m`);
 }
 
-// ── Parse args ──────────────────────────────────────────────
 const args = process.argv.slice(2);
 let type = 'checkpoint';
 let allowEmpty = false;
@@ -56,7 +37,6 @@ if (!description) {
   process.exit(1);
 }
 
-// ── Check for changes ──────────────────────────────────────
 const status = run('git status --porcelain');
 const hasChanges = status.trim().length > 0;
 const subject = `${type}: ${description}`;
@@ -66,7 +46,6 @@ if (!hasChanges && !allowEmpty) {
   process.exit(0);
 }
 
-// ── Commit ──────────────────────────────────────────────────
 try {
   const safeSubject = subject.replace(/"/g, '\\"');
   if (hasChanges) {

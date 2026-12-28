@@ -75,9 +75,7 @@ describe('PromptCatalogSection', () => {
 
     fireEvent.click(screen.getByText('确认恢复'));
 
-    await waitFor(() =>
-      expect(resetPromptOverride).toHaveBeenCalledWith('role.editor', 'global'),
-    );
+    await waitFor(() => expect(resetPromptOverride).toHaveBeenCalledWith('role.editor', 'global'));
   });
 
   it('内置默认条目禁用恢复按钮', () => {

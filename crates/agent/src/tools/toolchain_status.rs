@@ -1,8 +1,3 @@
-//! 运行时探测结果工具。
-//!
-//! 把 [`RuntimeDetector`] 的本地探测结果（已安装运行时 + 版本 + 路径）转成文本，
-//! 供模型在决策构建前先确认环境支持（node/python/go 等）。只读，不访问网络。
-
 use schemars::JsonSchema;
 use serde::Deserialize;
 
@@ -11,11 +6,9 @@ use rig::tool::{Tool, ToolContext, ToolExecutionError};
 
 use agent_runtime::toolchain::{RuntimeDetector, RuntimeInfo, RuntimeType};
 
-/// `toolchain_status` 的参数（空，保留以便未来扩展）。
 #[derive(Clone, Copy, Debug, Default, Deserialize, JsonSchema)]
 pub struct ToolchainStatusArgs {}
 
-/// 探测所有受支持运行时类型。
 const ALL_TYPES: &[RuntimeType] = &[
     RuntimeType::Node,
     RuntimeType::Python,
@@ -29,7 +22,6 @@ const ALL_TYPES: &[RuntimeType] = &[
     RuntimeType::Ruby,
 ];
 
-/// 探测运行时列表的可读文本。
 fn format_info(info: Option<RuntimeInfo>) -> String {
     match info {
         Some(info) => {
@@ -52,7 +44,6 @@ fn format_info(info: Option<RuntimeInfo>) -> String {
     }
 }
 
-/// 探测运行时列表（`display_name` 默认为 snake_case 类型名）。
 async fn collect_status() -> String {
     let detector = RuntimeDetector::new();
     let mut lines = Vec::new();
@@ -66,7 +57,6 @@ async fn collect_status() -> String {
     lines.join("\n")
 }
 
-/// 运行时探测结果工具。
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ToolchainStatus;
 

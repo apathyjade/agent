@@ -1,8 +1,3 @@
-//! `session.*` 方法的端到端测试。
-//!
-//! 拉起真实 `agent-server` 二进制，验证协议往返与事件帧顺序。流式生成需要
-//! 真实模型凭据，因此那一条标 `#[ignore]`。
-
 use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
@@ -10,7 +5,6 @@ use std::time::Duration;
 use agent_client::Client;
 use serde_json::{json, Value};
 
-/// 初始化带首次提交的 main 仓库（配置仓库局部身份）。
 fn init_repo(dir: &Path) {
     std::fs::create_dir_all(dir).expect("create repo dir");
     let run = |args: &[&str]| {
@@ -30,7 +24,6 @@ fn init_repo(dir: &Path) {
     run(&["commit", "-m", "init"]);
 }
 
-/// 用隔离目录拉起真实 `agent-server` 二进制。
 fn spawn_server(dir: &Path) -> Client {
     let mut cmd = tokio::process::Command::new(env!("CARGO_BIN_EXE_agent-server"));
     cmd.arg("--stdio")
@@ -43,7 +36,6 @@ fn spawn_server(dir: &Path) -> Client {
     Client::spawn_child(cmd).expect("agent-server should spawn")
 }
 
-/// 建会话后立刻能在列表里查到，不需要模型凭据。
 #[tokio::test]
 async fn create_session_then_list_roundtrip() {
     let dir = tempfile::tempdir().unwrap();
@@ -95,7 +87,6 @@ async fn create_session_then_list_roundtrip() {
     );
 }
 
-/// 缺失必填参数返回 `-32602`。
 #[tokio::test]
 async fn create_session_without_title_is_invalid_params() {
     let dir = tempfile::tempdir().unwrap();
@@ -112,7 +103,6 @@ async fn create_session_without_title_is_invalid_params() {
     assert_eq!(err.code(), -32602);
 }
 
-/// 真实模型回合：事件帧按 `turn_id` 归组且带递增 `seq`。
 #[ignore = "requires a configured LLM provider"]
 #[tokio::test]
 async fn send_streams_events_back_over_stdio() {

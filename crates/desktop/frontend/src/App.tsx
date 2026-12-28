@@ -1,4 +1,4 @@
-﻿import { useEffect, useRef } from 'react';
+import { useEffect, useRef } from 'react';
 import { Minus, Square, X } from 'lucide-react';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { listen } from '@tauri-apps/api/event';
@@ -37,9 +37,7 @@ function App() {
   let appWindow: ReturnType<typeof getCurrentWindow> | null = null;
   try {
     appWindow = getCurrentWindow();
-  } catch {
-    // Not running in Tauri (e.g. browser dev)
-  }
+  } catch {}
   const isDragging = useRef(false);
   const dragStart = useRef({ x: 0, y: 0, winX: 0, winY: 0 });
   const rafId = useRef(0);
@@ -75,9 +73,7 @@ function App() {
       const pos = await appWindow.outerPosition();
       dragStart.current = { x: e.screenX, y: e.screenY, winX: pos.x, winY: pos.y };
       isDragging.current = true;
-    } catch {
-      // Not in Tauri
-    }
+    } catch {}
   };
 
   useEffect(() => {
@@ -86,7 +82,6 @@ function App() {
     fetchModels();
   }, [fetchSessions, fetchTools, fetchModels]);
 
-  // Init dark mode on mount
   useEffect(() => {
     if (darkMode) {
       document.documentElement.classList.add('dark');
@@ -95,7 +90,6 @@ function App() {
     }
   }, []);
 
-  // 子代理报告：只在报告所属会话就是当前会话时刷新消息，避免串进别的聊天流。
   useEffect(() => {
     const unlisten = listen<{ session_id: string; child_session_id?: string; content: string }>(
       'subagent_report',
@@ -117,7 +111,6 @@ function App() {
     };
   }, []);
 
-  // Listen for execution_log events
   useEffect(() => {
     const unlisten = listen<ExecutionLogEntry>('execution_log', (event) => {
       useStore.getState().addExecutionLog(event.payload);
@@ -127,7 +120,6 @@ function App() {
     };
   }, []);
 
-  // 会话日志：实时条目按当前会话过滤后追加
   useEffect(() => {
     const unlisten = listen<SessionLogEvent>('session_log', (event) => {
       useStore.getState().appendLiveLog(event.payload);
@@ -137,7 +129,6 @@ function App() {
     };
   }, []);
 
-  // 会话日志：回合结束收起实时区，面板打开时刷新历史列表
   useEffect(() => {
     const unlisten = listen<SessionLogDoneEvent>('session_log_done', (event) => {
       const store = useStore.getState();
@@ -152,7 +143,6 @@ function App() {
     };
   }, []);
 
-  // LLM 调用事件只携带摘要；原文由面板在展开时按需请求。
   useEffect(() => {
     const unlisten = listen<LlmTraceEvent>('llm_trace', (event) => {
       useStore.getState().appendLlmTrace(event.payload);
@@ -162,7 +152,6 @@ function App() {
     };
   }, []);
 
-  // 审批/澄清监听绑定在应用生命周期，不随聊天页卸载而丢失队列。
   useEffect(() => {
     const unlistenApproval = useStore.getState().initApprovalListeners();
     const unlistenClarification = useStore.getState().initClarificationListeners();
@@ -172,7 +161,6 @@ function App() {
     };
   }, []);
 
-  // 任务清单 / DAG 推送：只接受当前会话的状态，避免串台。
   useEffect(() => {
     const unlisten = listen<{ session_id: string; mode: TaskMode; task: TaskState }>(
       'task_state_updated',
@@ -228,7 +216,6 @@ function App() {
 
   return (
     <Col>
-      {/* Top Bar — always visible, draggable for frameless window */}
       <Col.Item $fixed>
         <div
           onMouseDown={handleTopbarMouseDown}
@@ -245,22 +232,21 @@ function App() {
               : currentView === 'mcp-manager'
                 ? 'MCP 连接'
                 : currentView === 'agents-manager'
-                ? 'Agent 管理'
-                : currentView === 'tool-manager'
-                  ? '工具管理'
-                  : currentView === 'memory-manager'
-                    ? '记忆系统'
-                    : currentView === 'persona-manager'
-                      ? '虚拟人管理'
-                      : currentView === 'runtime-manager'
-                        ? '运行时管理'
-                        : currentView === 'settings'
-                          ? '系统设置'
-                          : currentView === 'workflows'
-                            ? '工作流'
-                            : ''}
+                  ? 'Agent 管理'
+                  : currentView === 'tool-manager'
+                    ? '工具管理'
+                    : currentView === 'memory-manager'
+                      ? '记忆系统'
+                      : currentView === 'persona-manager'
+                        ? '虚拟人管理'
+                        : currentView === 'runtime-manager'
+                          ? '运行时管理'
+                          : currentView === 'settings'
+                            ? '系统设置'
+                            : currentView === 'workflows'
+                              ? '工作流'
+                              : ''}
           </span>
-          {/* Window controls */}
           <div data-window-control className="flex items-center h-full -mr-2">
             <button
               onClick={() => appWindow?.minimize()}
@@ -284,7 +270,6 @@ function App() {
         </div>
       </Col.Item>
 
-      {/* Main Row — Col.RowItem is both a Col item and a Row container (no extra <Row>) */}
       <Col.RowItem $scale={1}>
         <Row.Item $fixed>
           <ModuleBar />

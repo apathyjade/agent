@@ -10,11 +10,9 @@ export interface McpSlice {
   newMcpName: string;
   newMcpCommand: string;
   newMcpArgs: string;
-  /** Runtime suggestion for the current MCP command (for add dialog) */
   mcpRuntimeSuggestion: RuntimeSuggestion | null;
   mcpRuntimeChecking: boolean;
 
-  // Log viewer state
   logViewerServerId: string | null;
   logViewerOpen: boolean;
   logEntries: string[];
@@ -51,7 +49,6 @@ export interface McpSlice {
   setNewMcpArgs: (args: string) => void;
   setAddMcpDialogOpen: (open: boolean) => void;
   clearMcpError: () => void;
-  /** Check runtime availability for the current MCP command */
   checkMcpCommandRuntime: (command: string) => Promise<void>;
 }
 
@@ -91,7 +88,6 @@ export const createMcpSlice: StateCreator<McpSlice, [], [], McpSlice> = (set, ge
         .split(' ')
         .map((a) => a.trim())
         .filter((a) => a.length > 0);
-      // Infer runtime type from command
       const rtSuggestion = await api.suggestRuntimeForCommand(newMcpCommand.trim());
       const rt = rtSuggestion.runtime_type ?? undefined;
       await api.addMcpServer(newMcpName.trim(), newMcpCommand.trim(), args, rt);
@@ -200,17 +196,14 @@ export const createMcpSlice: StateCreator<McpSlice, [], [], McpSlice> = (set, ge
   setNewMcpName: (name) => set({ newMcpName: name }),
   setNewMcpCommand: (cmd) => {
     set({ newMcpCommand: cmd });
-    // Debounced runtime check could be added here, but for now trigger on command change
     get().checkMcpCommandRuntime(cmd);
   },
   setNewMcpArgs: (args) => set({ newMcpArgs: args }),
   setAddMcpDialogOpen: (open) => {
     set({ addMcpDialogOpen: open });
     if (!open) {
-      // Reset suggestion when dialog closes
       set({ mcpRuntimeSuggestion: null });
     } else {
-      // Check current command when opening
       const { newMcpCommand } = get();
       if (newMcpCommand.trim()) {
         get().checkMcpCommandRuntime(newMcpCommand);

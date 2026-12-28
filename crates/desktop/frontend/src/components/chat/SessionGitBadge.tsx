@@ -4,12 +4,10 @@ import { useStore } from '../../store';
 import { getSessionDeleteRisk } from '../../api/session';
 import type { SessionDeleteRisk } from '../../types';
 
-/** 从任意错误值提取可读文本。 */
 function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-/** 将 `ai/<session-id>` 缩短展示，其余分支名原样返回。 */
 function shortBranch(branch: string): string {
   if (branch.startsWith('ai/')) {
     return `ai/${branch.slice(3, 11)}`;
@@ -21,7 +19,6 @@ interface SessionGitBadgeProps {
   sessionId?: string;
 }
 
-/** 会话页顶部 Git 徽标与「归档并合并 / 放弃会话」操作。 */
 export function SessionGitBadge({ sessionId }: SessionGitBadgeProps = {}) {
   const currentSession = useStore((s) => s.currentSession);
   const sessionGitStatus = useStore((s) => s.sessionGitStatus);
@@ -61,8 +58,7 @@ export function SessionGitBadge({ sessionId }: SessionGitBadgeProps = {}) {
   const dirtyFiles = sessionGitStatus?.dirty_files ?? [];
   const dirtyCount = dirtyFiles.length;
 
-  const hasRisk =
-    !!risk && (risk.dirty_files.length > 0 || risk.unmerged_commits > 0);
+  const hasRisk = !!risk && (risk.dirty_files.length > 0 || risk.unmerged_commits > 0);
 
   const handleAbandonClick = async () => {
     setRiskLoading(true);

@@ -1,8 +1,3 @@
-//! Go 版本源。
-//!
-//! 通过官方 go.dev DL API 获取可用的 Go 版本，只保留稳定版本，并筛选出
-//! 与当前平台匹配的下载文件。
-
 use async_trait::async_trait;
 use serde::Deserialize;
 
@@ -13,10 +8,9 @@ use crate::toolchain::version::sort_versions_desc;
 use crate::toolchain::RuntimeType;
 use agent_core::error::Result;
 
-/// https://go.dev/dl/?mode=json 的原始响应条目
 #[derive(Debug, Deserialize)]
 struct GoDistEntry {
-    version: String, // "go1.22.4"
+    version: String,
     stable: bool,
     files: Vec<GoFile>,
 }
@@ -31,12 +25,9 @@ struct GoFile {
     size: Option<u64>,
 }
 
-/// Go 版本源：从官方 DL API 拉取稳定版本。
 pub struct GoVersionSource;
 
 impl GoVersionSource {
-    /// 去掉版本号里的 "go" 前缀。
-    /// "go1.22.4" -> "1.22.4"
     fn strip_go_prefix(version: &str) -> String {
         version.strip_prefix("go").unwrap_or(version).to_string()
     }
@@ -70,13 +61,11 @@ impl VersionSource for GoVersionSource {
             .filter_map(|e| {
                 let version = Self::strip_go_prefix(&e.version);
 
-                // 找到与当前平台匹配的下载文件
                 let matching_file = e
                     .files
                     .iter()
                     .find(|f| f.os == current_os && f.arch == current_arch)?;
 
-                // 用文件名拼接下载地址
                 let url = format!("https://dl.google.com/go/{}", matching_file.filename);
 
                 Some(RuntimeVersion {
@@ -92,7 +81,6 @@ impl VersionSource for GoVersionSource {
             })
             .collect();
 
-        // 排序：新版本在前（逐段数值比较）
         sort_versions_desc(&mut versions);
 
         Ok(versions)

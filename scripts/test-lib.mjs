@@ -1,13 +1,3 @@
-// 在 Windows 上运行 Rust 单元测试。
-// 用法：node scripts/test-lib.mjs [测试过滤器...]
-//
-// `cargo test --lib` 构建出的 `agent_lib-<hash>.exe` 不在 Cargo 的
-// `rustc-link-arg-tests` 覆盖范围内，但仍通过 Tauri/rfd 引入 comctl32 v6
-// （TaskDialogIndirect）。未嵌入 manifest 时加载器会选 v5，进程以
-// STATUS_ENTRYPOINT_NOT_FOUND 退出。
-//
-// 流程：构建（--no-run）→ 用 mt.exe 把 tests.manifest 嵌入测试程序 → 运行它。
-
 import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -21,8 +11,6 @@ function run(command, args) {
   return result.status ?? 1;
 }
 
-// 工作区根在仓库根，target 目录可能被 CARGO_TARGET_DIR 或 workspace 配置重定向，
-// 不能写死成 crates/desktop/target。用 cargo metadata 拿真实目录。
 function findDepsDir() {
   const result = spawnSync('cargo', ['metadata', '--no-deps', '--format-version', '1', '--manifest-path', CRATE_MANIFEST], {
     encoding: 'utf8',

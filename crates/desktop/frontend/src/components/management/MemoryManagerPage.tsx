@@ -11,11 +11,8 @@ import type {
   MemoryProviderKind,
 } from '../../types';
 
-type ParseResult =
-  | { ok: true; value: Record<string, unknown> }
-  | { ok: false; error: string };
+type ParseResult = { ok: true; value: Record<string, unknown> } | { ok: false; error: string };
 
-/** 解析 extra_args JSON 文本框，要求为空或 JSON 对象。 */
 function parseExtraArgs(text: string, label: string): ParseResult {
   const trimmed = text.trim();
   if (!trimmed) return { ok: true, value: {} };
@@ -184,7 +181,6 @@ export function MemoryManagerPage() {
         />
       )}
 
-      {/* Provider 设置 */}
       <section className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl p-5 mb-4">
         <h2 className="text-sm font-semibold text-gray-800 dark:text-gray-100 mb-4">
           Provider 设置
@@ -357,7 +353,6 @@ export function MemoryManagerPage() {
         </div>
       </section>
 
-      {/* 记忆文件 */}
       <section className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl p-5 mb-4">
         <h2 className="text-sm font-semibold text-gray-800 dark:text-gray-100 mb-4">记忆文件</h2>
 

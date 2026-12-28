@@ -40,7 +40,7 @@ export function SessionConfigPanel({ onStart, onCancel }: SessionConfigPanelProp
     if (personas.length === 0) fetchPersonas();
     if (tools.length === 0) fetchTools();
     if (mcpConnections.length === 0) fetchMcpConnections();
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  }, []);
 
   const toggleTool = (name: string) => {
     setEnabledTools((prev) => {
@@ -65,7 +65,6 @@ export function SessionConfigPanel({ onStart, onCancel }: SessionConfigPanelProp
         </div>
 
         <div className="space-y-3">
-          {/* Model selection */}
           <div className="p-3 bg-white dark:bg-gray-800 rounded-xl border border-gray-100 dark:border-gray-700">
             <label className="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1.5 uppercase tracking-wider">
               模型
@@ -86,7 +85,6 @@ export function SessionConfigPanel({ onStart, onCancel }: SessionConfigPanelProp
             )}
           </div>
 
-          {/* Persona selection */}
           <div className="p-3 bg-white dark:bg-gray-800 rounded-xl border border-gray-100 dark:border-gray-700">
             <label className="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1.5 uppercase tracking-wider">
               虚拟人 <span className="font-normal normal-case">(可选)</span>
@@ -108,7 +106,6 @@ export function SessionConfigPanel({ onStart, onCancel }: SessionConfigPanelProp
             )}
           </div>
 
-          {/* Tools section — collapsible */}
           <div className="bg-white dark:bg-gray-800 rounded-xl border border-gray-100 dark:border-gray-700 overflow-hidden">
             <button
               onClick={() => setExpandedSection(expandedSection === 'tools' ? null : 'tools')}
@@ -163,7 +160,6 @@ export function SessionConfigPanel({ onStart, onCancel }: SessionConfigPanelProp
             )}
           </div>
 
-          {/* Skills hint */}
           <div className="p-3 bg-purple-50 dark:bg-purple-900/10 border border-purple-100 dark:border-purple-800/30 rounded-xl">
             <div className="flex items-start gap-2">
               <Puzzle size={14} className="text-purple-500 mt-0.5 flex-shrink-0" />
@@ -173,7 +169,6 @@ export function SessionConfigPanel({ onStart, onCancel }: SessionConfigPanelProp
             </div>
           </div>
 
-          {/* Workspace section */}
           <div className="p-3 bg-white dark:bg-gray-800 rounded-xl border border-gray-100 dark:border-gray-700">
             <label className="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1.5 uppercase tracking-wider">
               工作空间 <span className="font-normal normal-case">(可选)</span>
@@ -221,7 +216,6 @@ export function SessionConfigPanel({ onStart, onCancel }: SessionConfigPanelProp
             )}
           </div>
 
-          {/* MCP section — collapsible */}
           <div className="bg-white dark:bg-gray-800 rounded-xl border border-gray-100 dark:border-gray-700 overflow-hidden">
             <button
               onClick={() => setExpandedSection(expandedSection === 'mcp' ? null : 'mcp')}
@@ -273,7 +267,6 @@ export function SessionConfigPanel({ onStart, onCancel }: SessionConfigPanelProp
             )}
           </div>
 
-          {/* Action buttons */}
           <div className="flex gap-3 pt-1">
             <button
               onClick={onCancel}
@@ -302,7 +295,6 @@ export function SessionConfigPanel({ onStart, onCancel }: SessionConfigPanelProp
   );
 }
 
-/** 工具风险徽标：只读 / 可写 / 外部。 */
 function ToolRiskBadges({ tool }: { tool: ToolInfo }) {
   const badges: Array<{ label: string; className: string }> = [];
   if (tool.read_only) {
@@ -335,7 +327,6 @@ function ToolRiskBadges({ tool }: { tool: ToolInfo }) {
   );
 }
 
-/** 参数表：名称 / 类型 / 是否必填。 */
 function ToolParameters({ tool }: { tool: ToolInfo }) {
   const schema = tool.parameters as {
     properties?: Record<string, { type?: string; description?: string }>;

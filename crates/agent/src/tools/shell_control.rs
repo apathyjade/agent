@@ -1,5 +1,3 @@
-//! `shell_output` 与 `shell_kill` 两个后台进程控制工具。
-
 use std::sync::Arc;
 
 use rig::completion::ToolAnnotations;
@@ -9,20 +7,15 @@ use serde::Deserialize;
 
 use crate::tools::shell_process::{ProcessStatus, ShellProcesses};
 
-/// 查看后台进程输出与列表。
 #[derive(Clone, Debug, Default)]
 pub struct ShellOutput {
-    /// 后台进程表；未注入时工具不可用。
     pub procs: Option<Arc<ShellProcesses>>,
 }
 
-/// `shell_output` 参数。
 #[derive(Clone, Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ShellOutputArgs {
-    /// 进程 id。
     pub id: String,
-    /// 读取起始字节偏移；省略时从 0 开始。
     pub offset: Option<u64>,
 }
 
@@ -65,18 +58,14 @@ impl Tool for ShellOutput {
     }
 }
 
-/// 结束后台进程树。
 #[derive(Clone, Debug, Default)]
 pub struct ShellKill {
-    /// 后台进程表；未注入时工具不可用。
     pub procs: Option<Arc<ShellProcesses>>,
 }
 
-/// `shell_kill` 参数。
 #[derive(Clone, Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ShellKillArgs {
-    /// 要结束的进程 id。
     pub id: String,
 }
 
@@ -118,7 +107,6 @@ impl Tool for ShellKill {
     }
 }
 
-/// 进程状态的文本展示。
 fn render_status(status: &ProcessStatus) -> String {
     match status {
         ProcessStatus::Running => "运行中".to_string(),
