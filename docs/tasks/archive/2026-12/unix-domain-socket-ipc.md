@@ -1,6 +1,6 @@
 ---
 type: task
-status: 已完成
+status: 已归档
 req: "[[prd/unix-domain-socket-ipc]]"
 id: unix-domain-socket-ipc#1
 change: unix-domain-socket-ipc
