@@ -1,9 +1,12 @@
 ---
 type: task
-status: 进行中
+status: 已完成
 req: "[[prd/remove-code-comments]]"
 id: remove-code-comments#1
 change: remove-code-comments
+verified: d336780
+progress: 1/1
+completed: 2026-12-29
 ---
 # 移除全项目代码注释并禁止新增注释
 
@@ -17,5 +20,6 @@ change: remove-code-comments
 
 ## 验证
 
-- `cargo make docs-check`、`cargo make ci` 通过。
-- 无注释守卫覆盖源码与配置，且正反例测试通过。
+- `cargo make docs-check` 通过：478 个文件无代码注释、提示词检查通过、看板与 change 阶段门 0 错误。
+- `cargo make ci` exit 0：无代码注释 + fmt + clippy `-D warnings` + tsc + eslint + vitest 204 项 + workspace Rust 测试 + ui build。
+- `cargo make no-comments-test` 10 项通过；`cargo make board-test` 49 项通过。
