@@ -1,6 +1,6 @@
 ---
 type: task
-status: 已完成
+status: 已归档
 req: "[[prd/remove-code-comments]]"
 id: remove-code-comments#1
 change: remove-code-comments
