@@ -6,7 +6,8 @@
 
 | 文件 | 何时加载 |
 |------|----------|
-| [architecture.md](architecture.md) | 技术栈、crate 分层、IPC、Rig、Agent 循环、工具、记忆、DB |
+| [architecture.md](../architecture.md) | **当前架构总入口**：进程拓扑、crate 分层、核心运行时、协议、回合/任务/澄清/子代理、Prompt/Persona/Agents、工具审批、LLM/记忆/Git/MCP/技能、生命周期/概览/工作流、可观测性、前端 |
+| [architecture.md](architecture.md) | 架构细则：技术栈、crate 分层、Rig、Agent 循环、工具、记忆、DB 与连接语义 |
 | [code-style.md](code-style.md) | 注释、类型安全、依赖、配置约定 |
 | [business.md](business.md) | 产品域、Agent 定义、branch-per-session、OpenSpec |
 | [traps.md](traps.md) | 构建失败（MSVC D8050 / WebView2 Low IL）、Rig 迁移史 |

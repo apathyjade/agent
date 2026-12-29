@@ -1,6 +1,8 @@
 # 项目结构与架构
 
 > 承接根 [AGENTS.md](../../AGENTS.md) 第 1 段。本文是架构细则，按需加载；代码风格见 [code-style.md](code-style.md)，业务域见 [business.md](business.md)。
+>
+> **完整架构总览见 [docs/architecture.md](../architecture.md)**（进程拓扑、回合 harness、任务模式、澄清、子代理、Prompt/Persona/Agents、工具审批、记忆、Git/MCP/技能、前端与可观测性）。本文保留技术栈、crate 表、Rig、工具/MCP/记忆/数据库速查与连接语义。
 
 ## 技术栈
 
@@ -25,7 +27,7 @@
 | `crates/runtime` | `agent-runtime` | 本地工具链与项目环境 |
 | `crates/llm` | `agent-llm` | 模型接入、provider 注册、结构化抽取 |
 | `crates/agent` | `agent-engine` | Agent 引擎、工具系统、orchestrator |
-| `crates/features` | `agent-features` | 业务能力（记忆、工作流、Persona、Skill 等）
+| `crates/features` | `agent-features` | 业务能力（记忆、工作流、Persona、Skill、Agents/Prompts 目录、MCP、工作区/Git、概览、生命周期等） |
 | `crates/api` | `agent-api` | tauri-free 装配根（`AppState`/`Paths`）与命令实现 |
 | `crates/client` | `agent-client` | 传输无关的 JSON-RPC 客户端（stdio / 本地 IPC） |
 | `crates/server` | `agent-server` | 常驻 daemon 二进制（`--stdio` / `--pipe <NAME>`） |
@@ -59,16 +61,21 @@ schemars = "1.2"    # JSON Schema derive（匹配 Rig 内部版本）
 ### 分层
 
 ```
-消费者（ToolLoop / Lifecycle / Intent / Execution）
-  → ProviderBox（prompt / chat / stream_*）        ← 统一适配层
-  → RigProvider { DynModel<Completion> }           ← 类型擦除适配器
+消费者（ToolLoop / Lifecycle / Overview / Workflow）
+  → ProviderBox（prompt / chat / stream_* / extract_structured）  ← 统一适配层
+  → RigProvider { DynModel<Completion> }                          ← 类型擦除适配器
   → rig::providers::*（client → model → erase）
   + rig::agent / rig::tool / rig::extractor
 ```
 
 ### Provider 映射
 
-12 个 provider 全部经 Rig 驱动：`openai` / `anthropic` / `groq` / `deepseek` / `ollama` / `moonshot` 用同名客户端；`google` → `rig::providers::gemini`；`opencode-go` → `rig::providers::opencode`（`go_new`，请求自带 `x-opencode-session` 会话头）；`zhipu` / `siliconflow` / `lmstudio` / `custom` 复用 `openai` 客户端并切换 base_url（后两者本地、无需 key）。
+Provider 规格由 `crates/llm/src/catalog.rs` 的 `PROVIDER_SPECS` 数据驱动（共 12 个：`openai` / `anthropic` / `google` / `groq` / `deepseek` / `zhipu` / `moonshot` / `siliconflow` / `ollama` / `lmstudio` / `llamacpp` / `opencode-go`）：
+
+- `openai` / `anthropic` / `groq` / `deepseek` / `ollama` / `moonshot` 使用同名 Rig 客户端；`google` 走 `rig::providers::gemini`。
+- `opencode-go` 走 `rig::providers::opencode::go_new`（请求自带会话头）。
+- `zhipu` / `siliconflow` / `lmstudio` / `llamacpp` 走 `OpenAiCompatible` 客户端并切换 base_url（后两者本地、无需 key）。
+- `ClientKind` 记录在 `ProviderConfig.client`，可在配置中覆盖默认路由；新增 provider 时同步 `PROVIDER_SPECS`、`ClientKind`、`rig.rs` 构造分支与 `tauri.conf.json` CSP `connect-src`。
 
 ### 核心能力
 
@@ -89,12 +96,26 @@ schemars = "1.2"    # JSON Schema derive（匹配 Rig 内部版本）
 - **策略在注册表，执行在 Rig**：`ToolRegistry` 管启用状态、别名、来源与审批通道；参数校验、错误语义、工具循环由 Rig 负责。
 - **降级**：extraction 失败 → 回退 chat JSON 解析。
 
-### 进程启动（`AppState::new()`）
+### 进程启动（`AppState::new()` 与 `bootstrap::run`）
 
-1. `config.json` → `ProviderRegistry::new()`，为每个启用的 model 建 `RigProvider`。
-2. `MemoryService::new()`：持共享 `ToolRegistry`、配置目录与按需解析钩子，按 `AppConfig.memory` 选 `file` 或 `mcp` provider；并把 `StateMemoryWriter` 注入注册表供 `remember` 工具使用。
-3. `IntentRouter::new()`：`LlmClassifier` 从注册表取 `ProviderBox`，走 `prompt` 后解析 JSON。
-4. `seed_defaults()`：注入内置人格设定（已填充则跳过）；同时把旧 SQLite `memories` 表一次性导出到全局 `memory/MEMORY.md`（幂等）。
+意图管理已移除（见 `docs/design/2026-12-19-remove-intent-management-design.md`），当前没有 `IntentRouter`；回合统一走会话回合引擎（`crates/api/src/session/`）。
+
+`AppState::new()` 同步装配（`crates/api/src/state.rs`）：
+
+1. 打开 `data_dir/agent.db`，加载 `config.json`，创建审批服务与 `ClarificationBroker`。
+2. 按 `resolved_model_configs()` 建 `ProviderRegistry`（懒构建 `RigProvider`，模型选择见 `resolve_turn_model`）。
+3. 确定默认工作区，加载 Agents 目录（全局 `config_dir/agents`、项目 `workspace_root/agents`）与 PromptStore（全局 `config_dir`、项目 `workspace_root`）。
+4. 创建 `MemoryService`（按 `AppConfig.memory` 选 `file`/`mcp`）并注入 `StateMemoryWriter`；创建 `PersonaManager`、`LifecycleManager`、`RuntimeServices`、`McpServerManager`、`OverviewService`，注入 `ToolRegistry`。
+5. 创建 `TurnLogBook` / `TurnTraceBook`。
+
+`agent-server` 启动后（`crates/server/src/main.rs`）：创建传输与 `ProtocolEventSink`，`AppState::new_shared`，启动 Agents/Prompts watcher，异步 `bootstrap::run`：
+
+1. 旧 SQLite `memories` 表一次性幂等导出到全局 `memory/MEMORY.md`。
+2. 写入全局搜索守卫标记文件。
+3. `persona.seed_defaults()`：仅在 `personas` 表为空时注入默认设定。
+4. `toolchain.detect_all()`、`mcp.connect_all(configs)`（失败只记日志）、`lifecycle.load_config()`、归档检查。
+
+完整启动/握手/关停流程见 [docs/architecture.md](../architecture.md#23-服务端启动与生命周期)。
 
 ### 版本与陷阱
 
@@ -106,32 +127,41 @@ schemars = "1.2"    # JSON Schema derive（匹配 Rig 内部版本）
 
 ## Agent 循环（`agent/fast_loop.rs`）
 
-- 每轮最多 10 次模型调用（`max_turns`）；参数畸形允许重试 2 次，连续 3 次终止。
-- 工具并发上限 4；同一轮 footprint 冲突的调用跳过并回灌原因。
-- 流式事件：`Content` / `ToolCall` / `ToolResult` / `Error` / `Done`（`Done` 恰好一次）；`FinalResponse` 文本不重复追加。
-- 记忆注入：system prompt 后插入 `<remembered_context>`。
-- **上下文窗口裁剪**：按模型 `context_window` 裁剪历史（保留 system + 最近消息）。
+- `ToolLoop` 默认最多 10 次模型调用（`max_turns`），主流程由回合 harness 传入分段预算（默认每段 40 回合、最多 5 段、总 200 回合、`wall_time_limit_secs=0`，可在 `config.json` 的 `harness` 覆盖）；每段 `max_iterations` 收敛到 `1..=100`，子代理受 Agent 定义 `steps` 上限约束。
+- 参数畸形允许重试，连续失败达阈值终止；工具并发上限 4；同一轮 footprint 冲突的调用跳过并回灌原因。
+- 流式事件：`Content` / `ToolCall` / `ToolResult` / `Error` / `TurnLimitReached` / `Done`（`Done` 恰好一次）；`FinalResponse` 文本不重复追加。
+- 记忆注入：system prompt 之后插入 `<remembered_context>`（每次召回 10 秒超时，失败降级）。
+- **上下文窗口裁剪**：按模型 `context_window` 裁剪历史（保留 system + 最近消息，结合 `session_summaries` 压缩）。
+- **回合 harness**（`api/src/session/harness.rs` + `api/src/turn_harness.rs`）：按段运行 `ToolLoop`；根据 `SegmentEnd`（Completed/HitTurnLimit/Failed）、未完成 todo、失败工具与预算给出 `Continue/Closure/Retry/Finish/Abort`，用 `session.continuation/closure/retry` Prompt 生成下一段简报；详见 [docs/architecture.md](../architecture.md#63-harness-分段循环turn_harnessrs--sessionharnessrs)。
+- **任务模式**：会话 `task_mode`（`auto`/`todo`/`dag`）通过任务协议与 `todo_write`/`plan_dag`/`ask_user` 工具接入，状态存 `session_task_state`，执行器为 `TodoExecutor`/`HarnessDagRunner`；子代理与 `tools_enabled=false` 不注入任务工具。
 
 ## 工具系统
 
-| 工具 | 默认启用 | 说明 |
-|------|----------|------|
-| `read` | ✅ | 读文本 / 图片，支持 offset/limit 分页 |
-| `write` | ✅ | 整文件写入，自动创建父目录 |
-| `edit` | ✅ | 多处精确替换，返回 diff |
-| `search` | ✅ | 正则搜索，遵循 `.gitignore` |
-| `list` | ✅ | 列目录，支持深度与 glob |
-| `shell` | ✅ | 跨平台：Windows 优先 PowerShell（pwsh → powershell → cmd），Unix `sh -c`；每次需确认 |
-| `delete` | ✅ | 删除文件（拒绝目录） |
-| `move` | ✅ | 移动/重命名文件 |
-| `fetch` | ✅ | HTTP GET（仅 http/https，30s 超时，5MB 上限）；HTML 转文本；只读自动放行 |
-| `now` | ✅ | 当前时间（UTC / 本地 / 偏移 / unix 毫秒）；只读 |
+| 工具 | 默认启用 | 来源 | 说明 |
+|------|----------|------|------|
+| `read` | ✅ | `rig-tools` | 读文本 / 图片，支持 offset/limit 分页 |
+| `write` | ✅ | `rig-tools` | 整文件写入，自动创建父目录 |
+| `edit` | ✅ | `rig-tools` | 多处精确替换，返回 diff |
+| `search` | ✅ | `rig-tools` | 正则搜索，遵循 `.gitignore` |
+| `list` | ✅ | `rig-tools` | 列目录，支持深度与 glob |
+| `delete` | ✅ | `rig-tools` | 删除文件（拒绝目录） |
+| `move` | ✅ | `rig-tools` | 移动/重命名文件 |
+| `shell` | ✅ | 自研 | 跨平台：Windows 优先 PowerShell（pwsh → powershell → cmd），Unix `sh -c`；每次需确认；支持后台运行 |
+| `shell_output` / `shell_kill` | ✅ | 自研 | 后台 shell 输出轮询与终止 |
+| `fetch` | ✅ | 自研 | HTTP GET（仅 http/https，30s 超时，5MB 上限）；HTML 转文本；只读自动放行 |
+| `now` | ✅ | 自研 | 当前时间（UTC / 本地 / 偏移 / unix 毫秒）；只读 |
+| `toolchain_status` | ✅（未列入默认 enabled_tools） | 自研 | 读取项目工具链状态/建议 |
+| `project_overview` | ✅ | 自研 | 读取/触发项目概览 |
+| `remember` | ✅ | 自研 | 通过 `StateMemoryWriter` 写入当前记忆 provider |
+| `subagent` | 运行时注入 | 自研 | 仅主会话暴露可见子代理，派发后台子会话 |
+| `todo_write` / `plan_dag` / `ask_user` | 运行时按任务模式注入 | 自研 | 任务工具，见任务模式与澄清；`ask_user` 绕过审批 |
 
-- 全部来自官方 `rig-tools`；实际启用状态来自 `AppConfig.enabled_tools`，`list_tools` 直接返回注册表状态。
+- 内置启用状态来自 `AppConfig.enabled_tools`（`list_tools` 返回注册表状态）；`reset_tools` 只重置内置工具，不动 MCP。
+- 其余工具注册在 `ToolRegistry::new()`，均有 `ToolInfo`（含 category、read_only/destructive/open_world 注解、source、default_enabled）；`crates/core/src/tool_names.rs` 集中名称常量。
 - MCP 工具以 `server__tool` 注册，启用状态由各自服务器配置决定。
-- **审批优先级**：拒绝名单 → 放行名单 → 确认名单 → 调用级 footprint（写需确认、只读直执行）→ 工具级 `destructive` 注解 → 放行；等待超 120 秒按拒绝。
-- **技能不在表中**：技能是 SKILL.md 指令包，由外部 `skills` CLI 装到各代理目录，**不**注册为本应用工具；技能管理页只调 `skills list --json`。
-- **测试**：各 crate 的 `tests/` 目录（`api`、`server`、`protocol`、`client`、`features`、`core`、`desktop`），由 `cargo make rust-test` 统一跑整个 workspace。
+- **审批优先级**：policy 拒绝名单 → 放行名单 → 确认名单 → 调用级 footprint（写需确认、只读直执行）→ 工具级 `destructive` 注解 → 放行；等待超 120 秒按拒绝；Agent 定义可声明权限规则，合并时 `deny` 优先。
+- **技能不在表中**：技能是 SKILL.md 指令包，由外部 `skills` CLI 装到各代理目录，**不**注册为本应用工具；技能管理页只调 `skills.*` RPC。
+- **测试**：各 crate 的 `tests/` 目录（`api`、`server`、`protocol`、`client`、`features`、`core`、`desktop`）与模块内单元测试，由 `cargo make rust-test` 统一跑整个 workspace。
 
 ## MCP
 
@@ -163,8 +193,10 @@ schemars = "1.2"    # JSON Schema derive（匹配 Rig 内部版本）
 ## 数据库
 
 - **位置**：`dirs::data_dir()/agent/agent.db`
-- **迁移**：`migrate_tables()` 增量执行（加列 / 重命名）
-- **表**：`bound_projects`、`execution_plan_steps`、`execution_plans`、`messages`、`persona_projects`、`personas`、`projects`、`runtime_version_cache`、`session_summaries`、`session_turn_logs`、`sessions`、`settings`、`system_prompts`、`workflow_runs`（旧库遗留的 `memories` / `memories_fts` / `persona_memories` 保留不 DROP，不再读写）
+- **迁移**：`migrate_tables()` 增量执行（重建 `sessions` 加列/删列、删除旧表/旧索引、旧会话恢复）
+- **当前表**：`projects`、`sessions`、`messages`、`settings`、`system_prompts`、`workflow_runs`、`runtime_version_cache`、`bound_projects`、`personas`、`persona_projects`、`session_summaries`、`clarification_sessions`、`session_turn_logs`、`session_task_state`、`session_llm_traces`
+- **旧数据**：`memories` / `memories_fts` 旧库若存在保留不 DROP，不再读写（仅首启幂等导出到 `memory/MEMORY.md`）；`execution_plans` / `execution_plan_steps`、`intents` / `intent_domains` / `resource_scopes` 等旧意图与执行计划表及 `sessions` 相关列在迁移时删除。
+- 各表字段与职责见 [docs/architecture.md](../architecture.md#43-sqlite-数据模型)。
 
 ## 服务端连接与取消语义
 
@@ -173,3 +205,4 @@ schemars = "1.2"    # JSON Schema derive（匹配 Rig 内部版本）
 - **读侧 EOF**：服务端读侧断开时直接中止已派发的请求任务（不等待其自然完成），用于尽快回收慢/已断开客户端的后台工作；连接关闭采用短超时回收。若未来需要“排空运行中任务再退出”，应在此处增加可配置宽限超时。
 - **优雅退出**：daemon 收到 Ctrl-C 后取消后台任务并终止托管 shell 进程；`serve_with_shutdown` 负责回收连接与 pipe 状态。
 - **回合生命周期**：`TurnLogBook::reserve` 在首个 `await` 前原子占位（同 `turn_id` 复用），`TurnGuard` 在未显式收尾时 Drop 兜底 `finish`；`session.cancel` 通过取消令牌停止 `fast_loop::run_stream` 与 harness 轮次；活动回合期间归档/删除被拒绝。
+- **传输拓扑**：`agent-server --pipe <NAME>`（本地 IPC，pipe 默认启用 bootstrap）或 `--stdio`（需 `--bootstrap`），`AGENT_SERVER_NO_BOOTSTRAP` 可禁用；桌面端连接失败自动拉起 daemon 并三次握手，协议不兼容且非 busy 时重启 daemon。详见 [docs/architecture.md](../architecture.md#2-进程与部署拓扑)。
