@@ -61,11 +61,6 @@
 
 > Log files
 
-### 原 L46 · 配置注释
-关联代码：`.playwright-cli/`
-
-> Playwright CLI
-
 ## `.vscode/launch.json`
 
 ### 原 L2 · 行注释

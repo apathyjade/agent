@@ -490,6 +490,17 @@ fn workspace_configs_match_current_layout() {
         gitignore.lines().any(|line| line.trim() == "/gen/"),
         ".gitignore should ignore root /gen/"
     );
+    assert!(
+        !gitignore.contains(".playwright-cli"),
+        ".gitignore should not keep stale .playwright-cli/"
+    );
+
+    let no_comments = std::fs::read_to_string(root.join("scripts/check-no-comments.mjs"))
+        .expect("read check-no-comments.mjs");
+    assert!(
+        !no_comments.contains(".playwright-cli"),
+        "check-no-comments.mjs should not skip stale .playwright-cli"
+    );
 
     let tsconfig = std::fs::read_to_string(root.join("crates/desktop/frontend/tsconfig.json"))
         .expect("read tsconfig.json");

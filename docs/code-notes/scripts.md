@@ -211,7 +211,7 @@
 禁止代码与配置注释的守卫脚本：扫描 `crates/**`、`scripts/**`、根与 crate 配置、`.github/**`、`.vscode/*.json` 与 `.gitignore`，发现任意注释即失败。
 
 - 扫描扩展名：`.rs`、`.ts`、`.tsx`、`.js`、`.mjs`、`.cjs`、`.jsx`、`.css`、`.toml`、`.yml`、`.yaml`；JSON 仅扫描 `.vscode/` 下的文件。
-- 跳过目录：`.git`、`node_modules`、`target`、`dist`、`gen`、`docs`、`openspec`、`.superpowers`、`.omo`、`.opencode`、`log`、`.playwright-cli`。
+- 跳过目录：`.git`、`node_modules`、`target`、`dist`、`gen`、`docs`、`openspec`、`.superpowers`、`.omo`、`.opencode`、`log`。
 - 注释识别委托 `scripts/comment-lib.mjs` 的 `collectComments(file, text)`，输出注释类型与起始行。
 
 ## `scripts/check-no-comments.test.mjs`

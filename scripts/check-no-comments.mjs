@@ -16,7 +16,6 @@ const SKIP_DIRS = new Set([
   '.omo',
   '.opencode',
   'log',
-  '.playwright-cli',
 ]);
 const CODE_EXTS = new Set([
   '.rs',

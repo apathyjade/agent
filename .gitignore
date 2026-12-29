@@ -30,5 +30,4 @@ crates/desktop/frontend/*.png
 
 *.log
 log/
-.playwright-cli/
 /gen/
