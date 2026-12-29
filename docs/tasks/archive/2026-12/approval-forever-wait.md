@@ -1,10 +1,11 @@
 ---
 type: task
-status: 待验收
+status: 已归档
 req: "[[prd/local-engine-embedding]]"
 id: local-engine-embedding#1
 change: approval-forever-wait
 verified: 8f1c084
+completed: 2026-12-29
 ---
 # 审批与用户确认改为无限等待且可取消
 

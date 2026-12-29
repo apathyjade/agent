@@ -1,8 +1,11 @@
 ---
 type: task
-status: 待办
+status: 已归档
 req: "[[prd/local-engine-embedding]]"
 id: local-engine-embedding#4
+change: engine-sdk
+verified: 4dd92fe
+completed: 2026-12-29
 dep: [local-engine-embedding#2, local-engine-embedding#3]
 ---
 # 本机引擎 SDK 与工作区/会话便捷调用
