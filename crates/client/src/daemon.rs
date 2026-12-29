@@ -12,6 +12,18 @@ pub const CONNECT_INTERVAL: Duration = Duration::from_millis(100);
 pub const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 pub const SERVER_BIN_ENV: &str = "AGENT_SERVER_BIN";
 
+pub fn default_data_dir() -> PathBuf {
+    let mut path = dirs::data_dir().unwrap_or_else(|| PathBuf::from("."));
+    path.push("agent");
+    path
+}
+
+pub fn default_config_dir() -> PathBuf {
+    let mut path = dirs::config_dir().unwrap_or_else(|| PathBuf::from("."));
+    path.push("agent");
+    path
+}
+
 #[derive(Debug, Clone)]
 pub struct DaemonLaunch {
     pub binary: Option<PathBuf>,

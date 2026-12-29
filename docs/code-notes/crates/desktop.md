@@ -23,11 +23,6 @@
 
 ## `crates/desktop/Cargo.toml`
 
-### 原 L43 · 配置注释
-关联代码：`rig = "0.46"`
-
-> Rig AI framework — tests 直接构造工具与 provider
-
 ### 原 L47 · 配置注释
 关联代码：`[target.'cfg(target_os = "windows")'.dependencies]`
 
@@ -39,175 +34,6 @@
 关联代码：`disallowed-methods = [`
 
 > Disallow unwrap/expect in production code
-
-## `crates/desktop/src/app/cli/mod.rs`
-
-### 原 L1 · 模块文档
-关联代码：`pub mod toolchain;`
-
-> CLI 入口。
-> 不带子命令的 `agent` 启动桌面应用。本机工具链管理是另一件事：
-> `agent toolchain ...`（兼容别名 `runtime`）用于管理本机的 Node/Python
-> 等运行时。命令处理在 `cli::toolchain`，与 Tauri 命令共享同一个
-> `RuntimeServices`。
-
-### 原 L27 · 文档注释
-关联代码：`#[command(visible_alias = "runtime")]`
-
-> 管理本机语言运行时（检测、安装、切换、项目绑定）
-
-## `crates/desktop/src/app/cli/toolchain.rs`
-
-### 原 L1 · 模块文档
-关联代码：`use std::sync::Arc;`
-
-> 工具链 CLI 子命令。
-> 本模块只碰独立工具链引擎。应用特有的项目绑定服务按需懒加载，且只有
-> `project` 子命令会用到，因此 `ls/use/install/status/check` 永远不会打开
-> 应用数据库。
-
-### 原 L21 · 文档注释
-关联代码：`Ls {`
-
-> 列出运行时（默认仅显示本地检测结果）
-
-### 原 L23 · 文档注释
-关联代码：`runtime_type: Option<String>,`
-
-> 只显示指定运行时（node, python, rust, ...）
-
-### 原 L25 · 文档注释
-关联代码：`#[arg(long)]`
-
-> 同时显示远程可用版本（需要网络）
-
-### 原 L28 · 文档注释
-关联代码：`#[arg(long)]`
-
-> JSON 输出
-
-### 原 L32 · 文档注释
-关联代码：`Use {`
-
-> 切换运行时版本（仅在本应用内生效，不修改系统 PATH）
-
-### 原 L37 · 文档注释
-关联代码：`Install {`
-
-> 安装运行时版本
-
-### 原 L40 · 文档注释
-关联代码：`version: Option<String>,`
-
-> 省略时安装最新版
-
-### 原 L43 · 文档注释
-关联代码：`Uninstall {`
-
-> 卸载已安装版本
-
-### 原 L48 · 文档注释
-关联代码：`Default {`
-
-> 查看或设置默认版本（持久化到配置文件）
-
-### 原 L53 · 文档注释
-关联代码：`Project {`
-
-> 项目运行时绑定管理
-
-### 原 L58 · 文档注释
-关联代码：`Status {`
-
-> 运行时健康总览
-
-### 原 L63 · 文档注释
-关联代码：`Check {`
-
-> 检查版本更新（EOL / 维护中的运行时）
-
-### 原 L72 · 文档注释
-关联代码：`Ls,`
-
-> 列出绑定项目
-
-### 原 L74 · 文档注释
-关联代码：`Add { path: String },`
-
-> 扫描并绑定项目
-
-### 原 L76 · 文档注释
-关联代码：`Remove { id: String },`
-
-> 移除绑定项目
-
-### 原 L78 · 文档注释
-关联代码：`Sync { id: String },`
-
-> 同步项目运行时版本（缺失版本会先安装）
-
-### 原 L82 · 文档注释
-关联代码：`struct ToolchainContext {`
-
-> 共享的工具链上下文。刻意不持有数据库句柄。
-
-### 原 L95 · 文档注释
-关联代码：`fn active_manager(&self, rt: &RuntimeType) -> Option<&str> {`
-
-> 该运行时配置的版本管理器 id；未配置时返回 `None`。
-
-### 原 L130 · 行注释
-关联代码：`let db = Arc::new(Mutex::new(Database::new()?));`
-
-> 只有项目管理需要应用数据库。
-
-### 原 L139 · 文档注释
-关联代码：`#[allow(clippy::disallowed_methods)]`
-
-> `ls`：列出本地运行时，可选附带远程可用版本。
-> `serde_json::json!` 展开出的代码会被 clippy 判为 unwrap。
-
-### 原 L156 · 文档注释
-关联代码：`async fn detect(&self, runtime_type: Option<&str>) -> Result<Vec<RuntimeInfo>> {`
-
-> 探测目标运行时：指定了 `runtime_type` 就只探测它，否则探测全部。
-
-### 原 L167 · 文档注释
-关联代码：`#[allow(clippy::disallowed_methods)]`
-
-> 以 JSON 输出运行时列表；`remote` 为 true 时给每一项补上
-> `remote_versions`（查询失败则省略该字段）。
-
-### 原 L199 · 文档注释
-关联代码：`async fn print_remote_versions(&self, runtimes: &[RuntimeInfo]) {`
-
-> 以人类可读形式打印每个运行时的前 8 个远程版本。
-
-### 原 L281 · 文档注释
-关联代码：`async fn default(&mut self, runtime_type: Option<&str>, version: Option<&str>) -> Result<()> {`
-
-> `default`：三种形态——设默认（类型 + 版本）、查单个（仅类型）、
-> 列出全部（都不传）。
-
-### 原 L320 · 行注释
-关联代码：`#[allow(clippy::disallowed_methods)]`
-
-> `serde_json::json!` 展开出的代码会被 clippy 判为 unwrap。
-
-### 原 L388 · 文档注释
-关联代码：`async fn project(`
-
-> 项目绑定子命令；这是唯一需要数据库的分支。
-
-### 原 L466 · 文档注释
-关联代码：`fn source_label(source: &RuntimeSource) -> &'static str {`
-
-> 运行时来源的展示文案。
-
-### 原 L475 · 文档注释
-关联代码：`fn format_runtime_table(runtimes: &[RuntimeInfo]) -> String {`
-
-> 把运行时列表渲染成等宽表格。
 
 ## `crates/desktop/src/app/commands/mod.rs`
 
@@ -225,8 +51,7 @@
 关联代码：`use tauri::State;`
 
 > `rpc` 代理：把前端的协议调用转给常驻 daemon。
-> 只有远程模式注册了 [`RemoteState`]；本地模式下调用本命令会得到
-> `state not managed`，这是有意的——本地模式仅供后端调试，界面走协议。
+> 桌面端始终以 [`RemoteState`] 连接 daemon，不再保留进程内本地模式。
 
 ### 原 L10 · 文档注释
 关联代码：`#[tauri::command]`
@@ -260,21 +85,11 @@
 ## `crates/desktop/src/app/mod.rs`
 
 ### 原 L1 · 模块文档
-关联代码：`pub mod cli;`
+关联代码：`pub mod commands;`
 
 > 应用装配层：把桌面端接到常驻 daemon 上。
 > 业务能力在 `agent-api`，协议包装在 `agent-server`；这一层只负责连接、
 > 事件泵与窗口控制，不构造 `AppState`。
-
-### 原 L14 · 文档注释
-关联代码：`pub fn run(cli: Cli) -> Result<()> {`
-
-> 分发解析好的 CLI。没有子命令时启动桌面应用。
-
-### 原 L21 · 行注释
-关联代码：`None => Ok(()),`
-
-> 没有子命令时不做任何事：桌面窗口由 `main.rs` 直接启动。
 
 ## `crates/desktop/src/app/remote.rs`
 
@@ -316,7 +131,7 @@
 > 连接读写任务所在的运行时，drop 即断开（daemon 不受影响）。
 
 ### 原 L39 · 文档注释
-关联代码：`pub fn connect_blocking(paths: &Paths, client_version: &str) -> Result<Self, String> {`
+关联代码：`pub fn connect_blocking(resource_dir: &std::path::Path, client_version: &str) -> Result<Self, String> {`
 
 > 同步建立连接，供 Tauri 的同步 `setup` 调用。
 > 内部另起线程与运行时，避免在已有运行时上下文里 `block_on`。
@@ -351,7 +166,7 @@
 > 形状一致，前端现有的错误展示逻辑不用改。
 
 ### 原 L159 · 文档注释
-关联代码：`async fn establish(paths: &Paths, client_version: &str) -> Result<Arc<Client>, String> {`
+关联代码：`async fn ensure_daemon(launch: &DaemonLaunch, client_version: &str) -> Result<Arc<Client>, String> {`
 
 > 连接已有 daemon；不存在时拉起一个再连。
 
@@ -382,7 +197,7 @@
 > 放到同一目录。
 
 ### 原 L279 · 文档注释
-关联代码：`fn spawn_daemon(paths: &Paths) -> Result<(), String> {`
+关联代码：`fn spawn_daemon(launch: &DaemonLaunch) -> Result<(), String> {`
 
 > 拉起常驻 daemon。
 > 刻意用 `std::process::Command` 且不注册任何退出钩子：daemon 不随 UI 退出。
@@ -392,7 +207,7 @@
 关联代码：`.arg("--data-dir")`
 
 > 服务端的 `--data-dir` / `--config-dir` 是「根」，内部再拼 `agent`；
-> 桌面端 `Paths` 已经是拼好的目录，这里退一级还原成根。
+> 桌面端通过 `agent-client` 的默认目录 helper 得到拼好的目录，这里退一级还原成根。
 
 ### 原 L315 · 行注释
 关联代码：`const CREATE_NO_WINDOW: u32 = 0x0800_0000;`
@@ -481,23 +296,12 @@
 
 ## `crates/desktop/src/main.rs`
 
-### 原 L2 · 行注释
-关联代码：`use agent_lib::app::{cli::Cli, commands, remote, run, webview_guard};`
-
-> Note: the `windows_subsystem` attribute hides the console in release builds.
-> Toolchain CLI output therefore requires a debug build (`cargo run -- toolchain status`).
-
 ### 原 L10 · 文档注释
 关联代码：`#[allow(clippy::disallowed_methods)]`
 
 > 启动桌面应用。
 > 初始化失败只会写日志：桌面进程没有可返回错误的调用方。
 > `tauri::generate_context!` 展开出的代码会被 clippy 判为 unwrap/expect。
-
-### 原 L18 · 行注释
-关联代码：`let cli = Cli::parse();`
-
-> 带子命令时只跑 CLI（如 `agent toolchain status`），不启动窗口。
 
 ### 原 L49 · 文档注释
 关联代码：`fn setup(app: &mut tauri::App) -> std::result::Result<(), Box<dyn std::error::Error>> {`
@@ -511,11 +315,6 @@
 
 > 先装导航兜底：dev server 掉线时页面显示可重试的本地兜底页，而不是
 > WebView2/Edge 自带的错误页。
-
-### 原 L60 · 行注释
-关联代码：`data_dir: db_file`
-
-> `<data_dir>/agent/agent.db` 的父目录，即 `<data_dir>/agent`。
 
 ## `crates/desktop/tests/desktop_is_thin_client.rs`
 
@@ -531,194 +330,3 @@
 
 > 去掉注释后的代码部分。
 
-## `crates/desktop/tests/llm_tests.rs`
-
-### 原 L1 · 模块文档
-关联代码：`#![allow(clippy::disallowed_methods)]`
-
-> Smoke tests for the Rig provider wiring.
-> These build a provider for every configured backend without sending a
-> request: `create_rig_provider` must turn a [`ModelConfig`] into a Rig model
-> on every supported wire.
-
-## `crates/desktop/tests/project_detector_tests.rs`
-
-### 原 L1 · 行注释
-关联代码：`#![allow(clippy::disallowed_methods)]`
-
-> ── Project Detector Tests ──
-
-## `crates/desktop/tests/tool_convert.rs`
-
-### 原 L1 · 模块文档
-关联代码：`#![allow(clippy::disallowed_methods)]`
-
-> 转换层测试：类型化工具 → `DynamicTool` + footprint 解析器。
-
-### 原 L16 · 文档注释
-关联代码：`#[derive(Debug, Clone, Deserialize, JsonSchema)]`
-
-> 回显工具的参数。
-
-### 原 L23 · 文档注释
-关联代码：`#[derive(Debug, Clone)]`
-
-> 最小的只读工具，用于验证转换层本身。
-
-### 原 L57 · 文档注释
-关联代码：`#[derive(Debug, Clone, Deserialize, JsonSchema)]`
-
-> 按参数声明读 / 写范围的工具。
-
-### 原 L66 · 文档注释
-关联代码：`#[derive(Debug, Clone)]`
-
-> 声明了 footprint 的工具。
-
-### 原 L102 · 文档注释
-关联代码：`#[derive(Debug, Clone)]`
-
-> 总是失败的工具，用来确认错误文本不会被脱敏。
-
-## `crates/desktop/tests/tool_registry.rs`
-
-### 原 L1 · 模块文档
-关联代码：`#![allow(clippy::disallowed_methods)]`
-
-> 注册表策略层测试：目录元数据、别名归一、勾选语义与调用结果形态。
-
-### 原 L14 · 文档注释
-关联代码：`#[derive(Debug, Clone, Deserialize, JsonSchema)]`
-
-> 返回纯文本的工具参数（空对象）。
-
-### 原 L18 · 文档注释
-关联代码：`#[derive(Debug, Clone)]`
-
-> 返回纯文本结果的工具，用于验证 `execute()` 不做强制 JSON 解析。
-
-### 原 L52 · 文档注释
-关联代码：`#[derive(Debug, Clone)]`
-
-> 返回 JSON 文本的工具，用于验证 `execute()` 会解析 JSON。
-
-### 原 L119 · 行注释
-关联代码：`let expected = agent_engine::tools::rig_tools::tool_entries().len() + 8;`
-
-> 内置工具 = rig_tools 提供的条目 + 本项目注册的 shell/shell_output/shell_kill/fetch/now/toolchain_status/project_overview/remember。
-
-### 原 L169 · 文档注释
-关联代码：`fn named_text_tool(name: &str) -> ToolEntry {`
-
-> 构造一个指定注册名的动态工具，用来模拟 MCP 工具。
-
-## `crates/desktop/tests/toolchain_cli_tests.rs`
-
-### 原 L1 · 行注释
-关联代码：`#![allow(clippy::disallowed_methods)]`
-
-> ── CLI Toolchain Tests ──
-> Tests that CLI types compile and construct correctly.
-
-### 原 L9 · 行注释
-关联代码：`use agent_lib::app::cli::toolchain::ToolchainAction;`
-
-> Verify the CLI types exist and are constructible
-
-### 原 L72 · 行注释
-关联代码：`let cli = Cli::try_parse_from(["agent", "runtime", "ls"]).unwrap();`
-
-> `runtime` is kept as a compatibility alias.
-
-### 原 L76 · 行注释
-关联代码：`let cli = Cli::try_parse_from(["agent"]).unwrap();`
-
-> No subcommand still means "start the desktop app".
-
-## `crates/desktop/tests/toolchain_tests.rs`
-
-### 原 L1 · 行注释
-关联代码：`#![allow(clippy::disallowed_methods)]`
-
-> ── Toolchain Tests: Lifecycle, VersionSource, and Type Detection ──
-
-### 原 L9 · 行注释
-关联代码：`#[test]`
-
-> ── Node.js Lifecycle Tests ──
-
-### 原 L35 · 行注释
-关联代码：`#[test]`
-
-> ── Python Lifecycle Tests ──
-
-### 原 L55 · 行注释
-关联代码：`#[test]`
-
-> ── Go Lifecycle Tests ──
-
-### 原 L75 · 行注释
-关联代码：`#[test]`
-
-> ── Rust Lifecycle Tests ──
-
-### 原 L95 · 行注释
-关联代码：`#[test]`
-
-> ── Java Lifecycle Tests ──
-
-### 原 L109 · 行注释
-关联代码：`#[test]`
-
-> ── Deno Lifecycle Tests ──
-
-### 原 L117 · 行注释
-关联代码：`#[test]`
-
-> ── Bun Lifecycle Tests ──
-
-### 原 L131 · 行注释
-关联代码：`#[test]`
-
-> ── Ruby Lifecycle Tests ──
-
-### 原 L157 · 行注释
-关联代码：`#[test]`
-
-> ── for_runtime Dispatch Tests ──
-
-### 原 L183 · 行注释
-关联代码：`#[test]`
-
-> ── VersionLifecycle UI Tests ──
-
-### 原 L222 · 行注释
-关联代码：`#[test]`
-
-> ── RuntimeType Detection Tests ──
-
-### 原 L297 · 行注释
-关联代码：`#[test]`
-
-> ── Version Source Tests ──
-
-### 原 L304 · 行注释
-关联代码：`let source = BunVersionSource;`
-
-> We can't easily test fetch_versions (needs network), but we can test the
-> fallback logic by checking that the source compiles and is constructible.
-
-### 原 L319 · 行注释
-关联代码：`#[test]`
-
-> ── HTTP Client Tests ──
-
-### 原 L323 · 行注释
-关联代码：`agent_runtime::toolchain::http_client::init_http_client(None);`
-
-> Should not panic
-
-### 原 L326 · 行注释
-关联代码：`let _ = client;`
-
-> Just verify it returns a client

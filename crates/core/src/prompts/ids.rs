@@ -20,7 +20,6 @@ pub const ROLE_CRITIC: &str = "role.critic";
 pub const ROLE_MCP_BRIDGE: &str = "role.mcp_bridge";
 pub const PLANNER_SYSTEM: &str = "planner.system";
 pub const PLANNER_DECOMPOSE: &str = "planner.decompose";
-pub const ROUTING_SCOPE: &str = "routing.scope";
 pub const WORKFLOW_GENERATE: &str = "workflow.generate";
 pub const OVERVIEW_GENERATE: &str = "overview.generate";
 pub const OVERVIEW_UPDATE: &str = "overview.update";
@@ -48,7 +47,6 @@ pub const ALL: &[&str] = &[
     ROLE_MCP_BRIDGE,
     PLANNER_SYSTEM,
     PLANNER_DECOMPOSE,
-    ROUTING_SCOPE,
     WORKFLOW_GENERATE,
     OVERVIEW_GENERATE,
     OVERVIEW_UPDATE,

@@ -65,7 +65,7 @@ sdk (agent-sdk)           → client, protocol, core
 
 - **IPC 命令**：`crates/desktop/src/app/commands/`，在 **`crates/desktop/src/main.rs` 的 `generate_handler!`** 注册（不在 `lib.rs`）。
 - **工具**：`crates/agent/src/tools/`，在 `ToolRegistry::new()` 注册；内置工具优先复用 `rig-tools`，不要手写 `impl Tool`。
-- **provider**：`crates/llm/src/model.rs` 枚举 + `provider.rs` 注册，并把 base URL 加进 `crates/desktop/tauri.conf.json` 的 `connect-src`，否则被 CSP 拦。
+- **provider**：`crates/llm/src/model.rs` 枚举 + `provider.rs` 注册；模型请求由 daemon 发出，桌面壳 CSP 仅允许本地 IPC，无需改 `connect-src`。
 - **前端**：`crates/desktop/frontend/src/{api,components,store,types}`。
 
 ## 2. 代码风格与规范
@@ -89,7 +89,7 @@ sdk (agent-sdk)           → client, protocol, core
 
 本项目是一个 **Tauri 桌面 AI 编码代理**：`desktop` 是瘦客户端，连接常驻 `agent-server` daemon，经 JSON-RPC 转发调用 tauri-free 的 `crates/api`。核心领域见 [business.md](docs/agents/business.md) 与 [architecture.md](docs/agents/architecture.md)。
 
-- **核心域**：会话（session）、意图管理（intent domain / intent routing）、记忆（memory）、工具与审批（tools / MCP）、技能（外部 `skills` CLI 装 SKILL.md，不进本应用 ToolRegistry）、工作区索引、工作流引擎。
+- **核心域**：会话（session）、Agent 定义（agents）、记忆（memory）、工具与审批（tools / MCP）、技能（外部 `skills` CLI 装 SKILL.md，不进本应用 ToolRegistry）、工作区索引、工作流引擎。
 - **流程裁决**：遵循全局 `AGENTS.md`（Spec Kit 定规范 · OpenSpec 管日常变更 · GSD 管跨阶段长任务 · Superpowers 管 TDD/验证）；本项目日常变更走 **OpenSpec + branch-per-session**，详见 [business.md](docs/agents/business.md)。
 - **Git**：AI 只做到本地 `commit` / `merge` 为止，**禁止主动 `git push`**；推送是纯人工操作。
 
@@ -99,7 +99,7 @@ sdk (agent-sdk)           → client, protocol, core
 |--------|------|
 | 技术栈、crate 分层、IPC、Rig、Agent 循环、工具、记忆、DB | [docs/agents/architecture.md](docs/agents/architecture.md) |
 | 无代码注释/编码/类型安全/依赖管理/配置约定 | [docs/agents/code-style.md](docs/agents/code-style.md) |
-| 产品域、意图管理、branch-per-session、OpenSpec 流程 | [docs/agents/business.md](docs/agents/business.md) |
+| 产品域、Agent 定义、branch-per-session、OpenSpec 流程 | [docs/agents/business.md](docs/agents/business.md) |
 | 构建环境长尾坑（MSVC D8050、WebView2 Low IL）、Rig 迁移史 | [docs/agents/traps.md](docs/agents/traps.md) |
 | 文档/设计/计划归档与外部链接索引 | [docs/agents/references.md](docs/agents/references.md) |
 | 历史设计决策 | `docs/design/` |

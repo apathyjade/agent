@@ -21,35 +21,17 @@ path = "src/main.rs"
 tauri-build = { version = "2.6.2", features = [] }
 
 [dependencies]
-agent-api = { path = "../api" }
-agent-protocol = { path = "../protocol" }
 agent-client = { path = "../client" }
-agent-core = { path = "../core" }
-agent-runtime = { path = "../runtime" }
-agent-llm = { path = "../llm" }
-agent-engine = { path = "../agent" }
-agent-features = { path = "../features" }
 serde_json = "1.0"
-serde = { version = "1.0", features = ["derive"] }
 log = "0.4"
 env_logger = "0.11"
 tauri = { version = "2.11.2", features = [] }
-tauri-plugin-shell = "2"
 tauri-plugin-dialog = "2"
 tokio = { version = "1", features = ["full"] }
-config = { version = "0.14", features = ["toml"] }
-clap = { version = "4", features = ["derive"] }
-schemars = "1.2"
-rig = "0.46"
-rig-tools = "0.46"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 webview2-com = "0.39"
 windows = { version = "0.62", features = ["Win32_Foundation"] }
 
-[target.'cfg(unix)'.dependencies]
-libc = "0.2"
-
 [dev-dependencies]
-tempfile = "3"
-agent-core = { path = "../core", features = ["test-util"] }
+agent-protocol = { path = "../protocol" }

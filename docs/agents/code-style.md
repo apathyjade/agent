@@ -45,7 +45,7 @@ let sql = format!("UPDATE sessions SET title = '{}' WHERE id = '{}'", title, id)
 
 ## 项目配置约定
 
-- **CSP**：`connect-src` 白名单在 `crates/desktop/tauri.conf.json`；新增 provider 或改 base URL 需同步添加。
+- **CSP**：`crates/desktop/tauri.conf.json` 的 `connect-src` 仅允许本地 IPC（`'self' ipc: http://ipc.localhost`）；模型请求由 daemon 发出，新增 provider 或改 base URL 无需修改桌面 CSP。
 - **`beforeDevCommand`**：写成对象 `{ "script": "npm run dev", "cwd": "./frontend" }`，不依赖 `dirs.frontend` 推断；改回字符串会在 `crates/desktop` 下执行，vite 起不来。
 - **锁文件**：workspace 只保留根 `Cargo.lock`，子目录跑 cargo 不要生成第二份。
 

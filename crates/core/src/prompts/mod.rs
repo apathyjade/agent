@@ -30,7 +30,6 @@ const BUILTIN_SOURCES: &[&str] = &[
     include_str!("builtin/role/mcp_bridge.md"),
     include_str!("builtin/planner/system.md"),
     include_str!("builtin/planner/decompose.md"),
-    include_str!("builtin/routing/scope.md"),
     include_str!("builtin/workflow/generate.md"),
     include_str!("builtin/overview/generate.md"),
     include_str!("builtin/overview/update.md"),
@@ -42,7 +41,6 @@ pub enum PromptCategory {
     Session,
     Role,
     Planner,
-    Routing,
     Clarification,
     Workflow,
     Tool,
@@ -55,7 +53,6 @@ impl PromptCategory {
             Self::Session => "session",
             Self::Role => "role",
             Self::Planner => "planner",
-            Self::Routing => "routing",
             Self::Clarification => "clarification",
             Self::Workflow => "workflow",
             Self::Tool => "tool",
@@ -68,7 +65,6 @@ impl PromptCategory {
             "session" => Some(Self::Session),
             "role" => Some(Self::Role),
             "planner" => Some(Self::Planner),
-            "routing" => Some(Self::Routing),
             "clarification" => Some(Self::Clarification),
             "workflow" => Some(Self::Workflow),
             "tool" => Some(Self::Tool),
@@ -79,12 +75,7 @@ impl PromptCategory {
     pub fn is_critical(&self) -> bool {
         matches!(
             self,
-            Self::TaskProtocol
-                | Self::Session
-                | Self::Role
-                | Self::Planner
-                | Self::Routing
-                | Self::Clarification
+            Self::TaskProtocol | Self::Session | Self::Role | Self::Planner | Self::Clarification
         )
     }
 }

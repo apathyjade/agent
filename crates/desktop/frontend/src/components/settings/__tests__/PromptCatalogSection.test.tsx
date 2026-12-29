@@ -65,6 +65,15 @@ describe('PromptCatalogSection', () => {
     expect(screen.getByText('任务协议 dag')).toBeDefined();
   });
 
+  it('不再展示已移除的 routing 提示词分类与文案', () => {
+    useStore.setState({
+      promptCatalog: [...catalog, item('legacy.scope', '旧范围', 'routing')],
+    });
+    render(<PromptCatalogSection />);
+
+    expect(screen.queryByText(/路由/)).toBeNull();
+  });
+
   it('恢复默认先确认再删除全局覆盖', async () => {
     render(<PromptCatalogSection />);
 

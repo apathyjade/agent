@@ -14,6 +14,7 @@ interprocess = { version = "2.4", features = ["tokio"] }
 async-trait = "0.1"
 thiserror = "1"
 log = "0.4"
+dirs = "5"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

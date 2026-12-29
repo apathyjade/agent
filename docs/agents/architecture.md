@@ -10,7 +10,7 @@
 |----|------|
 | 框架 | Tauri 2.x |
 | 后端 | Rust（Tokio、reqwest、rusqlite） |
-| AI 框架 | **Rig v0.46**（LLM provider、agent、embeddings、extraction） |
+| AI 框架 | **Rig v0.46**（LLM provider、agent、extraction） |
 | 前端 | React 19 + TypeScript + Vite 5 |
 | 状态管理 | Zustand |
 | 样式 | TailwindCSS 3 + antd 6 + 自定义紫色主题 |
@@ -32,7 +32,7 @@
 | `crates/client` | `agent-client` | 传输无关的 JSON-RPC 客户端（stdio / 本地 IPC）、共享 daemon 生命周期（ensure/拉起/握手/二进制定位）与 `EventCursor` |
 | `crates/server` | `agent-server` | 常驻 daemon 二进制（`--pipe <NAME>`；`--stdio` 仅测试/单进程调试，已有 daemon 时退出码 3） |
 | `crates/sdk` | `agent-sdk` | 本机引擎嵌入 SDK：`Engine`/`EngineOptions`/`TurnHandle`，封装工作区初始化、会话创建、流式发送、事件订阅与审批/澄清回应；不依赖 api/server/agent |
-| `crates/desktop` | `agent` | Tauri 瘦客户端：连接 daemon、`rpc` 转发、窗口控制；带子命令时走 CLI（`agent toolchain …`） |
+| `crates/desktop` | `agent` | Tauri 瘦客户端：连接 daemon、`rpc` 转发、窗口控制 |
 
 依赖方向以根 [AGENTS.md](../../AGENTS.md) 的 crate 分层为唯一权威。
 
@@ -45,12 +45,11 @@
 - 方法命名 `<domain>.<command>`（如 `session.create_session`），参数 `snake_case`；前端 `api/*.ts` 负责驼峰 → snake_case 映射。
 - 命令实现在 tauri-free 的 `crates/api`，协议包装在 `crates/server`；`desktop` 只注册 `rpc` 与 `set_window_position` 两个命令。
 - 前端 `listen()` 用法不变：daemon 事件经 `ProtocolEventSink` 广播，`desktop` 订阅后原样 `app.emit(topic, payload)`；流式仍走 `stream_chunk`。**监听必须在 `send_message_stream` 之前完成**（前端 `api/tauri.ts`）。
-- 同一二进制兼任 CLI：`agent <子命令>`（如 `agent toolchain status`）只跑命令行、不开窗口；CLI 与 daemon 共享本地数据库属已知限制。
 - 本地 IPC 经 `interprocess` 统一：Windows 用命名管道（`\\.\pipe\agent-<user>`），Linux / macOS 用 Unix 域套接字（`$XDG_RUNTIME_DIR` 优先，缺省临时目录，权限 `0600`，正常退出自动 unlink，崩溃残留的陈旧 socket 启动时探测回收）。
 
 ## Rig 框架
 
-项目以 **[Rig](https://rig.rs/) v0.46** 作为统一 AI 基础设施层，涵盖 LLM 通信、embeddings、结构化提取。Rig 抽象 20+ provider：客户端（如 `openai::OpenAI`）构造 model，model 擦除为 `DynModel<Completion>`，再由 `rig::agent::AgentBuilder` 组装成 agent。
+项目以 **[Rig](https://rig.rs/) v0.46** 作为统一 AI 基础设施层，涵盖 LLM 通信与结构化提取。Rig 抽象 20+ provider：客户端（如 `openai::OpenAI`）构造 model，model 擦除为 `DynModel<Completion>`，再由 `rig::agent::AgentBuilder` 组装成 agent。
 
 ### 核心依赖
 
@@ -76,7 +75,7 @@ Provider 规格由 `crates/llm/src/catalog.rs` 的 `PROVIDER_SPECS` 数据驱动
 - `openai` / `anthropic` / `groq` / `deepseek` / `ollama` / `moonshot` 使用同名 Rig 客户端；`google` 走 `rig::providers::gemini`。
 - `opencode-go` 走 `rig::providers::opencode::go_new`（请求自带会话头）。
 - `zhipu` / `siliconflow` / `lmstudio` / `llamacpp` 走 `OpenAiCompatible` 客户端并切换 base_url（后两者本地、无需 key）。
-- `ClientKind` 记录在 `ProviderConfig.client`，可在配置中覆盖默认路由；新增 provider 时同步 `PROVIDER_SPECS`、`ClientKind`、`rig.rs` 构造分支与 `tauri.conf.json` CSP `connect-src`。
+- `ClientKind` 记录在 `ProviderConfig.client`，可在配置中覆盖默认路由；新增 provider 时同步 `PROVIDER_SPECS`、`ClientKind` 与 `rig.rs` 构造分支（桌面壳 CSP 仅允许本地 IPC，无需改 `connect-src`）。
 
 ### 核心能力
 

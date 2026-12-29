@@ -58,7 +58,7 @@
 
 | 进程 | 代码 | 一句话职责 |
 |------|------|-----------|
-| 桌面客户端 `agent` | `crates/desktop` | 提供窗口和 React 界面；把前端请求通过一个通用 `rpc` 命令转发给 daemon；把 daemon 事件转发给前端；窗口拖拽/最小化等本地操作；带子命令时可当 CLI 用 |
+| 桌面客户端 `agent` | `crates/desktop` | 提供窗口和 React 界面；把前端请求通过一个通用 `rpc` 命令转发给 daemon；把 daemon 事件转发给前端；窗口拖拽/最小化等本地操作 |
 | 常驻守护进程 `agent-server` | `crates/server` + `crates/api` | 真正持有业务状态：SQLite、模型 Provider、工具、记忆、Persona、MCP、技能、工具链、生命周期、澄清、Prompt/Agents 目录和所有后台任务 |
 
 此外，`crates/sdk`（`agent-sdk`）提供 Rust 嵌入库，通过同一套本地 IPC 驱动 daemon（见第 5 章「SDK 嵌入模式」）。
@@ -131,7 +131,7 @@ flowchart LR
 | 通信层 | `crates/desktop/src/app/remote.rs`、`crates/protocol`、`crates/client`、`crates/server`、`crates/sdk` | 桌面/嵌入 SDK 连接 daemon、JSON-RPC 编解码与分发、事件广播/补发 |
 | 装配与业务层 | `crates/api` | `AppState` 装配根；会话回合、任务模式、澄清、子代理、Prompt/Persona/Agents、MCP、技能、工具链等 RPC 实现 |
 | 能力层 | `crates/agent`、`crates/llm`、`crates/features`、`crates/runtime` | Agent 工具循环、Rig 模型适配、业务能力（记忆/工作流/工作区/生命周期等）、本地运行时管理 |
-| 基础层 | `crates/core`、SQLite、文件系统 | 数据模型与仓储、事件类型、Prompt 目录、工具名、CLI 工具链等 |
+| 基础层 | `crates/core`、SQLite、文件系统 | 数据模型与仓储、事件类型、Prompt 目录、工具名、工具链等 |
 
 ### 2.2 Crate 依赖分层
 
@@ -204,10 +204,10 @@ flowchart BT
 | `crates/agent` | `agent-engine` | Agent 引擎：`fast_loop`（ToolLoop、CancelToken、StreamEvent、SegmentEnd）、`agents_catalog`（AgentDef、内置 profile）、`clarify`（ClarificationBroker）、`tools`（`base`/`convert` 工具抽象、`registry/` 注册与策略分发、审批、ask_user、subagent、todo_write、plan_dag、Shell 控制、fetch/now/remember/project_overview/toolchain_status、rig-tools 适配）、`overview`、`search`、`workflow`、`orchestrator` |
 | `crates/features` | `agent-features` | 业务能力：`agents`（Markdown 定义发现/校验/存储监听）、`prompts`（覆盖 watcher）、`persona`、`memory`（file/mcp）、`mcp`、`skills`（外部 CLI 封装/市场/遗留导入）、`workspace`（`git/`、tree/search/indexer/watcher）、`overview`、`session/lifecycle`（标题/摘要/归档/压缩）、`workflow`（PipelineEngine/StepRunner/scanner）、`file_watch` |
 | `crates/api` | `agent-api` | tauri-free 装配根与 RPC 实现：`state`（AppState/Paths/TurnLogBook/TurnTraceBook/TurnGuard）、`config`、`bootstrap`、`session`（turn/harness/prompt/lifecycle/mod）、`turn_harness`、`task_runtime`/`task_protocol`/`todo_runner`/`dag_runner`、`clarification`、`subagent_runner`、`prompt_registry`、`prompt`、`provider`/`model`、`provider_fetch`、`tool`、`memory`、`persona`、`mcp`、`skills`、`toolchain`、`project`/`project_env`、`overview`、`lifecycle`、`workflow`、`agents`、`settings`、`blocking`、`ui` |
-| `crates/client` | `agent-client` | 传输无关 JSON-RPC 客户端：`Client`、`Transport`（stdio/pipe）、请求-响应匹配、事件订阅、`initialize`、`last_seq`；共享 daemon 生命周期 `ensure_daemon`/`DaemonLaunch`/`EventCursor` |
+| `crates/client` | `agent-client` | 传输无关 JSON-RPC 客户端：`Client`、`Transport`（stdio/pipe）、请求-响应匹配、事件订阅、`initialize`、`last_seq`；共享 daemon 生命周期 `ensure_daemon`/`DaemonLaunch`/`EventCursor` 与默认数据/配置目录 helper |
 | `crates/server` | `agent-server` | daemon 二进制：参数解析、transport、`connection::serve_stream`、`dispatch::Server`（方法路由到 `agent_api`）、`sink`（ProtocolEventSink/BroadcastWriter/StdoutLineWriter）、`pipe` 监听与关闭 |
 | `crates/sdk` | `agent-sdk` | 本机引擎嵌入 SDK：`Engine`（连接/拉起 daemon、`open_workspace`、`create_session`、流式发送、事件订阅与重连补发）、`TurnHandle`、`EngineOptions`、审批/澄清回应与 `request_value` 逃生口 |
-| `crates/desktop` | `agent` | Tauri 瘦客户端：`main.rs`（CLI 或 Tauri 启动，只注册 `rpc` 与 `set_window_position`）、`app/remote.rs`（拉起 daemon、握手、事件泵）、`app/commands`、`webview_guard`、`frontend/` |
+| `crates/desktop` | `agent` | Tauri 瘦客户端：`main.rs`（Tauri 启动，只注册 `rpc` 与 `set_window_position`）、`app/remote.rs`（拉起 daemon、握手、事件泵）、`app/commands`、`webview_guard`、`frontend/` |
 
 ### 2.4 目录与数据放在哪里
 
@@ -351,18 +351,17 @@ sequenceDiagram
 
 ### 处理流程
 
-1. **CLI 分支**：如果启动参数带子命令（例如 `agent toolchain status`），直接走命令行分支，不开窗口。
-2. **安装 WebView 守卫**，构造 `Paths`（`data_dir` / `config_dir` / `resource_dir`）。
-3. **尝试连接默认 pipe**：`RemoteState::connect_blocking` 经 `ensure_daemon` 连接默认端点（Windows 是 `\\.\pipe\agent-<user>`，Unix 是 `$XDG_RUNTIME_DIR` 下的 socket）。
-4. **连接失败则拉起 daemon**：按 显式 `binary` → 环境变量 `AGENT_SERVER_BIN` → 当前可执行文件同目录 → `PATH` 的顺序解析 `agent-server`；以 `--pipe <name> --data-dir <data_root> --config-dir <config_root> --resource-dir <resource_dir>` 启动，stdin 为 null，stdout/stderr 追加到 `<data_dir>/agent-server.log`，Windows 上加 `CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP`；随后按 `CONNECT_ATTEMPTS=100` × `CONNECT_INTERVAL=100ms` 重试连接。
-5. **最多三轮 `initialize` 握手**（单次超时 `HANDSHAKE_TIMEOUT=10s`）：校验协议版本、读 `pid`、判断 `busy`：
+1. **安装 WebView 守卫**，取 `resource_dir`（默认数据/配置目录由 `agent-client` 的 `default_data_dir` / `default_config_dir` 解析）。
+2. **尝试连接默认 pipe**：`RemoteState::connect_blocking` 经 `ensure_daemon` 连接默认端点（Windows 是 `\\.\pipe\agent-<user>`，Unix 是 `$XDG_RUNTIME_DIR` 下的 socket）。
+3. **连接失败则拉起 daemon**：按 显式 `binary` → 环境变量 `AGENT_SERVER_BIN` → 当前可执行文件同目录 → `PATH` 的顺序解析 `agent-server`；以 `--pipe <name> --data-dir <data_root> --config-dir <config_root> --resource-dir <resource_dir>` 启动，stdin 为 null，stdout/stderr 追加到 `<data_dir>/agent-server.log`，Windows 上加 `CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP`；随后按 `CONNECT_ATTEMPTS=100` × `CONNECT_INTERVAL=100ms` 重试连接。
+4. **最多三轮 `initialize` 握手**（单次超时 `HANDSHAKE_TIMEOUT=10s`）：校验协议版本、读 `pid`、判断 `busy`：
    - 协议不兼容且 daemon 不忙：杀掉旧进程（Windows `taskkill`）、等待 pipe 关闭后重新拉起并连接；
    - daemon 忙：提示用户先关闭占用它的窗口；
    - 拿不到 `pid`：提示用户手动重启；
    - 三轮后仍不兼容则报错退出。
-6. **建立事件泵**：先订阅事件广播，再用 `initialize(since_seq)` 发起握手并补发历史事件；`EventCursor.accept` 丢弃 `seq <= last_seq` 的重复帧，发现缺口只记 `warn` 并推进 `last_seq`（不自动补洞）；如果事件队列溢出（`Lagged`），用 `last_seq` 重新 `initialize` 补发。
-7. **事件转发**：收到事件帧后 `app.emit(topic, payload)`，前端用熟悉的 `listen()` 接收。
-8. **注册命令**：桌面端只注册两个 Tauri 命令：`rpc`（通用转发）和 `set_window_position`（窗口拖拽定位）。
+5. **建立事件泵**：先订阅事件广播，再用 `initialize(since_seq)` 发起握手并补发历史事件；`EventCursor.accept` 丢弃 `seq <= last_seq` 的重复帧，发现缺口只记 `warn` 并推进 `last_seq`（不自动补洞）；如果事件队列溢出（`Lagged`），用 `last_seq` 重新 `initialize` 补发。
+6. **事件转发**：收到事件帧后 `app.emit(topic, payload)`，前端用熟悉的 `listen()` 接收。
+7. **注册命令**：桌面端只注册两个 Tauri 命令：`rpc`（通用转发）和 `set_window_position`（窗口拖拽定位）。
 
 ### 关键设计
 
@@ -394,7 +393,6 @@ sequenceDiagram
 
 ### 边界与注意
 
-- 带子命令的 CLI 直接操作本地数据/目录，不经过 daemon，与 daemon 共享同一份本地文件是已知限制。
 - 事件监听如果注册晚于流式请求，早期事件会丢失；这是前端代码必须遵守的时序约定。
 
 ## 6. 环节 2：daemon 总装与启动
@@ -590,7 +588,7 @@ sequenceDiagram
 
 ### 5.2 Prompt Registry（提示词目录）
 
-- 内置 Prompt 以 Markdown 文件放在 `crates/core/src/prompts/builtin/`，编译时嵌入；id 常量集中在 `prompts/ids.rs`（`task_protocol.*`、`session.*`、`role.*`、`planner.*`、`routing.scope`、`workflow.generate`、`overview.*` 等）。
+- 内置 Prompt 以 Markdown 文件放在 `crates/core/src/prompts/builtin/`，编译时嵌入；id 常量集中在 `prompts/ids.rs`（`task_protocol.*`、`session.*`、`role.*`、`planner.*`、`workflow.generate`、`overview.*` 等）。
 - 来源优先级：**内置 < 全局覆盖（`config_dir`）< 项目覆盖（`workspace_root`）**。
 - 覆盖文件是带 frontmatter 的 Markdown，按 `id` 匹配；正文为空或格式非法时标记为 `invalid`，继续使用上一份有效版本。
 - `PromptCatalog` 提供 `get(id)`、`docs()`、`is_invalid(id)`；写入或重置覆盖后调用 `reload_prompts()` 并广播 `prompt_catalog_updated`。
@@ -680,7 +678,7 @@ Rig v0.46 是项目统一的 AI 基础设施层，负责：
 | OpenCode Go | `opencode-go` | 走 `rig::providers::opencode::go_new`（自带会话头） |
 | OpenAI 兼容 | `zhipu`、`siliconflow`、`lmstudio`、`llamacpp` | 复用 OpenAI 兼容客户端并切换 base_url；本地服务可不填 key |
 
-`ProviderConfig.client` 可以覆盖默认客户端路由。新增 Provider 时要同步：`PROVIDER_SPECS`、`ClientKind`、`rig.rs` 构造分支，以及 `crates/desktop/tauri.conf.json` 的 CSP `connect-src`。
+`ProviderConfig.client` 可以覆盖默认客户端路由。新增 Provider 时要同步：`PROVIDER_SPECS`、`ClientKind`、`rig.rs` 构造分支。桌面壳 CSP 仅允许本地 IPC，模型请求由 daemon 发出，无需修改 `connect-src`。
 
 ### ProviderRegistry 与 RigProvider
 
@@ -1009,8 +1007,6 @@ Rig v0.46 是项目统一的 AI 基础设施层，负责：
 - **版本管理器集成**：检测 fnm / nvm / volta / pyenv / rustup 等（`manager_detector.rs`），需要时调用外部管理器执行安装/切换/卸载；`node_integration.rs` 专门处理 Node 管理器策略。
 - **不改系统 PATH**：版本切换通过别名目录/目录策略完成；`alias.rs` 管理稳定别名目录；`node_toolchain.rs` 提供 Node 项目工具链推荐与不匹配检测。
 
-CLI 子命令 `agent toolchain ...` 直接调用这套能力，不启动窗口、不经过 daemon（与 daemon 共享本地数据是已知限制）。
-
 ### 代码入口
 
 - `crates/features/src/workspace/`
@@ -1298,7 +1294,7 @@ API key 解析：优先 keychain（`resolve_provider_key`），再回退配置�
 |--------|------------|
 | 新 RPC 方法 | `crates/protocol/src/methods.rs` 加常量 → `crates/server/src/dispatch.rs` 路由 → `crates/api/src/<模块>.rs` 实现 → 前端 `api/*.ts` 封装 |
 | 新内置工具 | 在 `crates/agent/src/tools/` 实现并接入 `ToolRegistry::new()`；优先复用 `rig-tools`；在 `crates/core/src/tool_names.rs` 补名称常量 |
-| 新 Provider | `crates/llm/src/catalog.rs` 的 `PROVIDER_SPECS` + `ClientKind` → `crates/llm/src/rig.rs` 构造分支 → 必要时更新 `crates/desktop/tauri.conf.json` 的 CSP `connect-src` |
+| 新 Provider | `crates/llm/src/catalog.rs` 的 `PROVIDER_SPECS` + `ClientKind` → `crates/llm/src/rig.rs` 构造分支（模型请求由 daemon 发出，无需改桌面 CSP） |
 | 新 Prompt | 在 `crates/core/src/prompts/builtin/` 加 Markdown，并注册到 `BUILTIN_SOURCES` 与 `ids.rs`；覆盖文件按同 id 生效 |
 | 新 Agent 定义 | 可以用内置 profile，也可以在 `<config>/agents` 或 `<workspace>/agents` 放 Markdown；watcher 自动热加载 |
 | 新前端页面/状态 | `frontend/src/components/` + `store/*Slice.ts` + `api/*.ts`；在 `App.tsx` 的 `currentView` 分发 |
@@ -1349,7 +1345,6 @@ API key 解析：优先 keychain（`resolve_provider_key`），再回退配置�
 
 ### 25.2 已知边界与演进点
 
-- **CLI 与 daemon 共享本地数据**：桌面二进制的子命令（如 `agent toolchain ...`）直接访问本地目录/数据库，不经过 daemon，属于已知限制。
 - **同会话单活回合**：发送中再次发送会返回 `Busy`；取消超时后强制标记 `cancelled`；不同会话可并发。
 - **工作流调度器**：`cron` / `file_watch` 触发器与暂停/恢复接口已建模，但调度器未接入，当前以手动执行为主。
 - **澄清持久化**：`clarification_sessions` 仓储与 `get_pending` 已提供，但实时交互主要走内存 broker；跨进程重启恢复需要继续接线。

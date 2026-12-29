@@ -3,9 +3,10 @@ use std::sync::Arc;
 use tauri::{AppHandle, Emitter};
 use tokio::sync::broadcast::error::RecvError;
 
-use agent_api::state::Paths;
 pub use agent_client::daemon::map_client_error;
-use agent_client::daemon::{ensure_daemon, handshake, DaemonLaunch, EventCursor};
+use agent_client::daemon::{
+    default_config_dir, default_data_dir, ensure_daemon, handshake, DaemonLaunch, EventCursor,
+};
 use agent_client::Client;
 
 pub struct RemoteState {
@@ -14,11 +15,14 @@ pub struct RemoteState {
 }
 
 impl RemoteState {
-    pub fn connect_blocking(paths: &Paths, client_version: &str) -> Result<Self, String> {
+    pub fn connect_blocking(
+        resource_dir: &std::path::Path,
+        client_version: &str,
+    ) -> Result<Self, String> {
         let launch = DaemonLaunch::from_paths(
-            paths.data_dir.clone(),
-            paths.config_dir.clone(),
-            paths.resource_dir.clone(),
+            default_data_dir(),
+            default_config_dir(),
+            resource_dir.to_path_buf(),
         );
         let client_version = client_version.to_string();
         let (runtime, client) = std::thread::spawn(move || -> Result<_, String> {
@@ -96,10 +100,11 @@ pub fn spawn_event_pump(app: AppHandle, client: Arc<Client>) {
 mod tests {
     use super::*;
     use agent_client::ClientError;
+    use agent_protocol::jsonrpc::RpcError;
 
     #[test]
     fn rpc_error_keeps_message() {
-        let error = ClientError::Rpc(agent_protocol::jsonrpc::RpcError::new(1001, "busy"));
+        let error = ClientError::Rpc(RpcError::new(1001, "busy"));
         assert_eq!(map_client_error(error), "busy");
     }
 }

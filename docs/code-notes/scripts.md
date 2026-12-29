@@ -550,19 +550,6 @@
 
 > 清理失败不阻断开发：最坏情况是仍复用旧 daemon，与改动前行为一致。
 
-## `scripts/rewrite-crate-paths.mjs`
-
-### 原 L1 · 行注释
-关联代码：`import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';`
-
-> 批量改写 Rust 源码中的 crate 路径前缀。
-> 用法：
->   node scripts/rewrite-crate-paths.mjs "crate::error=crate::core::error" "crate::db=crate::core::db"
->   node scripts/rewrite-crate-paths.mjs --map "a=b,c=d" --roots crates/desktop/src,crates/desktop/tests
-> 规则：把 `From` 按字面量转义后匹配，并要求其后面不是单词字符
-> （等价于 PowerShell 版的 `(?![\w])`），避免 `crate::db` 命中 `crate::dbx`。
-> 文件按 UTF-8 读写，BOM 与行尾（CRLF/LF）原样保留。
-
 ## `scripts/start-session.mjs`
 
 ### 原 L2 · 块注释

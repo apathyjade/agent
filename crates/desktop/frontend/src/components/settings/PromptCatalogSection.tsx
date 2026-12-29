@@ -9,7 +9,6 @@ const CATEGORY_LABELS: Array<[string, string]> = [
   ['session', '会话'],
   ['role', '角色'],
   ['planner', '规划'],
-  ['routing', '路由'],
   ['clarification', '澄清'],
   ['workflow', '工作流'],
   ['tool', '工具'],
@@ -24,7 +23,6 @@ const SOURCE_LABELS: Record<PromptCatalogItem['source'], string> = {
 const CONTRACT_NOTES: Record<string, string> = {
   task_protocol: '工具调用契约：必须保留任务协议段落与状态字段，删改会让任务状态机与工具审批失配。',
   planner: '必须返回约定 JSON（rationale / steps / edges），改字段名会让计划解析失败。',
-  routing: '路由提示词：影响任务拆解与执行路径选择，改动可能改变路由结果。',
   workflow: '必须输出 name / trigger / steps 的 YAML schema，改结构会让工作流无法加载。',
   role: '角色身份文案：只影响措辞与行为倾向，没有结构契约。',
   session: '会话默认提示：只影响语气与开头行为，没有结构契约。',
@@ -167,7 +165,7 @@ export function PromptCatalogSection() {
       <div className="flex items-start gap-2 p-2 rounded-lg bg-amber-50 dark:bg-amber-900/20 text-xs text-amber-700 dark:text-amber-300">
         <TriangleAlert size={14} className="mt-0.5 shrink-0" />
         <span>
-          关键类别（任务协议、会话、角色、规划、路由、澄清）拒绝保存空白或纯占位符正文；
+          关键类别（任务协议、会话、角色、规划、澄清）拒绝保存空白或纯占位符正文；
           清空覆盖后立即回落到上一层。
         </span>
       </div>

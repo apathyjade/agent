@@ -4,7 +4,7 @@
 
 ## 产品定位与核心域
 
-一个 **Tauri 桌面 AI 编码代理**：`crates/desktop` 是瘦客户端，连接常驻 `agent-server` daemon，经 JSON-RPC 转发调用 tauri-free 的 `crates/api`；同一二进制兼任 CLI（`agent toolchain …`），带子命令时不开窗口。
+一个 **Tauri 桌面 AI 编码代理**：`crates/desktop` 是瘦客户端，连接常驻 `agent-server` daemon，经 JSON-RPC 转发调用 tauri-free 的 `crates/api`。
 
 | 域 | 载体 | 说明 |
 |----|------|------|

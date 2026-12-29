@@ -2,7 +2,7 @@
 
 > 日期：2026-12-03
 > 类型：架构设计（技术方案）
-> 状态：待实现
+> 状态：已实现
 > 相关：`docs/agents/overview.md`、`docs/agents/traps.md`、`docs/design/2026-11-03-src-tauri-architecture-review.md`
 
 ## 1. 意图与为什么
@@ -147,10 +147,10 @@ agent/                            ← git 仓库根
 沿用 `docs/agents/overview.md:98` 已有的硬性约束做法，新增三条：
 
 1. **除 `desktop` 外，任何 crate 不得出现 `tauri`**
-2. **`desktop` 不得依赖 `core` / `llm` / `agent` / `features` / `runtime` / `server`**（收尾时生效）
+2. **`desktop` 不得依赖 `core` / `llm` / `agent` / `features` / `runtime` / `server`**（已生效）
 3. **`protocol` 不得依赖任何项目内 crate**
 
-第 2 条在迁移期会暂时失效（`desktop` 还要直调 `features`），检查项先注释，收尾时打开。
+第 2 条在迁移期曾暂时失效（`desktop` 还要直调 `features`），收尾时已打开，由 `crates/desktop/tests/desktop_is_thin_client.rs` 守卫。
 
 ## 7. 协议
 
@@ -316,8 +316,9 @@ daemon；`last_seq` 是当前事件流末尾序号。不匹配时的策略：
 
 B3 把默认翻成 `Remote`，B4 已删除 `Local`：`crates/desktop` 不再构造或引用
 `AppState`，也不再注册业务 `#[tauri::command]`（只留 `rpc` 与
-`set_window_position`）。非 Windows 平台没有命名管道实现，启动时直接报错，
-不再静默退回进程内运行——回退会变成双所有者。
+`set_window_position`），CLI 子命令也已移除，桌面端收窄为纯客户端。非 Windows
+平台没有命名管道实现，启动时直接报错，不再静默退回进程内运行——回退会变成
+双所有者。
 
 这样 group-by-group 的迁移是**纯服务端增量**（在 `agent-server` 里把方法一个个实现出来），`desktop` 侧不需要按组改代码 —— 因为代理是通用的 `rpc(method, params)`。切换是一次性的。
 
@@ -360,7 +361,7 @@ agent-server --data-dir <…> --config-dir <…> --resource-dir <…> --pipe \\.
 | 4 | 建 `crates/client` + `crates/server`，先只做 stdio 传输，跑通 `initialize` + 一次 `session.send` 往返 | `agent-server` 能独立启动完成一次会话；集成测试用 stdio 驱动 |
 | 5 | 加命名管道传输 + 单例选举 + 事件订阅 / 重连 / 补发 + 版本握手 | 两个客户端能同时附着同一会话 |
 | 6 | `desktop` 加 `rpc` 代理 + 事件泵；前端 `api/*.ts` 切到代理；`AgentMode` 翻成 `Remote` | 桌面端功能与改造前等价（B3 已完成） |
-| 7 | 删除 `AgentMode::Local` 与 `desktop` 对业务层的依赖；打开红线第 2 条 | 红线全绿，`AppState` 从 `desktop` 消失（B4 已完成：命令层与 `AppState` 已删除；`cli` 与集成测试仍直接依赖 runtime/llm/engine/features） |
+| 7 | 删除 `AgentMode::Local` 与 `desktop` 对业务层的依赖；打开红线第 2 条 | 红线全绿，`AppState` 从 `desktop` 消失（B4 已完成：命令层、`AppState` 与 `agent toolchain` CLI 均已删除，集成测试已迁回各能力 crate，`desktop` 仅依赖 `agent-client` 与 `agent-protocol`） |
 
 步骤 4 先做 stdio 是有意的：管道和 stdio 共用协议层，先用最简单的传输验证协议形状，避免同时在协议和传输上调试。stdio 也是集成测试唯一不需要起守护进程的驱动方式。
 

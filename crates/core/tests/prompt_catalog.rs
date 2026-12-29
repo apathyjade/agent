@@ -75,6 +75,14 @@ fn every_known_id_has_a_builtin_document() {
 }
 
 #[test]
+fn routing_scope_prompt_is_removed() {
+    let catalog = prompts::builtin_catalog();
+    assert!(catalog.doc("routing.scope").is_none());
+    assert!(!prompts::ids::ALL.contains(&"routing.scope"));
+    assert!(agent_core::prompts::PromptCategory::parse("routing").is_none());
+}
+
+#[test]
 fn placeholder_bodies_are_detected() {
     assert!(prompts::is_placeholder_body("  \n\t"));
     assert!(prompts::is_placeholder_body("{{system_prompt}}"));
