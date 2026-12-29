@@ -1,9 +1,12 @@
 ---
 type: task
-status: 进行中
+status: 已归档
 req: "[[prd/mcp-management-v3]]"
 id: mcp-health-reconnect#1
 change: mcp-health-reconnect
+progress: 4/4
+verified: c548dab
+completed: 2026-12-30
 ---
 # 实现 MCP 健康探测与自动重连
 
