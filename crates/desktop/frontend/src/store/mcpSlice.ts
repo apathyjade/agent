@@ -5,6 +5,8 @@ import type {
   McpAuditLogRecord,
   McpAuditLogFilter,
   McpTrustInfo,
+  McpTemplate,
+  ParsedMcpCommand,
   ConnectionStats,
   RuntimeSuggestion,
 } from '../types';
@@ -34,9 +36,19 @@ export interface McpSlice {
   mcpAuditError: string | null;
   mcpEnvEditorServerId: string | null;
   mcpEnvSaving: boolean;
+  mcpTemplates: McpTemplate[];
+  mcpTemplatesLoading: boolean;
+  mcpParsedCommand: ParsedMcpCommand | null;
+  mcpParseLoading: boolean;
+  mcpParseError: string | null;
 
   fetchMcpConnections: () => Promise<void>;
   addMcpServer: () => Promise<void>;
+  fetchMcpTemplates: () => Promise<void>;
+  parseMcpCommand: (input: string) => Promise<ParsedMcpCommand | null>;
+  installMcpTemplate: (templateId: string, name: string, env: McpEnvValue[]) => Promise<void>;
+  addMcpServerFromCommand: (input: string, name: string, env: McpEnvValue[]) => Promise<void>;
+  clearMcpParsedCommand: () => void;
   removeMcpServer: (id: string) => Promise<void>;
   connectMcpServer: (id: string) => Promise<void>;
   disconnectMcpServer: (id: string) => Promise<void>;
@@ -107,6 +119,11 @@ export const createMcpSlice: StateCreator<McpSlice, [], [], McpSlice> = (set, ge
   mcpAuditError: null,
   mcpEnvEditorServerId: null,
   mcpEnvSaving: false,
+  mcpTemplates: [],
+  mcpTemplatesLoading: false,
+  mcpParsedCommand: null,
+  mcpParseLoading: false,
+  mcpParseError: null,
 
   fetchMcpConnections: async () => {
     set({ mcpLoading: true, mcpError: null });
@@ -143,6 +160,70 @@ export const createMcpSlice: StateCreator<McpSlice, [], [], McpSlice> = (set, ge
       set({ mcpError: String(err), mcpLoading: false });
     }
   },
+
+  fetchMcpTemplates: async () => {
+    set({ mcpTemplatesLoading: true });
+    try {
+      const templates = await api.listMcpTemplates();
+      set({ mcpTemplates: templates, mcpTemplatesLoading: false });
+    } catch (err) {
+      set({ mcpError: String(err), mcpTemplatesLoading: false });
+    }
+  },
+
+  parseMcpCommand: async (input) => {
+    if (!input.trim()) {
+      set({ mcpParsedCommand: null, mcpParseError: null });
+      return null;
+    }
+    set({ mcpParseLoading: true, mcpParseError: null });
+    try {
+      const parsed = await api.parseMcpCommand(input.trim());
+      set({ mcpParsedCommand: parsed, mcpParseLoading: false });
+      return parsed;
+    } catch (err) {
+      set({
+        mcpParsedCommand: null,
+        mcpParseError: String(err),
+        mcpParseLoading: false,
+      });
+      return null;
+    }
+  },
+
+  installMcpTemplate: async (templateId, name, env) => {
+    set({ mcpLoading: true, mcpError: null });
+    try {
+      await api.installMcpTemplate(templateId, name.trim() || undefined, env);
+      await get().fetchMcpConnections();
+      set({
+        mcpLoading: false,
+        addMcpDialogOpen: false,
+        mcpParsedCommand: null,
+        mcpParseError: null,
+      });
+    } catch (err) {
+      set({ mcpError: String(err), mcpLoading: false });
+    }
+  },
+
+  addMcpServerFromCommand: async (input, name, env) => {
+    set({ mcpLoading: true, mcpError: null });
+    try {
+      await api.addMcpServerFromCommand(input.trim(), name.trim() || undefined, env);
+      await get().fetchMcpConnections();
+      set({
+        mcpLoading: false,
+        addMcpDialogOpen: false,
+        mcpParsedCommand: null,
+        mcpParseError: null,
+      });
+    } catch (err) {
+      set({ mcpError: String(err), mcpLoading: false });
+    }
+  },
+
+  clearMcpParsedCommand: () => set({ mcpParsedCommand: null, mcpParseError: null }),
 
   removeMcpServer: async (id) => {
     set({ mcpLoading: true, mcpError: null });

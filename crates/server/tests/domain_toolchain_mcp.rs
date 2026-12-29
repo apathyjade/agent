@@ -210,3 +210,86 @@ async fn mcp_security_rpcs_roundtrip_env_trust_and_audit() {
     assert_eq!(connections[0]["env"][0]["value"], "***3456");
     assert_eq!(connections[0]["trusted"], false);
 }
+
+#[tokio::test]
+async fn mcp_onboarding_templates_and_command_paste_roundtrip() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = test_server(dir.path());
+
+    let templates = result_of(
+        &server
+            .handle(request("mcp.list_mcp_templates", json!({})))
+            .await,
+    );
+    let list = templates.as_array().expect("template array");
+    assert!(list.len() >= 4);
+    assert!(list.iter().any(|item| item["id"] == "github"));
+    assert!(list.iter().any(|item| {
+        item["id"] == "slack"
+            && item["required_env"][0]["key"] == "SLACK_TOKEN"
+            && item["required_env"][0]["required"] == true
+    }));
+
+    let parsed = result_of(
+        &server
+            .handle(request(
+                "mcp.parse_mcp_command",
+                json!({ "input": "npx -y @anthropic/mcp-server-slack" }),
+            ))
+            .await,
+    );
+    assert_eq!(parsed["command"], "npx");
+    assert_eq!(parsed["template_id"], "slack");
+    assert_eq!(parsed["suggested_name"], "Slack");
+    assert_eq!(parsed["required_env"][0]["key"], "SLACK_TOKEN");
+
+    let missing_env = server
+        .handle(request(
+            "mcp.install_mcp_template",
+            json!({ "template_id": "slack", "env": [] }),
+        ))
+        .await;
+    assert_eq!(error_code(&missing_env), -32602);
+
+    let installed = result_of(
+        &server
+            .handle(request(
+                "mcp.install_mcp_template",
+                json!({
+                    "template_id": "github",
+                    "env": [{ "key": "GITHUB_TOKEN", "value": "ghp-template-secret-9876", "sensitive": true }]
+                }),
+            ))
+            .await,
+    );
+    assert_eq!(installed["name"], "GitHub API");
+    assert_eq!(installed["command"], "npx");
+    assert_eq!(installed["status"], "untrusted");
+    assert_eq!(installed["env"][0]["value"], "***9876");
+
+    let from_command = result_of(
+        &server
+            .handle(request(
+                "mcp.add_mcp_server_from_command",
+                json!({
+                    "input": "npx -y @anthropic/mcp-server-slack",
+                    "env": [{ "key": "SLACK_TOKEN", "value": "xoxb-secret-1234", "sensitive": true }]
+                }),
+            ))
+            .await,
+    );
+    assert_eq!(from_command["name"], "Slack");
+    assert_eq!(from_command["status"], "untrusted");
+    assert_eq!(from_command["env"][0]["value"], "***1234");
+
+    let connections = result_of(
+        &server
+            .handle(request("mcp.list_mcp_connections", json!({})))
+            .await,
+    );
+    assert_eq!(connections.as_array().map(Vec::len), Some(2));
+    let config_disk = std::fs::read_to_string(dir.path().join("config").join("config.json"))
+        .expect("config on disk");
+    assert!(!config_disk.contains("ghp-template-secret-9876"));
+    assert!(!config_disk.contains("xoxb-secret-1234"));
+}

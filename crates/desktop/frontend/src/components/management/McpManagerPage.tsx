@@ -21,7 +21,12 @@ import {
 } from 'lucide-react';
 import { useStore } from '../../store';
 import { ManagerPageLayout } from '../common/ManagerPageLayout';
-import type { McpConnectionStatus } from '../../types';
+import type {
+  McpConnectionStatus,
+  McpEnvValue,
+  McpTemplate,
+  McpTemplateEnv,
+} from '../../types';
 import { McpTrustDialog } from './McpTrustDialog';
 import { McpAuditLogPage } from './McpAuditLogPage';
 import { McpEnvEditor } from './McpEnvEditor';
@@ -63,6 +68,19 @@ const STATUS_CONFIG: Record<
 
 function getStatusConfig(status: McpConnectionStatus) {
   return STATUS_CONFIG[status] || STATUS_CONFIG.stopped;
+}
+
+function buildEnvEntries(
+  definitions: McpTemplateEnv[],
+  values: Record<string, string>,
+): McpEnvValue[] {
+  return definitions
+    .map((definition) => ({
+      key: definition.key,
+      value: (values[definition.key] ?? '').trim(),
+      sensitive: definition.sensitive,
+    }))
+    .filter((entry) => entry.value.length > 0);
 }
 
 function formatUptime(seconds: number): string {
@@ -176,11 +194,47 @@ export function McpManagerPage() {
   const mcpTrustDialogServerId = useStore((s) => s.mcpTrustDialogServerId);
   const openMcpEnvEditor = useStore((s) => s.openMcpEnvEditor);
   const mcpEnvEditorServerId = useStore((s) => s.mcpEnvEditorServerId);
+  const mcpTemplates = useStore((s) => s.mcpTemplates);
+  const mcpTemplatesLoading = useStore((s) => s.mcpTemplatesLoading);
+  const mcpParsedCommand = useStore((s) => s.mcpParsedCommand);
+  const mcpParseLoading = useStore((s) => s.mcpParseLoading);
+  const mcpParseError = useStore((s) => s.mcpParseError);
+  const fetchMcpTemplates = useStore((s) => s.fetchMcpTemplates);
+  const parseMcpCommand = useStore((s) => s.parseMcpCommand);
+  const installMcpTemplate = useStore((s) => s.installMcpTemplate);
+  const addMcpServerFromCommand = useStore((s) => s.addMcpServerFromCommand);
+  const clearMcpParsedCommand = useStore((s) => s.clearMcpParsedCommand);
 
   const [expandedConnId, setExpandedConnId] = useState<string | null>(null);
   const [pollError, setPollError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<'servers' | 'audit'>('servers');
+  const [addTab, setAddTab] = useState<'templates' | 'paste' | 'manual'>('templates');
+  const [selectedTemplateId, setSelectedTemplateId] = useState<string | null>(null);
+  const [templateEnvValues, setTemplateEnvValues] = useState<Record<string, string>>({});
+  const [pasteInput, setPasteInput] = useState('');
+  const [pasteName, setPasteName] = useState('');
+  const [pasteEnvValues, setPasteEnvValues] = useState<Record<string, string>>({});
   const envEditorConnection = mcpConnections.find((c) => c.id === mcpEnvEditorServerId) ?? null;
+  const selectedTemplate = mcpTemplates.find((t) => t.id === selectedTemplateId) ?? null;
+
+  useEffect(() => {
+    if (addMcpDialogOpen) {
+      void fetchMcpTemplates();
+    }
+  }, [addMcpDialogOpen, fetchMcpTemplates]);
+
+  const handleSelectTemplate = (template: McpTemplate) => {
+    setSelectedTemplateId(template.id);
+    setTemplateEnvValues({});
+  };
+
+  const handleParseCommand = async () => {
+    const parsed = await parseMcpCommand(pasteInput);
+    if (parsed) {
+      setPasteName(parsed.suggested_name);
+      setPasteEnvValues({});
+    }
+  };
 
   useEffect(() => {
     const POLL_INTERVAL_MS = 5000;
@@ -524,43 +578,376 @@ export function McpManagerPage() {
               </button>
             </div>
 
-            <div className="p-5 space-y-4">
-              <div>
-                <label className="text-xs font-medium text-gray-500 dark:text-gray-400 mb-1.5 block">
-                  名称
-                </label>
-                <input
-                  type="text"
-                  value={newMcpName}
-                  onChange={(e) => setNewMcpName(e.target.value)}
-                  placeholder="给这个 MCP Server 起个名字"
-                  className="w-full bg-gray-50 dark:bg-gray-900 border border-gray-200 dark:border-gray-600 rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-purple-500 dark:text-gray-100 dark:placeholder-gray-500"
-                />
+            <div className="px-5 pt-4">
+              <div className="flex items-center gap-1 border-b border-gray-100 dark:border-gray-700">
+                <button
+                  onClick={() => setAddTab('templates')}
+                  className={`px-3 py-2 text-sm border-b-2 -mb-px transition-colors ${
+                    addTab === 'templates'
+                      ? 'border-purple-500 text-purple-600 dark:text-purple-400 font-medium'
+                      : 'border-transparent text-gray-500 hover:text-gray-700 dark:hover:text-gray-300'
+                  }`}
+                >
+                  从模板添加
+                </button>
+                <button
+                  onClick={() => setAddTab('paste')}
+                  className={`px-3 py-2 text-sm border-b-2 -mb-px transition-colors ${
+                    addTab === 'paste'
+                      ? 'border-purple-500 text-purple-600 dark:text-purple-400 font-medium'
+                      : 'border-transparent text-gray-500 hover:text-gray-700 dark:hover:text-gray-300'
+                  }`}
+                >
+                  粘贴命令
+                </button>
+                <button
+                  onClick={() => setAddTab('manual')}
+                  className={`px-3 py-2 text-sm border-b-2 -mb-px transition-colors ${
+                    addTab === 'manual'
+                      ? 'border-purple-500 text-purple-600 dark:text-purple-400 font-medium'
+                      : 'border-transparent text-gray-500 hover:text-gray-700 dark:hover:text-gray-300'
+                  }`}
+                >
+                  手动配置
+                </button>
               </div>
-              <div>
-                <label className="text-xs font-medium text-gray-500 dark:text-gray-400 mb-1.5 block">
-                  命令
-                </label>
-                <input
-                  type="text"
-                  value={newMcpCommand}
-                  onChange={(e) => setNewMcpCommand(e.target.value)}
-                  placeholder="如: npx, python, node"
-                  className="w-full bg-gray-50 dark:bg-gray-900 border border-gray-200 dark:border-gray-600 rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-purple-500 dark:text-gray-100 dark:placeholder-gray-500"
-                />
-              </div>
-              <div>
-                <label className="text-xs font-medium text-gray-500 dark:text-gray-400 mb-1.5 block">
-                  参数
-                </label>
-                <input
-                  type="text"
-                  value={newMcpArgs}
-                  onChange={(e) => setNewMcpArgs(e.target.value)}
-                  placeholder="如: -y @anthropic/mcp-server-filesystem"
-                  className="w-full bg-gray-50 dark:bg-gray-900 border border-gray-200 dark:border-gray-600 rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-purple-500 dark:text-gray-100 dark:placeholder-gray-500"
-                />
-              </div>
+            </div>
+
+            <div className="p-5 space-y-4 max-h-[70vh] overflow-y-auto">
+              {addTab === 'templates' && (
+                <div className="space-y-3">
+                  {mcpTemplatesLoading && (
+                    <div className="flex items-center gap-1.5 text-xs text-gray-400 py-2">
+                      <Loader2 size={12} className="animate-spin" />
+                      加载模板...
+                    </div>
+                  )}
+                  {!mcpTemplatesLoading && mcpTemplates.length === 0 && (
+                    <div className="text-xs text-gray-400 py-2 text-center">暂无内置模板</div>
+                  )}
+                  {mcpTemplates.map((template) => (
+                    <div
+                      key={template.id}
+                      className="p-3 rounded-xl border border-gray-100 dark:border-gray-700 bg-gray-50 dark:bg-gray-700/50 space-y-2"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <h4 className="text-sm font-medium text-gray-900 dark:text-gray-100">
+                            {template.name}
+                          </h4>
+                          <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
+                            {template.description}
+                          </p>
+                        </div>
+                        <button
+                          onClick={() => handleSelectTemplate(template)}
+                          className="flex-shrink-0 px-2.5 py-1.5 rounded-lg bg-purple-600 hover:bg-purple-700 text-white text-xs font-medium transition-colors"
+                        >
+                          使用模板
+                        </button>
+                      </div>
+                      {template.tools.length > 0 && (
+                        <div className="flex flex-wrap gap-1">
+                          {template.tools.map((tool) => (
+                            <span
+                              key={tool.name}
+                              title={tool.description}
+                              className={`text-[10px] px-1.5 py-0.5 rounded ${
+                                tool.risk === 'high'
+                                  ? 'bg-red-100 text-red-600 dark:bg-red-900/40 dark:text-red-400'
+                                  : tool.risk === 'warning'
+                                    ? 'bg-amber-100 text-amber-600 dark:bg-amber-900/40 dark:text-amber-400'
+                                    : 'bg-green-100 text-green-600 dark:bg-green-900/40 dark:text-green-400'
+                              }`}
+                            >
+                              {tool.name}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                      {template.required_env.length > 0 && (
+                        <div className="text-[11px] text-gray-500 dark:text-gray-400">
+                          需要环境变量：{template.required_env.map((env) => env.key).join('、')}
+                        </div>
+                      )}
+                      {selectedTemplate?.id === template.id && (
+                        <div className="pt-2 border-t border-gray-200 dark:border-gray-600 space-y-2">
+                          {selectedTemplate.required_env.map((env) => (
+                            <div key={env.key}>
+                              <label
+                                htmlFor={`template-env-${env.key}`}
+                                className="text-xs font-medium text-gray-500 dark:text-gray-400 mb-1 block"
+                              >
+                                {env.key}
+                                {env.description ? ` — ${env.description}` : ''}
+                              </label>
+                              <input
+                                id={`template-env-${env.key}`}
+                                aria-label={`输入 ${env.key}`}
+                                type={env.sensitive ? 'password' : 'text'}
+                                value={templateEnvValues[env.key] ?? ''}
+                                onChange={(e) =>
+                                  setTemplateEnvValues((prev) => ({
+                                    ...prev,
+                                    [env.key]: e.target.value,
+                                  }))
+                                }
+                                placeholder={env.description || env.key}
+                                className="w-full bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-600 rounded-lg px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-purple-500 dark:text-gray-100 dark:placeholder-gray-500"
+                              />
+                            </div>
+                          ))}
+                          <button
+                            onClick={() =>
+                              void installMcpTemplate(
+                                selectedTemplate.id,
+                                selectedTemplate.name,
+                                buildEnvEntries(selectedTemplate.required_env, templateEnvValues),
+                              )
+                            }
+                            disabled={mcpLoading}
+                            className="w-full flex items-center justify-center gap-2 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-700 hover:to-indigo-700 disabled:opacity-50 text-white px-4 py-2 rounded-lg text-sm transition-all font-medium"
+                          >
+                            {mcpLoading ? (
+                              <>
+                                <Loader2 size={14} className="animate-spin" /> 安装中...
+                              </>
+                            ) : (
+                              <>
+                                <PlugZap size={14} /> 安装模板
+                              </>
+                            )}
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {addTab === 'paste' && (
+                <div className="space-y-3">
+                  <div>
+                    <label
+                      htmlFor="mcp-paste-command"
+                      className="text-xs font-medium text-gray-500 dark:text-gray-400 mb-1.5 block"
+                    >
+                      粘贴启动命令
+                    </label>
+                    <textarea
+                      id="mcp-paste-command"
+                      value={pasteInput}
+                      onChange={(e) => {
+                        setPasteInput(e.target.value);
+                        clearMcpParsedCommand();
+                      }}
+                      rows={3}
+                      placeholder="粘贴 MCP 启动命令，例如 npx -y @anthropic/mcp-server-slack"
+                      className="w-full bg-gray-50 dark:bg-gray-900 border border-gray-200 dark:border-gray-600 rounded-lg px-3 py-2 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-purple-500 dark:text-gray-100 dark:placeholder-gray-500"
+                    />
+                  </div>
+                  <button
+                    onClick={() => void handleParseCommand()}
+                    disabled={!pasteInput.trim() || mcpParseLoading}
+                    className="w-full flex items-center justify-center gap-2 bg-gray-100 dark:bg-gray-700 hover:bg-gray-200 dark:hover:bg-gray-600 disabled:opacity-50 text-gray-700 dark:text-gray-300 px-4 py-2 rounded-lg text-sm transition-colors font-medium"
+                  >
+                    {mcpParseLoading ? (
+                      <>
+                        <Loader2 size={14} className="animate-spin" /> 解析中...
+                      </>
+                    ) : (
+                      '解析命令'
+                    )}
+                  </button>
+                  {mcpParseError && (
+                    <div className="p-2.5 bg-red-50 dark:bg-red-900/30 border border-red-200 dark:border-red-800 rounded-lg text-xs text-red-700 dark:text-red-400">
+                      {mcpParseError}
+                    </div>
+                  )}
+                  {mcpParsedCommand && (
+                    <div className="p-3 rounded-xl border border-gray-100 dark:border-gray-700 bg-gray-50 dark:bg-gray-700/50 space-y-3">
+                      <div>
+                        <div className="text-sm font-medium text-gray-900 dark:text-gray-100">
+                          {mcpParsedCommand.suggested_name}
+                        </div>
+                        <div className="text-xs font-mono text-gray-500 dark:text-gray-400 mt-0.5 break-all">
+                          {mcpParsedCommand.command} {mcpParsedCommand.args.join(' ')}
+                        </div>
+                        {mcpParsedCommand.template_id && (
+                          <div className="text-[11px] text-purple-600 dark:text-purple-400 mt-1">
+                            已匹配模板：{mcpParsedCommand.template_id}
+                          </div>
+                        )}
+                      </div>
+                      <div>
+                        <label
+                          htmlFor="mcp-paste-name"
+                          className="text-xs font-medium text-gray-500 dark:text-gray-400 mb-1 block"
+                        >
+                          名称
+                        </label>
+                        <input
+                          id="mcp-paste-name"
+                          type="text"
+                          value={pasteName}
+                          onChange={(e) => setPasteName(e.target.value)}
+                          className="w-full bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-600 rounded-lg px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-purple-500 dark:text-gray-100"
+                        />
+                      </div>
+                      {mcpParsedCommand.required_env.map((env) => (
+                        <div key={env.key}>
+                          <label
+                            htmlFor={`paste-env-${env.key}`}
+                            className="text-xs font-medium text-gray-500 dark:text-gray-400 mb-1 block"
+                          >
+                            {env.key}
+                            {env.description ? ` — ${env.description}` : ''}
+                          </label>
+                          <input
+                            id={`paste-env-${env.key}`}
+                            aria-label={`输入 ${env.key}`}
+                            type={env.sensitive ? 'password' : 'text'}
+                            value={pasteEnvValues[env.key] ?? ''}
+                            onChange={(e) =>
+                              setPasteEnvValues((prev) => ({
+                                ...prev,
+                                [env.key]: e.target.value,
+                              }))
+                            }
+                            placeholder={env.description || env.key}
+                            className="w-full bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-600 rounded-lg px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-purple-500 dark:text-gray-100 dark:placeholder-gray-500"
+                          />
+                        </div>
+                      ))}
+                      <button
+                        onClick={() =>
+                          void addMcpServerFromCommand(
+                            pasteInput.trim(),
+                            pasteName.trim() || mcpParsedCommand.suggested_name,
+                            buildEnvEntries(mcpParsedCommand.required_env, pasteEnvValues),
+                          )
+                        }
+                        disabled={mcpLoading}
+                        className="w-full flex items-center justify-center gap-2 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-700 hover:to-indigo-700 disabled:opacity-50 text-white px-4 py-2 rounded-lg text-sm transition-all font-medium"
+                      >
+                        {mcpLoading ? (
+                          <>
+                            <Loader2 size={14} className="animate-spin" /> 安装中...
+                          </>
+                        ) : (
+                          <>
+                            <PlugZap size={14} /> 安装命令
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {addTab === 'manual' && (
+                <>
+                  <div>
+                    <label className="text-xs font-medium text-gray-500 dark:text-gray-400 mb-1.5 block">
+                      名称
+                    </label>
+                    <input
+                      type="text"
+                      value={newMcpName}
+                      onChange={(e) => setNewMcpName(e.target.value)}
+                      placeholder="给这个 MCP Server 起个名字"
+                      className="w-full bg-gray-50 dark:bg-gray-900 border border-gray-200 dark:border-gray-600 rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-purple-500 dark:text-gray-100 dark:placeholder-gray-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-xs font-medium text-gray-500 dark:text-gray-400 mb-1.5 block">
+                      命令
+                    </label>
+                    <input
+                      type="text"
+                      value={newMcpCommand}
+                      onChange={(e) => setNewMcpCommand(e.target.value)}
+                      placeholder="如: npx, python, node"
+                      className="w-full bg-gray-50 dark:bg-gray-900 border border-gray-200 dark:border-gray-600 rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-purple-500 dark:text-gray-100 dark:placeholder-gray-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-xs font-medium text-gray-500 dark:text-gray-400 mb-1.5 block">
+                      参数
+                    </label>
+                    <input
+                      type="text"
+                      value={newMcpArgs}
+                      onChange={(e) => setNewMcpArgs(e.target.value)}
+                      placeholder="如: -y @anthropic/mcp-server-filesystem"
+                      className="w-full bg-gray-50 dark:bg-gray-900 border border-gray-200 dark:border-gray-600 rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-purple-500 dark:text-gray-100 dark:placeholder-gray-500"
+                    />
+                  </div>
+
+                  {newMcpCommand.trim() && (
+                    <>
+                      {mcpRuntimeChecking ? (
+                        <div className="flex items-center gap-1.5 text-xs text-gray-400">
+                          <Loader2 size={12} className="animate-spin" />
+                          检测运行时环境...
+                        </div>
+                      ) : mcpRuntimeSuggestion?.runtime_type ? (
+                        <div
+                          className={`flex items-center gap-1.5 text-xs px-2 py-1.5 rounded-lg ${
+                            mcpRuntimeSuggestion.available
+                              ? 'bg-green-50 dark:bg-green-900/20 text-green-600 dark:text-green-400'
+                              : 'bg-amber-50 dark:bg-amber-900/20 text-amber-600 dark:text-amber-400'
+                          }`}
+                        >
+                          {mcpRuntimeSuggestion.available ? (
+                            <CheckCircle2 size={12} />
+                          ) : (
+                            <AlertTriangle size={12} />
+                          )}
+                          <span>
+                            {mcpRuntimeSuggestion.display_name}
+                            {mcpRuntimeSuggestion.available
+                              ? ` ${mcpRuntimeSuggestion.version || ''} — 可用`
+                              : ' — 未安装'}
+                          </span>
+                          {!mcpRuntimeSuggestion.available && (
+                            <button
+                              onClick={() => setCurrentView('runtime-manager')}
+                              className="underline ml-1 hover:text-purple-600"
+                            >
+                              去安装
+                            </button>
+                          )}
+                        </div>
+                      ) : null}
+                    </>
+                  )}
+
+                  <div className="flex gap-2 pt-2">
+                    <button
+                      onClick={addMcpServer}
+                      disabled={!newMcpName.trim() || !newMcpCommand.trim() || mcpLoading}
+                      className="flex-1 flex items-center justify-center gap-2 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-700 hover:to-indigo-700 disabled:opacity-50 text-white px-4 py-2.5 rounded-lg text-sm transition-all font-medium"
+                    >
+                      {mcpLoading ? (
+                        <>
+                          <Loader2 size={14} className="animate-spin" /> 连接中...
+                        </>
+                      ) : (
+                        <>
+                          <PlugZap size={14} /> 连接
+                        </>
+                      )}
+                    </button>
+                    <button
+                      onClick={() => setAddMcpDialogOpen(false)}
+                      className="px-4 py-2.5 bg-gray-100 dark:bg-gray-700 hover:bg-gray-200 dark:hover:bg-gray-600 text-gray-700 dark:text-gray-300 rounded-lg text-sm transition-colors"
+                    >
+                      取消
+                    </button>
+                  </div>
+                </>
+              )}
 
               {mcpError && (
                 <div className="p-3 bg-red-50 dark:bg-red-900/30 border border-red-200 dark:border-red-800 rounded-lg text-sm text-red-700 dark:text-red-400 flex items-start gap-2">
@@ -569,68 +956,16 @@ export function McpManagerPage() {
                 </div>
               )}
 
-              {newMcpCommand.trim() && (
-                <>
-                  {mcpRuntimeChecking ? (
-                    <div className="flex items-center gap-1.5 text-xs text-gray-400">
-                      <Loader2 size={12} className="animate-spin" />
-                      检测运行时环境...
-                    </div>
-                  ) : mcpRuntimeSuggestion?.runtime_type ? (
-                    <div
-                      className={`flex items-center gap-1.5 text-xs px-2 py-1.5 rounded-lg ${
-                        mcpRuntimeSuggestion.available
-                          ? 'bg-green-50 dark:bg-green-900/20 text-green-600 dark:text-green-400'
-                          : 'bg-amber-50 dark:bg-amber-900/20 text-amber-600 dark:text-amber-400'
-                      }`}
-                    >
-                      {mcpRuntimeSuggestion.available ? (
-                        <CheckCircle2 size={12} />
-                      ) : (
-                        <AlertTriangle size={12} />
-                      )}
-                      <span>
-                        {mcpRuntimeSuggestion.display_name}
-                        {mcpRuntimeSuggestion.available
-                          ? ` ${mcpRuntimeSuggestion.version || ''} — 可用`
-                          : ' — 未安装'}
-                      </span>
-                      {!mcpRuntimeSuggestion.available && (
-                        <button
-                          onClick={() => setCurrentView('runtime-manager')}
-                          className="underline ml-1 hover:text-purple-600"
-                        >
-                          去安装
-                        </button>
-                      )}
-                    </div>
-                  ) : null}
-                </>
+              {addTab !== 'manual' && (
+                <div className="flex gap-2">
+                  <button
+                    onClick={() => setAddMcpDialogOpen(false)}
+                    className="flex-1 px-4 py-2 bg-gray-100 dark:bg-gray-700 hover:bg-gray-200 dark:hover:bg-gray-600 text-gray-700 dark:text-gray-300 rounded-lg text-sm transition-colors"
+                  >
+                    关闭
+                  </button>
+                </div>
               )}
-
-              <div className="flex gap-2 pt-2">
-                <button
-                  onClick={addMcpServer}
-                  disabled={!newMcpName.trim() || !newMcpCommand.trim() || mcpLoading}
-                  className="flex-1 flex items-center justify-center gap-2 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-700 hover:to-indigo-700 disabled:opacity-50 text-white px-4 py-2.5 rounded-lg text-sm transition-all font-medium"
-                >
-                  {mcpLoading ? (
-                    <>
-                      <Loader2 size={14} className="animate-spin" /> 连接中...
-                    </>
-                  ) : (
-                    <>
-                      <PlugZap size={14} /> 连接
-                    </>
-                  )}
-                </button>
-                <button
-                  onClick={() => setAddMcpDialogOpen(false)}
-                  className="px-4 py-2.5 bg-gray-100 dark:bg-gray-700 hover:bg-gray-200 dark:hover:bg-gray-600 text-gray-700 dark:text-gray-300 rounded-lg text-sm transition-colors"
-                >
-                  取消
-                </button>
-              </div>
             </div>
           </div>
         </div>

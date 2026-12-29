@@ -565,6 +565,41 @@ export interface McpTrustedServer {
   trust_level: number;
 }
 
+export interface McpTemplateEnv {
+  key: string;
+  required: boolean;
+  sensitive: boolean;
+  description: string;
+}
+
+export interface McpTemplateTool {
+  name: string;
+  description: string;
+  risk: string;
+}
+
+export interface McpTemplate {
+  id: string;
+  name: string;
+  description: string;
+  package: string;
+  command: string;
+  args: string[];
+  tools: McpTemplateTool[];
+  required_env: McpTemplateEnv[];
+  source: string;
+  tags: string[];
+}
+
+export interface ParsedMcpCommand {
+  command: string;
+  args: string[];
+  suggested_name: string;
+  template_id?: string | null;
+  required_env: McpTemplateEnv[];
+  raw_input: string;
+}
+
 export type RuntimeType = 'node' | 'python' | 'docker' | 'uv' | 'go' | 'rust' | 'java' | 'deno';
 
 export type RuntimeSource = 'system' | 'built_in' | 'none';

@@ -202,3 +202,41 @@ pub async fn list_mcp_trusted_servers(
         .map_err(internal)?;
     serde_json::to_value(servers).map_err(|error| serialization_failure(&error))
 }
+
+pub async fn list_mcp_templates(_state: &AppState, _params: &Value) -> Result<Value, RpcError> {
+    let templates = agent_api::mcp::list_mcp_templates();
+    serde_json::to_value(templates).map_err(|error| serialization_failure(&error))
+}
+
+pub async fn parse_mcp_command(_state: &AppState, params: &Value) -> Result<Value, RpcError> {
+    let parsed =
+        agent_api::mcp::parse_mcp_command(&required_str(params, "input")?).map_err(internal)?;
+    serde_json::to_value(parsed).map_err(|error| serialization_failure(&error))
+}
+
+pub async fn install_mcp_template(state: &AppState, params: &Value) -> Result<Value, RpcError> {
+    let view = agent_api::mcp::install_mcp_template(
+        state,
+        required_str(params, "template_id")?,
+        optional_str(params, "name")?,
+        env_entries(params)?,
+    )
+    .await
+    .map_err(internal)?;
+    serde_json::to_value(view).map_err(|error| serialization_failure(&error))
+}
+
+pub async fn add_mcp_server_from_command(
+    state: &AppState,
+    params: &Value,
+) -> Result<Value, RpcError> {
+    let view = agent_api::mcp::add_mcp_server_from_command(
+        state,
+        required_str(params, "input")?,
+        optional_str(params, "name")?,
+        env_entries(params)?,
+    )
+    .await
+    .map_err(internal)?;
+    serde_json::to_value(view).map_err(|error| serialization_failure(&error))
+}

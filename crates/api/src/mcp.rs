@@ -7,6 +7,10 @@ use agent_features::mcp::config::{
     is_sensitive_key, ConfirmationMode, EnvValue, McpServerConfig, StartupPolicy, ToolConfig,
 };
 use agent_features::mcp::manager::{ConnectionInfo, ConnectionStats, McpToolInfo};
+use agent_features::mcp::parser::{parse_command, ParsedMcpCommand};
+use agent_features::mcp::templates::{
+    builtin_templates, find_template, template_tool_configs, McpTemplate, McpTemplateEnv,
+};
 use agent_features::mcp::trust::server_hash;
 use serde::{Deserialize, Serialize};
 
@@ -226,13 +230,82 @@ pub async fn list_mcp_connections(state: &AppState) -> Result<Vec<McpConnectionV
     Ok(build_connection_views(state).await)
 }
 
-pub async fn add_mcp_server(
-    state: &AppState,
+pub fn list_mcp_templates() -> Vec<McpTemplate> {
+    builtin_templates()
+}
+
+pub fn parse_mcp_command(input: &str) -> Result<ParsedMcpCommand> {
+    parse_command(input).map_err(AppError::InvalidInput)
+}
+
+fn normalize_env(env: Vec<EnvValue>) -> Option<Vec<EnvValue>> {
+    let mut entries: Vec<EnvValue> = Vec::new();
+    for incoming in env {
+        let key = incoming.key.trim().to_string();
+        if key.is_empty() {
+            continue;
+        }
+        let value = incoming.value.filter(|text| !text.trim().is_empty());
+        let sensitive = incoming.sensitive || is_sensitive_key(&key);
+        match entries.iter_mut().find(|entry| entry.key == key) {
+            Some(existing) => {
+                if value.is_some() {
+                    existing.value = value;
+                }
+                existing.sensitive = existing.sensitive || sensitive;
+            }
+            None => entries.push(EnvValue {
+                key,
+                value,
+                sensitive,
+            }),
+        }
+    }
+    if entries.is_empty() {
+        None
+    } else {
+        Some(entries)
+    }
+}
+
+fn ensure_required_env(required: &[McpTemplateEnv], env: &[EnvValue]) -> Result<()> {
+    for item in required.iter().filter(|item| item.required) {
+        let provided = env
+            .iter()
+            .any(|entry| entry.key == item.key && entry.plaintext().is_some());
+        if !provided {
+            return Err(AppError::InvalidInput(format!(
+                "missing required environment variable '{}'",
+                item.key
+            )));
+        }
+    }
+    Ok(())
+}
+
+struct AddMcpServerConfig {
     name: String,
     command: String,
     args: Vec<String>,
+    env: Vec<EnvValue>,
+    tool_configs: HashMap<String, ToolConfig>,
     runtime: Option<String>,
+    audit_detail: Option<serde_json::Value>,
+}
+
+async fn add_mcp_server_config(
+    state: &AppState,
+    request: AddMcpServerConfig,
 ) -> Result<McpConnectionView> {
+    let AddMcpServerConfig {
+        name,
+        command,
+        args,
+        env,
+        tool_configs,
+        runtime,
+        audit_detail,
+    } = request;
     if let Some(ref rt_str) = runtime {
         if !rt_str.is_empty() && rt_str != "auto" {
             if let Ok(rt) = rt_str.parse::<agent_runtime::toolchain::RuntimeType>() {
@@ -249,10 +322,10 @@ pub async fn add_mcp_server(
         name: name.clone(),
         command,
         args,
-        env: None,
+        env: normalize_env(env),
         startup: StartupPolicy::default(),
         auto_connect: true,
-        tool_configs: HashMap::new(),
+        tool_configs,
         runtime: runtime.unwrap_or_default(),
     };
     let hash = server_hash(&config);
@@ -262,14 +335,19 @@ pub async fn add_mcp_server(
         app_config.mcp_servers.push(config.clone());
         app_config.save()?;
     }
-    record_config_audit(
-        state,
-        &id,
-        &name,
-        "config.add_server",
-        Some(serde_json::json!({ "server_hash": hash, "command": config.command, "args": config.args })),
-    )
-    .await;
+    let mut detail = serde_json::json!({
+        "server_hash": hash,
+        "command": config.command,
+        "args": config.args
+    });
+    if let (Some(target), Some(extra)) = (detail.as_object_mut(), audit_detail) {
+        if let Some(extra_map) = extra.as_object() {
+            for (key, value) in extra_map {
+                target.insert(key.clone(), value.clone());
+            }
+        }
+    }
+    record_config_audit(state, &id, &name, "config.add_server", Some(detail)).await;
 
     let trusted = {
         let now = chrono::Utc::now().to_rfc3339();
@@ -292,6 +370,93 @@ pub async fn add_mcp_server(
         .into_iter()
         .find(|view| view.id == id)
         .ok_or_else(|| AppError::NotFound(format!("MCP server '{}' not found after add", id)))
+}
+
+pub async fn add_mcp_server(
+    state: &AppState,
+    name: String,
+    command: String,
+    args: Vec<String>,
+    runtime: Option<String>,
+) -> Result<McpConnectionView> {
+    add_mcp_server_config(
+        state,
+        AddMcpServerConfig {
+            name,
+            command,
+            args,
+            env: Vec::new(),
+            tool_configs: HashMap::new(),
+            runtime,
+            audit_detail: None,
+        },
+    )
+    .await
+}
+
+pub async fn install_mcp_template(
+    state: &AppState,
+    template_id: String,
+    name: Option<String>,
+    env: Vec<EnvValue>,
+) -> Result<McpConnectionView> {
+    let template = find_template(&template_id)
+        .ok_or_else(|| AppError::NotFound(format!("MCP template '{}' not found", template_id)))?;
+    ensure_required_env(&template.required_env, &env)?;
+    let name = name
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| template.name.clone());
+    let tool_configs = template_tool_configs(&template);
+    add_mcp_server_config(
+        state,
+        AddMcpServerConfig {
+            name,
+            command: template.command.clone(),
+            args: template.args.clone(),
+            env,
+            tool_configs,
+            runtime: None,
+            audit_detail: Some(serde_json::json!({
+                "template_id": template.id,
+                "package": template.package
+            })),
+        },
+    )
+    .await
+}
+
+pub async fn add_mcp_server_from_command(
+    state: &AppState,
+    input: String,
+    name: Option<String>,
+    env: Vec<EnvValue>,
+) -> Result<McpConnectionView> {
+    let parsed = parse_mcp_command(&input)?;
+    ensure_required_env(&parsed.required_env, &env)?;
+    let template = parsed.template_id.as_deref().and_then(find_template);
+    let tool_configs = template
+        .as_ref()
+        .map(template_tool_configs)
+        .unwrap_or_default();
+    let name = name
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| parsed.suggested_name.clone());
+    add_mcp_server_config(
+        state,
+        AddMcpServerConfig {
+            name,
+            command: parsed.command.clone(),
+            args: parsed.args.clone(),
+            env,
+            tool_configs,
+            runtime: None,
+            audit_detail: Some(serde_json::json!({
+                "template_id": parsed.template_id,
+                "raw_input": parsed.raw_input
+            })),
+        },
+    )
+    .await
 }
 
 pub async fn remove_mcp_server(state: &AppState, id: String) -> Result<()> {

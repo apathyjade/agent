@@ -505,6 +505,18 @@ impl Server {
             methods::MCP_LIST_TRUSTED_SERVERS => {
                 mcp_methods::list_mcp_trusted_servers(&self.state, &request.params).await
             }
+            methods::MCP_LIST_TEMPLATES => {
+                mcp_methods::list_mcp_templates(&self.state, &request.params).await
+            }
+            methods::MCP_PARSE_COMMAND => {
+                mcp_methods::parse_mcp_command(&self.state, &request.params).await
+            }
+            methods::MCP_INSTALL_TEMPLATE => {
+                mcp_methods::install_mcp_template(&self.state, &request.params).await
+            }
+            methods::MCP_ADD_SERVER_FROM_COMMAND => {
+                mcp_methods::add_mcp_server_from_command(&self.state, &request.params).await
+            }
             methods::LIFECYCLE_GET_SESSION_SUMMARIES => {
                 lifecycle_methods::get_session_summaries(&self.state, &request.params).await
             }

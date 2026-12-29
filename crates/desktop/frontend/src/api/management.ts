@@ -16,6 +16,8 @@ import type {
   McpAuditLogFilter,
   McpTrustInfo,
   McpTrustedServer,
+  McpTemplate,
+  ParsedMcpCommand,
   ConnectionStats,
   WorkflowInfo,
   WorkflowRunRecord,
@@ -292,6 +294,30 @@ export async function revokeMcpTrust(serverHash: string): Promise<void> {
 
 export async function listMcpTrustedServers(): Promise<McpTrustedServer[]> {
   return rpc('mcp.list_mcp_trusted_servers');
+}
+
+export async function listMcpTemplates(): Promise<McpTemplate[]> {
+  return rpc('mcp.list_mcp_templates');
+}
+
+export async function parseMcpCommand(input: string): Promise<ParsedMcpCommand> {
+  return rpc('mcp.parse_mcp_command', { input });
+}
+
+export async function installMcpTemplate(
+  templateId: string,
+  name: string | undefined,
+  env: McpEnvValue[],
+): Promise<McpConnectionInfo> {
+  return rpc('mcp.install_mcp_template', { template_id: templateId, name, env });
+}
+
+export async function addMcpServerFromCommand(
+  input: string,
+  name: string | undefined,
+  env: McpEnvValue[],
+): Promise<McpConnectionInfo> {
+  return rpc('mcp.add_mcp_server_from_command', { input, name, env });
 }
 
 export async function listRuntimes(): Promise<RuntimeInfo[]> {
