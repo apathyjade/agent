@@ -1,10 +1,12 @@
 ---
 type: task
-status: 进行中
+status: 已完成
 req: "[[prd/architecture-doc]]"
 id: architecture-doc#1
 change: architecture-doc
-progress: 0/1
+progress: 1/1
+verified: d90b96e
+completed: 2026-12-29
 ---
 # 整理当前项目的全面架构文档
 
