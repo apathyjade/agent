@@ -28,13 +28,23 @@ pub async fn run_workflow(state: &AppState, name: String) -> Result<String> {
         }
     });
 
+    let (workflow_vars, workflow_secrets) = {
+        let config = state.config.lock().await;
+        (
+            config.workflow_vars.clone(),
+            config.workflow_secrets.clone(),
+        )
+    };
+
     let engine = agent_features::workflow::PipelineEngine::new(
         state.tools.clone(),
         state.db.clone(),
         state.providers.clone(),
         event_tx,
     )
-    .with_resolver(state.tool_resolver.clone());
+    .with_resolver(state.tool_resolver.clone())
+    .with_vars(workflow_vars)
+    .with_secrets(workflow_secrets);
 
     let results = engine.run(&workflow).await?;
 

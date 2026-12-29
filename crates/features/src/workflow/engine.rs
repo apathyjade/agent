@@ -19,6 +19,8 @@ pub struct PipelineEngine {
     db: Arc<Mutex<agent_core::db::repository::Database>>,
     event_tx: tokio::sync::mpsc::Sender<StepProgress>,
     allowed_tools: Option<Vec<String>>,
+    vars: HashMap<String, String>,
+    secrets: HashMap<String, String>,
 }
 
 impl PipelineEngine {
@@ -42,11 +44,23 @@ impl PipelineEngine {
             db,
             event_tx,
             allowed_tools: None,
+            vars: HashMap::new(),
+            secrets: HashMap::new(),
         }
     }
 
     pub fn with_scope(mut self, allowed_tools: Option<Vec<String>>) -> Self {
         self.allowed_tools = allowed_tools;
+        self
+    }
+
+    pub fn with_vars(mut self, vars: HashMap<String, String>) -> Self {
+        self.vars = vars;
+        self
+    }
+
+    pub fn with_secrets(mut self, secrets: HashMap<String, String>) -> Self {
+        self.secrets = secrets;
         self
     }
 
@@ -69,8 +83,8 @@ impl PipelineEngine {
             .await;
 
         let mut step_results: HashMap<String, Value> = HashMap::new();
-        let workflow_vars: HashMap<String, String> = HashMap::new();
-        let workflow_secrets: HashMap<String, String> = HashMap::new();
+        let workflow_vars = &self.vars;
+        let workflow_secrets = &self.secrets;
         let mut step_progress_list: Vec<StepProgress> = Vec::new();
 
         for (i, step) in workflow.steps.iter().enumerate() {
@@ -96,12 +110,8 @@ impl PipelineEngine {
                     on_error,
                     timeout_seconds,
                 } => {
-                    let rendered_params = self.render_params(
-                        params,
-                        &step_results,
-                        &workflow_vars,
-                        &workflow_secrets,
-                    );
+                    let rendered_params =
+                        self.render_params(params, &step_results, workflow_vars, workflow_secrets);
 
                     let result = self
                         .execute_with_retry(id, retry, on_error, *timeout_seconds, || {
@@ -147,8 +157,8 @@ impl PipelineEngine {
                     let rendered = WorkflowDef::render_template(
                         prompt,
                         &step_results,
-                        &workflow_vars,
-                        &workflow_secrets,
+                        workflow_vars,
+                        workflow_secrets,
                     );
 
                     let result = self
@@ -194,8 +204,8 @@ impl PipelineEngine {
                     let rendered = WorkflowDef::render_template(
                         condition,
                         &step_results,
-                        &workflow_vars,
-                        &workflow_secrets,
+                        workflow_vars,
+                        workflow_secrets,
                     );
                     let trimmed = rendered.trim().to_lowercase();
                     let is_truthy = !rendered.is_empty()
@@ -726,6 +736,78 @@ mod tests {
         assert_eq!(
             results.get("llm").and_then(Value::as_str),
             Some("sys=sys model=m1 prompt=hi")
+        );
+    }
+
+    #[tokio::test]
+    async fn workflow_renders_injected_vars_and_secrets() {
+        let db = match Database::new_test() {
+            Ok(db) => db,
+            Err(err) => panic!("in-memory db: {err}"),
+        };
+        let (tx, _rx) = mpsc::channel(16);
+        let engine =
+            PipelineEngine::with_runner(Arc::new(MockRunner), Arc::new(Mutex::new(db)), tx)
+                .with_vars(HashMap::from([(
+                    "EMAIL_TO".to_string(),
+                    "ops@example.com".to_string(),
+                )]))
+                .with_secrets(HashMap::from([(
+                    "API_KEY".to_string(),
+                    "sk-test-secret".to_string(),
+                )]));
+        let workflow = WorkflowDef {
+            name: "vars-secrets".to_string(),
+            description: String::new(),
+            trigger: TriggerDef::Manual,
+            steps: vec![
+                StepDef::ToolCall {
+                    id: "send".to_string(),
+                    tool: "send_mail".to_string(),
+                    params: HashMap::from([
+                        ("to".to_string(), json!("{{ vars.EMAIL_TO }}")),
+                        ("token".to_string(), json!("{{ secrets.API_KEY }}")),
+                    ]),
+                    retry: None,
+                    on_error: "fail".to_string(),
+                    timeout_seconds: None,
+                },
+                StepDef::LlmCall {
+                    id: "summarize".to_string(),
+                    prompt: "token={{ secrets.API_KEY }} to={{ vars.EMAIL_TO }}".to_string(),
+                    model_id: None,
+                    system_prompt: None,
+                    max_tokens: None,
+                    temperature: None,
+                    retry: None,
+                    on_error: "fail".to_string(),
+                    timeout_seconds: None,
+                },
+            ],
+        };
+        let results = engine
+            .run(&workflow)
+            .await
+            .unwrap_or_else(|e| panic!("workflow failed: {e}"));
+        assert_eq!(
+            results
+                .get("send")
+                .and_then(|v| v.get("params"))
+                .and_then(|v| v.get("to"))
+                .and_then(Value::as_str),
+            Some("ops@example.com")
+        );
+        assert_eq!(
+            results
+                .get("send")
+                .and_then(|v| v.get("params"))
+                .and_then(|v| v.get("token"))
+                .and_then(Value::as_str),
+            Some("sk-test-secret")
+        );
+        assert_eq!(
+            results.get("summarize").and_then(Value::as_str),
+            Some("sys= model= prompt=token=sk-test-secret to=ops@example.com")
         );
     }
 }

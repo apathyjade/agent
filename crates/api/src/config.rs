@@ -315,6 +315,7 @@ impl AppConfig {
             let mut config: AppConfig = serde_json::from_str(&content)
                 .map_err(|e| AppError::InvalidInput(e.to_string()))?;
             config.config_dir = Some(config_dir.to_path_buf());
+            config.decrypt_workflow_secrets(config_dir);
             if config.migrate_legacy_tool_names() {
                 log::info!(
                     "config: migrated legacy tool names to rig-tools: {:?}",
@@ -594,14 +595,68 @@ impl AppConfig {
             .then(|| reference.model_id.clone())
     }
     pub fn save(&self) -> Result<()> {
-        let config_path =
-            config_path_in(self.config_dir.as_deref().unwrap_or(&default_config_dir()));
+        let config_dir = self.config_dir.clone().unwrap_or_else(default_config_dir);
+        let config_path = config_path_in(&config_dir);
         if let Some(parent) = config_path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        let content = serde_json::to_string_pretty(self)
+        let mut persisted = self.clone();
+        if persisted
+            .workflow_secrets
+            .values()
+            .any(|value| !agent_core::workflow_secrets::is_encrypted(value))
+        {
+            let key_path = agent_core::workflow_secrets::key_path(&config_dir);
+            let key = agent_core::workflow_secrets::load_or_create_key(&key_path)?;
+            for value in persisted.workflow_secrets.values_mut() {
+                if agent_core::workflow_secrets::is_encrypted(value) {
+                    continue;
+                }
+                *value = agent_core::workflow_secrets::encrypt(value, &key)?;
+            }
+        }
+        let content = serde_json::to_string_pretty(&persisted)
             .map_err(|e| AppError::InvalidInput(e.to_string()))?;
         write_atomic(&config_path, content.as_bytes())
+    }
+
+    fn decrypt_workflow_secrets(&mut self, config_dir: &std::path::Path) {
+        if !self
+            .workflow_secrets
+            .values()
+            .any(|value| agent_core::workflow_secrets::is_encrypted(value))
+        {
+            return;
+        }
+        let key_path = agent_core::workflow_secrets::key_path(config_dir);
+        let key = match agent_core::workflow_secrets::load_existing_key(&key_path) {
+            Ok(Some(key)) => key,
+            Ok(None) => {
+                log::warn!("config: workflow secret key missing; clearing encrypted secrets");
+                for value in self.workflow_secrets.values_mut() {
+                    if agent_core::workflow_secrets::is_encrypted(value) {
+                        value.clear();
+                    }
+                }
+                return;
+            }
+            Err(error) => {
+                log::warn!("config: failed to read workflow secret key: {error}");
+                return;
+            }
+        };
+        for (name, value) in self.workflow_secrets.iter_mut() {
+            if !agent_core::workflow_secrets::is_encrypted(value) {
+                continue;
+            }
+            match agent_core::workflow_secrets::decrypt(value, &key) {
+                Ok(plaintext) => *value = plaintext,
+                Err(error) => {
+                    log::warn!("config: failed to decrypt workflow secret '{name}': {error}");
+                    value.clear();
+                }
+            }
+        }
     }
 
     pub fn set_default_model_ref(&mut self, provider: &str, model_id: &str) -> bool {
@@ -837,6 +892,69 @@ mod tests {
         assert!(!config.migrate_remember_tool());
         assert!(!config.enabled_tools.contains(&"remember".to_string()));
         assert_eq!(config.schema_version, 6);
+    }
+
+    #[test]
+    fn workflow_secrets_encrypted_at_rest_and_decrypted_on_load() {
+        let dir = tempfile::tempdir().expect("temp config dir");
+        let mut config = AppConfig {
+            config_dir: Some(dir.path().to_path_buf()),
+            ..AppConfig::default()
+        };
+        config
+            .workflow_vars
+            .insert("EMAIL_TO".to_string(), "ops@example.com".to_string());
+        config
+            .workflow_secrets
+            .insert("API_KEY".to_string(), "super-secret-token".to_string());
+        config.save().expect("save config");
+
+        let raw = std::fs::read_to_string(dir.path().join("config.json")).expect("raw config");
+        assert!(raw.contains("enc:v1:"));
+        assert!(!raw.contains("super-secret-token"));
+        assert!(raw.contains("ops@example.com"));
+
+        let loaded = AppConfig::load_from(dir.path()).expect("reload config");
+        assert_eq!(
+            loaded.workflow_secrets.get("API_KEY").map(String::as_str),
+            Some("super-secret-token")
+        );
+        assert_eq!(
+            loaded.workflow_vars.get("EMAIL_TO").map(String::as_str),
+            Some("ops@example.com")
+        );
+    }
+
+    #[test]
+    fn workflow_secret_key_file_is_reused_across_saves() {
+        let dir = tempfile::tempdir().expect("temp config dir");
+        let key_path = dir.path().join("workflow-secrets.key");
+        let mut first = AppConfig {
+            config_dir: Some(dir.path().to_path_buf()),
+            ..AppConfig::default()
+        };
+        first
+            .workflow_secrets
+            .insert("API_KEY".to_string(), "first".to_string());
+        first.save().expect("first save");
+        let first_key = std::fs::read_to_string(&key_path).expect("key file");
+
+        let mut second = AppConfig {
+            config_dir: Some(dir.path().to_path_buf()),
+            ..AppConfig::default()
+        };
+        second
+            .workflow_secrets
+            .insert("API_KEY".to_string(), "second".to_string());
+        second.save().expect("second save");
+        let second_key = std::fs::read_to_string(&key_path).expect("key file");
+        assert_eq!(first_key, second_key);
+
+        let loaded = AppConfig::load_from(dir.path()).expect("reload config");
+        assert_eq!(
+            loaded.workflow_secrets.get("API_KEY").map(String::as_str),
+            Some("second")
+        );
     }
 
     #[test]

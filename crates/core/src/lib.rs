@@ -13,3 +13,4 @@ pub mod tool_names;
 pub mod util;
 pub mod workflow_models;
 pub mod workflow_scanner;
+pub mod workflow_secrets;
