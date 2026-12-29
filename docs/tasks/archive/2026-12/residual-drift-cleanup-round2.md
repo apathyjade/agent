@@ -1,8 +1,10 @@
 ---
 type: task
-status: 进行中
+status: 已归档
 req: "[[prd/architecture-optimization]]"
 change: residual-drift-cleanup-round2
+verified: 9c47b76
+completed: 2026-12-29
 ---
 # 清理二次排查残留与文档配置漂移
 
