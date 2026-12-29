@@ -82,7 +82,7 @@ Provider 规格由 `crates/llm/src/catalog.rs` 的 `PROVIDER_SPECS` 数据驱动
 | 能力 | Rust API | 实现位置 |
 |------|----------|----------|
 | **LLM 对话** | `ProviderBox::prompt()` / `chat()` → `rig::agent::Agent` | `llm/rig.rs` — `RigProvider` |
-| **工具调用** | `AgentBuilder::dynamic_tools()` + `rig::tool::DynamicTool`，agent 内部驱动工具循环 | `llm/rig.rs` / `agent/tools/registry.rs` |
+| **工具调用** | `AgentBuilder::dynamic_tools()` + `rig::tool::DynamicTool`，agent 内部驱动工具循环 | `llm/rig.rs` / `agent/tools/registry/mod.rs` |
 | **人工确认** | `AgentHook::on_dispatch` + `ToolPolicyHook`；拒绝时 `DispatchAction::skip(reason)` | `agent/tools/policy.rs` / `approval.rs` |
 | **流式传输** | `stream_prompt()` → `BoxStream<Result<String>>`；`stream_with_tools()` → `StreamingResult`（匹配 `StreamEvent::Text` / `FinalResponse` / ToolCall / ToolResult） | `llm/rig.rs` |
 | **结构化提取** | `rig::extractor::ExtractorBuilder::<T>::new(model)` — 编译期类型安全 | `llm/rig.rs` — `extract_structured::<T>()` |
@@ -161,7 +161,7 @@ Provider 规格由 `crates/llm/src/catalog.rs` 的 `PROVIDER_SPECS` 数据驱动
 - MCP 工具以 `server__tool` 注册，启用状态由各自服务器配置决定。
 - **审批优先级**：policy 拒绝名单 → 放行名单 → 确认名单 → 调用级 footprint（写需确认、只读直执行）→ 工具级 `destructive` 注解 → 放行；所有工具审批与澄清一律无限等待、不设超时，退出路径仅回应 / `session.cancel` 唤醒 / 发起连接断开 / daemon 退出；等待只占用当前会话；Agent 定义可声明权限规则，合并时 `deny` 优先。
 - **技能不在表中**：技能是 SKILL.md 指令包，由外部 `skills` CLI 装到各代理目录，**不**注册为本应用工具；技能管理页只调 `skills.*` RPC。
-- **测试**：各 crate 的 `tests/` 目录（`api`、`server`、`protocol`、`client`、`features`、`core`、`desktop`）与模块内单元测试，由 `cargo make rust-test` 统一跑整个 workspace。
+- **测试**：各 crate 均带 `tests/` 集成测试目录（`agent`、`api`、`client`、`core`、`desktop`、`features`、`llm`、`protocol`、`runtime`、`sdk`、`server`）与模块内单元测试，由 `cargo make rust-test` 统一跑整个 workspace。
 
 ## MCP
 
@@ -205,4 +205,4 @@ Provider 规格由 `crates/llm/src/catalog.rs` 的 `PROVIDER_SPECS` 数据驱动
 - **读侧 EOF**：服务端读侧断开时直接中止已派发的请求任务（不等待其自然完成），用于尽快回收慢/已断开客户端的后台工作；连接关闭采用短超时回收。若未来需要“排空运行中任务再退出”，应在此处增加可配置宽限超时。
 - **优雅退出**：daemon 收到 Ctrl-C 后取消后台任务并终止托管 shell 进程；`serve_with_shutdown` 负责回收连接与 pipe 状态。
 - **回合生命周期**：`TurnLogBook::reserve` 在首个 `await` 前原子占位（同 `turn_id` 复用），`TurnGuard` 在未显式收尾时 Drop 兜底 `finish`；`session.cancel` 通过取消令牌停止 `fast_loop::run_stream` 与 harness 轮次；活动回合期间归档/删除被拒绝。
-- **传输拓扑**：`agent-server --pipe <NAME>`（本地 IPC，pipe 默认启用 bootstrap）是唯一外部入口；`--stdio` 保留给测试与单进程调试（需 `--bootstrap`），启动前探测默认本地端点，已有 daemon 时以退出码 3 退出；`AGENT_SERVER_NO_BOOTSTRAP` 可禁用 bootstrap。桌面端与引擎 SDK 共用 `agent_client::ensure_daemon`（连接/拉起/握手/协议不兼容且非 busy 时重启）；二进制定位顺序为显式路径 > `AGENT_SERVER_BIN` > 同目录 > `PATH`。默认数据/配置目录解析集中在 `agent_core::paths`。详见 [docs/architecture.md](../architecture.md#main-architecture)。
+- **传输拓扑**：`agent-server --pipe <NAME>`（本地 IPC，pipe 默认启用 bootstrap）是唯一外部入口；`--stdio` 保留给测试与单进程调试（需 `--bootstrap`），启动前探测默认本地端点，已有 daemon 时以退出码 3 退出；`AGENT_SERVER_NO_BOOTSTRAP` 可禁用 bootstrap。桌面端与引擎 SDK 共用 `agent_client::ensure_daemon`（连接/拉起/握手/协议不兼容且非 busy 时重启）；二进制定位顺序为显式路径 > `AGENT_SERVER_BIN` > 同目录 > `PATH`。`agent_client::daemon` 与 `agent_core::paths` 各自提供默认数据/配置目录 helper，二者由 `crates/sdk/tests/defaults.rs` 守卫保持一致；核心实现以 `agent_core::paths` 为准。详见 [docs/architecture.md](../architecture.md#main-architecture)。

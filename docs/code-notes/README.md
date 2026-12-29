@@ -18,6 +18,7 @@
 | [llm](crates/llm.md) | `crates/llm.md` |
 | [protocol](crates/protocol.md) | `crates/protocol.md` |
 | [runtime](crates/runtime.md) | `crates/runtime.md` |
+| [sdk](crates/sdk.md) | `crates/sdk.md` |
 | [server](crates/server.md) | `crates/server.md` |
 | [前端（crates/desktop/frontend）](frontend.md) | `frontend.md` |
 | [脚本（scripts）](scripts.md) | `scripts.md` |

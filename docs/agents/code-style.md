@@ -51,5 +51,5 @@ let sql = format!("UPDATE sessions SET title = '{}' WHERE id = '{}'", title, id)
 
 ## 自检
 
-- 提交前手动跑：`cargo make docs-check`、`cargo make ui-lint`（CI 不跑这两项）。
+- `cargo make ci` 已包含无代码注释校验与 `ui-lint`；提交前另手动跑 `cargo make docs-check`、`cargo make board-check`、`cargo make flow-check`（提示词/看板/阶段门不在 `ci` 内）。
 - 完整校验走 `cargo make ci`；命令全表见根 [AGENTS.md](../../AGENTS.md) 第 1 段。

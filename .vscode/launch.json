@@ -63,7 +63,7 @@
       "name": "Tauri: Debug (MSVC, Windows)",
       "type": "cppvsdbg",
       "request": "launch",
-      "program": "${workspaceFolder}/crates/desktop/target/debug/agent.exe",
+      "program": "${workspaceFolder}/target/debug/agent.exe",
       "args": [],
       "cwd": "${workspaceFolder}/crates/desktop",
       "environment": [

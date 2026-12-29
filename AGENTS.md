@@ -10,7 +10,7 @@
 ### 仓库形态
 
 - Cargo workspace 根在仓库根，但**根目录没有包**：`Cargo.toml` 只有 `members = ["crates/*"]` 和 `[profile.dev.package."*"]` / `[profile.test.package."*"]` 的 `debug = false`（规避本机 MSVC 14.44 的 D8050 C 依赖编译失败，**勿删**）。
-- 桌面应用是 `crates/desktop/`：包名 `agent`，lib 名 `agent_lib`。`cargo make` 的 Rust 任务已切到该目录执行，与 CI 一致。
+- 桌面应用是 `crates/desktop/`：包名 `agent`，lib 名 `agent_lib`。`cargo make` 仅 `tauri-*` 任务在 `crates/desktop` 执行，其余 Rust 任务在 workspace 根执行，与 CI 一致。
 - 目录名 ≠ 包名：`crates/agent` = `agent-engine`，`crates/desktop` = `agent`，`crates/server` = `agent-server`。`cargo -p` 用包名，`cargo test --test` 用文件名。
 - 只有根目录一个 `Cargo.lock`；在子目录跑 cargo 不要让它另生成锁文件。
 
@@ -22,7 +22,7 @@ llm、runtime              → core（两者并列，互不依赖）
 agent (agent-engine)      → core, llm, runtime, protocol
 features                  → core, llm, runtime, agent-engine
 api                       → protocol, core, llm, runtime, agent-engine, features
-desktop (agent)           → 以上全部 + client
+desktop (agent)           → client（dev 依赖 protocol）+ Tauri，不依赖后端业务 crate
 server (agent-server)     → api, core, features, protocol, client
 client (agent-client)     → protocol
 sdk (agent-sdk)           → client, protocol, core
@@ -63,9 +63,9 @@ sdk (agent-sdk)           → client, protocol, core
 
 ### 扩展点（新增能力时改这里）
 
-- **IPC 命令**：`crates/desktop/src/app/commands/`，在 **`crates/desktop/src/main.rs` 的 `generate_handler!`** 注册（不在 `lib.rs`）。
+- **IPC 命令**：`crates/desktop/src/app/commands/`，在 **`crates/desktop/src/main.rs` 的 `generate_handler!`** 注册（不在 `lib.rs`）；新增业务 RPC 改 `crates/protocol/src/methods.rs`、`crates/server` 分发与 `crates/api` 实现，再在前端 `crates/desktop/frontend/src/api/` 暴露。
 - **工具**：`crates/agent/src/tools/`，在 `ToolRegistry::new()` 注册；内置工具优先复用 `rig-tools`，不要手写 `impl Tool`。
-- **provider**：`crates/llm/src/model.rs` 枚举 + `provider.rs` 注册；模型请求由 daemon 发出，桌面壳 CSP 仅允许本地 IPC，无需改 `connect-src`。
+- **provider**：`crates/llm/src/catalog.rs` 的 `PROVIDER_SPECS` 数据表 + `provider.rs` 装配 + `rig.rs` 构造分支；模型请求由 daemon 发出，桌面壳 CSP 仅允许本地 IPC，无需改 `connect-src`。
 - **前端**：`crates/desktop/frontend/src/{api,components,store,types}`。
 
 ## 2. 代码风格与规范

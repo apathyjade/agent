@@ -39,6 +39,7 @@ agent/
 │   ├── api/                   # 面向 daemon 的业务 API（会话、任务、配置等）
 │   ├── client/                # 轻量协议客户端（依赖 protocol）
 │   ├── server/                # agent-server daemon（JSON-RPC/pipe 服务端）
+│   ├── sdk/                   # 本机引擎嵌入 SDK（Engine / EngineOptions / TurnHandle）
 │   └── desktop/               # Tauri 桌面壳 + frontend/（React 前端）
 ├── docs/                      # 项目文档（见 AGENTS.md）
 ├── scripts/                   # AI 工作流脚本（Node .mjs）
@@ -50,7 +51,7 @@ agent/
 ### Prerequisites
 
 - Rust（stable 工具链）
-- Node.js 18+ 与 pnpm
+- Node.js 20.19+（满足 jsdom 要求；CI 使用 20.x）与 pnpm 9+
 - [cargo-make](https://github.com/sagiegurari/cargo-make)（`cargo install cargo-make`）
 
 ### Development
@@ -59,8 +60,7 @@ agent/
 
 ```bash
 # 安装前端依赖
-cd crates/desktop/frontend
-pnpm install
+cargo make ui-install
 
 # 查看全部任务
 cargo make
@@ -94,22 +94,36 @@ Rust 断点直接打在 `crates/desktop/src/**/*.rs`；前端断点打在 `crate
 
 ## Configuration
 
-API keys are stored in `~/.config/agent/config.json` (Linux/macOS) or `%APPDATA%\agent\config.json` (Windows)：
+配置文件位于数据目录：Windows 为 `%APPDATA%\agent\config.json`，Linux / macOS 为 `~/.config/agent/config.json`。Provider 由 `crates/llm/src/catalog.rs` 的数据驱动注册表提供（`openai`、`anthropic`、`google`、`groq`、`deepseek`、`zhipu`、`moonshot`、`siliconflow`、`ollama`、`lmstudio`、`llamacpp`、`opencode-go`）。
+
+API key 优先从系统 keychain（服务名 `agent-ai-client`，条目 `provider:<id>`）读取，`config.json` 中的 `api_key` 仅作明文回退：
 
 ```json
 {
-  "providers": {
-    "openai": {
-      "api_key": "sk-...",
-      "models": ["gpt-4o", "gpt-4-turbo"]
+  "providers": [
+    {
+      "id": "openai",
+      "name": "OpenAI",
+      "api_key": "",
+      "base_url": "",
+      "enabled": true,
+      "models": [
+        { "id": "gpt-4o", "name": "GPT-4o" },
+        { "id": "gpt-4-turbo", "name": "GPT-4 Turbo" }
+      ]
     },
-    "anthropic": {
-      "api_key": "sk-ant-...",
-      "models": ["claude-3-opus-20240229", "claude-3-sonnet-20240229"]
+    {
+      "id": "anthropic",
+      "name": "Anthropic",
+      "api_key": "",
+      "base_url": "",
+      "enabled": true,
+      "models": [
+        { "id": "claude-3-opus-20240229", "name": "Claude 3 Opus" }
+      ]
     }
-  },
-  "default_provider": "openai",
-  "default_model": "gpt-4o"
+  ],
+  "default_model": { "provider": "openai", "model_id": "gpt-4o" }
 }
 ```
 

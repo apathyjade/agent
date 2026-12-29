@@ -476,16 +476,6 @@
 
 >  Bottom: Theme + Settings
 
-## `crates/desktop/frontend/src/components/common/scopeLabels.ts`
-
-### 原 L1 · 块注释
-关联代码：`export function scopeStatusLabel(status: string): string {`
-
-> 资源作用域状态标签 → 中文说明。
->
-> 后端 `ScopeStatus::label()` 是稳定英文标识；这里集中做展示映射，
-> 未知状态原样返回，避免静默丢信息。
-
 ## `crates/desktop/frontend/src/components/common/Sidebar.tsx`
 
 ### 原 L22 · 行注释

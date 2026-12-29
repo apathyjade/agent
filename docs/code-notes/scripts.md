@@ -206,145 +206,24 @@
 > change-archive 的单元测试：归档前校验（产物齐备 + tasks.md 全勾）。
 > 运行：node --test scripts/change-archive.test.mjs
 
-## `scripts/check-comment-language.mjs`
+## `scripts/check-no-comments.mjs`
 
-### 原 L1 · 行注释
-关联代码：`import { readdirSync, readFileSync, statSync } from 'node:fs';`
+禁止代码与配置注释的守卫脚本：扫描 `crates/**`、`scripts/**`、根与 crate 配置、`.github/**`、`.vscode/*.json` 与 `.gitignore`，发现任意注释即失败。
 
-> 检查 crates/desktop 下是否残留英文代码注释。
-> 用法：node scripts/check-comment-language.mjs
-> 规则（见 AGENTS.md「输出语言」）：
->   - `//`、`///`、`//!` 注释统一使用简体中文
->   - 标识符、字符串字面量、log 消息、错误 Display 文本、IPC 事件名保持英文
->   - rustdoc 内部链接（[`Foo`]）属于代码，不翻译
-> 判定方式：注释正文里出现 CJK 字符即视为中文注释；
-> 完全不含 CJK 的注释判为英文残留（需要人工确认是否属于豁免项）。
+- 扫描扩展名：`.rs`、`.ts`、`.tsx`、`.js`、`.mjs`、`.cjs`、`.jsx`、`.css`、`.toml`、`.yml`、`.yaml`；JSON 仅扫描 `.vscode/` 下的文件。
+- 跳过目录：`.git`、`node_modules`、`target`、`dist`、`gen`、`docs`、`openspec`、`.superpowers`、`.omo`、`.opencode`、`log`、`.playwright-cli`。
+- 注释识别委托 `scripts/comment-lib.mjs` 的 `collectComments(file, text)`，输出注释类型与起始行。
 
-### 原 L18 · 行注释
-关联代码：`const ALLOW = [`
+## `scripts/check-no-comments.test.mjs`
 
-> 注释里允许出现的英文片段（术语、代码标识、路径、链接等）
+`comment-lib.mjs` 的单元测试：覆盖 Rust/TypeScript/CSS/TOML/YAML/JSONC/.gitignore 的注释识别、字符串与模板字面量内的注释标记豁免、注释剥离与去除区间合并。运行：`node --test scripts/check-no-comments.test.mjs`。
 
-### 原 L24 · 行注释
-关联代码：`/^\s*\/\/\s*[-=*_'~+#]*\s*$/,`
+## `scripts/comment-lib.mjs`
 
-> 纯分隔线
+注释收集与剥离库，供 `check-no-comments.mjs` 与测试使用：
 
-### 原 L33 · 行注释
-关联代码：`const isIdentifierOnly = (line) =>`
-
-> 纯文件名 / 工具名 / 版本约束 / 表格行 / YAML 片段 —— 这些是标识符或数据，不是散文
-
-### 原 L40 · 行注释
-关联代码：`/^[\w\-]+\s*:\s*.*$/.test(line);`
-
-> yaml 键值
-
-### 原 L35 · 行注释
-关联代码：`/^[\w.\-/]+\s*$/.test(line) ||`
-
-> .nvmrc / fnm / volta / go.mod
-
-### 原 L36 · 行注释
-关联代码：`/^[\w.\-]+(\s*[<>=]+\s*[\w.]+)+$/.test(line) ||`
-
-> Node >=18
-
-### 原 L37 · 行注释
-关联代码：`/^\|\s*[-:|\s]*\|$/.test(line) ||`
-
-> markdown 表格分隔行
-
-### 原 L38 · 行注释
-关联代码：`/^\|.*\|$/.test(line) ||`
-
-> markdown 表格行
-
-### 原 L39 · 行注释
-关联代码：`/^'''/.test(line) ||`
-
-> 代码块围栏
-
-### 原 L42 · 行注释
-关联代码：`const isCodeOnly = (line) =>`
-
-> 整行都是标识符/代码（无散文）：以反引号包裹的词、或 "x" -> "y" 形式
-
-### 原 L46 · 行注释
-关联代码：`/^\w+\s*\([^)]*\)$/.test(line);`
-
-> @@read_file(path)
-
-### 原 L44 · 行注释
-关联代码：`/^'[^']+'(\s*->\s*'[^']+')?$/.test(line) ||`
-
-> `text-embedding-3-small`
-
-### 原 L45 · 行注释
-关联代码：`/^"[^"]*"\s*->\s*"[^"]*"$/.test(line) ||`
-
-> "go1.22.4" -> "1.22.4"
-
-### 原 L48 · 行注释
-关联代码：`const isMappingListItem = (line) => {`
-
-> 列表项整行都是标识符/映射：`Node 22.x → npm 10.x` / `PhaseChanged → `orchestrator_phase``
-
-### 原 L52 · 行注释
-关联代码：`const ident = /^['\w.*\-]+(\s+['\w.*\-]+)*$/;`
-
-> 两侧都只能是标识符 / 版本号 / 反引号代码，不得含散文词
-
-### 原 L57 · 行注释
-关联代码：`const isToolSyntaxListItem = (line) => /^[-*]\s+'@@\w+\([^)]*\)'$/.test(line);`
-
-> 列表项整行是工具调用语法：`@@read_file(path)` / `@@search_code(pattern[, path])`
-
-### 原 L60 · 行注释
-关联代码：`const isVersionConstraint = (line) =>`
-
-> 版本约束与示例配置：`pnpm 9.x → Node >=18` / `version = "1.85.0"`
-
-### 原 L65 · 行注释
-关联代码：`const endsWithChinesePunct = (line) => /[，。；：、）】」]$/.test(line);`
-
-> 以中文标点收尾的行，主体已是中文（仅结尾枚举了英文阶段名）
-
-### 原 L68 · 行注释
-关联代码：`const isDoctestCode = (line) =>`
-
-> doctest 代码行：`use agent_lib::...;` / `assert_eq!(...)`
-
-### 原 L90 · 行注释
-关联代码：`const inRawString = new Array(lines.length).fill(false);`
-
-> 标记处于原始字符串（r#"..."#）内部的行 —— 那是提示词模板文本，不是注释
-
-### 原 L108 · 行注释
-关联代码：`const body = line`
-
-> 注释里去掉首尾的分隔线装饰（仅空白与制表符 ──），保留代码字符
-
-## `scripts/check-ipc-docs.mjs`
-
-### 原 L1 · 行注释
-关联代码：`import { readdirSync, readFileSync, statSync } from 'node:fs';`
-
-> 统计 #[tauri::command] 函数的文档覆盖率。
-> 用法：node scripts/check-ipc-docs.mjs
-> 判定：命令函数 = 带 `#[tauri::command]` 属性的 `pub fn`。
-> 文档 = 该函数签名正上方（跳过空行与其它属性）连续的 `///` 行。
-> 注意：文档通常写在 `#[tauri::command]` 属性**之前**，而非之后。
-
-### 原 L34 · 行注释
-关联代码：`let j = i + 1;`
-
-> 找该属性所属的函数签名：向下跳过属性与空行，遇到 fn 即止
-
-### 原 L45 · 行注释
-关联代码：`let k = fnLine - 1;`
-
-> 从函数签名向上找连续 `///` 行（允许中间夹其它属性）
+- `collectComments(file, text)`：按扩展名分派解析器，返回 `{ start, end, kind, text }` 区间列表；Rust 识别行注释、文档注释、模块文档与嵌套块注释；TS/JS 识别行/块/JSDoc，跳过字符串、模板与正则字面量；CSS/TOML/YAML/.gitignore 识别各自 `#` 或 `/* */` 注释形式；JSON 仅对 `.vscode/` 下的文件按 JSONC 处理（`//` 与 `/* */`），其余 JSON 不收集注释。
+- `getRemovalRanges(...)` / `stripComments(file, text)`：计算可删除的注释区间并输出去除注释后的文本，供修复与断言使用。
 
 ## `scripts/check-prompt-literals.mjs`
 

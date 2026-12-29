@@ -94,6 +94,43 @@ fn desktop_sources_do_not_reference_backend_crates() {
     }
 }
 
+fn dependency_table_name(section: &str) -> Option<String> {
+    let section = section.trim();
+    for prefix in ["dependencies.", "dev-dependencies.", "build-dependencies."] {
+        if let Some(name) = section.strip_prefix(prefix) {
+            if !name.is_empty() {
+                return Some(name.trim_matches('"').to_string());
+            }
+        }
+    }
+    for marker in [
+        ".dependencies.",
+        ".dev-dependencies.",
+        ".build-dependencies.",
+    ] {
+        if let Some((_, name)) = section.split_once(marker) {
+            if !name.is_empty() {
+                return Some(name.trim_matches('"').to_string());
+            }
+        }
+    }
+    None
+}
+
+fn is_dependency_section(section: &str) -> bool {
+    let section = section.trim();
+    if ["dependencies", "dev-dependencies", "build-dependencies"].contains(&section) {
+        return true;
+    }
+    if section.ends_with(".dependencies")
+        || section.ends_with(".dev-dependencies")
+        || section.ends_with(".build-dependencies")
+    {
+        return true;
+    }
+    dependency_table_name(section).is_some()
+}
+
 #[test]
 fn desktop_manifest_does_not_depend_on_backend_crates() {
     let manifest =
@@ -117,16 +154,38 @@ fn desktop_manifest_does_not_depend_on_backend_crates() {
         "tempfile",
     ];
 
+    let mut section = String::new();
     for (index, line) in manifest.lines().enumerate() {
-        let key = line
-            .split_once('=')
-            .map(|(name, _)| name.trim())
-            .unwrap_or_default();
-        assert!(
-            !banned.contains(&key),
-            "Cargo.toml:{} still declares dependency {key}",
-            index + 1
-        );
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        if let Some(inner) = trimmed
+            .strip_prefix('[')
+            .and_then(|rest| rest.strip_suffix(']'))
+        {
+            section = inner.trim().to_string();
+            if let Some(name) = dependency_table_name(&section) {
+                assert!(
+                    !banned.contains(&name.as_str()),
+                    "Cargo.toml:{} still declares dependency {name}",
+                    index + 1
+                );
+            }
+            continue;
+        }
+        if !is_dependency_section(&section) {
+            continue;
+        }
+        if let Some((left, _)) = line.split_once('=') {
+            let raw = left.trim().trim_matches('"');
+            let name = raw.split('.').next().unwrap_or(raw).trim_matches('"');
+            assert!(
+                !banned.contains(&name),
+                "Cargo.toml:{} still declares dependency {name}",
+                index + 1
+            );
+        }
     }
 }
 
@@ -139,9 +198,21 @@ fn desktop_csp_only_allows_ipc() {
         .lines()
         .find(|line| line.contains("\"csp\""))
         .expect("csp line");
-    assert!(csp_line.contains("connect-src 'self' ipc: http://ipc.localhost"));
-    assert!(!csp_line.contains("api.openai.com"));
-    assert!(!csp_line.contains("http://localhost:1420"));
+    let value = csp_line
+        .split_once(':')
+        .map(|(_, rest)| rest.trim().trim_end_matches(','))
+        .expect("csp value");
+    let csp = value.trim_matches('"');
+    let connect = csp
+        .split(';')
+        .map(str::trim)
+        .find(|directive| directive.starts_with("connect-src "))
+        .expect("connect-src directive");
+    let mut sources: Vec<&str> = connect.split_whitespace().skip(1).collect();
+    sources.sort_unstable();
+    assert_eq!(sources, ["'self'", "http://ipc.localhost", "ipc:"]);
+    assert!(!csp.contains("api.openai.com"));
+    assert!(!csp.contains("http://localhost:1420"));
 }
 
 #[test]
@@ -174,6 +245,14 @@ fn removed_scripts_fixtures_and_logs_are_gone() {
     let root = workspace_root();
     let gone = [
         "scripts/rewrite-crate-paths.mjs",
+        "scripts/check-comment-language.mjs",
+        "scripts/check-ipc-docs.mjs",
+        "crates/desktop/frontend/src/components/common/scopeLabels.ts",
+        "crates/desktop/frontend/src/api/__tests__",
+        "gen/schemas/acl-manifests.json",
+        "gen/schemas/capabilities.json",
+        "gen/schemas/desktop-schema.json",
+        "gen/schemas/windows-schema.json",
         "crates/desktop/tests/fixtures/intent_decomposition_eval.json",
         "crates/desktop/tests/fixtures/intent_routing_eval.json",
         "crates/desktop/crash.log",
@@ -225,5 +304,67 @@ fn desktop_registers_only_rpc_and_window_commands() {
         handlers.matches("commands::").count(),
         2,
         "unexpected command registrations:\n{handlers}"
+    );
+}
+
+#[test]
+fn workspace_configs_match_current_layout() {
+    let root = workspace_root();
+
+    let ci =
+        std::fs::read_to_string(root.join(".github/workflows/ci.yml")).expect("read ci workflow");
+    let ci_lines: Vec<&str> = ci.lines().collect();
+    let mut pnpm_setups = 0;
+    for (index, line) in ci_lines.iter().enumerate() {
+        if line.contains("uses: pnpm/action-setup@v4") {
+            pnpm_setups += 1;
+            let end = (index + 4).min(ci_lines.len());
+            assert!(
+                ci_lines[index..end]
+                    .iter()
+                    .any(|candidate| candidate.trim_start().starts_with("version:")),
+                "ci.yml:{} pnpm/action-setup is missing version",
+                index + 1
+            );
+        }
+    }
+    assert_eq!(pnpm_setups, 2, "expected both jobs to install pnpm");
+
+    let dependabot =
+        std::fs::read_to_string(root.join(".github/dependabot.yml")).expect("read dependabot");
+    let dependabot_lines: Vec<&str> = dependabot.lines().collect();
+    let cargo_index = dependabot_lines
+        .iter()
+        .position(|line| line.contains("package-ecosystem: cargo"))
+        .expect("cargo ecosystem");
+    assert!(
+        dependabot_lines[cargo_index..(cargo_index + 4).min(dependabot_lines.len())]
+            .iter()
+            .any(|line| line.trim() == "directory: '/'"),
+        "dependabot cargo directory should point at workspace root"
+    );
+
+    let launch =
+        std::fs::read_to_string(root.join(".vscode/launch.json")).expect("read launch config");
+    assert!(
+        launch.contains("\"program\": \"${workspaceFolder}/target/debug/agent.exe\""),
+        "MSVC launch program should point at workspace target"
+    );
+    assert!(
+        !launch.contains("crates/desktop/target"),
+        "MSVC launch program still points at crate-local target"
+    );
+
+    let gitignore = std::fs::read_to_string(root.join(".gitignore")).expect("read .gitignore");
+    assert!(
+        gitignore.lines().any(|line| line.trim() == "/gen/"),
+        ".gitignore should ignore root /gen/"
+    );
+
+    let tsconfig = std::fs::read_to_string(root.join("crates/desktop/frontend/tsconfig.json"))
+        .expect("read tsconfig.json");
+    assert!(
+        !tsconfig.contains("\"exclude\"") && !tsconfig.contains("components/__tests__"),
+        "tsconfig.json still carries stale exclude"
     );
 }
