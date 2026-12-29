@@ -1,9 +1,12 @@
 ---
 type: task
-status: 进行中
+status: 已完成
 req: "[[prd/architecture-doc-audit]]"
 id: architecture-doc-audit#1
 change: architecture-doc-audit
+progress: 1/1
+verified: 0bf1a61
+completed: 2026-12-29
 ---
 # 校对 docs/architecture.md
 
