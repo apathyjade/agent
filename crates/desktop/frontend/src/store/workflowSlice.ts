@@ -5,6 +5,7 @@ import * as api from '../api/tauri';
 export interface WorkflowSlice {
   workflows: WorkflowInfo[];
   workflowRuns: WorkflowRunRecord[];
+  workflowActiveRun: WorkflowRunRecord | null;
   workflowLoading: boolean;
   workflowResult: string | null;
   workflowError: string | null;
@@ -36,6 +37,7 @@ export const createWorkflowSlice: StateCreator<WorkflowSlice, [], [], WorkflowSl
 ) => ({
   workflows: [],
   workflowRuns: [],
+  workflowActiveRun: null,
   workflowLoading: false,
   workflowResult: null,
   workflowError: null,
@@ -57,8 +59,13 @@ export const createWorkflowSlice: StateCreator<WorkflowSlice, [], [], WorkflowSl
   runWorkflow: async (name) => {
     set({ workflowLoading: true, workflowError: null, workflowResult: null });
     try {
-      const result = await api.runWorkflow(name);
-      set({ workflowResult: result, workflowLoading: false });
+      const runId = await api.runWorkflow(name);
+      const detail = await api.getWorkflowRunDetail(runId);
+      set({
+        workflowResult: `运行完成，运行 ID：${runId}`,
+        workflowActiveRun: detail,
+        workflowLoading: false,
+      });
       await get().fetchWorkflowRuns();
     } catch (err) {
       set({ workflowError: String(err), workflowLoading: false });
@@ -72,7 +79,8 @@ export const createWorkflowSlice: StateCreator<WorkflowSlice, [], [], WorkflowSl
     } catch (err) {}
   },
 
-  clearWorkflowResult: () => set({ workflowResult: null, workflowError: null }),
+  clearWorkflowResult: () =>
+    set({ workflowResult: null, workflowError: null, workflowActiveRun: null }),
 
   pauseWorkflowSchedule: async (name) => {
     try {

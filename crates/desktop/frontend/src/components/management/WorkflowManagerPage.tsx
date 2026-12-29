@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Workflow, Play, Clock, Sparkles, Loader2, X, AlertTriangle } from 'lucide-react';
 import { useStore } from '../../store';
+import type { StepProgress } from '../../types';
 import { ManagerPageLayout } from '../common/ManagerPageLayout';
 
 export function WorkflowManagerPage() {
@@ -12,6 +13,7 @@ export function WorkflowManagerPage() {
     workflowResult,
     workflowError,
     workflowRuns,
+    workflowActiveRun,
     clearWorkflowResult,
     fetchWorkflowRuns,
     workflowVars,
@@ -68,6 +70,18 @@ export function WorkflowManagerPage() {
             <button onClick={clearWorkflowResult} className="ml-2 underline">
               关闭
             </button>
+          </div>
+        )}
+
+        {workflowActiveRun && (
+          <div className="rounded-lg bg-purple-50/50 dark:bg-purple-900/20 border border-purple-100 dark:border-purple-800 p-3">
+            <div className="flex items-center gap-2 text-xs">
+              <span className="font-medium text-gray-700 dark:text-gray-300">
+                {workflowActiveRun.workflow_name}
+              </span>
+              <span className="text-gray-400">{workflowActiveRun.status}</span>
+            </div>
+            <StepProgressList raw={workflowActiveRun.step_progress} />
           </div>
         )}
 
@@ -160,39 +174,7 @@ export function WorkflowManagerPage() {
                     <span className="text-gray-400">{run.status}</span>
                     <span className="text-gray-400 ml-auto text-[10px]">{run.started_at}</span>
                   </div>
-                  {run.step_progress &&
-                    (() => {
-                      try {
-                        const steps = JSON.parse(run.step_progress);
-                        return (
-                          <div className="mt-2 ml-4 space-y-1">
-                            {steps.map((step: any) => (
-                              <div
-                                key={step.step_id}
-                                className="flex items-center gap-2 text-[10px]"
-                              >
-                                <span
-                                  className={`w-1.5 h-1.5 rounded-full ${step.status === 'completed' ? 'bg-green-400' : step.status === 'failed' ? 'bg-red-400' : 'bg-gray-300'}`}
-                                />
-                                <span className="text-gray-600 dark:text-gray-400">
-                                  {step.step_id}
-                                </span>
-                                <span className="text-gray-400">
-                                  {step.duration_ms ? `${step.duration_ms}ms` : ''}
-                                </span>
-                                {step.error && (
-                                  <span className="text-red-400 truncate max-w-[200px]">
-                                    {step.error}
-                                  </span>
-                                )}
-                              </div>
-                            ))}
-                          </div>
-                        );
-                      } catch {
-                        return null;
-                      }
-                    })()}
+                  <StepProgressList raw={run.step_progress} />
                 </div>
               ))}
             </div>
@@ -321,6 +303,36 @@ export function WorkflowManagerPage() {
         )}
       </div>
     </ManagerPageLayout>
+  );
+}
+
+function StepProgressList({ raw }: { raw?: string | null }) {
+  if (!raw) return null;
+  let steps: StepProgress[];
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return null;
+    steps = parsed as StepProgress[];
+  } catch {
+    return null;
+  }
+  return (
+    <div className="mt-2 ml-4 space-y-1">
+      {steps.map((step) => (
+        <div key={step.step_id} className="flex items-center gap-2 text-[10px]">
+          <span
+            className={`w-1.5 h-1.5 rounded-full ${step.status === 'completed' ? 'bg-green-400' : step.status === 'failed' ? 'bg-red-400' : 'bg-gray-300'}`}
+          />
+          <span className="text-gray-600 dark:text-gray-400">{step.step_id}</span>
+          <span className="text-gray-400">
+            {step.duration_ms ? `${step.duration_ms}ms` : ''}
+          </span>
+          {step.error && (
+            <span className="text-red-400 truncate max-w-[200px]">{step.error}</span>
+          )}
+        </div>
+      ))}
+    </div>
   );
 }
 

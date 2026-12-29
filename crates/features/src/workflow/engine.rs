@@ -70,6 +70,14 @@ impl PipelineEngine {
     }
 
     pub async fn run(&self, workflow: &WorkflowDef) -> Result<HashMap<String, Value>> {
+        let (_, results) = self.run_with_id(workflow).await?;
+        Ok(results)
+    }
+
+    pub async fn run_with_id(
+        &self,
+        workflow: &WorkflowDef,
+    ) -> Result<(String, HashMap<String, Value>)> {
         let run_id = uuid::Uuid::new_v4().to_string();
         let now = chrono::Utc::now().to_rfc3339();
 
@@ -89,9 +97,16 @@ impl PipelineEngine {
 
         for (i, step) in workflow.steps.iter().enumerate() {
             if i >= MAX_STEPS {
-                return Err(AppError::Tool(format!(
-                    "Workflow exceeded max steps ({MAX_STEPS})"
-                )));
+                let error = AppError::Tool(format!("Workflow exceeded max steps ({MAX_STEPS})"));
+                self.persist_run_progress(
+                    &run_id,
+                    "failed",
+                    Some(&error.to_string()),
+                    &step_results,
+                    &step_progress_list,
+                )
+                .await;
+                return Err(error);
             }
 
             let step_id = step_id_of(step);
@@ -125,8 +140,15 @@ impl PipelineEngine {
 
                     match result {
                         Ok(val) => {
-                            self.emit_step_completed(id, start, &val).await;
-                            step_results.insert(id.clone(), val);
+                            self.finish_step_success(
+                                &run_id,
+                                id,
+                                start,
+                                val,
+                                &mut step_progress_list,
+                                &mut step_results,
+                            )
+                            .await;
                         }
                         Err(e) => {
                             self.record_step_failure(
@@ -178,8 +200,15 @@ impl PipelineEngine {
 
                     match result {
                         Ok(val) => {
-                            self.emit_step_completed(id, start, &val).await;
-                            step_results.insert(id.clone(), val);
+                            self.finish_step_success(
+                                &run_id,
+                                id,
+                                start,
+                                val,
+                                &mut step_progress_list,
+                                &mut step_results,
+                            )
+                            .await;
                         }
                         Err(e) => {
                             self.record_step_failure(
@@ -210,16 +239,15 @@ impl PipelineEngine {
                     let trimmed = rendered.trim().to_lowercase();
                     let is_truthy = !rendered.is_empty()
                         && !matches!(trimmed.as_str(), "false" | "no" | "0" | "" | "null");
-                    let summary = if is_truthy { "true" } else { "false" }.to_string();
-                    self.emit_progress(
+                    self.finish_step_success(
+                        &run_id,
                         id,
-                        "completed",
-                        Some(start.elapsed().as_millis() as u64),
-                        None,
-                        Some(summary),
+                        start,
+                        Value::Bool(is_truthy),
+                        &mut step_progress_list,
+                        &mut step_results,
                     )
                     .await;
-                    step_results.insert(id.clone(), Value::Bool(is_truthy));
                     if !is_truthy && on_false == "end" {
                         break;
                     }
@@ -227,17 +255,16 @@ impl PipelineEngine {
             }
         }
 
-        let step_progress_json = serde_json::to_string(&step_progress_list).ok();
-        let db = self.db.lock().await;
-        let _ = db.update_workflow_run_status(
+        self.persist_run_progress(
             &run_id,
             "completed",
             None,
             &step_results,
-            step_progress_json.as_deref(),
-        );
+            &step_progress_list,
+        )
+        .await;
 
-        Ok(step_results)
+        Ok((run_id, step_results))
     }
 
     async fn insert_run_record(
@@ -284,18 +311,54 @@ impl PipelineEngine {
             .await;
     }
 
-    async fn emit_step_completed(&self, step_id: &str, start: Instant, value: &Value) {
-        let summary = value
-            .as_str()
-            .map(|s| agent_core::util::truncate_chars(s, SUMMARY_CHARS).to_string());
+    async fn persist_run_progress(
+        &self,
+        run_id: &str,
+        status: &str,
+        error: Option<&str>,
+        step_results: &HashMap<String, Value>,
+        step_progress_list: &[StepProgress],
+    ) {
+        let progress_json = serde_json::to_string(step_progress_list).ok();
+        let db = self.db.lock().await;
+        let _ = db.update_workflow_run_status(
+            run_id,
+            status,
+            error,
+            step_results,
+            progress_json.as_deref(),
+        );
+    }
+
+    async fn finish_step_success(
+        &self,
+        run_id: &str,
+        step_id: &str,
+        start: Instant,
+        value: Value,
+        step_progress_list: &mut Vec<StepProgress>,
+        step_results: &mut HashMap<String, Value>,
+    ) {
+        let summary = value_summary(&value);
+        let duration_ms = start.elapsed().as_millis() as u64;
         self.emit_progress(
             step_id,
             "completed",
-            Some(start.elapsed().as_millis() as u64),
+            Some(duration_ms),
             None,
-            summary,
+            summary.clone(),
         )
         .await;
+        step_progress_list.push(StepProgress {
+            step_id: step_id.to_string(),
+            status: "completed".to_string(),
+            duration_ms: Some(duration_ms),
+            error: None,
+            result_summary: summary,
+        });
+        step_results.insert(step_id.to_string(), value);
+        self.persist_run_progress(run_id, "running", None, step_results, step_progress_list)
+            .await;
     }
 
     async fn record_step_failure(
@@ -307,21 +370,22 @@ impl PipelineEngine {
         step_progress_list: &mut Vec<StepProgress>,
         step_results: &HashMap<String, Value>,
     ) {
+        let error_text = error.to_string();
         step_progress_list.push(StepProgress {
             step_id: step_id.to_string(),
             status: "failed".to_string(),
             duration_ms: Some(start.elapsed().as_millis() as u64),
-            error: Some(error.to_string()),
+            error: Some(error_text.clone()),
             result_summary: None,
         });
-        let db = self.db.lock().await;
-        let _ = db.update_workflow_run_status(
+        self.persist_run_progress(
             run_id,
             "failed",
-            Some(&error.to_string()),
+            Some(&error_text),
             step_results,
-            None,
-        );
+            step_progress_list,
+        )
+        .await;
     }
 
     async fn execute_with_retry<F, Fut>(
@@ -391,6 +455,14 @@ impl PipelineEngine {
             map.insert(key.clone(), rendered);
         }
         Value::Object(map)
+    }
+}
+
+fn value_summary(value: &Value) -> Option<String> {
+    match value {
+        Value::String(s) => Some(agent_core::util::truncate_chars(s, SUMMARY_CHARS).to_string()),
+        Value::Bool(b) => Some(b.to_string()),
+        _ => None,
     }
 }
 
@@ -737,6 +809,188 @@ mod tests {
             results.get("llm").and_then(Value::as_str),
             Some("sys=sys model=m1 prompt=hi")
         );
+    }
+
+    #[tokio::test]
+    async fn run_with_id_persists_success_step_progress() {
+        let db = Arc::new(Mutex::new(
+            Database::new_test().unwrap_or_else(|e| panic!("in-memory db: {e}")),
+        ));
+        let (tx, _rx) = mpsc::channel(16);
+        let engine = PipelineEngine::with_runner(Arc::new(MockRunner), db.clone(), tx);
+        let workflow = WorkflowDef {
+            name: "progress-success".to_string(),
+            description: String::new(),
+            trigger: TriggerDef::Manual,
+            steps: vec![
+                StepDef::ToolCall {
+                    id: "tool".to_string(),
+                    tool: "read".to_string(),
+                    params: HashMap::new(),
+                    retry: None,
+                    on_error: "fail".to_string(),
+                    timeout_seconds: None,
+                },
+                StepDef::LlmCall {
+                    id: "llm".to_string(),
+                    prompt: "hi".to_string(),
+                    model_id: None,
+                    system_prompt: None,
+                    max_tokens: None,
+                    temperature: None,
+                    retry: None,
+                    on_error: "fail".to_string(),
+                    timeout_seconds: None,
+                },
+            ],
+        };
+        let (run_id, results) = engine
+            .run_with_id(&workflow)
+            .await
+            .unwrap_or_else(|e| panic!("workflow failed: {e}"));
+        assert!(!run_id.is_empty());
+        assert!(results.contains_key("tool"));
+        let record = {
+            let db = db.lock().await;
+            db.get_workflow_run(&run_id)
+                .unwrap_or_else(|e| panic!("query run: {e}"))
+                .unwrap_or_else(|| panic!("run {run_id} missing"))
+        };
+        assert_eq!(record.status, "completed");
+        let progress: Vec<StepProgress> = serde_json::from_str(
+            record
+                .step_progress
+                .as_deref()
+                .unwrap_or_else(|| panic!("missing step_progress")),
+        )
+        .unwrap_or_else(|e| panic!("parse progress: {e}"));
+        let ids: Vec<&str> = progress.iter().map(|p| p.step_id.as_str()).collect();
+        assert_eq!(ids, vec!["tool", "llm"]);
+        assert!(progress.iter().all(|p| p.status == "completed"));
+    }
+
+    #[tokio::test]
+    async fn condition_step_records_progress() {
+        let db = Arc::new(Mutex::new(
+            Database::new_test().unwrap_or_else(|e| panic!("in-memory db: {e}")),
+        ));
+        let (tx, _rx) = mpsc::channel(16);
+        let engine = PipelineEngine::with_runner(Arc::new(MockRunner), db.clone(), tx);
+        let workflow = WorkflowDef {
+            name: "progress-condition".to_string(),
+            description: String::new(),
+            trigger: TriggerDef::Manual,
+            steps: vec![StepDef::Condition {
+                id: "gate".to_string(),
+                condition: "true".to_string(),
+                on_false: "end".to_string(),
+            }],
+        };
+        let (run_id, results) = engine
+            .run_with_id(&workflow)
+            .await
+            .unwrap_or_else(|e| panic!("workflow failed: {e}"));
+        assert_eq!(results.get("gate"), Some(&Value::Bool(true)));
+        let record = {
+            let db = db.lock().await;
+            db.get_workflow_run(&run_id)
+                .unwrap_or_else(|e| panic!("query run: {e}"))
+                .unwrap_or_else(|| panic!("run {run_id} missing"))
+        };
+        assert_eq!(record.status, "completed");
+        let progress: Vec<StepProgress> = serde_json::from_str(
+            record
+                .step_progress
+                .as_deref()
+                .unwrap_or_else(|| panic!("missing step_progress")),
+        )
+        .unwrap_or_else(|e| panic!("parse progress: {e}"));
+        assert_eq!(progress.len(), 1);
+        assert_eq!(progress[0].step_id, "gate");
+        assert_eq!(progress[0].status, "completed");
+        assert_eq!(progress[0].result_summary.as_deref(), Some("true"));
+    }
+
+    struct FailOnToolRunner;
+
+    impl StepRunner for FailOnToolRunner {
+        fn run_llm<'a>(
+            &'a self,
+            _prompt: &'a str,
+            _system_prompt: Option<&'a str>,
+            _model_id: Option<&'a str>,
+        ) -> crate::workflow::runner::BoxFuture<'a, Result<String>> {
+            Box::pin(async move { Ok("ok".to_string()) })
+        }
+
+        fn run_tool<'a>(
+            &'a self,
+            tool: &'a str,
+            _params: Value,
+            _allowed: Option<&'a [String]>,
+        ) -> crate::workflow::runner::BoxFuture<'a, Result<Value>> {
+            if tool == "fail" {
+                Box::pin(async move { Err(AppError::Tool("boom".to_string())) })
+            } else {
+                Box::pin(async move { Ok(Value::String("ok".to_string())) })
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn failed_step_persists_progress_including_prior_successes() {
+        let db = Arc::new(Mutex::new(
+            Database::new_test().unwrap_or_else(|e| panic!("in-memory db: {e}")),
+        ));
+        let (tx, _rx) = mpsc::channel(16);
+        let engine = PipelineEngine::with_runner(Arc::new(FailOnToolRunner), db.clone(), tx);
+        let workflow = WorkflowDef {
+            name: "progress-failure".to_string(),
+            description: String::new(),
+            trigger: TriggerDef::Manual,
+            steps: vec![
+                StepDef::ToolCall {
+                    id: "first".to_string(),
+                    tool: "ok".to_string(),
+                    params: HashMap::new(),
+                    retry: None,
+                    on_error: "fail".to_string(),
+                    timeout_seconds: None,
+                },
+                StepDef::ToolCall {
+                    id: "second".to_string(),
+                    tool: "fail".to_string(),
+                    params: HashMap::new(),
+                    retry: None,
+                    on_error: "fail".to_string(),
+                    timeout_seconds: None,
+                },
+            ],
+        };
+        let result = engine.run(&workflow).await;
+        assert!(result.is_err());
+        let record = {
+            let db = db.lock().await;
+            db.list_workflow_runs(10)
+                .unwrap_or_else(|e| panic!("list runs: {e}"))
+                .into_iter()
+                .find(|r| r.workflow_name == "progress-failure")
+                .unwrap_or_else(|| panic!("run missing"))
+        };
+        assert_eq!(record.status, "failed");
+        let progress: Vec<StepProgress> = serde_json::from_str(
+            record
+                .step_progress
+                .as_deref()
+                .unwrap_or_else(|| panic!("missing step_progress")),
+        )
+        .unwrap_or_else(|e| panic!("parse progress: {e}"));
+        assert_eq!(progress.len(), 2);
+        assert_eq!(progress[0].step_id, "first");
+        assert_eq!(progress[0].status, "completed");
+        assert_eq!(progress[1].step_id, "second");
+        assert_eq!(progress[1].status, "failed");
+        assert!(progress[1].error.as_deref().unwrap_or("").contains("boom"));
     }
 
     #[tokio::test]

@@ -46,20 +46,14 @@ pub async fn run_workflow(state: &AppState, name: String) -> Result<String> {
     .with_vars(workflow_vars)
     .with_secrets(workflow_secrets);
 
-    let results = engine.run(&workflow).await?;
-
-    let summary: Vec<String> = results
-        .iter()
-        .map(|(k, v)| format!("{}: {}", k, serde_json::to_string(v).unwrap_or_default()))
-        .collect();
-
-    let log_path = path.to_string_lossy().to_string();
-    Ok(format!(
-        "Workflow '{}' completed.\nFile: {}\nResults:\n{}",
+    let (run_id, _results) = engine.run_with_id(&workflow).await?;
+    log::info!(
+        "Workflow '{}' completed from {} with run id {}",
         name,
-        log_path,
-        summary.join("\n")
-    ))
+        path.display(),
+        run_id
+    );
+    Ok(run_id)
 }
 
 pub async fn list_workflow_runs(state: &AppState) -> Result<Vec<WorkflowRunRecord>> {
