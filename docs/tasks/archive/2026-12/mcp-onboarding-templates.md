@@ -1,9 +1,12 @@
 ---
 type: task
-status: 进行中
+status: 已归档
 req: "[[prd/mcp-management-v3]]"
 id: mcp-onboarding-templates#1
 change: mcp-onboarding-templates
+progress: 5/5
+verified: 507268e
+completed: 2026-12-30
 ---
 # 增加 MCP 模板库与命令粘贴安装
 
