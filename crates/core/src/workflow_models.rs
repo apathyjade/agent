@@ -40,6 +40,8 @@ pub enum StepDef {
         #[serde(default = "default_on_error")]
         on_error: String,
         #[serde(default)]
+        fallback_step_id: Option<String>,
+        #[serde(default)]
         timeout_seconds: Option<u64>,
     },
     LlmCall {
@@ -58,6 +60,8 @@ pub enum StepDef {
         retry: Option<RetryConfig>,
         #[serde(default = "default_on_error")]
         on_error: String,
+        #[serde(default)]
+        fallback_step_id: Option<String>,
         #[serde(default)]
         timeout_seconds: Option<u64>,
     },

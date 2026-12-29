@@ -90,25 +90,22 @@ impl PipelineEngine {
         self.insert_run_record(workflow, &run_id, trigger_type, &now)
             .await;
 
-        let mut step_results: HashMap<String, Value> = HashMap::new();
+        let mut state = StepRunState::default();
         let workflow_vars = &self.vars;
         let workflow_secrets = &self.secrets;
-        let mut step_progress_list: Vec<StepProgress> = Vec::new();
+        let mut index = 0usize;
+        let mut executed = 0usize;
 
-        for (i, step) in workflow.steps.iter().enumerate() {
-            if i >= MAX_STEPS {
+        while index < workflow.steps.len() {
+            if executed >= MAX_STEPS {
                 let error = AppError::Tool(format!("Workflow exceeded max steps ({MAX_STEPS})"));
-                self.persist_run_progress(
-                    &run_id,
-                    "failed",
-                    Some(&error.to_string()),
-                    &step_results,
-                    &step_progress_list,
-                )
-                .await;
+                self.persist_run_progress(&run_id, "failed", Some(&error.to_string()), &state)
+                    .await;
                 return Err(error);
             }
+            executed += 1;
 
+            let step = &workflow.steps[index];
             let step_id = step_id_of(step);
 
             self.emit_progress(&step_id, "running", None, None, None)
@@ -123,13 +120,18 @@ impl PipelineEngine {
                     params,
                     retry,
                     on_error,
+                    fallback_step_id,
                     timeout_seconds,
                 } => {
-                    let rendered_params =
-                        self.render_params(params, &step_results, workflow_vars, workflow_secrets);
+                    let rendered_params = self.render_params(
+                        params,
+                        &state.step_results,
+                        workflow_vars,
+                        workflow_secrets,
+                    );
 
                     let result = self
-                        .execute_with_retry(id, retry, on_error, *timeout_seconds, || {
+                        .execute_with_retry(id, retry, *timeout_seconds, || {
                             let runner = self.runner.clone();
                             let allowed = self.allowed_tools.clone();
                             let tool = tool.clone();
@@ -140,27 +142,26 @@ impl PipelineEngine {
 
                     match result {
                         Ok(val) => {
-                            self.finish_step_success(
-                                &run_id,
-                                id,
-                                start,
-                                val,
-                                &mut step_progress_list,
-                                &mut step_results,
-                            )
-                            .await;
+                            self.finish_step_success(&run_id, id, start, val, &mut state)
+                                .await;
                         }
                         Err(e) => {
-                            self.record_step_failure(
-                                &run_id,
-                                id,
-                                start,
-                                &e,
-                                &mut step_progress_list,
-                                &step_results,
-                            )
-                            .await;
-                            return Err(e);
+                            let policy = resolve_error_policy(
+                                on_error,
+                                fallback_step_id.as_deref(),
+                                &workflow.steps,
+                            );
+                            match self
+                                .apply_failure_policy(&run_id, id, start, &e, policy, &mut state)
+                                .await
+                            {
+                                FailureFlow::Stop => return Err(e),
+                                FailureFlow::Continue => {}
+                                FailureFlow::Jump(target) => {
+                                    index = target;
+                                    continue;
+                                }
+                            }
                         }
                     }
                 }
@@ -174,17 +175,18 @@ impl PipelineEngine {
                     temperature: _temperature,
                     retry,
                     on_error,
+                    fallback_step_id,
                     timeout_seconds,
                 } => {
                     let rendered = WorkflowDef::render_template(
                         prompt,
-                        &step_results,
+                        &state.step_results,
                         workflow_vars,
                         workflow_secrets,
                     );
 
                     let result = self
-                        .execute_with_retry(id, retry, on_error, *timeout_seconds, || {
+                        .execute_with_retry(id, retry, *timeout_seconds, || {
                             let runner = self.runner.clone();
                             let prompt = rendered.clone();
                             let sys = system_prompt.clone();
@@ -200,27 +202,26 @@ impl PipelineEngine {
 
                     match result {
                         Ok(val) => {
-                            self.finish_step_success(
-                                &run_id,
-                                id,
-                                start,
-                                val,
-                                &mut step_progress_list,
-                                &mut step_results,
-                            )
-                            .await;
+                            self.finish_step_success(&run_id, id, start, val, &mut state)
+                                .await;
                         }
                         Err(e) => {
-                            self.record_step_failure(
-                                &run_id,
-                                id,
-                                start,
-                                &e,
-                                &mut step_progress_list,
-                                &step_results,
-                            )
-                            .await;
-                            return Err(e);
+                            let policy = resolve_error_policy(
+                                on_error,
+                                fallback_step_id.as_deref(),
+                                &workflow.steps,
+                            );
+                            match self
+                                .apply_failure_policy(&run_id, id, start, &e, policy, &mut state)
+                                .await
+                            {
+                                FailureFlow::Stop => return Err(e),
+                                FailureFlow::Continue => {}
+                                FailureFlow::Jump(target) => {
+                                    index = target;
+                                    continue;
+                                }
+                            }
                         }
                     }
                 }
@@ -232,7 +233,7 @@ impl PipelineEngine {
                 } => {
                     let rendered = WorkflowDef::render_template(
                         condition,
-                        &step_results,
+                        &state.step_results,
                         workflow_vars,
                         workflow_secrets,
                     );
@@ -244,27 +245,55 @@ impl PipelineEngine {
                         id,
                         start,
                         Value::Bool(is_truthy),
-                        &mut step_progress_list,
-                        &mut step_results,
+                        &mut state,
                     )
                     .await;
-                    if !is_truthy && on_false == "end" {
-                        break;
+                    if !is_truthy {
+                        match on_false.as_str() {
+                            "continue" => {}
+                            "end" => break,
+                            "fail" => {
+                                let error =
+                                    AppError::Tool(format!("Condition '{}' evaluated false", id));
+                                self.persist_run_progress(
+                                    &run_id,
+                                    "failed",
+                                    Some(&error.to_string()),
+                                    &state,
+                                )
+                                .await;
+                                return Err(error);
+                            }
+                            target => {
+                                if let Some(pos) = step_index_by_id(&workflow.steps, target) {
+                                    index = pos;
+                                    continue;
+                                }
+                                let error = AppError::Tool(format!(
+                                    "Condition '{}' on_false target '{}' not found",
+                                    id, target
+                                ));
+                                self.persist_run_progress(
+                                    &run_id,
+                                    "failed",
+                                    Some(&error.to_string()),
+                                    &state,
+                                )
+                                .await;
+                                return Err(error);
+                            }
+                        }
                     }
                 }
             }
+
+            index += 1;
         }
 
-        self.persist_run_progress(
-            &run_id,
-            "completed",
-            None,
-            &step_results,
-            &step_progress_list,
-        )
-        .await;
+        self.persist_run_progress(&run_id, "completed", None, &state)
+            .await;
 
-        Ok((run_id, step_results))
+        Ok((run_id, state.step_results))
     }
 
     async fn insert_run_record(
@@ -316,16 +345,15 @@ impl PipelineEngine {
         run_id: &str,
         status: &str,
         error: Option<&str>,
-        step_results: &HashMap<String, Value>,
-        step_progress_list: &[StepProgress],
+        state: &StepRunState,
     ) {
-        let progress_json = serde_json::to_string(step_progress_list).ok();
+        let progress_json = serde_json::to_string(&state.step_progress).ok();
         let db = self.db.lock().await;
         let _ = db.update_workflow_run_status(
             run_id,
             status,
             error,
-            step_results,
+            &state.step_results,
             progress_json.as_deref(),
         );
     }
@@ -336,8 +364,7 @@ impl PipelineEngine {
         step_id: &str,
         start: Instant,
         value: Value,
-        step_progress_list: &mut Vec<StepProgress>,
-        step_results: &mut HashMap<String, Value>,
+        state: &mut StepRunState,
     ) {
         let summary = value_summary(&value);
         let duration_ms = start.elapsed().as_millis() as u64;
@@ -349,50 +376,51 @@ impl PipelineEngine {
             summary.clone(),
         )
         .await;
-        step_progress_list.push(StepProgress {
+        state.step_progress.push(StepProgress {
             step_id: step_id.to_string(),
             status: "completed".to_string(),
             duration_ms: Some(duration_ms),
             error: None,
             result_summary: summary,
         });
-        step_results.insert(step_id.to_string(), value);
-        self.persist_run_progress(run_id, "running", None, step_results, step_progress_list)
+        state.step_results.insert(step_id.to_string(), value);
+        self.persist_run_progress(run_id, "running", None, state)
             .await;
     }
 
-    async fn record_step_failure(
+    async fn apply_failure_policy(
         &self,
         run_id: &str,
         step_id: &str,
         start: Instant,
         error: &AppError,
-        step_progress_list: &mut Vec<StepProgress>,
-        step_results: &HashMap<String, Value>,
-    ) {
-        let error_text = error.to_string();
-        step_progress_list.push(StepProgress {
-            step_id: step_id.to_string(),
-            status: "failed".to_string(),
-            duration_ms: Some(start.elapsed().as_millis() as u64),
-            error: Some(error_text.clone()),
-            result_summary: None,
-        });
-        self.persist_run_progress(
-            run_id,
-            "failed",
-            Some(&error_text),
-            step_results,
-            step_progress_list,
-        )
-        .await;
+        policy: ErrorPolicy,
+        state: &mut StepRunState,
+    ) -> FailureFlow {
+        state.record_failure(step_id, start, error);
+        match policy {
+            ErrorPolicy::Fail => {
+                self.persist_run_progress(run_id, "failed", Some(&error.to_string()), state)
+                    .await;
+                FailureFlow::Stop
+            }
+            ErrorPolicy::Continue => {
+                self.persist_run_progress(run_id, "running", None, state)
+                    .await;
+                FailureFlow::Continue
+            }
+            ErrorPolicy::Jump(target) => {
+                self.persist_run_progress(run_id, "running", None, state)
+                    .await;
+                FailureFlow::Jump(target)
+            }
+        }
     }
 
     async fn execute_with_retry<F, Fut>(
         &self,
         step_id: &str,
         retry: &Option<crate::workflow::models::RetryConfig>,
-        on_error: &str,
         timeout_seconds: Option<u64>,
         f: F,
     ) -> Result<Value>
@@ -429,12 +457,9 @@ impl PipelineEngine {
             }
         }
 
-        match on_error {
-            "skip" => Ok(Value::Null),
-            _ => Err(last_err.unwrap_or_else(|| {
-                AppError::Tool(format!("Step '{}' failed with unknown error", step_id))
-            })),
-        }
+        Err(last_err.unwrap_or_else(|| {
+            AppError::Tool(format!("Step '{}' failed with unknown error", step_id))
+        }))
     }
 
     fn render_params(
@@ -472,6 +497,59 @@ fn step_id_of(step: &StepDef) -> String {
         StepDef::LlmCall { id, .. } => id.clone(),
         StepDef::Condition { id, .. } => id.clone(),
     }
+}
+
+fn step_index_by_id(steps: &[StepDef], id: &str) -> Option<usize> {
+    steps.iter().position(|step| step_id_of(step) == id)
+}
+
+fn resolve_error_policy(
+    on_error: &str,
+    fallback_step_id: Option<&str>,
+    steps: &[StepDef],
+) -> ErrorPolicy {
+    match on_error {
+        "skip" | "continue" => ErrorPolicy::Continue,
+        "fail" => ErrorPolicy::Fail,
+        "fallback" => fallback_step_id
+            .and_then(|target| step_index_by_id(steps, target))
+            .map(ErrorPolicy::Jump)
+            .unwrap_or(ErrorPolicy::Fail),
+        target => step_index_by_id(steps, target)
+            .map(ErrorPolicy::Jump)
+            .unwrap_or(ErrorPolicy::Fail),
+    }
+}
+
+#[derive(Default)]
+struct StepRunState {
+    step_results: HashMap<String, Value>,
+    step_progress: Vec<StepProgress>,
+}
+
+impl StepRunState {
+    fn record_failure(&mut self, step_id: &str, start: Instant, error: &AppError) {
+        self.step_progress.push(StepProgress {
+            step_id: step_id.to_string(),
+            status: "failed".to_string(),
+            duration_ms: Some(start.elapsed().as_millis() as u64),
+            error: Some(error.to_string()),
+            result_summary: None,
+        });
+        self.step_results.insert(step_id.to_string(), Value::Null);
+    }
+}
+
+enum ErrorPolicy {
+    Fail,
+    Continue,
+    Jump(usize),
+}
+
+enum FailureFlow {
+    Stop,
+    Continue,
+    Jump(usize),
 }
 
 #[cfg(test)]
@@ -645,6 +723,7 @@ mod tests {
                 temperature: None,
                 retry: None,
                 on_error: "fail".to_string(),
+                fallback_step_id: None,
                 timeout_seconds: None,
             }],
         };
@@ -692,6 +771,7 @@ mod tests {
                 params: HashMap::new(),
                 retry: None,
                 on_error: "fail".to_string(),
+                fallback_step_id: None,
                 timeout_seconds: None,
             }],
         };
@@ -772,6 +852,7 @@ mod tests {
                     params: HashMap::from([("path".to_string(), json!("a.rs"))]),
                     retry: None,
                     on_error: "fail".to_string(),
+                    fallback_step_id: None,
                     timeout_seconds: None,
                 },
                 StepDef::LlmCall {
@@ -783,6 +864,7 @@ mod tests {
                     temperature: None,
                     retry: None,
                     on_error: "fail".to_string(),
+                    fallback_step_id: None,
                     timeout_seconds: None,
                 },
             ],
@@ -829,6 +911,7 @@ mod tests {
                     params: HashMap::new(),
                     retry: None,
                     on_error: "fail".to_string(),
+                    fallback_step_id: None,
                     timeout_seconds: None,
                 },
                 StepDef::LlmCall {
@@ -840,6 +923,7 @@ mod tests {
                     temperature: None,
                     retry: None,
                     on_error: "fail".to_string(),
+                    fallback_step_id: None,
                     timeout_seconds: None,
                 },
             ],
@@ -911,6 +995,280 @@ mod tests {
         assert_eq!(progress[0].result_summary.as_deref(), Some("true"));
     }
 
+    async fn progress_record(
+        db: &Arc<Mutex<Database>>,
+        run_id: &str,
+    ) -> (String, Vec<StepProgress>) {
+        let record = {
+            let db = db.lock().await;
+            db.get_workflow_run(run_id)
+                .unwrap_or_else(|e| panic!("query run: {e}"))
+                .unwrap_or_else(|| panic!("run {run_id} missing"))
+        };
+        let progress: Vec<StepProgress> = record
+            .step_progress
+            .as_deref()
+            .map(|raw| serde_json::from_str(raw).unwrap_or_else(|e| panic!("parse progress: {e}")))
+            .unwrap_or_default();
+        (record.status, progress)
+    }
+
+    #[tokio::test]
+    async fn on_error_skip_and_continue_record_failure_and_continue() {
+        for policy in ["skip", "continue"] {
+            let db = Arc::new(Mutex::new(
+                Database::new_test().unwrap_or_else(|e| panic!("in-memory db: {e}")),
+            ));
+            let (tx, _rx) = mpsc::channel(16);
+            let engine = PipelineEngine::with_runner(Arc::new(FailOnToolRunner), db.clone(), tx);
+            let workflow = WorkflowDef {
+                name: format!("on-error-{policy}"),
+                description: String::new(),
+                trigger: TriggerDef::Manual,
+                steps: vec![
+                    StepDef::ToolCall {
+                        id: "first".to_string(),
+                        tool: "fail".to_string(),
+                        params: HashMap::new(),
+                        retry: None,
+                        on_error: policy.to_string(),
+                        fallback_step_id: None,
+                        timeout_seconds: None,
+                    },
+                    StepDef::ToolCall {
+                        id: "second".to_string(),
+                        tool: "ok".to_string(),
+                        params: HashMap::new(),
+                        retry: None,
+                        on_error: "fail".to_string(),
+                        fallback_step_id: None,
+                        timeout_seconds: None,
+                    },
+                ],
+            };
+            let (run_id, results) = engine
+                .run_with_id(&workflow)
+                .await
+                .unwrap_or_else(|e| panic!("{policy} should continue: {e}"));
+            assert!(results.contains_key("second"));
+            let (status, progress) = progress_record(&db, &run_id).await;
+            assert_eq!(status, "completed");
+            assert_eq!(progress.len(), 2);
+            assert_eq!(progress[0].step_id, "first");
+            assert_eq!(progress[0].status, "failed");
+            assert!(progress[0].error.as_deref().unwrap_or("").contains("boom"));
+            assert_eq!(progress[1].step_id, "second");
+            assert_eq!(progress[1].status, "completed");
+        }
+    }
+
+    #[tokio::test]
+    async fn on_error_fallback_jumps_to_target_step() {
+        let db = Arc::new(Mutex::new(
+            Database::new_test().unwrap_or_else(|e| panic!("in-memory db: {e}")),
+        ));
+        let (tx, _rx) = mpsc::channel(16);
+        let engine = PipelineEngine::with_runner(Arc::new(FailOnToolRunner), db.clone(), tx);
+        let workflow = WorkflowDef {
+            name: "on-error-fallback".to_string(),
+            description: String::new(),
+            trigger: TriggerDef::Manual,
+            steps: vec![
+                StepDef::ToolCall {
+                    id: "risky".to_string(),
+                    tool: "fail".to_string(),
+                    params: HashMap::new(),
+                    retry: None,
+                    on_error: "fallback".to_string(),
+                    fallback_step_id: Some("recover".to_string()),
+                    timeout_seconds: None,
+                },
+                StepDef::ToolCall {
+                    id: "skipped".to_string(),
+                    tool: "ok".to_string(),
+                    params: HashMap::new(),
+                    retry: None,
+                    on_error: "fail".to_string(),
+                    fallback_step_id: None,
+                    timeout_seconds: None,
+                },
+                StepDef::ToolCall {
+                    id: "recover".to_string(),
+                    tool: "ok".to_string(),
+                    params: HashMap::new(),
+                    retry: None,
+                    on_error: "fail".to_string(),
+                    fallback_step_id: None,
+                    timeout_seconds: None,
+                },
+            ],
+        };
+        let (run_id, results) = engine
+            .run_with_id(&workflow)
+            .await
+            .unwrap_or_else(|e| panic!("fallback should complete: {e}"));
+        assert!(results.contains_key("recover"));
+        assert!(!results.contains_key("skipped"));
+        let (status, progress) = progress_record(&db, &run_id).await;
+        assert_eq!(status, "completed");
+        let ids: Vec<&str> = progress.iter().map(|p| p.step_id.as_str()).collect();
+        assert_eq!(ids, vec!["risky", "recover"]);
+        assert_eq!(progress[0].status, "failed");
+        assert_eq!(progress[1].status, "completed");
+    }
+
+    #[tokio::test]
+    async fn on_error_fallback_without_valid_target_fails_run() {
+        let db = Arc::new(Mutex::new(
+            Database::new_test().unwrap_or_else(|e| panic!("in-memory db: {e}")),
+        ));
+        let (tx, _rx) = mpsc::channel(16);
+        let engine = PipelineEngine::with_runner(Arc::new(FailOnToolRunner), db.clone(), tx);
+        let workflow = WorkflowDef {
+            name: "on-error-fallback-missing".to_string(),
+            description: String::new(),
+            trigger: TriggerDef::Manual,
+            steps: vec![StepDef::ToolCall {
+                id: "risky".to_string(),
+                tool: "fail".to_string(),
+                params: HashMap::new(),
+                retry: None,
+                on_error: "fallback".to_string(),
+                fallback_step_id: None,
+                timeout_seconds: None,
+            }],
+        };
+        let result = engine.run_with_id(&workflow).await;
+        assert!(result.is_err());
+        let record = {
+            let db = db.lock().await;
+            db.list_workflow_runs(10)
+                .unwrap_or_else(|e| panic!("list runs: {e}"))
+                .into_iter()
+                .find(|r| r.workflow_name == "on-error-fallback-missing")
+                .unwrap_or_else(|| panic!("run missing"))
+        };
+        assert_eq!(record.status, "failed");
+    }
+
+    #[tokio::test]
+    async fn condition_on_false_fail_marks_run_failed() {
+        let db = Arc::new(Mutex::new(
+            Database::new_test().unwrap_or_else(|e| panic!("in-memory db: {e}")),
+        ));
+        let (tx, _rx) = mpsc::channel(16);
+        let engine = PipelineEngine::with_runner(Arc::new(MockRunner), db.clone(), tx);
+        let workflow = WorkflowDef {
+            name: "condition-fail".to_string(),
+            description: String::new(),
+            trigger: TriggerDef::Manual,
+            steps: vec![StepDef::Condition {
+                id: "gate".to_string(),
+                condition: "false".to_string(),
+                on_false: "fail".to_string(),
+            }],
+        };
+        let result = engine.run_with_id(&workflow).await;
+        assert!(result.is_err());
+        let record = {
+            let db = db.lock().await;
+            db.list_workflow_runs(10)
+                .unwrap_or_else(|e| panic!("list runs: {e}"))
+                .into_iter()
+                .find(|r| r.workflow_name == "condition-fail")
+                .unwrap_or_else(|| panic!("run missing"))
+        };
+        assert_eq!(record.status, "failed");
+        assert!(record.error.as_deref().unwrap_or("").contains("gate"));
+    }
+
+    #[tokio::test]
+    async fn condition_on_false_continue_runs_next_step() {
+        let db = Arc::new(Mutex::new(
+            Database::new_test().unwrap_or_else(|e| panic!("in-memory db: {e}")),
+        ));
+        let (tx, _rx) = mpsc::channel(16);
+        let engine = PipelineEngine::with_runner(Arc::new(MockRunner), db.clone(), tx);
+        let workflow = WorkflowDef {
+            name: "condition-continue".to_string(),
+            description: String::new(),
+            trigger: TriggerDef::Manual,
+            steps: vec![
+                StepDef::Condition {
+                    id: "gate".to_string(),
+                    condition: "false".to_string(),
+                    on_false: "continue".to_string(),
+                },
+                StepDef::ToolCall {
+                    id: "after".to_string(),
+                    tool: "read".to_string(),
+                    params: HashMap::new(),
+                    retry: None,
+                    on_error: "fail".to_string(),
+                    fallback_step_id: None,
+                    timeout_seconds: None,
+                },
+            ],
+        };
+        let (run_id, results) = engine
+            .run_with_id(&workflow)
+            .await
+            .unwrap_or_else(|e| panic!("continue should complete: {e}"));
+        assert!(results.contains_key("after"));
+        let (status, progress) = progress_record(&db, &run_id).await;
+        assert_eq!(status, "completed");
+        assert_eq!(progress.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn condition_on_false_jump_skips_intermediate_steps() {
+        let db = Arc::new(Mutex::new(
+            Database::new_test().unwrap_or_else(|e| panic!("in-memory db: {e}")),
+        ));
+        let (tx, _rx) = mpsc::channel(16);
+        let engine = PipelineEngine::with_runner(Arc::new(MockRunner), db.clone(), tx);
+        let workflow = WorkflowDef {
+            name: "condition-jump".to_string(),
+            description: String::new(),
+            trigger: TriggerDef::Manual,
+            steps: vec![
+                StepDef::Condition {
+                    id: "gate".to_string(),
+                    condition: "false".to_string(),
+                    on_false: "recover".to_string(),
+                },
+                StepDef::ToolCall {
+                    id: "skipped".to_string(),
+                    tool: "read".to_string(),
+                    params: HashMap::new(),
+                    retry: None,
+                    on_error: "fail".to_string(),
+                    fallback_step_id: None,
+                    timeout_seconds: None,
+                },
+                StepDef::ToolCall {
+                    id: "recover".to_string(),
+                    tool: "write".to_string(),
+                    params: HashMap::new(),
+                    retry: None,
+                    on_error: "fail".to_string(),
+                    fallback_step_id: None,
+                    timeout_seconds: None,
+                },
+            ],
+        };
+        let (run_id, results) = engine
+            .run_with_id(&workflow)
+            .await
+            .unwrap_or_else(|e| panic!("jump should complete: {e}"));
+        assert!(results.contains_key("recover"));
+        assert!(!results.contains_key("skipped"));
+        let (status, progress) = progress_record(&db, &run_id).await;
+        assert_eq!(status, "completed");
+        let ids: Vec<&str> = progress.iter().map(|p| p.step_id.as_str()).collect();
+        assert_eq!(ids, vec!["gate", "recover"]);
+    }
+
     struct FailOnToolRunner;
 
     impl StepRunner for FailOnToolRunner {
@@ -955,6 +1313,7 @@ mod tests {
                     params: HashMap::new(),
                     retry: None,
                     on_error: "fail".to_string(),
+                    fallback_step_id: None,
                     timeout_seconds: None,
                 },
                 StepDef::ToolCall {
@@ -963,6 +1322,7 @@ mod tests {
                     params: HashMap::new(),
                     retry: None,
                     on_error: "fail".to_string(),
+                    fallback_step_id: None,
                     timeout_seconds: None,
                 },
             ],
@@ -1024,6 +1384,7 @@ mod tests {
                     ]),
                     retry: None,
                     on_error: "fail".to_string(),
+                    fallback_step_id: None,
                     timeout_seconds: None,
                 },
                 StepDef::LlmCall {
@@ -1035,6 +1396,7 @@ mod tests {
                     temperature: None,
                     retry: None,
                     on_error: "fail".to_string(),
+                    fallback_step_id: None,
                     timeout_seconds: None,
                 },
             ],
