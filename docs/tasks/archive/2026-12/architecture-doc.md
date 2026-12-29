@@ -1,6 +1,6 @@
 ---
 type: task
-status: 已完成
+status: 已归档
 req: "[[prd/architecture-doc]]"
 id: architecture-doc#1
 change: architecture-doc
