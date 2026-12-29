@@ -1,10 +1,12 @@
 ---
 type: task
-status: 进行中
+status: 已完成
 req: "[[prd/architecture-doc-refine]]"
 id: architecture-doc-refine#1
 change: architecture-doc-refine
-progress: 0/1
+progress: 1/1
+verified: 55e86f8
+completed: 2026-12-29
 ---
 # 优化架构文档：主架构 + 分环节详解
 
