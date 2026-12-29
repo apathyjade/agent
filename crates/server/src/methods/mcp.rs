@@ -1,11 +1,32 @@
 use agent_api::state::AppState;
+use agent_core::db::models::McpAuditLogFilter;
+use agent_features::mcp::config::EnvValue;
 use agent_protocol::jsonrpc::RpcError;
 use serde_json::Value;
 
 use super::params::{
-    internal, optional_bool, optional_i64, optional_str, optional_u32, required_bool, required_str,
-    required_string_array, serialization_failure,
+    internal, invalid_params, optional_bool, optional_i64, optional_str, optional_string_array,
+    optional_u32, required_bool, required_str, required_string_array, serialization_failure,
 };
+
+fn audit_filter(params: &Value) -> Result<McpAuditLogFilter, RpcError> {
+    Ok(McpAuditLogFilter {
+        server_id: optional_str(params, "server_id")?,
+        tool_name: optional_str(params, "tool_name")?,
+        conversation_id: optional_str(params, "conversation_id")?,
+        since: optional_str(params, "since")?,
+        until: optional_str(params, "until")?,
+        limit: optional_i64(params, "limit")?,
+        offset: optional_i64(params, "offset")?,
+    })
+}
+
+fn env_entries(params: &Value) -> Result<Vec<EnvValue>, RpcError> {
+    match params.get("env") {
+        None | Some(Value::Null) => Ok(Vec::new()),
+        Some(value) => serde_json::from_value(value.clone()).map_err(|_| invalid_params("env")),
+    }
+}
 
 pub async fn list_mcp_connections(state: &AppState, _params: &Value) -> Result<Value, RpcError> {
     let connections = agent_api::mcp::list_mcp_connections(state)
@@ -108,4 +129,76 @@ pub async fn get_mcp_connection_stats(state: &AppState, params: &Value) -> Resul
         .await
         .map_err(internal)?;
     serde_json::to_value(stats).map_err(|error| serialization_failure(&error))
+}
+
+pub async fn get_mcp_audit_logs(state: &AppState, params: &Value) -> Result<Value, RpcError> {
+    let filter = audit_filter(params)?;
+    let logs = agent_api::mcp::get_mcp_audit_logs(state, filter)
+        .await
+        .map_err(internal)?;
+    serde_json::to_value(logs).map_err(|error| serialization_failure(&error))
+}
+
+pub async fn export_mcp_audit_logs(state: &AppState, params: &Value) -> Result<Value, RpcError> {
+    let filter = audit_filter(params)?;
+    let format = optional_str(params, "format")?.unwrap_or_else(|| "json".to_string());
+    let content = agent_api::mcp::export_mcp_audit_logs(state, filter, &format)
+        .await
+        .map_err(internal)?;
+    Ok(Value::String(content))
+}
+
+pub async fn clear_mcp_audit_logs(state: &AppState, params: &Value) -> Result<Value, RpcError> {
+    let cleared =
+        agent_api::mcp::clear_mcp_audit_logs(state, optional_u32(params, "older_than_days")?)
+            .await
+            .map_err(internal)?;
+    serde_json::to_value(cleared).map_err(|error| serialization_failure(&error))
+}
+
+pub async fn update_mcp_env(state: &AppState, params: &Value) -> Result<Value, RpcError> {
+    let masked = agent_api::mcp::update_mcp_env(
+        state,
+        required_str(params, "id")?,
+        env_entries(params)?,
+        optional_string_array(params, "remove")?.unwrap_or_default(),
+    )
+    .await
+    .map_err(internal)?;
+    serde_json::to_value(masked).map_err(|error| serialization_failure(&error))
+}
+
+pub async fn get_mcp_trust_info(state: &AppState, params: &Value) -> Result<Value, RpcError> {
+    let info = agent_api::mcp::get_mcp_trust_info(state, required_str(params, "id")?)
+        .await
+        .map_err(internal)?;
+    serde_json::to_value(info).map_err(|error| serialization_failure(&error))
+}
+
+pub async fn trust_mcp_server(state: &AppState, params: &Value) -> Result<Value, RpcError> {
+    let view = agent_api::mcp::trust_mcp_server(
+        state,
+        required_str(params, "id")?,
+        optional_i64(params, "trust_level")?,
+    )
+    .await
+    .map_err(internal)?;
+    serde_json::to_value(view).map_err(|error| serialization_failure(&error))
+}
+
+pub async fn revoke_mcp_trust(state: &AppState, params: &Value) -> Result<Value, RpcError> {
+    agent_api::mcp::revoke_mcp_trust(state, required_str(params, "server_hash")?)
+        .await
+        .map_err(internal)?;
+    Ok(Value::Null)
+}
+
+pub async fn list_mcp_trusted_servers(
+    state: &AppState,
+    _params: &Value,
+) -> Result<Value, RpcError> {
+    let servers = agent_api::mcp::list_mcp_trusted_servers(state)
+        .await
+        .map_err(internal)?;
+    serde_json::to_value(servers).map_err(|error| serialization_failure(&error))
 }

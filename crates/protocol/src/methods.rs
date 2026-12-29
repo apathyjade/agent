@@ -160,6 +160,14 @@ pub const MCP_SERVER_LOGS: &str = "mcp.get_mcp_server_logs";
 pub const MCP_UPDATE_TOOL_CONFIG: &str = "mcp.update_mcp_tool_config";
 pub const MCP_UPDATE_STARTUP_POLICY: &str = "mcp.update_mcp_startup_policy";
 pub const MCP_CONNECTION_STATS: &str = "mcp.get_mcp_connection_stats";
+pub const MCP_GET_AUDIT_LOGS: &str = "mcp.get_mcp_audit_logs";
+pub const MCP_EXPORT_AUDIT_LOGS: &str = "mcp.export_mcp_audit_logs";
+pub const MCP_CLEAR_AUDIT_LOGS: &str = "mcp.clear_mcp_audit_logs";
+pub const MCP_UPDATE_ENV: &str = "mcp.update_mcp_env";
+pub const MCP_GET_TRUST_INFO: &str = "mcp.get_mcp_trust_info";
+pub const MCP_TRUST_SERVER: &str = "mcp.trust_mcp_server";
+pub const MCP_REVOKE_TRUST: &str = "mcp.revoke_mcp_trust";
+pub const MCP_LIST_TRUSTED_SERVERS: &str = "mcp.list_mcp_trusted_servers";
 
 pub const LIFECYCLE_GET_SESSION_SUMMARIES: &str = "lifecycle.get_session_summaries";
 pub const LIFECYCLE_FORCE_SUMMARY: &str = "lifecycle.force_generate_summary";

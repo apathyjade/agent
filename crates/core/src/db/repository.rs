@@ -248,6 +248,36 @@ impl Database {
                 ON session_llm_traces(turn_id, seq);
             CREATE INDEX IF NOT EXISTS idx_llm_traces_session
                 ON session_llm_traces(session_id, started_at DESC);
+            CREATE TABLE IF NOT EXISTS mcp_audit_log (
+                id TEXT PRIMARY KEY,
+                server_id TEXT NOT NULL,
+                server_name TEXT NOT NULL,
+                tool_name TEXT NOT NULL,
+                arguments_snapshot TEXT,
+                result_summary TEXT,
+                duration_ms INTEGER NOT NULL DEFAULT 0,
+                success INTEGER NOT NULL,
+                error_message TEXT,
+                confirmation_mode TEXT,
+                user_confirmed INTEGER NOT NULL DEFAULT 0,
+                conversation_id TEXT,
+                agent_iteration INTEGER,
+                created_at TEXT NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_audit_server
+                ON mcp_audit_log(server_id, created_at);
+            CREATE INDEX IF NOT EXISTS idx_audit_tool
+                ON mcp_audit_log(tool_name, created_at);
+            CREATE INDEX IF NOT EXISTS idx_audit_conv
+                ON mcp_audit_log(conversation_id);
+
+            CREATE TABLE IF NOT EXISTS mcp_trusted_servers (
+                server_hash TEXT PRIMARY KEY,
+                first_trusted_at TEXT NOT NULL,
+                last_connected_at TEXT NOT NULL,
+                trust_level INTEGER NOT NULL DEFAULT 1
+            );
             ",
         )?;
 

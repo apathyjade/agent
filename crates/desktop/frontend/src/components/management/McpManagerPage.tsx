@@ -16,10 +16,15 @@ import {
   X,
   Package,
   CheckCircle2,
+  ShieldAlert,
+  ScrollText,
 } from 'lucide-react';
 import { useStore } from '../../store';
 import { ManagerPageLayout } from '../common/ManagerPageLayout';
 import type { McpConnectionStatus } from '../../types';
+import { McpTrustDialog } from './McpTrustDialog';
+import { McpAuditLogPage } from './McpAuditLogPage';
+import { McpEnvEditor } from './McpEnvEditor';
 
 const STATUS_CONFIG: Record<
   McpConnectionStatus,
@@ -44,6 +49,11 @@ const STATUS_CONFIG: Record<
   stopping: { icon: Pause, color: 'text-gray-500 bg-gray-200 dark:bg-gray-600', label: '停止中' },
   stopped: { icon: Unplug, color: 'text-gray-500 bg-gray-200 dark:bg-gray-600', label: '已断开' },
   disabled: { icon: XCircle, color: 'text-gray-400 bg-gray-100 dark:bg-gray-700', label: '已禁用' },
+  untrusted: {
+    icon: ShieldAlert,
+    color: 'text-amber-600 bg-amber-100 dark:bg-amber-900/40',
+    label: '待信任',
+  },
   error: {
     icon: AlertTriangle,
     color: 'text-red-600 bg-red-100 dark:bg-red-900/40',
@@ -162,9 +172,15 @@ export function McpManagerPage() {
   const mcpRuntimeSuggestion = useStore((s) => s.mcpRuntimeSuggestion);
   const mcpRuntimeChecking = useStore((s) => s.mcpRuntimeChecking);
   const setCurrentView = useStore((s) => s.setCurrentView);
+  const openMcpTrustDialog = useStore((s) => s.openMcpTrustDialog);
+  const mcpTrustDialogServerId = useStore((s) => s.mcpTrustDialogServerId);
+  const openMcpEnvEditor = useStore((s) => s.openMcpEnvEditor);
+  const mcpEnvEditorServerId = useStore((s) => s.mcpEnvEditorServerId);
 
   const [expandedConnId, setExpandedConnId] = useState<string | null>(null);
   const [pollError, setPollError] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<'servers' | 'audit'>('servers');
+  const envEditorConnection = mcpConnections.find((c) => c.id === mcpEnvEditorServerId) ?? null;
 
   useEffect(() => {
     const POLL_INTERVAL_MS = 5000;
@@ -240,7 +256,32 @@ export function McpManagerPage() {
       }
     >
       <div className="max-w-3xl mx-auto space-y-3">
-        {mcpConnections.length === 0 && !mcpLoading && (
+        <div className="flex items-center gap-1 border-b border-gray-100 dark:border-gray-700">
+          <button
+            onClick={() => setActiveTab('servers')}
+            className={`flex items-center gap-1.5 px-3 py-2 text-sm border-b-2 -mb-px transition-colors ${
+              activeTab === 'servers'
+                ? 'border-purple-500 text-purple-600 dark:text-purple-400 font-medium'
+                : 'border-transparent text-gray-500 hover:text-gray-700 dark:hover:text-gray-300'
+            }`}
+          >
+            <PlugZap size={14} /> 服务器
+          </button>
+          <button
+            onClick={() => setActiveTab('audit')}
+            className={`flex items-center gap-1.5 px-3 py-2 text-sm border-b-2 -mb-px transition-colors ${
+              activeTab === 'audit'
+                ? 'border-purple-500 text-purple-600 dark:text-purple-400 font-medium'
+                : 'border-transparent text-gray-500 hover:text-gray-700 dark:hover:text-gray-300'
+            }`}
+          >
+            <ScrollText size={14} /> 审计日志
+          </button>
+        </div>
+
+        {activeTab === 'audit' && <McpAuditLogPage />}
+
+        {activeTab === 'servers' && mcpConnections.length === 0 && !mcpLoading && (
           <div className="p-8 text-center text-gray-400 dark:text-gray-500">
             <PlugZap size={32} className="mx-auto mb-2 opacity-50" />
             <p className="text-sm">暂无 MCP Server 连接</p>
@@ -250,7 +291,7 @@ export function McpManagerPage() {
           </div>
         )}
 
-        {mcpConnections.map((conn) => {
+        {activeTab === 'servers' && mcpConnections.map((conn) => {
           const statusCfg = getStatusConfig(conn.status);
           const StatusIcon = statusCfg.icon;
 
@@ -313,11 +354,29 @@ export function McpManagerPage() {
                     >
                       日志
                     </button>
+                    <span className="text-gray-300 dark:text-gray-600">·</span>
+                    <button
+                      onClick={() => openMcpEnvEditor(conn.id)}
+                      className="text-xs text-purple-500 hover:text-purple-600"
+                    >
+                      环境变量
+                    </button>
+                    {conn.status === 'untrusted' && (
+                      <>
+                        <span className="text-gray-300 dark:text-gray-600">·</span>
+                        <button
+                          onClick={() => void openMcpTrustDialog(conn.id)}
+                          className="text-xs text-amber-600 dark:text-amber-400 hover:text-amber-700 font-medium"
+                        >
+                          查看并信任
+                        </button>
+                      </>
+                    )}
                   </div>
                 </div>
 
                 <div className="flex items-center gap-1 flex-shrink-0">
-                  {conn.status === 'ready' || conn.status === 'degraded' ? (
+                  {conn.status === 'untrusted' ? null : conn.status === 'ready' || conn.status === 'degraded' ? (
                     <>
                       <button
                         onClick={() => restartMcpServer(conn.id)}
@@ -440,6 +499,10 @@ export function McpManagerPage() {
           serverName={mcpConnections.find((c) => c.id === logViewerServerId)?.name || ''}
         />
       )}
+
+      {mcpTrustDialogServerId && <McpTrustDialog serverId={mcpTrustDialogServerId} />}
+
+      {envEditorConnection && <McpEnvEditor connection={envEditorConnection} />}
 
       {addMcpDialogOpen && (
         <div className="fixed inset-0 bg-black/40 backdrop-blur-sm flex items-center justify-center z-50">

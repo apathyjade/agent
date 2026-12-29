@@ -18,6 +18,7 @@ use tokio::time::{sleep, Duration};
 
 use agent_engine::tools::convert::ToolEntry;
 
+use crate::mcp::audit::{McpAuditEntry, McpAuditSender};
 use crate::mcp::config::{ConfirmationMode, ConnectionStatus, McpServerConfig};
 use agent_core::error::{AppError, Result};
 use agent_engine::tools::registry::ToolRegistry;
@@ -142,6 +143,7 @@ struct McpManagerInner {
     tools: Arc<Mutex<ToolRegistry>>,
     runtime_manager: Option<Arc<RuntimeManager>>,
     connect_locks: Arc<Mutex<HashMap<String, Arc<Mutex<()>>>>>,
+    audit_sender: Option<McpAuditSender>,
 }
 
 struct EstablishedConnection {
@@ -159,6 +161,7 @@ impl McpManagerInner {
             tools,
             runtime_manager: None,
             connect_locks: Arc::new(Mutex::new(HashMap::new())),
+            audit_sender: None,
         }
     }
 
@@ -241,6 +244,9 @@ impl McpManagerInner {
                 inner_parameters: input_schema,
                 peer: peer.clone(),
                 confirmation,
+                server_id: config.id.clone(),
+                server_name: config.name.clone(),
+                audit_sender: self.audit_sender.clone(),
                 total_calls: stats.total_calls.clone(),
                 error_count: stats.error_count.clone(),
                 latency_samples: stats.latency_samples.clone(),
@@ -369,6 +375,11 @@ impl McpServerManager {
         self
     }
 
+    pub fn with_audit_sender(mut self, sender: McpAuditSender) -> Self {
+        self.inner.audit_sender = Some(sender);
+        self
+    }
+
     pub async fn connect(&self, config: &McpServerConfig) -> Result<()> {
         let lock = self.inner.connect_lock(&config.id).await;
         let _guard = lock.lock().await;
@@ -464,8 +475,10 @@ impl McpServerManager {
 
         cmd.kill_on_drop(true);
         if let Some(env_vars) = &config.env {
-            for (k, v) in env_vars {
-                cmd.env(k, v);
+            for entry in env_vars {
+                if let Some(value) = entry.plaintext() {
+                    cmd.env(&entry.key, value);
+                }
             }
         }
         cmd
@@ -1045,6 +1058,9 @@ pub struct McpToolWrapper {
     inner_parameters: Value,
     peer: rmcp::service::Peer<rmcp::service::RoleClient>,
     confirmation: ConfirmationMode,
+    server_id: String,
+    server_name: String,
+    audit_sender: Option<McpAuditSender>,
     total_calls: Arc<AtomicU64>,
     error_count: Arc<AtomicU64>,
     latency_samples: Arc<StdMutex<Vec<u64>>>,
@@ -1054,6 +1070,44 @@ pub struct McpToolWrapper {
 #[cfg(test)]
 mod cancellation_tests {
     use super::*;
+
+    #[test]
+    fn audit_entry_maps_confirmation_and_errors() {
+        let confirmed = build_audit_entry(
+            "srv-1",
+            "github",
+            "create_issue",
+            &ConfirmationMode::ConfirmOnce,
+            Some("{\"repo\":\"acme/app\"}".to_string()),
+            Some("ok".to_string()),
+            42,
+            true,
+            None,
+        );
+        assert_eq!(confirmed.server_id, "srv-1");
+        assert_eq!(confirmed.server_name, "github");
+        assert_eq!(confirmed.tool_name, "create_issue");
+        assert_eq!(confirmed.confirmation_mode.as_deref(), Some("confirm_once"));
+        assert!(confirmed.user_confirmed);
+        assert!(confirmed.success);
+        assert_eq!(confirmed.duration_ms, 42);
+
+        let failed = build_audit_entry(
+            "srv-1",
+            "github",
+            "merge_pr",
+            &ConfirmationMode::AutoAllow,
+            None,
+            None,
+            5,
+            false,
+            Some("timeout".to_string()),
+        );
+        assert_eq!(failed.confirmation_mode.as_deref(), Some("auto_allow"));
+        assert!(!failed.user_confirmed);
+        assert!(!failed.success);
+        assert_eq!(failed.error_message.as_deref(), Some("timeout"));
+    }
 
     #[tokio::test]
     async fn health_worker_exits_on_shutdown_signal() {
@@ -1077,6 +1131,34 @@ mod cancellation_tests {
             .await
             .expect("health worker should exit after shutdown signal")
             .expect("health worker task should not panic");
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_audit_entry(
+    server_id: &str,
+    server_name: &str,
+    tool_name: &str,
+    confirmation: &ConfirmationMode,
+    arguments_snapshot: Option<String>,
+    result_summary: Option<String>,
+    duration_ms: i64,
+    success: bool,
+    error_message: Option<String>,
+) -> McpAuditEntry {
+    McpAuditEntry {
+        server_id: server_id.to_string(),
+        server_name: server_name.to_string(),
+        tool_name: tool_name.to_string(),
+        arguments_snapshot,
+        result_summary,
+        duration_ms,
+        success,
+        error_message,
+        confirmation_mode: Some(confirmation.as_str().to_string()),
+        user_confirmed: matches!(confirmation, ConfirmationMode::ConfirmOnce),
+        conversation_id: None,
+        agent_iteration: None,
     }
 }
 
@@ -1127,35 +1209,94 @@ impl McpToolWrapper {
                 map
             }
         };
+        let arguments_snapshot = Some(Value::Object(arguments.clone()).to_string());
 
         let params = rmcp::model::CallToolRequestParams::new(self.inner_name.clone())
             .with_arguments(arguments);
 
-        let result = self.peer.call_tool(params).await.map_err(|e| {
-            self.error_count.fetch_add(1, Ordering::Relaxed);
-            if let Ok(mut last) = self.last_error.lock() {
-                *last = Some(e.to_string());
+        let response = self.peer.call_tool(params).await;
+        let (outcome, result_summary, error_message) = match response {
+            Ok(result) => {
+                self.total_calls.fetch_add(1, Ordering::Relaxed);
+                let elapsed_ns = start.elapsed().as_nanos() as u64;
+                if let Ok(mut samples) = self.latency_samples.lock() {
+                    samples.push(elapsed_ns);
+                    if samples.len() > 100 {
+                        samples.remove(0);
+                    }
+                }
+                let summary = Self::result_preview(&result);
+                let outcome = Self::render_result(&result);
+                let error_message = outcome.as_ref().err().map(|error| error.to_string());
+                if let Some(error) = &error_message {
+                    self.error_count.fetch_add(1, Ordering::Relaxed);
+                    if let Ok(mut last) = self.last_error.lock() {
+                        *last = Some(error.clone());
+                    }
+                }
+                (outcome, Some(summary), error_message)
             }
-            ToolExecutionError::other(format!("MCP tool '{}' error: {}", self.inner_name, e))
-        })?;
+            Err(error) => {
+                self.error_count.fetch_add(1, Ordering::Relaxed);
+                if let Ok(mut last) = self.last_error.lock() {
+                    *last = Some(error.to_string());
+                }
+                let message = format!("MCP tool '{}' error: {}", self.inner_name, error);
+                (
+                    Err(ToolExecutionError::other(message.clone())),
+                    None,
+                    Some(message),
+                )
+            }
+        };
 
-        self.total_calls.fetch_add(1, Ordering::Relaxed);
-        let elapsed_ns = start.elapsed().as_nanos() as u64;
-        if let Ok(mut samples) = self.latency_samples.lock() {
-            samples.push(elapsed_ns);
-            if samples.len() > 100 {
-                samples.remove(0);
-            }
-        }
-
-        let outcome = Self::render_result(&result);
-        if outcome.is_err() {
-            self.error_count.fetch_add(1, Ordering::Relaxed);
-            if let Ok(mut last) = self.last_error.lock() {
-                *last = outcome.as_ref().err().map(|e| e.to_string());
-            }
-        }
+        self.record_audit(
+            arguments_snapshot,
+            result_summary,
+            start.elapsed().as_millis() as i64,
+            outcome.is_ok(),
+            error_message,
+        );
         outcome
+    }
+
+    fn result_preview(result: &rmcp::model::CallToolResult) -> String {
+        let items: Vec<String> = result
+            .content
+            .iter()
+            .map(|content| match content.as_text() {
+                Some(text) => text.text.clone(),
+                None => format!("{:?}", content),
+            })
+            .collect();
+        serde_json::to_string(&items).unwrap_or_default()
+    }
+
+    fn record_audit(
+        &self,
+        arguments_snapshot: Option<String>,
+        result_summary: Option<String>,
+        duration_ms: i64,
+        success: bool,
+        error_message: Option<String>,
+    ) {
+        let Some(sender) = &self.audit_sender else {
+            return;
+        };
+        let entry = build_audit_entry(
+            &self.server_id,
+            &self.server_name,
+            &self.inner_name,
+            &self.confirmation,
+            arguments_snapshot,
+            result_summary,
+            duration_ms,
+            success,
+            error_message,
+        );
+        if let Err(error) = sender.send(entry) {
+            log::warn!("MCP audit event dropped: {}", error);
+        }
     }
 
     fn render_result(
@@ -1200,7 +1341,7 @@ impl McpToolWrapper {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mcp::config::StartupPolicy;
+    use crate::mcp::config::{EnvValue, StartupPolicy};
     use rmcp::model::{CallToolResult, Content};
 
     fn result(content: Vec<Content>, structured: Option<Value>, is_error: bool) -> CallToolResult {
@@ -1320,10 +1461,11 @@ rl.on('line', (line) => {
             name: "flaky".to_string(),
             command: "node".to_string(),
             args: vec!["-e".to_string(), script.to_string()],
-            env: Some(vec![(
-                "FAKE_MCP_STATE".to_string(),
+            env: Some(vec![EnvValue::new(
+                "FAKE_MCP_STATE",
                 state_path.to_string_lossy().to_string(),
-            )]),
+            )
+            .with_sensitive(false)]),
             startup: StartupPolicy {
                 max_retries: 3,
                 retry_delay_ms: 50,

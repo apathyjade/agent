@@ -324,3 +324,40 @@ mod tests {
         assert!(restored.project_id.is_none());
     }
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct McpAuditLogRecord {
+    pub id: String,
+    pub server_id: String,
+    pub server_name: String,
+    pub tool_name: String,
+    pub arguments_snapshot: Option<String>,
+    pub result_summary: Option<String>,
+    pub duration_ms: i64,
+    pub success: bool,
+    pub error_message: Option<String>,
+    pub confirmation_mode: Option<String>,
+    pub user_confirmed: bool,
+    pub conversation_id: Option<String>,
+    pub agent_iteration: Option<i64>,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct McpAuditLogFilter {
+    pub server_id: Option<String>,
+    pub tool_name: Option<String>,
+    pub conversation_id: Option<String>,
+    pub since: Option<String>,
+    pub until: Option<String>,
+    pub limit: Option<i64>,
+    pub offset: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct McpTrustedServer {
+    pub server_hash: String,
+    pub first_trusted_at: String,
+    pub last_connected_at: String,
+    pub trust_level: i64,
+}

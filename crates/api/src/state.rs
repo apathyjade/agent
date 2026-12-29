@@ -136,15 +136,21 @@ impl AppState {
         let lifecycle = LifecycleManager::new(db_arc.clone(), providers_arc.clone());
 
         let toolchain = RuntimeServices::new(config.runtime_options())?;
+        let (audit_tx, audit_rx) = tokio::sync::mpsc::unbounded_channel();
         let mcp = Arc::new(
             McpServerManager::new(tools_arc.clone())
-                .with_runtime_manager(toolchain.manager.clone()),
+                .with_runtime_manager(toolchain.manager.clone())
+                .with_audit_sender(audit_tx),
         );
+        if tokio::runtime::Handle::try_current().is_ok() {
+            crate::mcp::spawn_audit_consumer(db_arc.clone(), audit_rx);
+        }
         let config = Arc::new(Mutex::new(config));
         let tool_resolver: Arc<dyn ToolResolver> = Arc::new(McpOnDemandResolver {
             config: config.clone(),
             mcp: mcp.clone(),
             tools: tools_arc.clone(),
+            db: db_arc.clone(),
         });
 
         let memory = MemoryService::new(
@@ -1030,6 +1036,7 @@ struct McpOnDemandResolver {
     config: Arc<Mutex<AppConfig>>,
     mcp: Arc<McpServerManager>,
     tools: Arc<Mutex<ToolRegistry>>,
+    db: Arc<Mutex<Database>>,
 }
 
 #[async_trait::async_trait]
@@ -1051,6 +1058,19 @@ impl ToolResolver for McpOnDemandResolver {
         };
 
         if self.mcp.is_connected(&config.id).await {
+            return false;
+        }
+
+        let hash = agent_features::mcp::trust::server_hash(&config);
+        let trusted = {
+            let db = self.db.lock().await;
+            matches!(db.get_mcp_trusted_server(&hash), Ok(Some(_)))
+        };
+        if !trusted {
+            log::warn!(
+                "On-demand MCP connect skipped for untrusted server '{}'",
+                config.name
+            );
             return false;
         }
 

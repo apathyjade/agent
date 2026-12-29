@@ -1,6 +1,6 @@
 ---
 type: task
-status: 待办
+status: 进行中
 req: "[[prd/mcp-management-v3]]"
 id: mcp-security-audit#1
 change: mcp-security-audit

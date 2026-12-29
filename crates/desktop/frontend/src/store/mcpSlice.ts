@@ -1,5 +1,13 @@
 import type { StateCreator } from 'zustand';
-import type { McpConnectionInfo, ConnectionStats, RuntimeSuggestion } from '../types';
+import type {
+  McpConnectionInfo,
+  McpEnvValue,
+  McpAuditLogRecord,
+  McpAuditLogFilter,
+  McpTrustInfo,
+  ConnectionStats,
+  RuntimeSuggestion,
+} from '../types';
 import * as api from '../api/tauri';
 
 export interface McpSlice {
@@ -17,6 +25,15 @@ export interface McpSlice {
   logViewerOpen: boolean;
   logEntries: string[];
   logLoading: boolean;
+
+  mcpTrustDialogServerId: string | null;
+  mcpTrustInfo: McpTrustInfo | null;
+  mcpTrustLoading: boolean;
+  mcpAuditLogs: McpAuditLogRecord[];
+  mcpAuditLoading: boolean;
+  mcpAuditError: string | null;
+  mcpEnvEditorServerId: string | null;
+  mcpEnvSaving: boolean;
 
   fetchMcpConnections: () => Promise<void>;
   addMcpServer: () => Promise<void>;
@@ -44,6 +61,20 @@ export interface McpSlice {
   ) => Promise<void>;
   openLogViewer: (serverId: string) => Promise<void>;
   closeLogViewer: () => void;
+  openMcpTrustDialog: (id: string) => Promise<void>;
+  closeMcpTrustDialog: () => void;
+  confirmMcpTrust: (id: string, trustLevel?: number) => Promise<void>;
+  revokeMcpTrust: (serverHash: string) => Promise<void>;
+  fetchMcpAuditLogs: (filter: McpAuditLogFilter) => Promise<void>;
+  exportMcpAuditLogs: (filter: McpAuditLogFilter, format: 'csv' | 'json') => Promise<string>;
+  clearMcpAuditLogs: (olderThanDays?: number) => Promise<number>;
+  openMcpEnvEditor: (id: string) => void;
+  closeMcpEnvEditor: () => void;
+  updateMcpEnv: (
+    id: string,
+    env: McpEnvValue[],
+    remove: string[],
+  ) => Promise<McpEnvValue[] | null>;
   setNewMcpName: (name: string) => void;
   setNewMcpCommand: (cmd: string) => void;
   setNewMcpArgs: (args: string) => void;
@@ -67,6 +98,15 @@ export const createMcpSlice: StateCreator<McpSlice, [], [], McpSlice> = (set, ge
   logViewerOpen: false,
   logEntries: [],
   logLoading: false,
+
+  mcpTrustDialogServerId: null,
+  mcpTrustInfo: null,
+  mcpTrustLoading: false,
+  mcpAuditLogs: [],
+  mcpAuditLoading: false,
+  mcpAuditError: null,
+  mcpEnvEditorServerId: null,
+  mcpEnvSaving: false,
 
   fetchMcpConnections: async () => {
     set({ mcpLoading: true, mcpError: null });
@@ -191,6 +231,107 @@ export const createMcpSlice: StateCreator<McpSlice, [], [], McpSlice> = (set, ge
 
   closeLogViewer: () => {
     set({ logViewerServerId: null, logViewerOpen: false, logEntries: [] });
+  },
+
+  openMcpTrustDialog: async (id) => {
+    set({
+      mcpTrustDialogServerId: id,
+      mcpTrustInfo: null,
+      mcpTrustLoading: true,
+      mcpError: null,
+    });
+    try {
+      const info = await api.getMcpTrustInfo(id);
+      set({ mcpTrustInfo: info, mcpTrustLoading: false });
+    } catch (err) {
+      set({ mcpError: String(err), mcpTrustLoading: false });
+    }
+  },
+
+  closeMcpTrustDialog: () => {
+    set({
+      mcpTrustDialogServerId: null,
+      mcpTrustInfo: null,
+      mcpTrustLoading: false,
+    });
+  },
+
+  confirmMcpTrust: async (id, trustLevel) => {
+    set({ mcpTrustLoading: true, mcpError: null });
+    try {
+      await api.trustMcpServer(id, trustLevel ?? 1);
+      await get().fetchMcpConnections();
+      set({
+        mcpTrustDialogServerId: null,
+        mcpTrustInfo: null,
+        mcpTrustLoading: false,
+      });
+    } catch (err) {
+      set({ mcpError: String(err), mcpTrustLoading: false });
+    }
+  },
+
+  revokeMcpTrust: async (serverHash) => {
+    set({ mcpTrustLoading: true, mcpError: null });
+    try {
+      await api.revokeMcpTrust(serverHash);
+      await get().fetchMcpConnections();
+      set({
+        mcpTrustDialogServerId: null,
+        mcpTrustInfo: null,
+        mcpTrustLoading: false,
+      });
+    } catch (err) {
+      set({ mcpError: String(err), mcpTrustLoading: false });
+    }
+  },
+
+  fetchMcpAuditLogs: async (filter) => {
+    set({ mcpAuditLoading: true, mcpAuditError: null });
+    try {
+      const logs = await api.getMcpAuditLogs(filter);
+      set({ mcpAuditLogs: logs, mcpAuditLoading: false });
+    } catch (err) {
+      set({ mcpAuditError: String(err), mcpAuditLoading: false });
+    }
+  },
+
+  exportMcpAuditLogs: async (filter, format) => {
+    set({ mcpAuditError: null });
+    try {
+      return await api.exportMcpAuditLogs(filter, format);
+    } catch (err) {
+      set({ mcpAuditError: String(err) });
+      return '';
+    }
+  },
+
+  clearMcpAuditLogs: async (olderThanDays) => {
+    set({ mcpAuditError: null });
+    try {
+      const cleared = await api.clearMcpAuditLogs(olderThanDays);
+      await get().fetchMcpAuditLogs({});
+      return cleared;
+    } catch (err) {
+      set({ mcpAuditError: String(err) });
+      return 0;
+    }
+  },
+
+  openMcpEnvEditor: (id) => set({ mcpEnvEditorServerId: id }),
+  closeMcpEnvEditor: () => set({ mcpEnvEditorServerId: null }),
+
+  updateMcpEnv: async (id, env, remove) => {
+    set({ mcpEnvSaving: true, mcpError: null });
+    try {
+      const masked = await api.updateMcpEnv(id, env, remove);
+      await get().fetchMcpConnections();
+      set({ mcpEnvSaving: false });
+      return masked;
+    } catch (err) {
+      set({ mcpError: String(err), mcpEnvSaving: false });
+      return null;
+    }
   },
 
   setNewMcpName: (name) => set({ newMcpName: name }),

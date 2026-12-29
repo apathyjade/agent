@@ -480,12 +480,26 @@ export interface ConnectionStats {
 }
 
 export type McpConnectionStatus =
-  'disabled' | 'waiting' | 'starting' | 'ready' | 'degraded' | 'stopping' | 'stopped' | 'error';
+  | 'disabled'
+  | 'waiting'
+  | 'starting'
+  | 'ready'
+  | 'degraded'
+  | 'stopping'
+  | 'stopped'
+  | 'error'
+  | 'untrusted';
 
 export interface McpLogEntry {
   timestamp: string;
   level: string;
   message: string;
+}
+
+export interface McpEnvValue {
+  key: string;
+  value?: string | null;
+  sensitive: boolean;
 }
 
 export interface McpConnectionInfo {
@@ -497,6 +511,58 @@ export interface McpConnectionInfo {
   tools: McpToolInfo[];
   stats: ConnectionStats;
   error?: string | null;
+  server_hash?: string;
+  trusted?: boolean;
+  command?: string;
+  args?: string[];
+  env?: McpEnvValue[];
+}
+
+export interface McpAuditLogRecord {
+  id: string;
+  server_id: string;
+  server_name: string;
+  tool_name: string;
+  arguments_snapshot?: string | null;
+  result_summary?: string | null;
+  duration_ms: number;
+  success: boolean;
+  error_message?: string | null;
+  confirmation_mode?: string | null;
+  user_confirmed: boolean;
+  conversation_id?: string | null;
+  agent_iteration?: number | null;
+  created_at: string;
+}
+
+export interface McpAuditLogFilter {
+  server_id?: string;
+  tool_name?: string;
+  conversation_id?: string;
+  since?: string;
+  until?: string;
+  limit?: number;
+  offset?: number;
+}
+
+export interface McpTrustInfo {
+  server_hash: string;
+  server_name: string;
+  command: string;
+  args: string[];
+  env: McpEnvValue[];
+  tools: McpToolInfo[];
+  trusted: boolean;
+  trust_level?: number | null;
+  first_trusted_at?: string | null;
+  last_connected_at?: string | null;
+}
+
+export interface McpTrustedServer {
+  server_hash: string;
+  first_trusted_at: string;
+  last_connected_at: string;
+  trust_level: number;
 }
 
 export type RuntimeType = 'node' | 'python' | 'docker' | 'uv' | 'go' | 'rust' | 'java' | 'deno';

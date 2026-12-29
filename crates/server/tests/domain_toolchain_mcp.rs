@@ -107,3 +107,106 @@ async fn malformed_mcp_params_return_invalid_params() {
         .await;
     assert_eq!(error_code(&missing), -32602);
 }
+
+#[tokio::test]
+async fn mcp_security_rpcs_roundtrip_env_trust_and_audit() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = test_server(dir.path());
+
+    let added = server
+        .handle(request(
+            "mcp.add_mcp_server",
+            json!({
+                "name": "review",
+                "command": "definitely-not-real-mcp",
+                "args": ["-y", "@scope/review-mcp"],
+                "runtime": ""
+            }),
+        ))
+        .await;
+    let view = result_of(&added);
+    let id = view["id"].as_str().expect("server id").to_string();
+    assert_eq!(view["status"], "untrusted");
+    assert_eq!(view["trusted"], false);
+    assert!(view["server_hash"]
+        .as_str()
+        .is_some_and(|hash| hash.len() == 64));
+
+    let env_updated = server
+        .handle(request(
+            "mcp.update_mcp_env",
+            json!({
+                "id": id,
+                "env": [{ "key": "GITHUB_TOKEN", "value": "ghp-secret-123456", "sensitive": true }],
+                "remove": []
+            }),
+        ))
+        .await;
+    let masked = result_of(&env_updated);
+    assert_eq!(masked[0]["key"], "GITHUB_TOKEN");
+    assert_eq!(masked[0]["value"], "***3456");
+    assert_eq!(masked[0]["sensitive"], true);
+
+    let config_disk = std::fs::read_to_string(dir.path().join("config").join("config.json"))
+        .expect("config on disk");
+    assert!(!config_disk.contains("ghp-secret-123456"));
+    assert!(config_disk.contains("enc:v1:"));
+
+    let trust_info = result_of(
+        &server
+            .handle(request("mcp.get_mcp_trust_info", json!({ "id": id })))
+            .await,
+    );
+    assert_eq!(trust_info["trusted"], false);
+    assert_eq!(trust_info["command"], "definitely-not-real-mcp");
+    assert_eq!(trust_info["env"][0]["value"], "***3456");
+
+    let logs = result_of(
+        &server
+            .handle(request(
+                "mcp.get_mcp_audit_logs",
+                json!({ "server_id": id }),
+            ))
+            .await,
+    );
+    let entries = logs.as_array().expect("audit log array");
+    assert!(entries
+        .iter()
+        .any(|entry| entry["tool_name"] == "config.add_server"));
+    assert!(entries
+        .iter()
+        .any(|entry| entry["tool_name"] == "config.update_mcp_env"));
+    assert!(entries.iter().all(|entry| {
+        !entry["arguments_snapshot"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("ghp-secret-123456")
+    }));
+
+    let exported = result_of(
+        &server
+            .handle(request(
+                "mcp.export_mcp_audit_logs",
+                json!({ "server_id": id, "format": "csv" }),
+            ))
+            .await,
+    );
+    let csv = exported.as_str().expect("csv string");
+    assert!(csv.starts_with("id,server_id,server_name,tool_name,arguments_snapshot"));
+    assert!(csv.contains("config.update_mcp_env"));
+
+    let cleared = result_of(
+        &server
+            .handle(request("mcp.clear_mcp_audit_logs", json!({})))
+            .await,
+    );
+    assert!(cleared.as_i64().unwrap_or_default() >= 2);
+
+    let connections = result_of(
+        &server
+            .handle(request("mcp.list_mcp_connections", json!({})))
+            .await,
+    );
+    assert_eq!(connections[0]["env"][0]["value"], "***3456");
+    assert_eq!(connections[0]["trusted"], false);
+}

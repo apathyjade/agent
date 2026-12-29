@@ -481,6 +481,30 @@ impl Server {
             methods::MCP_CONNECTION_STATS => {
                 mcp_methods::get_mcp_connection_stats(&self.state, &request.params).await
             }
+            methods::MCP_GET_AUDIT_LOGS => {
+                mcp_methods::get_mcp_audit_logs(&self.state, &request.params).await
+            }
+            methods::MCP_EXPORT_AUDIT_LOGS => {
+                mcp_methods::export_mcp_audit_logs(&self.state, &request.params).await
+            }
+            methods::MCP_CLEAR_AUDIT_LOGS => {
+                mcp_methods::clear_mcp_audit_logs(&self.state, &request.params).await
+            }
+            methods::MCP_UPDATE_ENV => {
+                mcp_methods::update_mcp_env(&self.state, &request.params).await
+            }
+            methods::MCP_GET_TRUST_INFO => {
+                mcp_methods::get_mcp_trust_info(&self.state, &request.params).await
+            }
+            methods::MCP_TRUST_SERVER => {
+                mcp_methods::trust_mcp_server(&self.state, &request.params).await
+            }
+            methods::MCP_REVOKE_TRUST => {
+                mcp_methods::revoke_mcp_trust(&self.state, &request.params).await
+            }
+            methods::MCP_LIST_TRUSTED_SERVERS => {
+                mcp_methods::list_mcp_trusted_servers(&self.state, &request.params).await
+            }
             methods::LIFECYCLE_GET_SESSION_SUMMARIES => {
                 lifecycle_methods::get_session_summaries(&self.state, &request.params).await
             }

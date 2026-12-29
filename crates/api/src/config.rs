@@ -3,9 +3,18 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use agent_core::error::{AppError, Result};
-use agent_features::mcp::config::McpServerConfig;
+use agent_features::mcp::config::{EnvValue, McpServerConfig};
 use agent_llm::catalog::{ClientKind, ProviderSpec};
 use agent_llm::model::ModelConfig;
+
+fn env_entry_needs_encryption(entry: &EnvValue) -> bool {
+    entry.sensitive
+        && entry
+            .value
+            .as_deref()
+            .map(|value| !value.is_empty() && !agent_core::workflow_secrets::is_encrypted(value))
+            .unwrap_or(false)
+}
 
 fn is_opencode_url(url: &str) -> bool {
     url.trim().to_ascii_lowercase().contains("opencode.ai")
@@ -75,6 +84,10 @@ fn default_enabled() -> bool {
     true
 }
 
+fn default_mcp_audit_retention_days() -> u32 {
+    90
+}
+
 fn de_legacy_models<'de, D>(deserializer: D) -> std::result::Result<Vec<ModelConfig>, D::Error>
 where
     D: serde::Deserializer<'de>,
@@ -122,6 +135,8 @@ pub struct AppConfig {
     pub schema_version: u32,
     #[serde(default)]
     pub mcp_servers: Vec<McpServerConfig>,
+    #[serde(default = "default_mcp_audit_retention_days")]
+    pub mcp_audit_retention_days: u32,
     #[serde(default)]
     pub workflow_vars: std::collections::HashMap<String, String>,
     #[serde(default)]
@@ -230,6 +245,7 @@ impl Default for AppConfig {
             providers: Vec::new(),
             default_model: None,
             mcp_servers: vec![],
+            mcp_audit_retention_days: default_mcp_audit_retention_days(),
             workflow_vars: std::collections::HashMap::new(),
             workflow_secrets: std::collections::HashMap::new(),
             runtime_install_dir: None,
@@ -316,6 +332,7 @@ impl AppConfig {
                 .map_err(|e| AppError::InvalidInput(e.to_string()))?;
             config.config_dir = Some(config_dir.to_path_buf());
             config.decrypt_workflow_secrets(config_dir);
+            config.decrypt_mcp_env(config_dir);
             if config.migrate_legacy_tool_names() {
                 log::info!(
                     "config: migrated legacy tool names to rig-tools: {:?}",
@@ -601,11 +618,18 @@ impl AppConfig {
             std::fs::create_dir_all(parent)?;
         }
         let mut persisted = self.clone();
-        if persisted
+        let workflow_needs_key = persisted
             .workflow_secrets
             .values()
-            .any(|value| !agent_core::workflow_secrets::is_encrypted(value))
-        {
+            .any(|value| !agent_core::workflow_secrets::is_encrypted(value));
+        let env_needs_key = persisted.mcp_servers.iter().any(|server| {
+            server
+                .env
+                .as_ref()
+                .map(|entries| entries.iter().any(env_entry_needs_encryption))
+                .unwrap_or(false)
+        });
+        if workflow_needs_key || env_needs_key {
             let key_path = agent_core::workflow_secrets::key_path(&config_dir);
             let key = agent_core::workflow_secrets::load_or_create_key(&key_path)?;
             for value in persisted.workflow_secrets.values_mut() {
@@ -613,6 +637,20 @@ impl AppConfig {
                     continue;
                 }
                 *value = agent_core::workflow_secrets::encrypt(value, &key)?;
+            }
+            for server in persisted.mcp_servers.iter_mut() {
+                let Some(entries) = server.env.as_mut() else {
+                    continue;
+                };
+                for entry in entries.iter_mut() {
+                    if !env_entry_needs_encryption(entry) {
+                        continue;
+                    }
+                    let Some(plaintext) = entry.value.as_deref() else {
+                        continue;
+                    };
+                    entry.value = Some(agent_core::workflow_secrets::encrypt(plaintext, &key)?);
+                }
             }
         }
         let content = serde_json::to_string_pretty(&persisted)
@@ -659,6 +697,78 @@ impl AppConfig {
         }
     }
 
+    fn decrypt_mcp_env(&mut self, config_dir: &std::path::Path) {
+        let needs_key = self.mcp_servers.iter().any(|server| {
+            server
+                .env
+                .as_ref()
+                .map(|entries| {
+                    entries.iter().any(|entry| {
+                        entry.sensitive
+                            && entry
+                                .value
+                                .as_deref()
+                                .map(agent_core::workflow_secrets::is_encrypted)
+                                .unwrap_or(false)
+                    })
+                })
+                .unwrap_or(false)
+        });
+        if !needs_key {
+            return;
+        }
+        let key_path = agent_core::workflow_secrets::key_path(config_dir);
+        let key = match agent_core::workflow_secrets::load_existing_key(&key_path) {
+            Ok(Some(key)) => key,
+            Ok(None) => {
+                log::warn!(
+                    "config: workflow secret key missing; clearing encrypted MCP env values"
+                );
+                for server in self.mcp_servers.iter_mut() {
+                    let Some(entries) = server.env.as_mut() else {
+                        continue;
+                    };
+                    for entry in entries.iter_mut() {
+                        if entry.sensitive
+                            && entry
+                                .value
+                                .as_deref()
+                                .map(agent_core::workflow_secrets::is_encrypted)
+                                .unwrap_or(false)
+                        {
+                            entry.value = None;
+                        }
+                    }
+                }
+                return;
+            }
+            Err(error) => {
+                log::warn!("config: failed to read workflow secret key: {error}");
+                return;
+            }
+        };
+        for server in self.mcp_servers.iter_mut() {
+            let Some(entries) = server.env.as_mut() else {
+                continue;
+            };
+            for entry in entries.iter_mut() {
+                let Some(value) = entry.value.as_deref() else {
+                    continue;
+                };
+                if !entry.sensitive || !agent_core::workflow_secrets::is_encrypted(value) {
+                    continue;
+                }
+                match agent_core::workflow_secrets::decrypt(value, &key) {
+                    Ok(plaintext) => entry.value = Some(plaintext),
+                    Err(error) => {
+                        log::warn!("config: failed to decrypt MCP env '{}': {error}", entry.key);
+                        entry.value = None;
+                    }
+                }
+            }
+        }
+    }
+
     pub fn set_default_model_ref(&mut self, provider: &str, model_id: &str) -> bool {
         let resolved = if provider.is_empty() {
             self.providers
@@ -687,6 +797,7 @@ impl AppConfig {
 #[cfg(test)]
 mod tests {
     use super::{AppConfig, ProviderConfig};
+    use agent_features::mcp::config::{EnvValue, McpServerConfig};
     use agent_llm::catalog::ClientKind;
 
     #[test]
@@ -957,6 +1068,109 @@ mod tests {
         );
     }
 
+    fn server_with_env(env: Vec<EnvValue>) -> McpServerConfig {
+        McpServerConfig {
+            id: "srv-1".to_string(),
+            name: "github".to_string(),
+            command: "npx".to_string(),
+            args: vec!["-y".to_string(), "@anthropic/mcp-server-github".to_string()],
+            env: Some(env),
+            startup: Default::default(),
+            auto_connect: true,
+            tool_configs: Default::default(),
+            runtime: String::new(),
+        }
+    }
+
+    #[test]
+    fn mcp_env_sensitive_values_encrypted_at_rest_and_decrypted_on_load() {
+        let dir = tempfile::tempdir().expect("temp config dir");
+        let mut config = AppConfig {
+            config_dir: Some(dir.path().to_path_buf()),
+            ..AppConfig::default()
+        };
+        config.mcp_servers.push(server_with_env(vec![
+            EnvValue::new("GITHUB_TOKEN", "ghp-secret-token-1234"),
+            EnvValue::new("LOG_LEVEL", "debug").with_sensitive(false),
+        ]));
+        config.save().expect("save config");
+
+        let raw = std::fs::read_to_string(dir.path().join("config.json")).expect("raw config");
+        assert!(raw.contains("enc:v1:"));
+        assert!(!raw.contains("ghp-secret-token-1234"));
+        assert!(raw.contains("debug"));
+
+        let loaded = AppConfig::load_from(dir.path()).expect("reload config");
+        let env = loaded.mcp_servers[0].env.as_ref().expect("env");
+        assert_eq!(env[0].value.as_deref(), Some("ghp-secret-token-1234"));
+        assert!(env[0].sensitive);
+        assert_eq!(env[1].value.as_deref(), Some("debug"));
+        assert!(!env[1].sensitive);
+    }
+
+    #[test]
+    fn mcp_env_legacy_plaintext_config_still_loads() {
+        let dir = tempfile::tempdir().expect("temp config dir");
+        let raw = r#"{
+            "providers": [],
+            "enabled_tools": [],
+            "schema_version": 6,
+            "mcp_servers": [
+                {
+                    "id": "srv-1",
+                    "name": "github",
+                    "command": "npx",
+                    "args": ["-y", "@anthropic/mcp-server-github"],
+                    "env": [["GITHUB_TOKEN", "legacy-plain"]]
+                }
+            ]
+        }"#;
+        std::fs::write(dir.path().join("config.json"), raw).expect("write legacy config");
+        let loaded = AppConfig::load_from(dir.path()).expect("load legacy config");
+        let env = loaded.mcp_servers[0].env.as_ref().expect("env");
+        assert_eq!(env[0].value.as_deref(), Some("legacy-plain"));
+        assert!(env[0].sensitive);
+    }
+
+    #[test]
+    fn mcp_env_encryption_failure_does_not_write_plaintext() {
+        let dir = tempfile::tempdir().expect("temp config dir");
+        std::fs::create_dir_all(dir.path().join("workflow-secrets.key"))
+            .expect("block key path with directory");
+        let mut config = AppConfig {
+            config_dir: Some(dir.path().to_path_buf()),
+            ..AppConfig::default()
+        };
+        config.mcp_servers.push(server_with_env(vec![EnvValue::new(
+            "GITHUB_TOKEN",
+            "ghp-must-not-leak",
+        )]));
+        assert!(config.save().is_err());
+        let config_path = dir.path().join("config.json");
+        if config_path.exists() {
+            let raw = std::fs::read_to_string(&config_path).expect("raw config");
+            assert!(!raw.contains("ghp-must-not-leak"));
+        }
+    }
+
+    #[test]
+    fn mcp_env_missing_key_clears_encrypted_values_without_returning_ciphertext() {
+        let dir = tempfile::tempdir().expect("temp config dir");
+        let mut config = AppConfig {
+            config_dir: Some(dir.path().to_path_buf()),
+            ..AppConfig::default()
+        };
+        config.mcp_servers.push(server_with_env(vec![EnvValue::new(
+            "GITHUB_TOKEN",
+            "ghp-secret-token-1234",
+        )]));
+        config.save().expect("save config");
+        std::fs::remove_file(dir.path().join("workflow-secrets.key")).expect("remove key");
+        let loaded = AppConfig::load_from(dir.path()).expect("reload config");
+        let env = loaded.mcp_servers[0].env.as_ref().expect("env");
+        assert_eq!(env[0].value, None);
+    }
+
     #[test]
     fn memory_config_defaults_to_file_when_absent() {
         let json = r#"{ "models": [], "enabled_tools": [] }"#;
@@ -1062,5 +1276,18 @@ mod decouple_tests {
         assert_eq!(m.provider, "my-gateway");
         assert_eq!(m.client, ClientKind::OpenAiCompatible);
         assert_eq!(m.headers.get("X-Org").map(String::as_str), Some("team"));
+    }
+
+    #[test]
+    fn mcp_audit_retention_defaults_to_ninety_days_and_is_configurable() {
+        let defaulted: AppConfig =
+            serde_json::from_str(r#"{"enabled_tools":["read"],"providers":[],"schema_version":6}"#)
+                .expect("deserialize legacy config");
+        assert_eq!(defaulted.mcp_audit_retention_days, 90);
+        let custom: AppConfig = serde_json::from_str(
+            r#"{"enabled_tools":["read"],"providers":[],"schema_version":6,"mcp_audit_retention_days":14}"#,
+        )
+        .expect("deserialize custom retention");
+        assert_eq!(custom.mcp_audit_retention_days, 14);
     }
 }

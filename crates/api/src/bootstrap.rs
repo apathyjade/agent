@@ -26,7 +26,30 @@ pub async fn run(state: &AppState) {
         let config = state.config.lock().await;
         config.mcp_servers.clone()
     };
-    state.mcp.connect_all(&mcp_configs).await;
+    let trusted_configs = {
+        let db = state.db.lock().await;
+        let mut trusted = Vec::new();
+        for config in mcp_configs {
+            let hash = agent_features::mcp::trust::server_hash(&config);
+            match db.get_mcp_trusted_server(&hash) {
+                Ok(Some(_)) => trusted.push(config),
+                Ok(None) => log::warn!(
+                    "Skipping auto-connect for untrusted MCP server '{}'",
+                    config.name
+                ),
+                Err(error) => log::warn!(
+                    "Trust lookup failed for MCP server '{}': {error}",
+                    config.name
+                ),
+            }
+        }
+        trusted
+    };
+    if let Err(error) = crate::mcp::purge_expired_mcp_audit_logs(state).await {
+        log::warn!("MCP audit retention cleanup failed: {error}");
+    }
+
+    state.mcp.connect_all(&trusted_configs).await;
 
     state.lifecycle.load_config().await;
 

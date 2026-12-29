@@ -246,7 +246,9 @@ mod tests {
     #[test]
     fn cron_triggers_once_per_minute_bucket() {
         let scheduler = WorkflowScheduler::new();
-        let now = Utc::now();
+        let now = chrono::DateTime::parse_from_rfc3339("2026-01-01T00:00:00Z")
+            .expect("timestamp")
+            .with_timezone(&Utc);
 
         assert!(scheduler.is_cron_due("every-minute", "* * * * *", now));
         assert!(!scheduler.is_cron_due("every-minute", "* * * * *", now + Duration::seconds(15)));

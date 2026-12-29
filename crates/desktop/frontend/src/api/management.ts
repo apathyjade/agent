@@ -11,6 +11,11 @@ import type {
   InstallSkillParams,
   MarketSkill,
   McpConnectionInfo,
+  McpEnvValue,
+  McpAuditLogRecord,
+  McpAuditLogFilter,
+  McpTrustInfo,
+  McpTrustedServer,
   ConnectionStats,
   WorkflowInfo,
   WorkflowRunRecord,
@@ -246,6 +251,47 @@ export async function updateMcpStartupPolicy(
     max_retries: options.maxRetries,
     health_check_interval_ms: options.healthCheckIntervalMs,
   });
+}
+
+export async function getMcpAuditLogs(filter: McpAuditLogFilter): Promise<McpAuditLogRecord[]> {
+  return rpc('mcp.get_mcp_audit_logs', { ...filter });
+}
+
+export async function exportMcpAuditLogs(
+  filter: McpAuditLogFilter,
+  format: 'csv' | 'json',
+): Promise<string> {
+  return rpc('mcp.export_mcp_audit_logs', { ...filter, format });
+}
+
+export async function clearMcpAuditLogs(olderThanDays?: number): Promise<number> {
+  return rpc('mcp.clear_mcp_audit_logs', {
+    older_than_days: olderThanDays,
+  });
+}
+
+export async function updateMcpEnv(
+  id: string,
+  env: McpEnvValue[],
+  remove: string[],
+): Promise<McpEnvValue[]> {
+  return rpc('mcp.update_mcp_env', { id, env, remove });
+}
+
+export async function getMcpTrustInfo(id: string): Promise<McpTrustInfo> {
+  return rpc('mcp.get_mcp_trust_info', { id });
+}
+
+export async function trustMcpServer(id: string, trustLevel?: number): Promise<McpConnectionInfo> {
+  return rpc('mcp.trust_mcp_server', { id, trust_level: trustLevel });
+}
+
+export async function revokeMcpTrust(serverHash: string): Promise<void> {
+  return rpc('mcp.revoke_mcp_trust', { server_hash: serverHash });
+}
+
+export async function listMcpTrustedServers(): Promise<McpTrustedServer[]> {
+  return rpc('mcp.list_mcp_trusted_servers');
 }
 
 export async function listRuntimes(): Promise<RuntimeInfo[]> {
