@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use crate::error::Result;
@@ -5,25 +6,57 @@ use crate::workflow_models::{TriggerDef, WorkflowDef, WorkflowInfo};
 
 const PIPELINE_DIRS: &[&str] = &[".config/agent/workflows"];
 
+pub fn default_workflow_dirs() -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    if let Some(home) = dirs::home_dir() {
+        for rel in PIPELINE_DIRS {
+            dirs.push(home.join(rel));
+        }
+    }
+    let config_dir = crate::paths::default_config_dir().join("workflows");
+    if !dirs.iter().any(|dir| dir == &config_dir) {
+        dirs.push(config_dir);
+    }
+    dirs
+}
+
+pub fn workflow_dirs_for(config_dir: &Path) -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    if let Some(home) = dirs::home_dir() {
+        for rel in PIPELINE_DIRS {
+            dirs.push(home.join(rel));
+        }
+    }
+    let config_dir = config_dir.join("workflows");
+    if !dirs.iter().any(|dir| dir == &config_dir) {
+        dirs.push(config_dir);
+    }
+    dirs
+}
+
 pub fn scan_workflow_files() -> Result<Vec<(PathBuf, WorkflowDef)>> {
+    Ok(scan_workflow_files_in(&default_workflow_dirs()))
+}
+
+pub fn scan_workflow_files_in(dirs: &[PathBuf]) -> Vec<(PathBuf, WorkflowDef)> {
     let mut results = Vec::new();
+    let mut seen = HashSet::new();
 
-    let Some(home) = dirs::home_dir() else {
-        return Ok(results);
-    };
-
-    for rel in PIPELINE_DIRS {
-        let dir = home.join(rel);
+    for dir in dirs {
         if !dir.is_dir() {
             continue;
         }
-        let Ok(entries) = std::fs::read_dir(&dir) else {
+        let Ok(entries) = std::fs::read_dir(dir) else {
             continue;
         };
 
         for entry in entries.flatten() {
             let path = entry.path();
             if !is_workflow_file(&path) {
+                continue;
+            }
+            let key = path.canonicalize().unwrap_or_else(|_| path.clone());
+            if !seen.insert(key) {
                 continue;
             }
 
@@ -42,7 +75,7 @@ pub fn scan_workflow_files() -> Result<Vec<(PathBuf, WorkflowDef)>> {
         }
     }
 
-    Ok(results)
+    results
 }
 
 fn is_workflow_file(path: &Path) -> bool {
@@ -52,26 +85,34 @@ fn is_workflow_file(path: &Path) -> bool {
     )
 }
 
+pub fn trigger_label(trigger: &TriggerDef) -> String {
+    match trigger {
+        TriggerDef::Manual => "manual".to_string(),
+        TriggerDef::Cron { schedule } => format!("cron: {}", schedule),
+        TriggerDef::FileWatch { path, pattern } => {
+            format!("file_watch: {} ({})", path, pattern)
+        }
+    }
+}
+
+pub fn workflow_info(path: &Path, def: &WorkflowDef) -> WorkflowInfo {
+    WorkflowInfo {
+        name: def.name.clone(),
+        description: def.description.clone(),
+        step_count: def.steps.len(),
+        file_path: path.to_string_lossy().to_string(),
+        trigger: trigger_label(&def.trigger),
+        next_run_at: None,
+        last_run_status: None,
+        last_run_at: None,
+        paused: false,
+    }
+}
+
 pub fn list_workflows() -> Result<Vec<WorkflowInfo>> {
     let workflows = scan_workflow_files()?;
-    let infos = workflows
+    Ok(workflows
         .into_iter()
-        .map(|(path, def)| WorkflowInfo {
-            name: def.name.clone(),
-            description: def.description.clone(),
-            step_count: def.steps.len(),
-            file_path: path.to_string_lossy().to_string(),
-            trigger: match &def.trigger {
-                TriggerDef::Manual => "manual".to_string(),
-                TriggerDef::Cron { schedule } => format!("cron: {}", schedule),
-                TriggerDef::FileWatch { path, pattern } => {
-                    format!("file_watch: {} ({})", path, pattern)
-                }
-            },
-            next_run_at: None,
-            last_run_status: None,
-            last_run_at: None,
-        })
-        .collect();
-    Ok(infos)
+        .map(|(path, def)| workflow_info(&path, &def))
+        .collect())
 }

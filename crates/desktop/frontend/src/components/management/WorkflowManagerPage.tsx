@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Workflow, Play, Clock, Sparkles, Loader2, X, AlertTriangle } from 'lucide-react';
+import { Workflow, Play, Pause, Clock, Sparkles, Loader2, X, AlertTriangle } from 'lucide-react';
 import { useStore } from '../../store';
 import type { StepProgress } from '../../types';
 import { ManagerPageLayout } from '../common/ManagerPageLayout';
@@ -29,6 +29,8 @@ export function WorkflowManagerPage() {
     generateDescription,
     setGenerateDialogOpen,
     setGenerateDescription,
+    pauseWorkflowSchedule,
+    resumeWorkflowSchedule,
   } = useStore();
 
   useEffect(() => {
@@ -134,21 +136,45 @@ export function WorkflowManagerPage() {
                       {wf.last_run_status}
                     </span>
                   )}
+                  {wf.paused && (
+                    <span className="text-xs px-1.5 py-0.5 rounded-full bg-gray-200 text-gray-600">
+                      已暂停
+                    </span>
+                  )}
                 </div>
                 <p className="text-xs text-gray-500 mt-0.5 truncate">
                   {wf.description || wf.file_path}
                 </p>
+                {wf.trigger && (
+                  <p className="text-xs text-gray-400 mt-1 font-mono truncate">{wf.trigger}</p>
+                )}
                 {wf.next_run_at && (
                   <p className="text-xs text-amber-500 mt-1">下次执行: {wf.next_run_at}</p>
                 )}
+                {wf.last_run_at && (
+                  <p className="text-xs text-gray-400 mt-1">上次执行: {wf.last_run_at}</p>
+                )}
               </div>
-              <button
-                onClick={() => runWorkflow(wf.name)}
-                disabled={workflowLoading}
-                className="flex items-center gap-1.5 px-3 py-1.5 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-700 hover:to-indigo-700 disabled:opacity-50 text-white text-xs rounded-lg transition-all"
-              >
-                <Play size={12} /> 运行
-              </button>
+              <div className="flex items-center gap-2">
+                {(wf.trigger.startsWith('cron') || wf.trigger.startsWith('file_watch')) && (
+                  <button
+                    onClick={() =>
+                      wf.paused ? resumeWorkflowSchedule(wf.name) : pauseWorkflowSchedule(wf.name)
+                    }
+                    className="flex items-center gap-1 px-2.5 py-1.5 border border-gray-200 dark:border-gray-600 hover:bg-gray-100 dark:hover:bg-gray-600 text-gray-600 dark:text-gray-300 text-xs rounded-lg transition-all"
+                  >
+                    {wf.paused ? <Play size={12} /> : <Pause size={12} />}
+                    {wf.paused ? '恢复' : '暂停'}
+                  </button>
+                )}
+                <button
+                  onClick={() => runWorkflow(wf.name)}
+                  disabled={workflowLoading}
+                  className="flex items-center gap-1.5 px-3 py-1.5 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-700 hover:to-indigo-700 disabled:opacity-50 text-white text-xs rounded-lg transition-all"
+                >
+                  <Play size={12} /> 运行
+                </button>
+              </div>
             </div>
           </div>
         ))}

@@ -111,6 +111,8 @@ pub struct WorkflowInfo {
     pub next_run_at: Option<String>,
     pub last_run_status: Option<String>,
     pub last_run_at: Option<String>,
+    #[serde(default)]
+    pub paused: bool,
 }
 
 impl WorkflowDef {

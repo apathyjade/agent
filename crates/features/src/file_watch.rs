@@ -49,12 +49,23 @@ pub fn spawn_roots_watcher<F>(
 where
     F: Fn() + Send + 'static,
 {
+    spawn_paths_watcher(roots.to_vec(), label, move |_| on_change())
+}
+
+pub fn spawn_paths_watcher<F>(
+    roots: Vec<PathBuf>,
+    label: &'static str,
+    on_change: F,
+) -> WatcherHandle
+where
+    F: Fn(&[PathBuf]) + Send + 'static,
+{
     let stop = Arc::new(AtomicBool::new(false));
     let stop_worker = stop.clone();
     let handle = std::thread::spawn(move || {
         use notify::{Config, RecommendedWatcher, Watcher};
 
-        let (tx, rx) = std::sync::mpsc::channel();
+        let (tx, rx) = std::sync::mpsc::channel::<notify::Result<notify::Event>>();
         let mut watcher = match RecommendedWatcher::new(
             move |res| {
                 let _ = tx.send(res);
@@ -68,7 +79,7 @@ where
             }
         };
 
-        let mut recursive: [bool; 2] = [false, false];
+        let mut recursive = vec![false; roots.len()];
         for (index, root) in roots.iter().enumerate() {
             recursive[index] = watch_root(&mut watcher, root, label, &mut Vec::new());
         }
@@ -80,8 +91,13 @@ where
             if stop_worker.load(Ordering::SeqCst) {
                 break;
             }
+            let mut changed: Vec<PathBuf> = Vec::new();
             match rx.recv_timeout(POLL_SLICE) {
-                Ok(_) => {}
+                Ok(Ok(event)) => changed.extend(event.paths),
+                Ok(Err(error)) => {
+                    log::warn!("{} watcher event error: {}", label, error);
+                    continue;
+                }
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
             }
@@ -91,10 +107,18 @@ where
                 if stop_worker.load(Ordering::SeqCst) {
                     return;
                 }
-                while rx.try_recv().is_ok() {}
+                while let Ok(result) = rx.try_recv() {
+                    if let Ok(event) = result {
+                        changed.extend(event.paths);
+                    }
+                }
                 std::thread::sleep(POLL_SLICE);
             }
-            while rx.try_recv().is_ok() {}
+            while let Ok(result) = rx.try_recv() {
+                if let Ok(event) = result {
+                    changed.extend(event.paths);
+                }
+            }
 
             if stop_worker.load(Ordering::SeqCst) {
                 break;
@@ -106,7 +130,13 @@ where
                 }
             }
 
-            on_change();
+            let mut unique: Vec<PathBuf> = Vec::new();
+            for path in changed {
+                if !unique.contains(&path) {
+                    unique.push(path);
+                }
+            }
+            on_change(&unique);
         }
         drop(watcher);
     });
@@ -186,5 +216,36 @@ mod tests {
         drop(handle);
         assert!(stop.load(Ordering::SeqCst));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn paths_watcher_reports_changed_paths() {
+        let root =
+            std::env::temp_dir().join(format!("file-watch-paths-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::create_dir_all(&root);
+        let seen = Arc::new(std::sync::Mutex::new(Vec::<PathBuf>::new()));
+        let seen_worker = seen.clone();
+        let mut handle = spawn_paths_watcher(vec![root.clone()], "test", move |paths| {
+            if let Ok(mut guard) = seen_worker.lock() {
+                guard.extend(paths.iter().cloned());
+            }
+        });
+        let target = root.join("changed.txt");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut found = false;
+        while Instant::now() < deadline {
+            let _ = std::fs::write(&target, b"v1");
+            if let Ok(guard) = seen.lock() {
+                if guard.iter().any(|path| path.ends_with("changed.txt")) {
+                    found = true;
+                    break;
+                }
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        handle.stop();
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(found, "path watcher should report changed file path");
     }
 }

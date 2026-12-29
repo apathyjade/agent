@@ -48,6 +48,8 @@ pub struct AppState {
     pub prompts_global_root: PathBuf,
     pub prompts_project_root: PathBuf,
     pub overview: Arc<crate::overview::OverviewService>,
+    pub workflow_scheduler: Arc<crate::workflow_scheduler::WorkflowScheduler>,
+    workflow_task: StdMutex<Option<tokio::task::JoinHandle<()>>>,
     watchers: StdMutex<Vec<agent_features::file_watch::WatcherHandle>>,
 }
 
@@ -57,6 +59,12 @@ impl AppState {
         paths: Paths,
     ) -> agent_core::error::Result<Self> {
         let db = Database::open_at(paths.data_dir.join("agent.db"))?;
+        let paused_workflows: Vec<String> = db
+            .get_setting("workflow_paused_schedules")
+            .ok()
+            .flatten()
+            .and_then(|raw| serde_json::from_str(&raw).ok())
+            .unwrap_or_default();
 
         let config = AppConfig::load_from(&paths.config_dir)?;
         let models = config.resolved_model_configs();
@@ -183,6 +191,10 @@ impl AppState {
             prompts_global_root,
             prompts_project_root,
             overview,
+            workflow_scheduler: Arc::new(
+                crate::workflow_scheduler::WorkflowScheduler::with_paused(paused_workflows),
+            ),
+            workflow_task: StdMutex::new(None),
             watchers: StdMutex::new(Vec::new()),
         })
     }
@@ -285,6 +297,61 @@ impl AppState {
         }
     }
 
+    pub fn spawn_workflow_scheduler(self: &Arc<Self>) {
+        let mut slot = match self.workflow_task.lock() {
+            Ok(guard) => guard,
+            Err(_) => {
+                log::warn!("workflow scheduler task lock is poisoned");
+                return;
+            }
+        };
+        if slot.is_some() {
+            return;
+        }
+        let Some(mut events_rx) = self.workflow_scheduler.take_events_receiver() else {
+            log::warn!("workflow scheduler events receiver already taken");
+            return;
+        };
+        let weak = Arc::downgrade(self);
+        let handle = tokio::spawn(async move {
+            let mut interval = tokio::time::interval(std::time::Duration::from_secs(1));
+            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                tokio::select! {
+                    _ = interval.tick() => {
+                        let Some(state) = weak.upgrade() else {
+                            break;
+                        };
+                        crate::workflow::scheduler_tick(&state).await;
+                    }
+                    Some(paths) = events_rx.recv() => {
+                        let Some(state) = weak.upgrade() else {
+                            break;
+                        };
+                        crate::workflow::dispatch_file_watch_events(&state, &paths);
+                    }
+                }
+            }
+        });
+        *slot = Some(handle);
+    }
+
+    pub fn shutdown_workflow_scheduler(&self) {
+        match self.workflow_task.lock() {
+            Ok(mut slot) => {
+                if let Some(handle) = slot.take() {
+                    handle.abort();
+                }
+            }
+            Err(poisoned) => {
+                if let Some(handle) = poisoned.into_inner().take() {
+                    handle.abort();
+                }
+            }
+        }
+        self.workflow_scheduler.stop_file_watchers();
+    }
+
     pub fn shutdown_watchers(&self) {
         let handles = match self.watchers.lock() {
             Ok(mut guard) => std::mem::take(&mut *guard),
@@ -293,6 +360,7 @@ impl AppState {
         for mut handle in handles {
             handle.stop();
         }
+        self.shutdown_workflow_scheduler();
     }
 }
 

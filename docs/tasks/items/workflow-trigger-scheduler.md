@@ -1,6 +1,6 @@
 ---
 type: task
-status: 待办
+status: 进行中
 req: "[[prd/mcp-workflow-v2]]"
 id: workflow-trigger-scheduler#1
 change: workflow-trigger-scheduler

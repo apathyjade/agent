@@ -725,6 +725,29 @@ impl Database {
         Ok(runs)
     }
 
+    pub fn latest_workflow_run(&self, workflow_name: &str) -> Result<Option<WorkflowRunRecord>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, workflow_name, status, step_results, step_progress, error, trigger_type, started_at, finished_at
+             FROM workflow_runs WHERE workflow_name = ?1 ORDER BY started_at DESC LIMIT 1",
+        )?;
+        let run = stmt
+            .query_row(params![workflow_name], |row| {
+                Ok(WorkflowRunRecord {
+                    id: row.get(0)?,
+                    workflow_name: row.get(1)?,
+                    status: row.get(2)?,
+                    step_results: row.get(3)?,
+                    step_progress: row.get(4)?,
+                    error: row.get(5)?,
+                    trigger_type: row.get(6)?,
+                    started_at: row.get(7)?,
+                    finished_at: row.get(8)?,
+                })
+            })
+            .optional()?;
+        Ok(run)
+    }
+
     pub fn get_workflow_run(&self, id: &str) -> Result<Option<WorkflowRunRecord>> {
         let mut stmt = self.conn.prepare(
             "SELECT id, workflow_name, status, step_results, step_progress, error, trigger_type, started_at, finished_at
