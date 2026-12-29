@@ -61,6 +61,8 @@
 | 桌面客户端 `agent` | `crates/desktop` | 提供窗口和 React 界面；把前端请求通过一个通用 `rpc` 命令转发给 daemon；把 daemon 事件转发给前端；窗口拖拽/最小化等本地操作；带子命令时可当 CLI 用 |
 | 常驻守护进程 `agent-server` | `crates/server` + `crates/api` | 真正持有业务状态：SQLite、模型 Provider、工具、记忆、Persona、MCP、技能、工具链、生命周期、澄清、Prompt/Agents 目录和所有后台任务 |
 
+此外，`crates/sdk`（`agent-sdk`）提供 Rust 嵌入库，通过同一套本地 IPC 驱动 daemon（见第 5 章「SDK 嵌入模式」）。
+
 理解整个系统，可以抓住**三条主线**：
 
 1. **对话主线**：用户输入 → 桌面转发 → daemon 的回合引擎装配上下文 → 调模型 → 模型要工具就执行工具 → 再调模型 → 结果落库 → 事件流回前端渲染。
@@ -126,7 +128,7 @@ flowchart LR
 | 层 | 主要代码 | 一句话职责 |
 |----|----------|-----------|
 | 界面层 | `crates/desktop/frontend` | React 页面、Zustand 状态切片、事件监听与渲染 |
-| 通信层 | `crates/desktop/src/app/remote.rs`、`crates/protocol`、`crates/client`、`crates/server` | 桌面连接 daemon、JSON-RPC 编解码与分发、事件广播/补发 |
+| 通信层 | `crates/desktop/src/app/remote.rs`、`crates/protocol`、`crates/client`、`crates/server`、`crates/sdk` | 桌面/嵌入 SDK 连接 daemon、JSON-RPC 编解码与分发、事件广播/补发 |
 | 装配与业务层 | `crates/api` | `AppState` 装配根；会话回合、任务模式、澄清、子代理、Prompt/Persona/Agents、MCP、技能、工具链等 RPC 实现 |
 | 能力层 | `crates/agent`、`crates/llm`、`crates/features`、`crates/runtime` | Agent 工具循环、Rig 模型适配、业务能力（记忆/工作流/工作区/生命周期等）、本地运行时管理 |
 | 基础层 | `crates/core`、SQLite、文件系统 | 数据模型与仓储、事件类型、Prompt 目录、工具名、CLI 工具链等 |
@@ -165,12 +167,18 @@ flowchart BT
     api --> features
     client --> protocol
     server --> api
+    server --> client
     server --> core
     server --> features
     server --> protocol
     desktop --> api
+    desktop --> protocol
     desktop --> client
     desktop --> core
+    desktop --> runtime
+    desktop --> llm
+    desktop --> agent
+    desktop --> features
     sdk --> client
     sdk --> protocol
     sdk --> core
@@ -182,20 +190,20 @@ flowchart BT
 - `llm` 与 `runtime` 并列，互不依赖；
 - `client` 只依赖 `protocol`；
 - `sdk` 只依赖 `client`/`protocol`/`core`，不依赖 `api`/`server`/`agent`；
-- `server` 不依赖 `desktop`；
-- `desktop` 依赖 `api`/`client`/`core`，但不反向被依赖。
+- `server` 依赖 `api`/`core`/`features`/`protocol`/`client`，不依赖 `desktop`；
+- `desktop` 依赖 `api`/`client`/`core`/`protocol`/`runtime`/`llm`/`agent`/`features`，但不反向被依赖。
 
 ### 2.3 各 crate 职责
 
 | crate | 包名 | 主要模块与职责 |
 |-------|------|----------------|
-| `crates/core` | `agent-core` | 领域基础：`db`（SQLite repository/models/migrations）、`events`（EventSink）、`ipc`（流式事件类型）、`clarify`（澄清领域类型）、`task_mode`、`prompts`（内置 Prompt、覆盖与 frontmatter）、`llm_trace`、`workflow_models`/`workflow_scanner`、`tool_names`、`keychain`、`util`、`error` |
-| `crates/protocol` | `agent-protocol` | 协议契约：`jsonrpc` 信封与编解码、`events`（EventFrame、ExecutionLogEntry、事件常量）、`initialize`（握手与默认 pipe 名）、`methods`（全部 RPC 方法名常量），`PROTOCOL_VERSION = 1` |
+| `crates/core` | `agent-core` | 领域基础：`db`（SQLite repository/models/migrations）、`events`（EventSink）、`ipc`（流式事件类型）、`clarify`（澄清领域类型）、`approval`（`ToolApprovalRequest`）、`task_mode`、`prompts`（内置 Prompt、覆盖与 frontmatter）、`llm_trace`、`workflow_models`/`workflow_scanner`、`tool_names`、`keychain`、`paths`（默认数据/配置目录）、`util`、`error` |
+| `crates/protocol` | `agent-protocol` | 协议契约：`jsonrpc` 信封与编解码、`events`（EventFrame、ExecutionLogEntry、事件常量）、`params`（各 RPC 参数/结果类型）、`initialize`（握手与默认 pipe 名）、`methods`（全部 RPC 方法名常量），`PROTOCOL_VERSION = 1` |
 | `crates/runtime` | `agent-runtime` | 本地运行时与项目环境：`toolchain`（RuntimeManager、检测、安装器、版本解析、别名、版本管理器适配、下载源）、`project_env`（BoundProject 扫描/同步/需求解析） |
 | `crates/llm` | `agent-llm` | LLM 适配：`catalog`（12 个 ProviderSpec）、`model`、`provider`（ProviderRegistry/ProviderBox/ApprovalGate/ToolPolicy）、`rig`（Rig v0.46 适配）、`prompt`（提示词拼装辅助）、`tool_policy` |
-| `crates/agent` | `agent-engine` | Agent 引擎：`fast_loop`（ToolLoop、CancelToken、StreamEvent、SegmentEnd）、`agents_catalog`（AgentDef、内置 profile）、`clarify`（ClarificationBroker）、`tools`（注册表、审批、ask_user、subagent、todo_write、plan_dag、Shell 控制、fetch/now/remember/project_overview/toolchain_status、rig-tools 适配）、`overview`、`search`、`workflow`、`orchestrator` |
-| `crates/features` | `agent-features` | 业务能力：`agents`（Markdown 定义发现/校验/存储监听）、`prompts`（覆盖 watcher）、`persona`、`memory`（file/mcp）、`mcp`、`skills`（外部 CLI 封装/市场/遗留导入）、`workspace`（git/tree/search/indexer/watcher）、`overview`、`session/lifecycle`（标题/摘要/归档/压缩）、`workflow`（PipelineEngine/StepRunner/scanner）、`file_watch` |
-| `crates/api` | `agent-api` | tauri-free 装配根与 RPC 实现：`state`（AppState/Paths/TurnLogBook/TurnTraceBook/TurnGuard）、`config`、`bootstrap`、`session`（turn/harness/prompt/lifecycle/mod）、`turn_harness`、`task_runtime`/`task_protocol`/`todo_runner`/`dag_runner`、`clarification`、`subagent_runner`、`prompt_registry`、`provider`/`model`、`tool`、`memory`、`persona`、`mcp`、`skills`、`toolchain`、`project`/`project_env`、`overview`、`lifecycle`、`workflow`、`agents`、`settings`、`blocking`、`ui` |
+| `crates/agent` | `agent-engine` | Agent 引擎：`fast_loop`（ToolLoop、CancelToken、StreamEvent、SegmentEnd）、`agents_catalog`（AgentDef、内置 profile）、`clarify`（ClarificationBroker）、`tools`（`base`/`convert` 工具抽象、`registry/` 注册与策略分发、审批、ask_user、subagent、todo_write、plan_dag、Shell 控制、fetch/now/remember/project_overview/toolchain_status、rig-tools 适配）、`overview`、`search`、`workflow`、`orchestrator` |
+| `crates/features` | `agent-features` | 业务能力：`agents`（Markdown 定义发现/校验/存储监听）、`prompts`（覆盖 watcher）、`persona`、`memory`（file/mcp）、`mcp`、`skills`（外部 CLI 封装/市场/遗留导入）、`workspace`（`git/`、tree/search/indexer/watcher）、`overview`、`session/lifecycle`（标题/摘要/归档/压缩）、`workflow`（PipelineEngine/StepRunner/scanner）、`file_watch` |
+| `crates/api` | `agent-api` | tauri-free 装配根与 RPC 实现：`state`（AppState/Paths/TurnLogBook/TurnTraceBook/TurnGuard）、`config`、`bootstrap`、`session`（turn/harness/prompt/lifecycle/mod）、`turn_harness`、`task_runtime`/`task_protocol`/`todo_runner`/`dag_runner`、`clarification`、`subagent_runner`、`prompt_registry`、`prompt`、`provider`/`model`、`provider_fetch`、`tool`、`memory`、`persona`、`mcp`、`skills`、`toolchain`、`project`/`project_env`、`overview`、`lifecycle`、`workflow`、`agents`、`settings`、`blocking`、`ui` |
 | `crates/client` | `agent-client` | 传输无关 JSON-RPC 客户端：`Client`、`Transport`（stdio/pipe）、请求-响应匹配、事件订阅、`initialize`、`last_seq`；共享 daemon 生命周期 `ensure_daemon`/`DaemonLaunch`/`EventCursor` |
 | `crates/server` | `agent-server` | daemon 二进制：参数解析、transport、`connection::serve_stream`、`dispatch::Server`（方法路由到 `agent_api`）、`sink`（ProtocolEventSink/BroadcastWriter/StdoutLineWriter）、`pipe` 监听与关闭 |
 | `crates/sdk` | `agent-sdk` | 本机引擎嵌入 SDK：`Engine`（连接/拉起 daemon、`open_workspace`、`create_session`、流式发送、事件订阅与重连补发）、`TurnHandle`、`EngineOptions`、审批/澄清回应与 `request_value` 逃生口 |
@@ -205,8 +213,8 @@ flowchart BT
 
 | 位置 | 内容 |
 |------|------|
-| `data_dir` | `agent.db`（SQLite）、`worktrees/<project_id>/<session_id>`（每会话独立工作区）、`shell-logs`（后台 Shell 输出日志）、项目概览缓存等。默认由 `dirs::data_dir()/agent` 得到，可用启动参数覆盖 |
-| `config_dir` | `config.json`、全局 `agents/`、Prompt 覆盖文件、`memory/MEMORY.md`、`workspace/`（默认工作区回退路径）等；默认 `dirs::config_dir()/agent` |
+| `data_dir` | `agent.db`（SQLite）、`worktrees/<project_id>/<session_id>`（每会话独立工作区）、`shell-logs`（后台 Shell 输出日志）、`agent-server.log`（daemon stdout/stderr 重定向日志）等。默认 `dirs::data_dir()/agent`；桌面拉起 daemon 时传 `--data-dir <data_root>`，server 再追加 `agent` 段 |
+| `config_dir` | `config.json`、全局 `agents/`、Prompt 覆盖文件、`memory/MEMORY.md`、`workspace/`（默认工作区回退路径）等；默认 `dirs::config_dir()/agent`；启动参数 `--config-dir <config_root>` 同样追加 `agent` 段 |
 | `resource_dir` | 资源定位目录（默认当前可执行文件所在目录）；用于定位随应用分发的资源 |
 | 项目目录 | 用户选定的本地 Git 仓库；每会话的改动发生在 `data_dir` 下的 worktree 中，不直接弄脏主工作区 |
 
@@ -345,22 +353,33 @@ sequenceDiagram
 
 1. **CLI 分支**：如果启动参数带子命令（例如 `agent toolchain status`），直接走命令行分支，不开窗口。
 2. **安装 WebView 守卫**，构造 `Paths`（`data_dir` / `config_dir` / `resource_dir`）。
-3. **连接默认 pipe**：`RemoteState::connect_blocking` 尝试连接默认命名管道（Windows 是 `\\.\pipe\agent-<user>`，Unix 是 `$XDG_RUNTIME_DIR` 下的 socket）。
-4. **连接失败则拉起 daemon**：启动同目录的 `agent-server --pipe <name>`，然后重试连接（约 100 次 × 100ms）。
-5. **三次 `initialize` 握手**：校验协议版本、读 `pid`、判断 `busy`：
-   - 协议不兼容且 daemon 不忙：杀掉旧进程并重启；
+3. **尝试连接默认 pipe**：`RemoteState::connect_blocking` 经 `ensure_daemon` 连接默认端点（Windows 是 `\\.\pipe\agent-<user>`，Unix 是 `$XDG_RUNTIME_DIR` 下的 socket）。
+4. **连接失败则拉起 daemon**：按 显式 `binary` → 环境变量 `AGENT_SERVER_BIN` → 当前可执行文件同目录 → `PATH` 的顺序解析 `agent-server`；以 `--pipe <name> --data-dir <data_root> --config-dir <config_root> --resource-dir <resource_dir>` 启动，stdin 为 null，stdout/stderr 追加到 `<data_dir>/agent-server.log`，Windows 上加 `CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP`；随后按 `CONNECT_ATTEMPTS=100` × `CONNECT_INTERVAL=100ms` 重试连接。
+5. **最多三轮 `initialize` 握手**（单次超时 `HANDSHAKE_TIMEOUT=10s`）：校验协议版本、读 `pid`、判断 `busy`：
+   - 协议不兼容且 daemon 不忙：杀掉旧进程（Windows `taskkill`）、等待 pipe 关闭后重新拉起并连接；
    - daemon 忙：提示用户先关闭占用它的窗口；
-   - 拿不到 `pid`：提示用户手动重启。
-6. **建立事件泵**：先订阅事件广播，再用 `initialize(since_seq)` 补发握手窗口内的事件；`EventCursor` 按 `seq` 去重并检测缺口；如果事件队列溢出（`Lagged`），用 `last_seq` 重新补发。
+   - 拿不到 `pid`：提示用户手动重启；
+   - 三轮后仍不兼容则报错退出。
+6. **建立事件泵**：先订阅事件广播，再用 `initialize(since_seq)` 发起握手并补发历史事件；`EventCursor.accept` 丢弃 `seq <= last_seq` 的重复帧，发现缺口只记 `warn` 并推进 `last_seq`（不自动补洞）；如果事件队列溢出（`Lagged`），用 `last_seq` 重新 `initialize` 补发。
 7. **事件转发**：收到事件帧后 `app.emit(topic, payload)`，前端用熟悉的 `listen()` 接收。
 8. **注册命令**：桌面端只注册两个 Tauri 命令：`rpc`（通用转发）和 `set_window_position`（窗口拖拽定位）。
 
 ### 关键设计
 
 - **桌面端极薄**：除窗口与转发外没有业务逻辑，避免“两套状态”不一致。
-- **自动拉起与自愈**：用户不需要手动启动 daemon；版本不兼容时自动重启。
+- **自动拉起与自愈**：用户不需要手动启动 daemon；版本不兼容时自动重启。daemon 的 stdout/stderr 追加到 `<data_dir>/agent-server.log`，便于排查启动失败。
 - **监听先于请求**：前端必须在调用 `send_message_stream` 之前注册事件监听，否则可能错过最早的流式事件。
 - **两种传输**：默认走 pipe（本地 IPC，唯一外部入口，支持多窗口/多客户端广播）；`--stdio` 仅用于测试与单进程调试，启动前探测默认端点，已有常驻 daemon 时退出码 3，避免双写 SQLite。
+
+### SDK 嵌入模式（`crates/sdk`）
+
+`agent-sdk` 在 `agent-client` 之上提供 Rust 嵌入 API，通过本地 IPC（默认 pipe）驱动 daemon，不暴露 stdio，也不直接访问数据库（`open_workspace` 仅在本地规范化工作区路径）：
+
+- `EngineOptions` 描述连接参数（`data_dir` / `config_dir` / `resource_dir`、`binary`、`endpoint`、`client_name`、`client_version`，提供 `with_paths` / `with_binary` / `with_endpoint` / `with_client_name` / `with_client_version` 链式构造）。
+- `Engine::connect` 只连接已有 daemon 并校验协议；`Engine::connect_or_spawn` 复用 `ensure_daemon`（没有就拉起）；`Engine::reconnect` 按 `last_seq` 重新握手补发，失败时按创建方式重连 pipe 或重新拉起 daemon；`Engine::from_client` 可复用已有 `Client`。
+- 编排入口：`default_model` / `list_models`、`open_workspace(path, init_git)`（查或建项目，初始化或校验 Git 仓库）、`create_session(workspace, options)`、`send_message_stream` 返回 `TurnHandle`（`next_event` / `wait` / `cancel` / `respond_approval` / `respond_clarification`）。
+- 交互响应：`cancel_session`、`respond_tool_approval(id, approved)`、`respond_clarification(id, outcome)`、`get_pending_clarifications(session_id)`；其他 RPC 可用 `request_value(method, params)` 直接转发。
+- 事件：`subscribe_session(session_id)` 返回按会话过滤的 `SessionSubscription`（`recv()`）；内部事件泵同样按 `EventCursor` 去重。
 
 ### 代码入口
 
@@ -369,7 +388,9 @@ sequenceDiagram
 - `crates/desktop/src/app/commands/`
 - `crates/desktop/frontend/src/api/tauri.ts`
 - `crates/desktop/frontend/src/api/rpc.ts`
+- `crates/client/src/daemon.rs`（`ensure_daemon` / `handshake` / `resolve_server_binary` / `EventCursor`）
 - `crates/client/`、`crates/server/src/pipe.rs`
+- `crates/sdk/src/lib.rs`（`Engine` / `EngineOptions` / `TurnHandle`）
 
 ### 边界与注意
 
@@ -497,7 +518,7 @@ sequenceDiagram
 
 - `crates/api/src/session/mod.rs`、`crates/api/src/session/lifecycle.rs`
 - `crates/api/src/project.rs`
-- `crates/features/src/workspace/git.rs`
+- `crates/features/src/workspace/git/`
 
 ## 8. 环节 4：回合引擎——发一条消息后发生什么
 
@@ -526,9 +547,10 @@ sequenceDiagram
 
 ### 取消
 
-- `session.cancel` 给会话的取消令牌置位，并等待最多 50 × 10ms 让回合自然收尾。
-- 超时仍未结束就强制把回合日志标记为 `cancelled`。
+- `session.cancel` 给会话的取消令牌置位，同时调用 `approval.cancel_session(session_id)` 唤醒该会话挂起的审批（按未批准返回，工具不执行）并调用 `clarification.cancel_turn(session_id)` 以 `ClarificationOutcome::Cancelled` 结算挂起的澄清；随后等待最多 50 × 10ms 让回合自然收尾。
+- 超时仍未结束就强制调用 `turn_logs.finish(..., "cancelled", "cancelled")` 结束回合。
 - 流式与非流式路径都会检查取消标记；取消后发出 `stream_chunk(done, phase=cancelled)`。
+- 回归测试 `cancel_session_wakes_pending_approval_and_clarification` 覆盖挂起审批/澄清被取消唤醒的路径。
 
 ### 代码入口
 
@@ -714,17 +736,20 @@ Rig v0.46 是项目统一的 AI 基础设施层，负责：
 
 ### 11.2 工具审批优先级
 
-1. **policy 拒绝名单**（`deny`）→ 直接拒绝；
-2. **放行名单**（`allow`）→ 直接执行；
-3. **确认名单**（`confirm`）或白名单之外 → 通过 `ApprovalGate` 请求用户确认（无限等待、不设超时，退出路径仅回应 / `session.cancel` / 发起连接断开 / daemon 退出）；
-4. **调用级 footprint**：写操作需确认、只读直接执行；
-5. **工具级 `destructive` 注解**：需要确认；否则放行。
+`decide` 与 `apply_workspace_trust`（`crates/llm/src/provider.rs`）按以下顺序判定：
+
+1. **Agent 权限规则 `RunPolicy`**：命中 `deny` 直接拒绝，且合并规则时 `deny` 优先、不可被覆盖；
+2. **`ToolPolicy.allow_list`**（放行名单）→ 直接执行；
+3. **`ToolPolicy.confirm_list`**（确认名单）→ 强制进入确认；
+4. **调用级 footprint**：`Touches::Writes` 需确认，`Touches::Reads` / `Touches::Independent` 直接放行；
+5. **无 footprint 时看工具 `destructive` 注解**：`destructive` 需确认，否则放行；
+6. **工作区信任降级**：判定为确认且工具不在 `confirm_list` 时，若写操作 footprint 的路径（符号链接解析后）全部位于工作区根内，则降级为直接放行。
 
 补充：
 
-- Agent 定义的权限规则用 `RunPolicy` 表达，合并时 `deny` 优先且不能被覆盖。
-- `ToolApprovalService` 发出审批请求事件，前端通过 `tool.respond_tool_approval` 回应。
-- `ask_user` 等明确白名单工具绕过审批。
+- 需要确认的调用通过 `ApprovalGate` 请求用户确认：**无限等待、不设超时**，退出路径仅回应 / `session.cancel` / 发起连接断开 / daemon 退出。
+- `ToolApprovalService` 发出 `tool_approval_request` 事件，前端通过 `tool.respond_tool_approval` 回应；没有独立的“审批结果”事件（工具结果随 `stream_chunk` 与回合日志体现）。
+- `ask_user` 通过 `bypasses_approval` 显式绕过审批。
 - 工具执行时绑定工作区根与会话 id：Shell 后台进程归属会话，记忆写入绑定当前 provider。
 
 ### 11.3 ToolLoop 的内部约定
@@ -903,8 +928,8 @@ Rig v0.46 是项目统一的 AI 基础设施层，负责：
    - `subagent_brief` 存 JSON；
    - 同样走 branch-per-session，建独立分支/worktree。
 4. 后台 spawn `session.send_message_stream(child_id, prompt, tools=true, persona=None)`。
-5. 完成后向父会话发送 `subagent_report { session_id: 父会话, child_session_id?, content: "[agent_id] 结果/失败" }`；前端刷新子会话列表和消息。
-6. 任务表最多跟踪 512 个任务；`subagent.cancel` 按会话取消；daemon 退出时 `cancel_all()` 取消全部子代理。
+5. 完成后向父会话发送 `subagent_report { session_id: 父会话, child_session_id?, content: "[agent_id] 结果/失败" }`：若父会话仍有活动回合，先等待其结束再投递（有重试上限）；报告同时作为 `tool_name="subagent_report"` 的 assistant 消息落库，前端刷新子会话列表和消息。
+6. 任务表最多跟踪 512 个任务；`subagent.cancel` 按会话取消当前任务并向父会话回报 `[agent_id] 已取消`；daemon 退出时 `cancel_all()` 取消全部子代理。
 
 ### 子代理的上下文差异
 
@@ -1172,7 +1197,11 @@ CLI 子命令 `agent toolchain ...` 直接调用这套能力，不启动窗口�
 | `active_managers` / `runtime_defaults` | 各运行时首选版本管理器与默认版本 |
 | `harness` | `per_segment_turns`（40）、`max_segments`（5）、`total_turns`（200）、`wall_time_limit_secs`（0） |
 | `memory` | 记忆 provider 配置（`file` 或 `mcp` 及其参数） |
-| `schema_version` | 当前 6；旧 `models` 字段通过兼容反序列化迁移 |
+| `schema_version` | 当前 6 |
+| `legacy_models` | 旧版 `models` 字段（serde rename 为 `models`，序列化时跳过），仅在 v2 迁移时读入并转成 `providers`，随后清空 |
+| `config_dir` | 加载时注入的配置目录（`#[serde(skip)]`，不写入 `config.json`） |
+
+迁移链（`load_from` + `migrate_config`）：旧工具名 `file_system`/`code_executor`/`calculator`/`web_search`/`run_workflow` 改写为 rig-tools 与 `shell` → v1 补 `fetch`、`now` → v2 把旧 `models` 合并为 `providers` 与 `default_model` → v3 补全 provider 的 `name` 与 `client` → v4 补 `shell_output`、`shell_kill` → v5 补 `project_overview` → v6 补 `remember`；每次迁移后尽量写回，v3 之前先备份为 `config.json.bak`。
 
 API key 解析：优先 keychain（`resolve_provider_key`），再回退配置值；日志不打印敏感值。
 
@@ -1204,6 +1233,7 @@ API key 解析：优先 keychain（`resolve_provider_key`），再回退配置�
 | 路径 | 内容 |
 |------|------|
 | `<data_dir>/agent.db` | SQLite 数据库 |
+| `<data_dir>/agent-server.log` | daemon 由桌面端拉起时的 stdout/stderr 日志 |
 | `<data_dir>/worktrees/<project_id>/<session_id>/` | 会话 worktree |
 | `<data_dir>/shell-logs/` | 后台 Shell 日志 |
 | `<config_dir>/config.json` | 应用配置 |
@@ -1220,9 +1250,11 @@ API key 解析：优先 keychain（`resolve_provider_key`），再回退配置�
 
 事件帧结构：`{ topic, seq, session_id?, turn_id?, payload }`。
 
+`crates/protocol/src/events.rs` 定义了 14 个协议事件常量：
+
 | 主题 | 来源 | 用途 |
 |------|------|------|
-| `stream_chunk` | `session/harness.rs`、`ui.rs` | 流式文本、阶段 phase、工具调用/结果状态、最终 done |
+| `stream_chunk` | `session/harness.rs`、`tools/approval.rs` 等 | 流式文本、阶段 phase（含审批时的 `waiting_confirmation` / `thinking`）、工具调用/结果状态、最终 done |
 | `execution_log` | `session/harness.rs` 等 | 轻量执行日志（级别、步骤、消息） |
 | `session_log` / `session_log_done` | `state.rs` TurnLogBook | 回合日志增量与落盘完成 |
 | `llm_trace` | `state.rs` TurnTraceBook | 每次 LLM 子调用摘要 |
@@ -1230,11 +1262,11 @@ API key 解析：优先 keychain（`resolve_provider_key`），再回退配置�
 | `subagent_report` | `subagent_runner.rs` | 子代理结果回传父会话 |
 | `task_state_updated` / `task_mode_chosen` | `task_runtime.rs` | 任务状态与模式选择 |
 | `clarification_request` | `agent_engine::clarify` | 向界面请求澄清 |
-| `tool_approval_request` / 审批相关 | `tools/approval.rs` | 工具人工确认请求与结果 |
+| `tool_approval_request` | `tools/approval.rs` | 工具人工确认请求；没有独立的“审批结果”事件，响应走 `tool.respond_tool_approval` |
 | `prompt_catalog_updated` | `state.rs` | Prompt 覆盖写入/重置/热加载 |
 | `shell_process_changed` | `tools/shell_process.rs` | 后台 Shell 进程列表变化 |
-| `branch_merged` | 生命周期/工作区 | 分支合并（概览刷新信号） |
-| `install_progress` | toolchain API | 运行时安装进度 |
+| `branch_merged` | `api/src/session/lifecycle.rs` | 会话归档合并成功（概览刷新信号） |
+| `install_progress` | `api/src/toolchain.rs`（`ui.emit` 原始主题） | 运行时安装进度；不在 `events.rs` 常量中，前端 `runtimeSlice` 监听 |
 
 ### 23.2 RPC 方法域
 
@@ -1246,7 +1278,7 @@ API key 解析：优先 keychain（`resolve_provider_key`），再回退配置�
 | 会话 | `session.create_session` / `list_sessions` / `list_children` / `send_message_stream` / `send_message` / `cancel` / `get_session` / `delete_session` / `delete_preflight` / `archive_session` / `git_status` / `update_session_title` / `update_session_model` / `update_session_config` / `update_session_task_mode` / `get_session_task_state` / `clear_session` / `get_messages` / `get_request_context` / `get_session_turn_logs` / `get_session_turn_log` / `get_session_llm_traces` / `get_session_llm_trace` |
 | 模型/Provider | `model.get_models` / `set_default_model` / `get_default_model`；`provider.list_providers` / `setup_provider` / `update_provider_config` / `remove_provider` / `get_provider_models` / `fetch_models` / `get_available_models` |
 | 记忆 | `memory.get_memory_config` / `update_memory_config` / `read_memory_file` / `write_memory_file` |
-| Persona | `persona.create` / `list` / `get` / `update` / `delete` / `resolve_persona` / `bind_persona_project` / `unbind_persona_project` |
+| Persona | `persona.create_persona` / `list_personas` / `get_persona` / `update_persona` / `delete_persona` / `resolve_persona` / `bind_persona_project` / `unbind_persona_project` |
 | Prompt | `prompt.create_system_prompt` / `list_system_prompts` / `delete_system_prompt` / `set_default_system_prompt` / `get_default_system_prompt` / `list_catalog` / `save_override` / `reset_override` / `reset_all_overrides` |
 | 设置/项目 | `settings.update_settings` / `get_settings`；`project.list_projects` / `create_project` / `delete_project` / `list_project_files` / `get_project_sessions` / `get_project_changes` / `get_project_diff` / `get_project_tree` / `search_project_files` / `read_project_file` / `get_project_file_pair`；`project.git_status` / `git_init` / `git_branches` / `git_log` / `git_commit` / `git_branch_create` / `git_branch_switch` / `git_branch_delete` / `git_pull` / `git_push` |
 | 项目环境 | `project_env.scan_project` / `add_bound_project` / `list_bound_projects` / `remove_bound_project` / `sync_project` |
@@ -1272,6 +1304,7 @@ API key 解析：优先 keychain（`resolve_provider_key`），再回退配置�
 | 新前端页面/状态 | `frontend/src/components/` + `store/*Slice.ts` + `api/*.ts`；在 `App.tsx` 的 `currentView` 分发 |
 | 新文件类型/项目分析 | `crates/features/src/workspace/`（tree/search/indexer）与 `crates/features/src/overview/` |
 | 新工作流步骤 | `crates/core/src/workflow_models.rs` + `crates/features/src/workflow/` |
+| 新嵌入式能力入口 | 在 `crates/sdk/src/lib.rs` 的 `Engine` 上封装已有 RPC（或直接用 `request_value`）；遵守 `sdk` 只依赖 `client`/`protocol`/`core` 的分层 |
 
 ### 24.2 必须保持的不变量
 
@@ -1283,9 +1316,10 @@ API key 解析：优先 keychain（`resolve_provider_key`），再回退配置�
 - **Rig 约束**：裸 `rig = \"0.46\"`、`schemars = \"1.2\"`、provider 无 feature flag；工具失败必须透传 `ToolResult.is_error`。
 - **数据库访问参数化**；API key 不硬编码、不打印敏感值；密钥优先走 keychain/配置封装。
 - **AI 不主动 `git push`**；本地 commit / merge 是上限，推送由人来做。
-- **同会话单活回合**：`TurnLogBook.reserve` 必须在第一个 `await` 之前完成占位。
+- **同会话单活回合**：`TurnLogBook.reserve` 必须在第一个 `await` 之前完成占位；`session.cancel` 必须同时唤醒挂起审批（`approval.cancel_session`）与澄清（`clarification.cancel_turn`）。
 - **事件 `seq` 单调递增**：客户端按 `EventCursor` 去重/补发；前端监听先注册再发流式请求。
-- **工具审批不可绕过**（除显式白名单如 `ask_user`）；策略合并时 `deny` 优先。
+- **工具审批不可绕过**（除显式白名单如 `ask_user`）；策略合并时 `deny` 优先；审批请求无限等待，仅回应 / 取消 / 断连 / 退出可结束等待。
+- **外部入口只走本地 IPC**：桌面端与 SDK 都只通过 pipe 与 daemon 通信，不直接访问数据库；`--stdio` 仅用于测试与单进程调试。
 
 ## 25. 质量门与已知边界
 
