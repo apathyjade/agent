@@ -6,7 +6,7 @@ use std::time::Instant;
 
 use rig::message::ToolName;
 use rig::tool::DynamicTool;
-use rmcp::model::Tool as McpTool;
+use rmcp::model::{ClientRequest, PingRequest, Tool as McpTool};
 use rmcp::service::{RoleClient, RunningService, ServiceExt};
 use rmcp::transport::TokioChildProcess;
 use serde::{Deserialize, Serialize};
@@ -24,8 +24,50 @@ use agent_engine::tools::registry::ToolRegistry;
 use agent_runtime::toolchain::RuntimeManager;
 
 const STDERR_BUFFER_LINES: usize = 1000;
+#[cfg(not(test))]
 const MIN_HEALTH_INTERVAL_MS: u64 = 5_000;
+#[cfg(test)]
+const MIN_HEALTH_INTERVAL_MS: u64 = 50;
 const GROUP_DELAY_MS: u64 = 500;
+const DEGRADE_AFTER_FAILURES: u32 = 3;
+const RECONNECT_AFTER_FAILURES: u32 = 5;
+const MAX_RECONNECT_BACKOFF_MS: u64 = 30_000;
+const MAX_PING_TIMEOUT_MS: u64 = 5_000;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HealthDecision {
+    Healthy,
+    Degraded,
+    Reconnect,
+}
+
+fn health_decision(consecutive_failures: u32, closed: bool) -> HealthDecision {
+    if closed || consecutive_failures >= RECONNECT_AFTER_FAILURES {
+        HealthDecision::Reconnect
+    } else if consecutive_failures >= DEGRADE_AFTER_FAILURES {
+        HealthDecision::Degraded
+    } else {
+        HealthDecision::Healthy
+    }
+}
+
+fn backoff_delay_ms(base_ms: u64, attempt: u32) -> u64 {
+    let exponent = attempt.saturating_sub(1).min(16);
+    base_ms
+        .saturating_mul(1u64 << exponent)
+        .min(MAX_RECONNECT_BACKOFF_MS)
+}
+
+fn ping_timeout_ms(interval_ms: u64) -> u64 {
+    interval_ms.clamp(500, MAX_PING_TIMEOUT_MS)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ReconnectOutcome {
+    Recovered,
+    Failed,
+    Shutdown,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct McpToolInfo {
@@ -94,15 +136,24 @@ impl CallStats {
     }
 }
 
-pub struct McpServerManager {
+#[derive(Clone)]
+struct McpManagerInner {
     connections: Arc<Mutex<HashMap<String, ActiveConnection>>>,
     tools: Arc<Mutex<ToolRegistry>>,
     runtime_manager: Option<Arc<RuntimeManager>>,
     connect_locks: Arc<Mutex<HashMap<String, Arc<Mutex<()>>>>>,
 }
 
-impl McpServerManager {
-    pub fn new(tools: Arc<Mutex<ToolRegistry>>) -> Self {
+struct EstablishedConnection {
+    running: RunningService<RoleClient, ()>,
+    tool_names: Vec<String>,
+    tools: Vec<McpToolInfo>,
+    started_at: Instant,
+    stats: CallStats,
+}
+
+impl McpManagerInner {
+    fn new(tools: Arc<Mutex<ToolRegistry>>) -> Self {
         Self {
             connections: Arc::new(Mutex::new(HashMap::new())),
             tools,
@@ -111,142 +162,12 @@ impl McpServerManager {
         }
     }
 
-    pub fn with_runtime_manager(mut self, rm: Arc<RuntimeManager>) -> Self {
-        self.runtime_manager = Some(rm);
-        self
-    }
-
-    pub async fn connect(&self, config: &McpServerConfig) -> Result<()> {
-        let mut guard = self.connections.lock().await;
-        self.connect_with_guard(config, &mut guard).await
-    }
-
-    pub async fn connect_if_absent(&self, config: &McpServerConfig) -> Result<()> {
-        let lock = self.connect_lock(&config.id).await;
-        let _guard = lock.lock().await;
-
-        if self.is_connected(&config.id).await {
-            return Ok(());
-        }
-
-        self.connect(config).await
-    }
-
     async fn connect_lock(&self, id: &str) -> Arc<Mutex<()>> {
         let mut locks = self.connect_locks.lock().await;
         locks
             .entry(id.to_string())
             .or_insert_with(|| Arc::new(Mutex::new(())))
             .clone()
-    }
-
-    async fn connect_with_guard(
-        &self,
-        config: &McpServerConfig,
-        guard: &mut HashMap<String, ActiveConnection>,
-    ) -> Result<()> {
-        if guard.contains_key(&config.id) {
-            self.disconnect_inner(&config.id, guard).await;
-        }
-
-        let status = Arc::new(StdMutex::new(ConnectionStatus::Starting));
-        let stderr_buffer = Arc::new(StdMutex::new(VecDeque::with_capacity(STDERR_BUFFER_LINES)));
-        let (shutdown_tx, shutdown_rx) = watch::channel(false);
-        let health_rx = shutdown_tx.subscribe();
-
-        self.validate_runtime(config, &status).await?;
-
-        let cmd = Self::build_command(config);
-
-        log::info!(
-            "Spawning MCP server '{}': {} {:?}",
-            config.name,
-            config.command,
-            config.args
-        );
-
-        let (transport, stderr_opt) = TokioChildProcess::builder(cmd)
-            .stderr(std::process::Stdio::piped())
-            .spawn()
-            .map_err(|e| {
-                AppError::Mcp(format!(
-                    "Failed to spawn MCP server '{}' (command: `{} {:?}`): {}",
-                    config.name, config.command, config.args, e
-                ))
-            })?;
-
-        Self::capture_stderr(
-            stderr_opt,
-            stderr_buffer.clone(),
-            config.name.clone(),
-            shutdown_rx,
-        );
-
-        let cmd_display = format!("{} {:?}", config.command, config.args);
-        let running = ().serve(transport).await.map_err(|e| {
-            Self::set_status(
-                &status,
-                ConnectionStatus::Error(format!("MCP handshake failed: {}", e)),
-            );
-            AppError::Mcp(format!(
-                "MCP handshake failed for '{}' (command: `{}`): {}",
-                config.name, cmd_display, e
-            ))
-        })?;
-
-        let mcp_tools: Vec<McpTool> = running.list_all_tools().await.map_err(|e| {
-            Self::set_status(
-                &status,
-                ConnectionStatus::Error(format!("Failed to list tools: {}", e)),
-            );
-            AppError::Mcp(format!(
-                "Failed to list MCP tools for '{}' (command: `{}`): {}",
-                config.name, cmd_display, e
-            ))
-        })?;
-
-        let peer = running.peer().clone();
-        let started_at = Instant::now();
-        let stats = CallStats::new();
-
-        let (tool_names, tool_details) = self
-            .register_tools(config, &mcp_tools, peer.clone(), &stats)
-            .await;
-
-        Self::set_status(&status, ConnectionStatus::Ready);
-
-        let connection = ActiveConnection {
-            name: config.name.clone(),
-            running,
-            tool_names,
-            tools: tool_details,
-            started_at,
-            stats,
-            status: status.clone(),
-            stderr_buffer: stderr_buffer.clone(),
-            shutdown: shutdown_tx,
-        };
-
-        let conn_id = config.id.clone();
-        guard.insert(conn_id.clone(), connection);
-
-        let _health_handle = Self::spawn_health_worker(
-            self.connections.clone(),
-            conn_id,
-            config.name.clone(),
-            config
-                .startup
-                .health_check_interval_ms
-                .max(MIN_HEALTH_INTERVAL_MS),
-            health_rx,
-        );
-
-        log::info!(
-            "MCP server '{}' connected with {} tools",
-            config.name,
-            mcp_tools.len()
-        );
-        Ok(())
     }
 
     async fn validate_runtime(
@@ -268,9 +189,252 @@ impl McpServerManager {
                 config.name, msg
             );
             log::error!("{}", err_msg);
-            Self::set_status(status, ConnectionStatus::Error(err_msg.clone()));
+            McpServerManager::set_status(status, ConnectionStatus::Error(err_msg.clone()));
             return Err(AppError::Mcp(err_msg));
         }
+        Ok(())
+    }
+
+    async fn register_tools(
+        &self,
+        config: &McpServerConfig,
+        mcp_tools: &[McpTool],
+        peer: rmcp::service::Peer<rmcp::service::RoleClient>,
+        stats: &CallStats,
+    ) -> (Vec<String>, Vec<McpToolInfo>) {
+        let mut tool_names: Vec<String> = Vec::new();
+        let mut tool_details: Vec<McpToolInfo> = Vec::new();
+        let mut tool_registry = self.tools.lock().await;
+
+        for mcp_tool in mcp_tools {
+            let tool_name = mcp_tool.name.to_string();
+            let input_schema: Value = serde_json::to_value(&*mcp_tool.input_schema)
+                .unwrap_or_else(|_| Value::Object(Map::new()));
+            let description = mcp_tool.description.as_deref().unwrap_or("").to_string();
+
+            let tool_config = config.tool_configs.get(&tool_name);
+            let enabled = tool_config.map(|c| c.enabled).unwrap_or(true);
+            let confirmation = tool_config
+                .map(|c| c.confirmation.clone())
+                .unwrap_or(ConfirmationMode::AutoAllow);
+
+            tool_details.push(McpToolInfo {
+                name: tool_name.clone(),
+                description: description.clone(),
+                enabled,
+                confirmation: confirmation.as_str().to_string(),
+            });
+
+            if !enabled {
+                log::info!(
+                    "MCP tool '{}' on '{}' is disabled by config, skipping registration",
+                    tool_name,
+                    config.name
+                );
+                continue;
+            }
+
+            let wrapper = Arc::new(McpToolWrapper {
+                registered_name: format!("{}__{}", config.name, tool_name),
+                inner_name: tool_name.clone(),
+                inner_description: description,
+                inner_parameters: input_schema,
+                peer: peer.clone(),
+                confirmation,
+                total_calls: stats.total_calls.clone(),
+                error_count: stats.error_count.clone(),
+                latency_samples: stats.latency_samples.clone(),
+                last_error: stats.last_error.clone(),
+            });
+
+            let registered_name = wrapper.registered_name.clone();
+            let entry = match wrapper.into_entry() {
+                Ok(entry) => entry,
+                Err(e) => {
+                    log::warn!(
+                        "Skipping MCP tool '{}' on '{}': invalid registered name ({})",
+                        tool_name,
+                        config.name,
+                        e
+                    );
+                    continue;
+                }
+            };
+
+            if tool_registry.is_registered(&registered_name) {
+                tool_registry.unregister(&registered_name);
+            }
+            tool_registry.register_mcp(&config.name, &registered_name, entry, true);
+            tool_names.push(registered_name);
+        }
+
+        (tool_names, tool_details)
+    }
+
+    async fn establish(
+        &self,
+        config: &McpServerConfig,
+        status: &Arc<StdMutex<ConnectionStatus>>,
+        stderr_buffer: &Arc<StdMutex<VecDeque<String>>>,
+        shutdown: watch::Receiver<bool>,
+    ) -> Result<EstablishedConnection> {
+        self.validate_runtime(config, status).await?;
+
+        let cmd = McpServerManager::build_command(config);
+
+        log::info!(
+            "Spawning MCP server '{}': {} {:?}",
+            config.name,
+            config.command,
+            config.args
+        );
+
+        let (transport, stderr_opt) = TokioChildProcess::builder(cmd)
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .map_err(|e| {
+                AppError::Mcp(format!(
+                    "Failed to spawn MCP server '{}' (command: `{} {:?}`): {}",
+                    config.name, config.command, config.args, e
+                ))
+            })?;
+
+        McpServerManager::capture_stderr(
+            stderr_opt,
+            stderr_buffer.clone(),
+            config.name.clone(),
+            shutdown,
+        );
+
+        let cmd_display = format!("{} {:?}", config.command, config.args);
+        let running = ().serve(transport).await.map_err(|e| {
+            McpServerManager::set_status(
+                status,
+                ConnectionStatus::Error(format!("MCP handshake failed: {}", e)),
+            );
+            AppError::Mcp(format!(
+                "MCP handshake failed for '{}' (command: `{}`): {}",
+                config.name, cmd_display, e
+            ))
+        })?;
+
+        let mcp_tools: Vec<McpTool> = running.list_all_tools().await.map_err(|e| {
+            McpServerManager::set_status(
+                status,
+                ConnectionStatus::Error(format!("Failed to list tools: {}", e)),
+            );
+            AppError::Mcp(format!(
+                "Failed to list MCP tools for '{}' (command: `{}`): {}",
+                config.name, cmd_display, e
+            ))
+        })?;
+
+        let peer = running.peer().clone();
+        let started_at = Instant::now();
+        let stats = CallStats::new();
+
+        let (tool_names, tools) = self.register_tools(config, &mcp_tools, peer, &stats).await;
+
+        McpServerManager::set_status(status, ConnectionStatus::Ready);
+
+        log::info!(
+            "MCP server '{}' connected with {} tools",
+            config.name,
+            mcp_tools.len()
+        );
+
+        Ok(EstablishedConnection {
+            running,
+            tool_names,
+            tools,
+            started_at,
+            stats,
+        })
+    }
+}
+
+pub struct McpServerManager {
+    inner: McpManagerInner,
+}
+
+impl McpServerManager {
+    pub fn new(tools: Arc<Mutex<ToolRegistry>>) -> Self {
+        Self {
+            inner: McpManagerInner::new(tools),
+        }
+    }
+
+    pub fn with_runtime_manager(mut self, rm: Arc<RuntimeManager>) -> Self {
+        self.inner.runtime_manager = Some(rm);
+        self
+    }
+
+    pub async fn connect(&self, config: &McpServerConfig) -> Result<()> {
+        let lock = self.inner.connect_lock(&config.id).await;
+        let _guard = lock.lock().await;
+        self.connect_locked(config).await
+    }
+
+    async fn connect_locked(&self, config: &McpServerConfig) -> Result<()> {
+        let mut guard = self.inner.connections.lock().await;
+        self.connect_with_guard(config, &mut guard).await
+    }
+
+    pub async fn connect_if_absent(&self, config: &McpServerConfig) -> Result<()> {
+        let lock = self.inner.connect_lock(&config.id).await;
+        let _guard = lock.lock().await;
+
+        if self.is_connected(&config.id).await {
+            return Ok(());
+        }
+
+        self.connect_locked(config).await
+    }
+
+    async fn connect_with_guard(
+        &self,
+        config: &McpServerConfig,
+        guard: &mut HashMap<String, ActiveConnection>,
+    ) -> Result<()> {
+        if guard.contains_key(&config.id) {
+            self.disconnect_inner(&config.id, guard).await;
+        }
+
+        let status = Arc::new(StdMutex::new(ConnectionStatus::Starting));
+        let stderr_buffer = Arc::new(StdMutex::new(VecDeque::with_capacity(STDERR_BUFFER_LINES)));
+        let (shutdown_tx, health_rx) = watch::channel(false);
+
+        let established = self
+            .inner
+            .establish(config, &status, &stderr_buffer, shutdown_tx.subscribe())
+            .await?;
+
+        let connection = ActiveConnection {
+            name: config.name.clone(),
+            running: established.running,
+            tool_names: established.tool_names,
+            tools: established.tools,
+            started_at: established.started_at,
+            stats: established.stats,
+            status: status.clone(),
+            stderr_buffer,
+            shutdown: shutdown_tx,
+        };
+
+        let conn_id = config.id.clone();
+        guard.insert(conn_id.clone(), connection);
+
+        let _health_handle = Self::spawn_health_worker(
+            self.inner.clone(),
+            config.clone(),
+            conn_id,
+            config
+                .startup
+                .health_check_interval_ms
+                .max(MIN_HEALTH_INTERVAL_MS),
+            health_rx,
+        );
+
         Ok(())
     }
 
@@ -352,95 +516,22 @@ impl McpServerManager {
         });
     }
 
-    async fn register_tools(
-        &self,
-        config: &McpServerConfig,
-        mcp_tools: &[McpTool],
-        peer: rmcp::service::Peer<rmcp::service::RoleClient>,
-        stats: &CallStats,
-    ) -> (Vec<String>, Vec<McpToolInfo>) {
-        let mut tool_names: Vec<String> = Vec::new();
-        let mut tool_details: Vec<McpToolInfo> = Vec::new();
-        let mut tool_registry = self.tools.lock().await;
-
-        for mcp_tool in mcp_tools {
-            let tool_name = mcp_tool.name.to_string();
-            let input_schema: Value = serde_json::to_value(&*mcp_tool.input_schema)
-                .unwrap_or_else(|_| Value::Object(Map::new()));
-            let description = mcp_tool.description.as_deref().unwrap_or("").to_string();
-
-            let tool_config = config.tool_configs.get(&tool_name);
-            let enabled = tool_config.map(|c| c.enabled).unwrap_or(true);
-            let confirmation = tool_config
-                .map(|c| c.confirmation.clone())
-                .unwrap_or(ConfirmationMode::AutoAllow);
-
-            tool_details.push(McpToolInfo {
-                name: tool_name.clone(),
-                description: description.clone(),
-                enabled,
-                confirmation: confirmation.as_str().to_string(),
-            });
-
-            if !enabled {
-                log::info!(
-                    "MCP tool '{}' on '{}' is disabled by config, skipping registration",
-                    tool_name,
-                    config.name
-                );
-                continue;
-            }
-
-            let wrapper = Arc::new(McpToolWrapper {
-                registered_name: format!("{}__{}", config.name, tool_name),
-                inner_name: tool_name.clone(),
-                inner_description: description,
-                inner_parameters: input_schema,
-                peer: peer.clone(),
-                confirmation,
-                total_calls: stats.total_calls.clone(),
-                error_count: stats.error_count.clone(),
-                latency_samples: stats.latency_samples.clone(),
-                last_error: stats.last_error.clone(),
-            });
-
-            let registered_name = wrapper.registered_name.clone();
-            let entry = match wrapper.into_entry() {
-                Ok(entry) => entry,
-                Err(e) => {
-                    log::warn!(
-                        "Skipping MCP tool '{}' on '{}': invalid registered name ({})",
-                        tool_name,
-                        config.name,
-                        e
-                    );
-                    continue;
-                }
-            };
-
-            if tool_registry.is_registered(&registered_name) {
-                tool_registry.unregister(&registered_name);
-            }
-            tool_registry.register_mcp(&config.name, &registered_name, entry, true);
-            tool_names.push(registered_name);
-        }
-
-        (tool_names, tool_details)
-    }
-
     fn spawn_health_worker(
-        connections: Arc<Mutex<HashMap<String, ActiveConnection>>>,
+        inner: McpManagerInner,
+        config: McpServerConfig,
         conn_id: String,
-        name: String,
         interval_ms: u64,
         mut shutdown: watch::Receiver<bool>,
     ) -> tokio::task::JoinHandle<()> {
         tokio::spawn(async move {
+            let name = config.name.clone();
+            let mut consecutive_failures: u32 = 0;
+
             loop {
                 tokio::select! {
                     changed = shutdown.changed() => {
                         if changed.is_err() || *shutdown.borrow() {
-                            break;
+                            return;
                         }
                         continue;
                     }
@@ -448,51 +539,268 @@ impl McpServerManager {
                 }
 
                 let snapshot = {
-                    let guard = connections.lock().await;
+                    let guard = inner.connections.lock().await;
                     guard.get(&conn_id).map(|conn| {
                         (
+                            conn.running.peer().clone(),
                             conn.running.is_closed(),
                             conn.status.clone(),
                             conn.stats.last_error.clone(),
                         )
                     })
                 };
-                let Some((closed, status, last_error)) = snapshot else {
-                    break;
+                let Some((peer, closed, status, last_error)) = snapshot else {
+                    return;
                 };
 
-                if closed {
-                    let mut guard = connections.lock().await;
-                    let Some(conn) = guard.get_mut(&conn_id) else {
-                        break;
-                    };
-                    if Self::status_snapshot(&conn.status).is_active() {
-                        let error_msg =
-                            "Connection closed unexpectedly (process may have crashed)".to_string();
-                        if let Ok(mut last) = last_error.lock() {
-                            *last = Some(error_msg.clone());
+                let (healthy, failure_reason) = if closed {
+                    (
+                        false,
+                        "Connection closed unexpectedly (process may have crashed)".to_string(),
+                    )
+                } else {
+                    let ping = tokio::select! {
+                        changed = shutdown.changed() => {
+                            if changed.is_err() || *shutdown.borrow() {
+                                return;
+                            }
+                            continue;
                         }
-                        Self::set_status(&conn.status, ConnectionStatus::Error(error_msg));
-                        log::warn!("MCP health: '{}' connection lost, marked as Error", name);
+                        result = tokio::time::timeout(
+                            Duration::from_millis(ping_timeout_ms(interval_ms)),
+                            peer.send_request(ClientRequest::PingRequest(PingRequest::default())),
+                        ) => result,
+                    };
+                    match ping {
+                        Ok(Ok(_)) => (true, String::new()),
+                        Ok(Err(e)) => (false, format!("Health ping failed: {}", e)),
+                        Err(_) => (false, "Health ping timed out".to_string()),
                     }
-                    break;
+                };
+
+                if healthy {
+                    consecutive_failures = 0;
+                    let guard = inner.connections.lock().await;
+                    if let Some(conn) = guard.get(&conn_id) {
+                        if matches!(
+                            Self::status_snapshot(&conn.status),
+                            ConnectionStatus::Degraded
+                        ) {
+                            Self::set_status(&conn.status, ConnectionStatus::Ready);
+                            log::info!("MCP health: '{}' restored to Ready", name);
+                        }
+                    }
+                    continue;
                 }
 
-                if matches!(Self::status_snapshot(&status), ConnectionStatus::Degraded) {
-                    let mut guard = connections.lock().await;
-                    let Some(conn) = guard.get_mut(&conn_id) else {
-                        break;
-                    };
-                    if matches!(
-                        Self::status_snapshot(&conn.status),
-                        ConnectionStatus::Degraded
-                    ) {
-                        Self::set_status(&conn.status, ConnectionStatus::Ready);
-                        log::info!("MCP health: '{}' restored to Ready", name);
+                consecutive_failures = consecutive_failures.saturating_add(1);
+                log::warn!(
+                    "MCP health: '{}' ping failed ({}/{}): {}",
+                    name,
+                    consecutive_failures,
+                    RECONNECT_AFTER_FAILURES,
+                    failure_reason
+                );
+                if let Ok(mut last) = last_error.lock() {
+                    *last = Some(failure_reason.clone());
+                }
+
+                match health_decision(consecutive_failures, closed) {
+                    HealthDecision::Healthy => {}
+                    HealthDecision::Degraded => {
+                        let guard = inner.connections.lock().await;
+                        if let Some(conn) = guard.get(&conn_id) {
+                            if matches!(
+                                Self::status_snapshot(&conn.status),
+                                ConnectionStatus::Ready | ConnectionStatus::Degraded
+                            ) {
+                                Self::set_status(&conn.status, ConnectionStatus::Degraded);
+                                log::warn!(
+                                    "MCP health: '{}' degraded after {} consecutive failures: {}",
+                                    name,
+                                    consecutive_failures,
+                                    failure_reason
+                                );
+                            }
+                        }
+                    }
+                    HealthDecision::Reconnect => {
+                        log::warn!(
+                            "MCP health: '{}' unhealthy ({}), attempting reconnect",
+                            name,
+                            failure_reason
+                        );
+                        match Self::reconnect_connection(
+                            &inner,
+                            &config,
+                            &conn_id,
+                            &status,
+                            &mut shutdown,
+                        )
+                        .await
+                        {
+                            ReconnectOutcome::Recovered => {
+                                consecutive_failures = 0;
+                                log::info!("MCP health: '{}' reconnected", name);
+                            }
+                            ReconnectOutcome::Failed => {
+                                log::error!("MCP health: '{}' reconnect attempts exhausted", name);
+                                return;
+                            }
+                            ReconnectOutcome::Shutdown => return,
+                        }
                     }
                 }
             }
         })
+    }
+
+    async fn wait_or_shutdown(shutdown: &mut watch::Receiver<bool>, delay_ms: u64) -> bool {
+        if *shutdown.borrow() {
+            return false;
+        }
+        if delay_ms == 0 {
+            return true;
+        }
+        tokio::select! {
+            changed = shutdown.changed() => changed.is_ok() && !*shutdown.borrow(),
+            _ = sleep(Duration::from_millis(delay_ms)) => !*shutdown.borrow(),
+        }
+    }
+
+    async fn reconnect_connection(
+        inner: &McpManagerInner,
+        config: &McpServerConfig,
+        conn_id: &str,
+        expected_status: &Arc<StdMutex<ConnectionStatus>>,
+        shutdown: &mut watch::Receiver<bool>,
+    ) -> ReconnectOutcome {
+        let max_attempts = config.startup.max_retries.saturating_add(1);
+        let base_delay = config.startup.retry_delay_ms;
+
+        for attempt in 1..=max_attempts {
+            let delay = backoff_delay_ms(base_delay, attempt);
+            if !Self::wait_or_shutdown(shutdown, delay).await {
+                return ReconnectOutcome::Shutdown;
+            }
+
+            let lock = inner.connect_lock(conn_id).await;
+            let _connect_guard = lock.lock().await;
+
+            let (stderr_buffer, shutdown_tx) = {
+                let guard = inner.connections.lock().await;
+                match guard.get(conn_id) {
+                    Some(conn) if Arc::ptr_eq(&conn.status, expected_status) => {
+                        (conn.stderr_buffer.clone(), conn.shutdown.clone())
+                    }
+                    _ => return ReconnectOutcome::Shutdown,
+                }
+            };
+            if *shutdown.borrow() {
+                return ReconnectOutcome::Shutdown;
+            }
+
+            Self::set_status(expected_status, ConnectionStatus::Starting);
+
+            let established = inner
+                .establish(
+                    config,
+                    expected_status,
+                    &stderr_buffer,
+                    shutdown_tx.subscribe(),
+                )
+                .await;
+
+            match established {
+                Ok(est) => {
+                    let EstablishedConnection {
+                        running,
+                        tool_names: new_tool_names,
+                        tools: new_tools,
+                        started_at,
+                        stats,
+                    } = est;
+                    let committed = {
+                        let mut guard = inner.connections.lock().await;
+                        match guard.get_mut(conn_id) {
+                            Some(conn) if Arc::ptr_eq(&conn.status, expected_status) => {
+                                let stale: Vec<String> = conn
+                                    .tool_names
+                                    .iter()
+                                    .filter(|name| !new_tool_names.contains(name))
+                                    .cloned()
+                                    .collect();
+                                if !stale.is_empty() {
+                                    let mut tool_registry = inner.tools.lock().await;
+                                    for name in &stale {
+                                        if tool_registry.is_registered(name) {
+                                            tool_registry.unregister(name);
+                                        }
+                                    }
+                                }
+                                let old_running = std::mem::replace(&mut conn.running, running);
+                                conn.tool_names = new_tool_names;
+                                conn.tools = new_tools;
+                                conn.started_at = started_at;
+                                conn.stats = stats;
+                                Self::set_status(&conn.status, ConnectionStatus::Ready);
+                                Ok(old_running)
+                            }
+                            _ => Err((running, new_tool_names)),
+                        }
+                    };
+
+                    match committed {
+                        Ok(mut old_running) => {
+                            if let Err(e) = old_running.close().await {
+                                log::warn!(
+                                    "Error closing stale MCP connection '{}': {}",
+                                    conn_id,
+                                    e
+                                );
+                            }
+                            return ReconnectOutcome::Recovered;
+                        }
+                        Err((mut running, stale_names)) => {
+                            {
+                                let mut tool_registry = inner.tools.lock().await;
+                                for name in &stale_names {
+                                    if tool_registry.is_registered(name) {
+                                        tool_registry.unregister(name);
+                                    }
+                                }
+                            }
+                            let _ = running.close().await;
+                            return ReconnectOutcome::Shutdown;
+                        }
+                    }
+                }
+                Err(e) => {
+                    let last_error = e.to_string();
+                    log::warn!(
+                        "MCP reconnect '{}' attempt {}/{} failed: {}",
+                        config.name,
+                        attempt,
+                        max_attempts,
+                        e
+                    );
+                    let guard = inner.connections.lock().await;
+                    if let Some(conn) = guard.get(conn_id) {
+                        if Arc::ptr_eq(&conn.status, expected_status) {
+                            if let Ok(mut last) = conn.stats.last_error.lock() {
+                                *last = Some(last_error.clone());
+                            }
+                            Self::set_status(
+                                &conn.status,
+                                ConnectionStatus::Error(last_error.clone()),
+                            );
+                        }
+                    }
+                }
+            }
+        }
+
+        ReconnectOutcome::Failed
     }
 
     fn set_status(status: &Arc<StdMutex<ConnectionStatus>>, next: ConnectionStatus) {
@@ -506,7 +814,7 @@ impl McpServerManager {
     }
 
     pub async fn disconnect(&self, id: &str) -> Result<()> {
-        let mut guard = self.connections.lock().await;
+        let mut guard = self.inner.connections.lock().await;
         self.disconnect_inner(id, &mut guard).await;
         Ok(())
     }
@@ -517,7 +825,7 @@ impl McpServerManager {
             Self::set_status(&conn.status, ConnectionStatus::Stopping);
 
             {
-                let mut tool_registry = self.tools.lock().await;
+                let mut tool_registry = self.inner.tools.lock().await;
                 for tool_name in &conn.tool_names {
                     if tool_registry.is_registered(tool_name) {
                         tool_registry.unregister(tool_name);
@@ -538,7 +846,7 @@ impl McpServerManager {
     }
 
     pub async fn list_connections(&self) -> Vec<ConnectionInfo> {
-        let guard = self.connections.lock().await;
+        let guard = self.inner.connections.lock().await;
         guard
             .iter()
             .map(|(id, conn)| {
@@ -560,7 +868,7 @@ impl McpServerManager {
     }
 
     pub async fn get_connection_tools(&self, id: &str) -> Vec<McpToolInfo> {
-        let guard = self.connections.lock().await;
+        let guard = self.inner.connections.lock().await;
         guard
             .get(id)
             .map(|conn| conn.tools.clone())
@@ -568,12 +876,12 @@ impl McpServerManager {
     }
 
     pub async fn get_connection_stats(&self, id: &str) -> Option<ConnectionStats> {
-        let guard = self.connections.lock().await;
+        let guard = self.inner.connections.lock().await;
         guard.get(id).map(Self::compute_stats)
     }
 
     pub async fn get_connection_logs(&self, id: &str) -> Vec<String> {
-        let guard = self.connections.lock().await;
+        let guard = self.inner.connections.lock().await;
         guard
             .get(id)
             .map(|conn| {
@@ -584,14 +892,14 @@ impl McpServerManager {
     }
 
     pub async fn is_connected(&self, id: &str) -> bool {
-        let guard = self.connections.lock().await;
+        let guard = self.inner.connections.lock().await;
         guard
             .get(id)
             .is_some_and(|conn| Self::status_snapshot(&conn.status).is_active())
     }
 
     pub async fn get_connection_status(&self, id: &str) -> Option<(String, Option<String>)> {
-        let guard = self.connections.lock().await;
+        let guard = self.inner.connections.lock().await;
         guard.get(id).map(|conn| {
             let status = Self::status_snapshot(&conn.status);
             (
@@ -636,7 +944,7 @@ impl McpServerManager {
 
     pub async fn shutdown_all(&self) {
         let ids: Vec<String> = {
-            let guard = self.connections.lock().await;
+            let guard = self.inner.connections.lock().await;
             guard.keys().cloned().collect()
         };
         for id in &ids {
@@ -749,16 +1057,21 @@ mod cancellation_tests {
 
     #[tokio::test]
     async fn health_worker_exits_on_shutdown_signal() {
-        let connections: Arc<Mutex<HashMap<String, ActiveConnection>>> =
-            Arc::new(Mutex::new(HashMap::new()));
+        let inner = McpManagerInner::new(Arc::new(Mutex::new(ToolRegistry::new())));
+        let config = McpServerConfig {
+            id: "missing".to_string(),
+            name: "test".to_string(),
+            command: "node".to_string(),
+            args: Vec::new(),
+            env: None,
+            startup: Default::default(),
+            auto_connect: false,
+            tool_configs: HashMap::new(),
+            runtime: String::new(),
+        };
         let (tx, rx) = watch::channel(false);
-        let handle = McpServerManager::spawn_health_worker(
-            connections,
-            "missing".to_string(),
-            "test".to_string(),
-            5,
-            rx,
-        );
+        let handle =
+            McpServerManager::spawn_health_worker(inner, config, "missing".to_string(), 5, rx);
         let _ = tx.send(true);
         tokio::time::timeout(Duration::from_secs(1), handle)
             .await
@@ -887,6 +1200,7 @@ impl McpToolWrapper {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::mcp::config::StartupPolicy;
     use rmcp::model::{CallToolResult, Content};
 
     fn result(content: Vec<Content>, structured: Option<Value>, is_error: bool) -> CallToolResult {
@@ -904,9 +1218,9 @@ mod tests {
     async fn connect_lock_is_shared_per_server() {
         let manager = McpServerManager::new(Arc::new(Mutex::new(ToolRegistry::new())));
 
-        let first = manager.connect_lock("alpha").await;
-        let second = manager.connect_lock("alpha").await;
-        let other = manager.connect_lock("beta").await;
+        let first = manager.inner.connect_lock("alpha").await;
+        let second = manager.inner.connect_lock("alpha").await;
+        let other = manager.inner.connect_lock("beta").await;
 
         assert!(Arc::ptr_eq(&first, &second), "同一服务器应共享串行锁");
         assert!(!Arc::ptr_eq(&first, &other), "不同服务器应使用不同锁");
@@ -948,5 +1262,102 @@ mod tests {
             "错误文本应回灌给模型: {:?}",
             error
         );
+    }
+
+    #[test]
+    fn health_decision_degrades_then_reconnects() {
+        assert_eq!(health_decision(0, false), HealthDecision::Healthy);
+        assert_eq!(health_decision(2, false), HealthDecision::Healthy);
+        assert_eq!(health_decision(3, false), HealthDecision::Degraded);
+        assert_eq!(health_decision(4, false), HealthDecision::Degraded);
+        assert_eq!(health_decision(5, false), HealthDecision::Reconnect);
+        assert_eq!(health_decision(0, true), HealthDecision::Reconnect);
+    }
+
+    #[test]
+    fn backoff_delay_grows_exponentially_and_caps() {
+        assert_eq!(backoff_delay_ms(2_000, 1), 2_000);
+        assert_eq!(backoff_delay_ms(2_000, 2), 4_000);
+        assert_eq!(backoff_delay_ms(2_000, 3), 8_000);
+        assert_eq!(backoff_delay_ms(2_000, 10), MAX_RECONNECT_BACKOFF_MS);
+        assert_eq!(backoff_delay_ms(0, 5), 0);
+    }
+
+    #[tokio::test]
+    async fn health_worker_reconnects_after_ping_failures() {
+        let script = r#"
+const fs = require('fs');
+const readline = require('readline');
+const stateFile = process.env.FAKE_MCP_STATE;
+const start = Number(fs.existsSync(stateFile) ? fs.readFileSync(stateFile, 'utf8') : '0') + 1;
+fs.writeFileSync(stateFile, String(start));
+const unhealthy = start === 1;
+const rl = readline.createInterface({ input: process.stdin });
+const send = (obj) => process.stdout.write(JSON.stringify(obj) + '\n');
+rl.on('line', (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  if (msg.method === 'initialize') {
+    const version = msg.params && msg.params.protocolVersion ? msg.params.protocolVersion : '2025-03-26';
+    send({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: version, capabilities: { tools: {} }, serverInfo: { name: 'fake', version: '0.1.0' } } });
+  } else if (msg.method === 'tools/list') {
+    send({ jsonrpc: '2.0', id: msg.id, result: { tools: [] } });
+  } else if (msg.method === 'ping') {
+    if (unhealthy) {
+      send({ jsonrpc: '2.0', id: msg.id, error: { code: -32000, message: 'unhealthy' } });
+    } else {
+      send({ jsonrpc: '2.0', id: msg.id, result: {} });
+    }
+  } else if (msg.id !== undefined) {
+    send({ jsonrpc: '2.0', id: msg.id, error: { code: -32601, message: 'method not found' } });
+  }
+});
+"#;
+        let dir = tempfile::tempdir().expect("tempdir");
+        let state_path = dir.path().join("starts.txt");
+        let config = McpServerConfig {
+            id: "flaky".to_string(),
+            name: "flaky".to_string(),
+            command: "node".to_string(),
+            args: vec!["-e".to_string(), script.to_string()],
+            env: Some(vec![(
+                "FAKE_MCP_STATE".to_string(),
+                state_path.to_string_lossy().to_string(),
+            )]),
+            startup: StartupPolicy {
+                max_retries: 3,
+                retry_delay_ms: 50,
+                health_check_interval_ms: 100,
+                ..StartupPolicy::default()
+            },
+            auto_connect: false,
+            tool_configs: HashMap::new(),
+            runtime: String::new(),
+        };
+        let manager = Arc::new(McpServerManager::new(Arc::new(Mutex::new(
+            ToolRegistry::new(),
+        ))));
+        manager.connect(&config).await.expect("initial connect");
+
+        let mut reconnected = false;
+        for _ in 0..100 {
+            sleep(Duration::from_millis(50)).await;
+            let starts = std::fs::read_to_string(&state_path)
+                .ok()
+                .and_then(|value| value.trim().parse::<u32>().ok())
+                .unwrap_or(0);
+            if starts >= 2 && manager.is_connected(&config.id).await {
+                reconnected = true;
+                break;
+            }
+        }
+
+        assert!(
+            reconnected,
+            "ping failures should trigger reconnect and recovery"
+        );
+        let status = manager.get_connection_status(&config.id).await;
+        assert_eq!(status.map(|(value, _)| value), Some("ready".to_string()));
+        manager.shutdown_all().await;
     }
 }
