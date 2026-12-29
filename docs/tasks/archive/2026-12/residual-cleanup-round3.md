@@ -1,8 +1,10 @@
 ---
 type: task
-status: 进行中
+status: 已归档
 req: "[[prd/architecture-optimization]]"
 change: residual-cleanup-round3
+verified: 6d7bce3
+completed: 2026-12-29
 ---
 # 清理第三轮确认的无用前端组件、脚本与依赖卫生
 
