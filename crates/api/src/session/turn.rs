@@ -3,6 +3,8 @@ use super::*;
 pub async fn cancel_session(state: &AppState, session_id: &str) -> Result<()> {
     if let Some(active) = state.turn_logs.turn_for_session(session_id) {
         state.turn_logs.cancel_session(session_id);
+        state.approval.cancel_session(session_id);
+        state.clarification.cancel_turn(session_id);
         for _ in 0..50 {
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
             if state.turn_logs.turn_for_session(session_id).as_deref() != Some(active.as_str()) {
@@ -25,6 +27,8 @@ pub async fn cancel_session(state: &AppState, session_id: &str) -> Result<()> {
         return Ok(());
     }
     state.turn_logs.cancel_session(session_id);
+    state.approval.cancel_session(session_id);
+    state.clarification.cancel_turn(session_id);
     Ok(())
 }
 
@@ -257,4 +261,86 @@ pub(crate) async fn run_stream_turn(
     );
 
     Ok((full_content, path))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use agent_core::clarify::ClarificationQuestion;
+    use agent_core::events::RecordingSink;
+    use agent_engine::clarify::ClarificationPrompt;
+    use agent_engine::tools::approval::SessionApprovalGate;
+    use agent_llm::provider::ApprovalGate;
+    use serde_json::Value;
+
+    use super::*;
+    use crate::state::{AppState, Paths};
+
+    #[tokio::test]
+    async fn cancel_session_wakes_pending_approval_and_clarification() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let sink = Arc::new(RecordingSink::default());
+        let paths = Paths {
+            data_dir: dir.path().join("data"),
+            config_dir: dir.path().join("config"),
+            resource_dir: dir.path().join("resource"),
+        };
+        let state = AppState::new(sink.clone(), paths).expect("AppState should build");
+        let gate = Arc::new(SessionApprovalGate::new(
+            state.approval.clone(),
+            "sess-wake",
+        ));
+
+        let approval_task = tokio::spawn({
+            let gate = gate.clone();
+            async move {
+                gate.request("call-wake", "write", &Value::Null, "需要确认")
+                    .await
+            }
+        });
+        let clarification_task = tokio::spawn({
+            let clarification = state.clarification.clone();
+            async move {
+                clarification
+                    .ask(ClarificationPrompt {
+                        session_id: Some("sess-wake".to_string()),
+                        title: None,
+                        questions: vec![ClarificationQuestion {
+                            id: "q1".to_string(),
+                            header: None,
+                            prompt: "继续吗？".to_string(),
+                            options: Vec::new(),
+                            multi: false,
+                            allow_freeform: true,
+                        }],
+                    })
+                    .await
+            }
+        });
+        let mut ready = false;
+        for _ in 0..100 {
+            let events = sink.events();
+            let has_approval = events.iter().any(|event| event.0 == "tool_approval_request");
+            let has_clarification = events.iter().any(|event| event.0 == "clarification_request");
+            if has_approval && has_clarification {
+                ready = true;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert!(ready, "审批与澄清请求都应当已挂起");
+
+        cancel_session(&state, "sess-wake")
+            .await
+            .expect("取消会话应当成功");
+        assert!(!approval_task.await.expect("审批任务必须结束"));
+        assert_eq!(
+            clarification_task.await.expect("澄清任务必须结束"),
+            agent_core::clarify::ClarificationOutcome::Cancelled
+        );
+        assert!(state.clarification.pending_for("sess-wake").is_empty());
+        assert!(!state.approval.respond("call-wake", true));
+    }
 }

@@ -1,6 +1,5 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use async_trait::async_trait;
 use serde::Serialize;
@@ -10,8 +9,6 @@ use tokio::sync::oneshot;
 use agent_core::events::{emit_serde, EventSink};
 use agent_core::ipc::StreamChunk;
 use agent_llm::provider::{ApprovalGate, ToolPolicy};
-
-pub const APPROVAL_TIMEOUT_SECS: u64 = 120;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct ToolApprovalRequest {
@@ -23,10 +20,29 @@ pub struct ToolApprovalRequest {
     pub session_id: Option<String>,
 }
 
+struct PendingApproval {
+    sender: oneshot::Sender<bool>,
+    session_id: Option<String>,
+}
+
+struct PendingGuard<'a> {
+    pending: &'a Mutex<HashMap<String, PendingApproval>>,
+    id: String,
+}
+
+impl Drop for PendingGuard<'_> {
+    fn drop(&mut self) {
+        self.pending
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(&self.id);
+    }
+}
+
 pub struct ToolApprovalService {
     events: Arc<dyn EventSink>,
     policy: ToolPolicy,
-    pending: Mutex<HashMap<String, oneshot::Sender<bool>>>,
+    pending: Mutex<HashMap<String, PendingApproval>>,
 }
 
 impl ToolApprovalService {
@@ -39,15 +55,37 @@ impl ToolApprovalService {
     }
 
     pub fn respond(&self, id: &str, approved: bool) -> bool {
-        let sender = self
+        let entry = self
             .pending
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .remove(id);
-        match sender {
-            Some(sender) => sender.send(approved).is_ok(),
+        match entry {
+            Some(entry) => entry.sender.send(approved).is_ok(),
             None => false,
         }
+    }
+
+    pub fn cancel_session(&self, session_id: &str) -> usize {
+        let entries: Vec<PendingApproval> = {
+            let mut pending = self
+                .pending
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let ids: Vec<String> = pending
+                .iter()
+                .filter(|(_, entry)| entry.session_id.as_deref() == Some(session_id))
+                .map(|(id, _)| id.clone())
+                .collect();
+            ids.into_iter()
+                .filter_map(|id| pending.remove(&id))
+                .collect()
+        };
+        let count = entries.len();
+        for entry in entries {
+            let _ = entry.sender.send(false);
+        }
+        count
     }
 }
 
@@ -84,8 +122,18 @@ impl ToolApprovalService {
                 .pending
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
-            pending.insert(call_id.to_string(), tx);
+            pending.insert(
+                call_id.to_string(),
+                PendingApproval {
+                    sender: tx,
+                    session_id: session_id.map(str::to_string),
+                },
+            );
         }
+        let _guard = PendingGuard {
+            pending: &self.pending,
+            id: call_id.to_string(),
+        };
 
         emit_serde(
             self.events.as_ref(),
@@ -102,29 +150,8 @@ impl ToolApprovalService {
         );
         emit_phase(self.events.as_ref(), "waiting_confirmation");
 
-        let approved = if tool_name == "shell" {
-            rx.await.unwrap_or_default()
-        } else {
-            match tokio::time::timeout(Duration::from_secs(APPROVAL_TIMEOUT_SECS), rx).await {
-                Ok(Ok(approved)) => approved,
-                Ok(Err(_)) => false,
-                Err(_) => {
-                    log::warn!(
-                        "tool approval for '{}' timed out after {}s",
-                        call_id,
-                        APPROVAL_TIMEOUT_SECS
-                    );
-                    false
-                }
-            }
-        };
+        let approved = rx.await.unwrap_or_default();
         emit_phase(self.events.as_ref(), "thinking");
-
-        self.pending
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .remove(call_id);
-
         approved
     }
 }
@@ -187,6 +214,8 @@ fn emit_phase(events: &dyn EventSink, phase: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
+
     use agent_core::events::RecordingSink;
 
     fn approval_payload(sink: &RecordingSink) -> Value {
@@ -255,5 +284,89 @@ mod tests {
         );
         assert!(service.respond("call-2", false));
         assert!(!pending.await.expect("审批任务必须正常结束"));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn approval_waits_beyond_the_old_timeout_without_deciding() {
+        let sink = Arc::new(RecordingSink::default());
+        let service = Arc::new(ToolApprovalService::new(
+            sink.clone(),
+            ToolPolicy::default(),
+        ));
+        let gate = Arc::new(SessionApprovalGate::new(service.clone(), "sess-wait"));
+
+        let pending = tokio::spawn(async move {
+            gate.request("call-wait", "write", &Value::Null, "需要确认")
+                .await
+        });
+        tokio::task::yield_now().await;
+        tokio::time::advance(Duration::from_secs(600)).await;
+        tokio::task::yield_now().await;
+        assert!(
+            !pending.is_finished(),
+            "审批等待不应当因为时间流逝自动结束"
+        );
+        assert!(service.cancel_session("sess-wait") == 1);
+        assert!(!pending.await.expect("审批任务必须正常结束"));
+    }
+
+    #[tokio::test]
+    async fn cancel_session_denies_only_matching_pending_requests() {
+        let sink = Arc::new(RecordingSink::default());
+        let service = Arc::new(ToolApprovalService::new(
+            sink.clone(),
+            ToolPolicy::default(),
+        ));
+        let first = Arc::new(SessionApprovalGate::new(service.clone(), "sess-a"));
+        let second = Arc::new(SessionApprovalGate::new(service.clone(), "sess-b"));
+
+        let first_task = tokio::spawn({
+            let gate = first.clone();
+            async move { gate.request("call-a", "write", &Value::Null, "a").await }
+        });
+        let second_task = tokio::spawn({
+            let gate = second.clone();
+            async move { gate.request("call-b", "write", &Value::Null, "b").await }
+        });
+        while sink
+            .events()
+            .iter()
+            .filter(|event| event.0 == "tool_approval_request")
+            .count()
+            < 2
+        {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert_eq!(service.cancel_session("sess-a"), 1);
+        assert!(!first_task.await.expect("审批任务必须正常结束"));
+        assert!(!second_task.is_finished());
+        assert!(service.respond("call-b", true));
+        assert!(second_task.await.expect("审批任务必须正常结束"));
+    }
+
+    #[tokio::test]
+    async fn dropping_waiter_removes_pending_entry() {
+        let sink = Arc::new(RecordingSink::default());
+        let service = Arc::new(ToolApprovalService::new(
+            sink.clone(),
+            ToolPolicy::default(),
+        ));
+        let gate = Arc::new(SessionApprovalGate::new(service.clone(), "sess-drop"));
+
+        let task = tokio::spawn({
+            let gate = gate.clone();
+            async move { gate.request("call-drop", "write", &Value::Null, "d").await }
+        });
+        while !sink
+            .events()
+            .iter()
+            .any(|event| event.0 == "tool_approval_request")
+        {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        task.abort();
+        let _ = task.await;
+        assert!(!service.respond("call-drop", true));
+        assert_eq!(service.cancel_session("sess-drop"), 0);
     }
 }

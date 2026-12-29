@@ -159,7 +159,7 @@ Provider 规格由 `crates/llm/src/catalog.rs` 的 `PROVIDER_SPECS` 数据驱动
 - 内置启用状态来自 `AppConfig.enabled_tools`（`list_tools` 返回注册表状态）；`reset_tools` 只重置内置工具，不动 MCP。
 - 其余工具注册在 `ToolRegistry::new()`，均有 `ToolInfo`（含 category、read_only/destructive/open_world 注解、source、default_enabled）；`crates/core/src/tool_names.rs` 集中名称常量。
 - MCP 工具以 `server__tool` 注册，启用状态由各自服务器配置决定。
-- **审批优先级**：policy 拒绝名单 → 放行名单 → 确认名单 → 调用级 footprint（写需确认、只读直执行）→ 工具级 `destructive` 注解 → 放行；等待超 120 秒按拒绝；Agent 定义可声明权限规则，合并时 `deny` 优先。
+- **审批优先级**：policy 拒绝名单 → 放行名单 → 确认名单 → 调用级 footprint（写需确认、只读直执行）→ 工具级 `destructive` 注解 → 放行；所有工具审批与澄清一律无限等待、不设超时，退出路径仅回应 / `session.cancel` 唤醒 / 发起连接断开 / daemon 退出；等待只占用当前会话；Agent 定义可声明权限规则，合并时 `deny` 优先。
 - **技能不在表中**：技能是 SKILL.md 指令包，由外部 `skills` CLI 装到各代理目录，**不**注册为本应用工具；技能管理页只调 `skills.*` RPC。
 - **测试**：各 crate 的 `tests/` 目录（`api`、`server`、`protocol`、`client`、`features`、`core`、`desktop`）与模块内单元测试，由 `cargo make rust-test` 统一跑整个 workspace。
 
