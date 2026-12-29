@@ -1384,73 +1384,6 @@
 
 >  Footer
 
-## `crates/desktop/frontend/src/components/management/VersionTimeline.tsx`
-
-### 原 L10 · 行注释
-关联代码：`function parseVersion(v: string): number[] {`
-
-> ── Version comparison helpers ──
-
-### 原 L30 · 行注释
-关联代码：`function getVersionLifecycle(v: RuntimeVersion, allSorted: RuntimeVersion[]): VersionLifecycle {`
-
-> ── Lifecycle heuristics ──
-
-### 原 L33 · 行注释
-关联代码：`if (allSorted.length > 0 && allSorted[0].version === v.version) return 'latest';`
-
-> Newest version is "latest"
-
-### 原 L35 · 行注释
-关联代码：`if (v.lts) return 'lts';`
-
-> Has LTS codename → LTS
-
-### 原 L37 · 行注释
-关联代码：`if (v.is_stable && allSorted.length > 0) {`
-
-> Stable but not LTS → determine by age
-
-### 原 L48 · 行注释
-关联代码：`const DOT_COLORS: Record<VersionLifecycle, string> = {`
-
-> ── Dot color per lifecycle ──
-
-### 原 L58 · 行注释
-关联代码：`export function VersionTimeline({`
-
-> ── Component ──
-
-### 原 L65 · 行注释
-关联代码：`const sorted = [...versions].sort((a, b) => compareVersions(b.version, a.version));`
-
-> Sort newest → oldest
-
-### 原 L78 · 块注释
-关联代码：`{`
-
->  Vertical timeline line
-
-### 原 L98 · 块注释
-关联代码：`{`
-
->  Timeline dot
-
-### 原 L105 · 块注释
-关联代码：`{`
-
->  Version info
-
-### 原 L120 · 块注释
-关联代码：`{`
-
->  Date
-
-### 原 L129 · 块注释
-关联代码：`{`
-
->  Current marker
-
 ## `crates/desktop/frontend/src/components/management/WorkflowManagerPage.tsx`
 
 ### 原 L142 · 块注释
@@ -1705,58 +1638,6 @@
 
 > 非 JSON 内容按原文呈现。
 
-## `crates/desktop/frontend/src/components/session/SessionConfigPanel.tsx`
-
-### 原 L43 · 行注释
-关联代码：`}, []);`
-
-> eslint-disable-line react-hooks/exhaustive-deps
-
-### 原 L68 · 块注释
-关联代码：`{`
-
->  Model selection
-
-### 原 L89 · 块注释
-关联代码：`{`
-
->  Persona selection
-
-### 原 L111 · 块注释
-关联代码：`{`
-
->  Tools section — collapsible
-
-### 原 L166 · 块注释
-关联代码：`{`
-
->  Skills hint
-
-### 原 L176 · 块注释
-关联代码：`{`
-
->  Workspace section
-
-### 原 L224 · 块注释
-关联代码：`{`
-
->  MCP section — collapsible
-
-### 原 L276 · 块注释
-关联代码：`{`
-
->  Action buttons
-
-### 原 L305 · 块注释
-关联代码：`function ToolRiskBadges({ tool }: { tool: ToolInfo }) {`
-
->  工具风险徽标：只读 / 可写 / 外部。
-
-### 原 L338 · 块注释
-关联代码：`function ToolParameters({ tool }: { tool: ToolInfo }) {`
-
->  参数表：名称 / 类型 / 是否必填。
-
 ## `crates/desktop/frontend/src/components/session/SessionShellProcessBar.tsx`
 
 ### 原 L7 · 块注释
@@ -1969,13 +1850,6 @@
 
 >  单轮活动聚合区：折叠展示摘要，展开按顺序渲染消息、工具组、子代理与摘要。
 
-## `crates/desktop/frontend/src/components/settings/__tests__/SettingsModal.test.tsx`
-
-### 原 L63 · 行注释
-关联代码：`vi.mocked(api.listProviders).mockResolvedValue([provider('deepseek', 'DeepSeek')]);`
-
-> 关闭期间后端数据发生变化
-
 ## `crates/desktop/frontend/src/components/settings/PromptCatalogSection.tsx`
 
 ### 原 L7 · 块注释
@@ -2078,14 +1952,6 @@
 关联代码：`{`
 
 >  Sidebar tabs — vertical with categories
-
-## `crates/desktop/frontend/src/components/settings/SettingsModal.tsx`
-
-### 原 L9 · 块注释
-关联代码：`export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {`
-
-> 设置弹窗：外壳只负责遮罩/标题栏，内容与设置页共享 SettingsContent。
-> 每次打开（isOpen 变为 true）都会重新挂载并触发数据刷新。
 
 ## `crates/desktop/frontend/src/components/settings/SettingsPage.tsx`
 

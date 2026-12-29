@@ -17,5 +17,7 @@ tokio = { version = "1", features = ["full"] }
 rig = "0.46"
 schemars = "1.2"
 log = "0.4"
-uuid = { version = "1", features = ["v4", "serde"] }
+
+[dev-dependencies]
+uuid = { version = "1", features = ["v4"] }
 

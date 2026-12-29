@@ -465,22 +465,3 @@
 关联代码：`log('Creating branch '${branch}' from master...', 'cyan');`
 
 > ── Create from master ─────────────────────────────────────
-
-## `scripts/test-lib.mjs`
-
-### 原 L1 · 行注释
-关联代码：`import { spawnSync } from 'node:child_process';`
-
-> 在 Windows 上运行 Rust 单元测试。
-> 用法：node scripts/test-lib.mjs [测试过滤器...]
-> `cargo test --lib` 构建出的 `agent_lib-<hash>.exe` 不在 Cargo 的
-> `rustc-link-arg-tests` 覆盖范围内，但仍通过 Tauri/rfd 引入 comctl32 v6
-> （TaskDialogIndirect）。未嵌入 manifest 时加载器会选 v5，进程以
-> STATUS_ENTRYPOINT_NOT_FOUND 退出。
-> 流程：构建（--no-run）→ 用 mt.exe 把 tests.manifest 嵌入测试程序 → 运行它。
-
-### 原 L24 · 行注释
-关联代码：`function findDepsDir() {`
-
-> 工作区根在仓库根，target 目录可能被 CARGO_TARGET_DIR 或 workspace 配置重定向，
-> 不能写死成 crates/desktop/target。用 cargo metadata 拿真实目录。

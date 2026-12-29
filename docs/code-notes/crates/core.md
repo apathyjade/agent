@@ -5,9 +5,9 @@
 ## `crates/core/Cargo.toml`
 
 ### 原 L21 · 配置注释
-关联代码：`reqwest = { version = "0.12", features = ["json", "stream", "blocking"] }`
+关联代码：`reqwest = "0.12"`
 
-> `error::AppError` 直接内嵌这两个 crate 的错误类型，故 core 必须显式依赖。
+> `error::AppError` 内嵌 `reqwest::Error`，故 core 必须显式依赖 reqwest。
 
 ### 原 L26 · 配置注释
 关联代码：`test-util = []`

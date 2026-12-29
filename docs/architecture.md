@@ -1150,9 +1150,9 @@ Rig v0.46 是项目统一的 AI 基础设施层，负责：
 ### 21.4 组件分层
 
 - `components/common`：`Sidebar`、`ModuleBar`、`WelcomePage`、`DirectoryPicker`、`CodeBlock`、`Toast`、`ErrorBoundary`、`ManagerPageLayout`
-- `components/session`：`ChatArea`、`ChatInput`、`MessageBubble`、`ToolGroupCard`、`ToolApprovalBar`、`ClarificationBar`、`ClarifyPrompt`、`TaskPanel`、`TaskModeSwitch`、`TurnActivity`、`SessionConfigPanel`、`SessionLogPanel`、`LlmTraceTable`、`SubagentCard` / `SubagentDetailView`、`SessionShellProcessBar`、`SessionGitBadge`、`timeline` / `phaseLabel`
-- `components/management`：项目管理（`ProjectDetailPanel`、`ProjectFileTree`、`ProjectGitBar`、`ProjectChangesSection`、`ProjectOutputSection`、`ProjectBindingPanel`、`DiffViewer`、`ProjectSessionInfo`）、各类管理页、`AgentEditDrawer`、`HealthCenter`、`UpdatePanel`、`VersionSelector` / `VersionTimeline` / `VersionCompareDialog`、`LifecycleBadge`
-- `components/settings`：`SettingsPage` / `SettingsModal` / `SettingsContent`、`tabs/{Conversation,Prompts,Providers,Runtime}`、`PromptCatalogSection` / `PromptForm`、`providerForm`、`ThemeToggle`
+- `components/session`：`ChatArea`、`ChatInput`、`MessageBubble`、`ToolGroupCard`、`ToolApprovalBar`、`ClarificationBar`、`ClarifyPrompt`、`TaskPanel`、`TaskModeSwitch`、`TurnActivity`、`SessionLogPanel`、`LlmTraceTable`、`SubagentCard` / `SubagentDetailView`、`SessionShellProcessBar`、`SessionGitBadge`、`timeline` / `phaseLabel`
+- `components/management`：项目管理（`ProjectDetailPanel`、`ProjectFileTree`、`ProjectGitBar`、`ProjectChangesSection`、`ProjectOutputSection`、`ProjectBindingPanel`、`DiffViewer`、`ProjectSessionInfo`）、各类管理页、`AgentEditDrawer`、`HealthCenter`、`UpdatePanel`、`VersionSelector`、`LifecycleBadge`
+- `components/settings`：`SettingsPage` / `SettingsContent`、`tabs/{Conversation,Prompts,Providers,Runtime}`、`PromptCatalogSection` / `PromptForm`、`providerForm`
 
 样式：TailwindCSS 3 + antd 6 + 自定义紫色主题，深色模式由 `dark` class 控制。
 

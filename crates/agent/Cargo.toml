@@ -22,13 +22,12 @@ rig = "0.46"
 rig-tools = "0.46"
 schemars = "1.2"
 tokio = { version = "1", features = ["full"] }
-uuid = { version = "1", features = ["v4", "serde"] }
+uuid = { version = "1", features = ["v4"] }
 log = "0.4"
-reqwest = { version = "0.12", features = ["json", "stream", "blocking"] }
+reqwest = "0.12"
 thiserror = "2"
 
 [dev-dependencies]
 serde_yaml = "0.9"
 tempfile = "3"
-agent-core = { path = "../core", features = ["test-util"] }
 tokio = { version = "1", features = ["full", "test-util"] }

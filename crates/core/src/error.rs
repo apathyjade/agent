@@ -14,9 +14,6 @@ pub enum AppError {
     #[error("IO error: {0}")]
     Io(#[from] std::io::Error),
 
-    #[error("Config error: {0}")]
-    Config(#[from] config::ConfigError),
-
     #[error("Provider error: {0}")]
     Provider(String),
 
@@ -97,7 +94,6 @@ impl AppError {
             AppError::RigError(_) => false,
             AppError::Database(_) => false,
             AppError::Serialization(_) => false,
-            AppError::Config(_) => false,
             AppError::NotFound(_) => false,
             AppError::InvalidInput(_) => false,
             AppError::Tool(_) => false,

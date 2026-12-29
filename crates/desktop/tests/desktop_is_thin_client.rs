@@ -241,13 +241,143 @@ fn unused_frontend_dependencies_are_removed() {
 }
 
 #[test]
+fn tauri_api_is_declared_as_runtime_dependency() {
+    let manifest = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("frontend")
+            .join("package.json"),
+    )
+    .expect("read frontend package.json");
+
+    let deps_start = manifest
+        .find("\"dependencies\": {")
+        .expect("dependencies block");
+    let dev_start = manifest
+        .find("\"devDependencies\": {")
+        .expect("devDependencies block");
+    let deps_block = &manifest[deps_start..dev_start];
+    let dev_block = &manifest[dev_start..];
+
+    assert!(
+        deps_block.contains("\"@tauri-apps/api\":"),
+        "@tauri-apps/api should be a runtime dependency"
+    );
+    assert!(
+        !dev_block.contains("\"@tauri-apps/api\":"),
+        "@tauri-apps/api should not remain in devDependencies"
+    );
+}
+
+#[test]
+fn workspace_dependencies_follow_hygiene() {
+    let root = workspace_root();
+    let manifest =
+        |relative: &str| std::fs::read_to_string(root.join(relative)).expect("read manifest");
+
+    let core = manifest("crates/core/Cargo.toml");
+    assert!(core.lines().all(|line| !line.starts_with("config =")));
+    let error = manifest("crates/core/src/error.rs");
+    assert!(!error.contains("Config("));
+    assert!(!error.contains("config::ConfigError"));
+    assert!(core.lines().any(|line| line.trim() == "reqwest = \"0.12\""));
+
+    let agent = manifest("crates/agent/Cargo.toml");
+    assert!(agent
+        .lines()
+        .any(|line| line.trim() == "reqwest = \"0.12\""));
+    let agent_dev = agent
+        .split("[dev-dependencies]")
+        .nth(1)
+        .expect("agent dev-dependencies");
+    assert!(
+        agent_dev
+            .lines()
+            .all(|line| !line.trim_start().starts_with("agent-core")),
+        "agent should not redeclare agent-core as a dev-dependency"
+    );
+
+    let llm = manifest("crates/llm/Cargo.toml");
+    let (llm_deps, llm_dev) = llm
+        .split_once("[dev-dependencies]")
+        .expect("llm dev-dependencies");
+    assert!(llm_deps
+        .lines()
+        .all(|line| !line.trim_start().starts_with("uuid")));
+    assert!(llm_dev
+        .lines()
+        .any(|line| line.trim() == "uuid = { version = \"1\", features = [\"v4\"] }"));
+
+    let features = manifest("crates/features/Cargo.toml");
+    assert!(features
+        .lines()
+        .any(|line| line.contains("reqwest") && line.contains("features = [\"json\"]")));
+    let api = manifest("crates/api/Cargo.toml");
+    assert!(api
+        .lines()
+        .any(|line| line.contains("reqwest") && line.contains("features = [\"json\"]")));
+    let runtime = manifest("crates/runtime/Cargo.toml");
+    assert!(
+        runtime
+            .lines()
+            .any(|line| line.contains("reqwest")
+                && line.contains("features = [\"json\", \"stream\"]"))
+    );
+
+    for relative in [
+        "crates/core/Cargo.toml",
+        "crates/agent/Cargo.toml",
+        "crates/features/Cargo.toml",
+        "crates/api/Cargo.toml",
+        "crates/runtime/Cargo.toml",
+        "crates/llm/Cargo.toml",
+    ] {
+        let text = manifest(relative);
+        assert!(
+            !text
+                .lines()
+                .any(|line| line.contains("reqwest") && line.contains("blocking")),
+            "{relative} still enables reqwest blocking"
+        );
+        assert!(
+            !text
+                .lines()
+                .any(|line| line.contains("uuid =") && line.contains("serde")),
+            "{relative} still enables uuid serde"
+        );
+    }
+
+    for relative in ["crates/client/Cargo.toml", "crates/sdk/Cargo.toml"] {
+        let text = manifest(relative);
+        assert!(
+            text.contains("thiserror = \"2\""),
+            "{relative} should use thiserror 2"
+        );
+        assert!(
+            !text.contains("thiserror = \"1\""),
+            "{relative} still uses thiserror 1"
+        );
+    }
+}
+
+#[test]
 fn removed_scripts_fixtures_and_logs_are_gone() {
     let root = workspace_root();
     let gone = [
         "scripts/rewrite-crate-paths.mjs",
         "scripts/check-comment-language.mjs",
         "scripts/check-ipc-docs.mjs",
+        "scripts/test-lib.mjs",
+        "crates/desktop/tests.manifest",
         "crates/desktop/frontend/src/components/common/scopeLabels.ts",
+        "crates/desktop/frontend/src/components/common/EmptyState.tsx",
+        "crates/desktop/frontend/src/components/common/__tests__/EmptyState.test.tsx",
+        "crates/desktop/frontend/src/components/management/VersionCompareDialog.tsx",
+        "crates/desktop/frontend/src/components/management/VersionTimeline.tsx",
+        "crates/desktop/frontend/src/components/session/SessionConfigPanel.tsx",
+        "crates/desktop/frontend/src/components/settings/SettingsModal.tsx",
+        "crates/desktop/frontend/src/components/settings/__tests__/SettingsModal.test.tsx",
+        "crates/desktop/frontend/src/components/settings/ThemeToggle.tsx",
+        "crates/desktop/frontend/src/components/settings/__tests__/ThemeToggle.test.tsx",
         "crates/desktop/frontend/src/api/__tests__",
         "gen/schemas/acl-manifests.json",
         "gen/schemas/capabilities.json",
