@@ -1,8 +1,10 @@
 ---
 type: task
-status: 进行中
+status: 已归档
 req: "[[prd/architecture-optimization]]"
 change: residual-cleanup-round4
+verified: c6e6a2a
+completed: 2026-12-29
 ---
 # 清理第四轮复查确认的无用保留项
 
