@@ -37,10 +37,7 @@ impl Database {
     }
 
     pub fn default_db_path() -> PathBuf {
-        let mut path = dirs::data_dir().unwrap_or_else(|| PathBuf::from("."));
-        path.push("agent");
-        path.push("agent.db");
-        path
+        crate::paths::default_data_dir().join("agent.db")
     }
 
     #[cfg(any(test, feature = "test-util"))]

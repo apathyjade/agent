@@ -23,7 +23,7 @@ agent (agent-engine)      → core, llm, runtime, protocol
 features                  → core, llm, runtime, agent-engine
 api                       → protocol, core, llm, runtime, agent-engine, features
 desktop (agent)           → 以上全部 + client
-server (agent-server)     → api, core, features, protocol
+server (agent-server)     → api, core, features, protocol, client
 client (agent-client)     → protocol
 ```
 

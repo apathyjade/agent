@@ -79,6 +79,15 @@ fn bootstrap_enabled(explicit: bool, default_on: bool) -> bool {
 }
 
 async fn run_stdio(paths: Paths, bootstrap: bool) -> Result<ExitCode, Box<dyn std::error::Error>> {
+    let guard_endpoint = std::env::var("AGENT_SERVER_STDIO_GUARD_ENDPOINT")
+        .unwrap_or_else(|_| agent_protocol::initialize::default_pipe_name());
+    if let Ok(client) = agent_client::Client::connect_pipe(&guard_endpoint).await {
+        drop(client);
+        eprintln!(
+            "another agent-server is already serving {guard_endpoint}; use the local IPC endpoint instead of --stdio"
+        );
+        return Ok(ExitCode::from(3));
+    }
     let out = StdoutLineWriter::shared();
     let sink = Arc::new(ProtocolEventSink::new(out.clone(), HISTORY_CAPACITY));
     let state = AppState::new_shared(sink.clone(), paths)?;

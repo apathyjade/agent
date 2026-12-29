@@ -191,7 +191,7 @@ flowchart BT
 | `crates/agent` | `agent-engine` | Agent 引擎：`fast_loop`（ToolLoop、CancelToken、StreamEvent、SegmentEnd）、`agents_catalog`（AgentDef、内置 profile）、`clarify`（ClarificationBroker）、`tools`（注册表、审批、ask_user、subagent、todo_write、plan_dag、Shell 控制、fetch/now/remember/project_overview/toolchain_status、rig-tools 适配）、`overview`、`search`、`workflow`、`orchestrator` |
 | `crates/features` | `agent-features` | 业务能力：`agents`（Markdown 定义发现/校验/存储监听）、`prompts`（覆盖 watcher）、`persona`、`memory`（file/mcp）、`mcp`、`skills`（外部 CLI 封装/市场/遗留导入）、`workspace`（git/tree/search/indexer/watcher）、`overview`、`session/lifecycle`（标题/摘要/归档/压缩）、`workflow`（PipelineEngine/StepRunner/scanner）、`file_watch` |
 | `crates/api` | `agent-api` | tauri-free 装配根与 RPC 实现：`state`（AppState/Paths/TurnLogBook/TurnTraceBook/TurnGuard）、`config`、`bootstrap`、`session`（turn/harness/prompt/lifecycle/mod）、`turn_harness`、`task_runtime`/`task_protocol`/`todo_runner`/`dag_runner`、`clarification`、`subagent_runner`、`prompt_registry`、`provider`/`model`、`tool`、`memory`、`persona`、`mcp`、`skills`、`toolchain`、`project`/`project_env`、`overview`、`lifecycle`、`workflow`、`agents`、`settings`、`blocking`、`ui` |
-| `crates/client` | `agent-client` | 传输无关 JSON-RPC 客户端：`Client`、`Transport`（stdio/pipe）、请求-响应匹配、事件订阅、`initialize`、`last_seq` |
+| `crates/client` | `agent-client` | 传输无关 JSON-RPC 客户端：`Client`、`Transport`（stdio/pipe）、请求-响应匹配、事件订阅、`initialize`、`last_seq`；共享 daemon 生命周期 `ensure_daemon`/`DaemonLaunch`/`EventCursor` |
 | `crates/server` | `agent-server` | daemon 二进制：参数解析、transport、`connection::serve_stream`、`dispatch::Server`（方法路由到 `agent_api`）、`sink`（ProtocolEventSink/BroadcastWriter/StdoutLineWriter）、`pipe` 监听与关闭 |
 | `crates/desktop` | `agent` | Tauri 瘦客户端：`main.rs`（CLI 或 Tauri 启动，只注册 `rpc` 与 `set_window_position`）、`app/remote.rs`（拉起 daemon、握手、事件泵）、`app/commands`、`webview_guard`、`frontend/` |
 
@@ -354,7 +354,7 @@ sequenceDiagram
 - **桌面端极薄**：除窗口与转发外没有业务逻辑，避免“两套状态”不一致。
 - **自动拉起与自愈**：用户不需要手动启动 daemon；版本不兼容时自动重启。
 - **监听先于请求**：前端必须在调用 `send_message_stream` 之前注册事件监听，否则可能错过最早的流式事件。
-- **两种传输**：默认走 pipe（支持多窗口/多客户端广播）；`--stdio` 用于测试或嵌入场景。
+- **两种传输**：默认走 pipe（本地 IPC，唯一外部入口，支持多窗口/多客户端广播）；`--stdio` 仅用于测试与单进程调试，启动前探测默认端点，已有常驻 daemon 时退出码 3，避免双写 SQLite。
 
 ### 代码入口
 
@@ -428,7 +428,7 @@ sequenceDiagram
 
 - **`ProtocolEventSink`**：给每个事件分配全局递增 `seq`，保留最近 2000 条历史，用于 `since_seq` 补发。
 - **`BroadcastWriter`**：每个连接一个有界 outbox（容量 1024）；客户端太慢导致溢出就断开它，避免拖慢其他连接。
-- **stdio 模式**：只有单连接，事件直接写 stdout。
+- **stdio 模式**（仅测试/单进程调试）：只有单连接，事件直接写 stdout；已有常驻 daemon 时拒绝启动。
 - **连接并发**：连接读循环每收到一行 JSON-RPC 就 spawn 一个任务处理，请求可以并发；读侧 EOF 时中止已派发任务。
 - **优雅退出**：`--pipe` 收到 Ctrl-C 后 `serve_with_shutdown` 关闭监听与连接；退出前取消所有后台任务（含子代理）并 kill 所有托管 Shell 进程。
 

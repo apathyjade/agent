@@ -19,12 +19,7 @@ use agent_features::skills::SkillsService;
 use agent_llm::provider::ProviderRegistry;
 use agent_runtime::toolchain::RuntimeServices;
 
-#[derive(Debug, Clone)]
-pub struct Paths {
-    pub data_dir: PathBuf,
-    pub config_dir: PathBuf,
-    pub resource_dir: PathBuf,
-}
+pub use agent_core::paths::Paths;
 
 pub struct AppState {
     pub paths: Paths,

@@ -5,6 +5,7 @@ pub mod events;
 pub mod ipc;
 pub mod keychain;
 pub mod llm_trace;
+pub mod paths;
 pub mod prompts;
 pub mod task_mode;
 pub mod tool_names;

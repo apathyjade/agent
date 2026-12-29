@@ -244,9 +244,7 @@ impl Default for AppConfig {
 }
 
 pub fn default_config_dir() -> PathBuf {
-    let mut path = dirs::config_dir().unwrap_or_else(|| PathBuf::from("."));
-    path.push("agent");
-    path
+    agent_core::paths::default_config_dir()
 }
 
 fn config_path_in(config_dir: &std::path::Path) -> PathBuf {

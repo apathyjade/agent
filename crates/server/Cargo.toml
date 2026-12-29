@@ -16,6 +16,7 @@ path = "src/main.rs"
 
 [dependencies]
 agent-api = { path = "../api" }
+agent-client = { path = "../client" }
 agent-core = { path = "../core" }
 agent-features = { path = "../features" }
 agent-protocol = { path = "../protocol" }

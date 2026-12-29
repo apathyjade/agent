@@ -29,8 +29,8 @@
 | `crates/agent` | `agent-engine` | Agent 引擎、工具系统、orchestrator |
 | `crates/features` | `agent-features` | 业务能力（记忆、工作流、Persona、Skill、Agents/Prompts 目录、MCP、工作区/Git、概览、生命周期等） |
 | `crates/api` | `agent-api` | tauri-free 装配根（`AppState`/`Paths`）与命令实现 |
-| `crates/client` | `agent-client` | 传输无关的 JSON-RPC 客户端（stdio / 本地 IPC） |
-| `crates/server` | `agent-server` | 常驻 daemon 二进制（`--stdio` / `--pipe <NAME>`） |
+| `crates/client` | `agent-client` | 传输无关的 JSON-RPC 客户端（stdio / 本地 IPC）、共享 daemon 生命周期（ensure/拉起/握手/二进制定位）与 `EventCursor` |
+| `crates/server` | `agent-server` | 常驻 daemon 二进制（`--pipe <NAME>`；`--stdio` 仅测试/单进程调试，已有 daemon 时退出码 3） |
 | `crates/desktop` | `agent` | Tauri 瘦客户端：连接 daemon、`rpc` 转发、窗口控制；带子命令时走 CLI（`agent toolchain …`） |
 
 依赖方向以根 [AGENTS.md](../../AGENTS.md) 的 crate 分层为唯一权威。
@@ -205,4 +205,4 @@ Provider 规格由 `crates/llm/src/catalog.rs` 的 `PROVIDER_SPECS` 数据驱动
 - **读侧 EOF**：服务端读侧断开时直接中止已派发的请求任务（不等待其自然完成），用于尽快回收慢/已断开客户端的后台工作；连接关闭采用短超时回收。若未来需要“排空运行中任务再退出”，应在此处增加可配置宽限超时。
 - **优雅退出**：daemon 收到 Ctrl-C 后取消后台任务并终止托管 shell 进程；`serve_with_shutdown` 负责回收连接与 pipe 状态。
 - **回合生命周期**：`TurnLogBook::reserve` 在首个 `await` 前原子占位（同 `turn_id` 复用），`TurnGuard` 在未显式收尾时 Drop 兜底 `finish`；`session.cancel` 通过取消令牌停止 `fast_loop::run_stream` 与 harness 轮次；活动回合期间归档/删除被拒绝。
-- **传输拓扑**：`agent-server --pipe <NAME>`（本地 IPC，pipe 默认启用 bootstrap）或 `--stdio`（需 `--bootstrap`），`AGENT_SERVER_NO_BOOTSTRAP` 可禁用；桌面端连接失败自动拉起 daemon 并三次握手，协议不兼容且非 busy 时重启 daemon。详见 [docs/architecture.md](../architecture.md#main-architecture)。
+- **传输拓扑**：`agent-server --pipe <NAME>`（本地 IPC，pipe 默认启用 bootstrap）是唯一外部入口；`--stdio` 保留给测试与单进程调试（需 `--bootstrap`），启动前探测默认本地端点，已有 daemon 时以退出码 3 退出；`AGENT_SERVER_NO_BOOTSTRAP` 可禁用 bootstrap。桌面端与引擎 SDK 共用 `agent_client::ensure_daemon`（连接/拉起/握手/协议不兼容且非 busy 时重启）；二进制定位顺序为显式路径 > `AGENT_SERVER_BIN` > 同目录 > `PATH`。默认数据/配置目录解析集中在 `agent_core::paths`。详见 [docs/architecture.md](../architecture.md#main-architecture)。
