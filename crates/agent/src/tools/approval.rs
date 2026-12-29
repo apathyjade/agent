@@ -293,10 +293,7 @@ mod tests {
         tokio::task::yield_now().await;
         tokio::time::advance(Duration::from_secs(600)).await;
         tokio::task::yield_now().await;
-        assert!(
-            !pending.is_finished(),
-            "审批等待不应当因为时间流逝自动结束"
-        );
+        assert!(!pending.is_finished(), "审批等待不应当因为时间流逝自动结束");
         assert!(service.cancel_session("sess-wait") == 1);
         assert!(!pending.await.expect("审批任务必须正常结束"));
     }

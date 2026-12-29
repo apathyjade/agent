@@ -29,6 +29,7 @@ pub async fn respond(state: &AppState, params: &Value) -> Result<Value, RpcError
     let params: RespondClarificationParams = parse(params)?;
     let outcome = serde_json::from_value::<ClarificationOutcome>(params.outcome)
         .map_err(|_| invalid_params("outcome"))?;
-    agent_api::clarification::respond(&state.clarification, params.id, outcome).map_err(internal)?;
+    agent_api::clarification::respond(&state.clarification, params.id, outcome)
+        .map_err(internal)?;
     Ok(Value::Null)
 }

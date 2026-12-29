@@ -1,8 +1,10 @@
 ---
 type: task
-status: 待办
+status: 待验收
 req: "[[prd/local-engine-embedding]]"
 id: local-engine-embedding#2
+change: daemon-client-lifecycle
+verified: f1f3aaf
 ---
 # daemon 连接/拉起生命周期下沉 agent-client
 

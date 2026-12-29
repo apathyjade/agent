@@ -4,8 +4,8 @@ use tauri::{AppHandle, Emitter};
 use tokio::sync::broadcast::error::RecvError;
 
 use agent_api::state::Paths;
-use agent_client::daemon::{ensure_daemon, handshake, DaemonLaunch, EventCursor};
 pub use agent_client::daemon::map_client_error;
+use agent_client::daemon::{ensure_daemon, handshake, DaemonLaunch, EventCursor};
 use agent_client::Client;
 
 pub struct RemoteState {

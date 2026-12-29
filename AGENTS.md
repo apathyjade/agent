@@ -25,6 +25,7 @@ api                       → protocol, core, llm, runtime, agent-engine, featur
 desktop (agent)           → 以上全部 + client
 server (agent-server)     → api, core, features, protocol, client
 client (agent-client)     → protocol
+sdk (agent-sdk)           → client, protocol, core
 ```
 
 - 跨层加依赖前先确认方向；反向引用会破坏编译与分层。`client` 只依赖 `protocol`，`server` 不依赖 `desktop`。

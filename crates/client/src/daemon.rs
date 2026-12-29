@@ -87,10 +87,7 @@ pub async fn ensure_daemon(
     launch: &DaemonLaunch,
     client_version: &str,
 ) -> Result<Arc<Client>, String> {
-    let name = launch
-        .endpoint
-        .clone()
-        .unwrap_or_else(default_pipe_name);
+    let name = launch.endpoint.clone().unwrap_or_else(default_pipe_name);
     let mut client = match Client::connect_pipe(&name).await {
         Ok(client) => client,
         Err(_) => {

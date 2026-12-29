@@ -123,9 +123,6 @@ mod tests {
             internal(AppError::InvalidInput("i".into())).code,
             codes::INVALID_PARAMS
         );
-        assert_eq!(
-            internal(AppError::Tool("t".into())).code,
-            codes::INTERNAL
-        );
+        assert_eq!(internal(AppError::Tool("t".into())).code, codes::INTERNAL);
     }
 }

@@ -144,6 +144,7 @@ flowchart BT
     api["api<br/>agent-api"]
     client["client<br/>agent-client"]
     server["server<br/>agent-server"]
+    sdk["sdk<br/>agent-sdk"]
     desktop["desktop<br/>包名 agent"]
 
     llm --> core
@@ -170,6 +171,9 @@ flowchart BT
     desktop --> api
     desktop --> client
     desktop --> core
+    sdk --> client
+    sdk --> protocol
+    sdk --> core
 ```
 
 只允许上层依赖下层：
@@ -177,6 +181,7 @@ flowchart BT
 - `core`、`protocol` 是叶层，无内部依赖；
 - `llm` 与 `runtime` 并列，互不依赖；
 - `client` 只依赖 `protocol`；
+- `sdk` 只依赖 `client`/`protocol`/`core`，不依赖 `api`/`server`/`agent`；
 - `server` 不依赖 `desktop`；
 - `desktop` 依赖 `api`/`client`/`core`，但不反向被依赖。
 
@@ -193,6 +198,7 @@ flowchart BT
 | `crates/api` | `agent-api` | tauri-free 装配根与 RPC 实现：`state`（AppState/Paths/TurnLogBook/TurnTraceBook/TurnGuard）、`config`、`bootstrap`、`session`（turn/harness/prompt/lifecycle/mod）、`turn_harness`、`task_runtime`/`task_protocol`/`todo_runner`/`dag_runner`、`clarification`、`subagent_runner`、`prompt_registry`、`provider`/`model`、`tool`、`memory`、`persona`、`mcp`、`skills`、`toolchain`、`project`/`project_env`、`overview`、`lifecycle`、`workflow`、`agents`、`settings`、`blocking`、`ui` |
 | `crates/client` | `agent-client` | 传输无关 JSON-RPC 客户端：`Client`、`Transport`（stdio/pipe）、请求-响应匹配、事件订阅、`initialize`、`last_seq`；共享 daemon 生命周期 `ensure_daemon`/`DaemonLaunch`/`EventCursor` |
 | `crates/server` | `agent-server` | daemon 二进制：参数解析、transport、`connection::serve_stream`、`dispatch::Server`（方法路由到 `agent_api`）、`sink`（ProtocolEventSink/BroadcastWriter/StdoutLineWriter）、`pipe` 监听与关闭 |
+| `crates/sdk` | `agent-sdk` | 本机引擎嵌入 SDK：`Engine`（连接/拉起 daemon、`open_workspace`、`create_session`、流式发送、事件订阅与重连补发）、`TurnHandle`、`EngineOptions`、审批/澄清回应与 `request_value` 逃生口 |
 | `crates/desktop` | `agent` | Tauri 瘦客户端：`main.rs`（CLI 或 Tauri 启动，只注册 `rpc` 与 `set_window_position`）、`app/remote.rs`（拉起 daemon、握手、事件泵）、`app/commands`、`webview_guard`、`frontend/` |
 
 ### 2.4 目录与数据放在哪里

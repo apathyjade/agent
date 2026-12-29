@@ -235,5 +235,3 @@ pub async fn get_session_llm_trace(state: &AppState, params: &Value) -> Result<V
         .map_err(internal)?;
     serde_json::to_value(trace).map_err(|error| serialization_failure(&error))
 }
-
-

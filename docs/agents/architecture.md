@@ -31,6 +31,7 @@
 | `crates/api` | `agent-api` | tauri-free 装配根（`AppState`/`Paths`）与命令实现 |
 | `crates/client` | `agent-client` | 传输无关的 JSON-RPC 客户端（stdio / 本地 IPC）、共享 daemon 生命周期（ensure/拉起/握手/二进制定位）与 `EventCursor` |
 | `crates/server` | `agent-server` | 常驻 daemon 二进制（`--pipe <NAME>`；`--stdio` 仅测试/单进程调试，已有 daemon 时退出码 3） |
+| `crates/sdk` | `agent-sdk` | 本机引擎嵌入 SDK：`Engine`/`EngineOptions`/`TurnHandle`，封装工作区初始化、会话创建、流式发送、事件订阅与审批/澄清回应；不依赖 api/server/agent |
 | `crates/desktop` | `agent` | Tauri 瘦客户端：连接 daemon、`rpc` 转发、窗口控制；带子命令时走 CLI（`agent toolchain …`） |
 
 依赖方向以根 [AGENTS.md](../../AGENTS.md) 的 crate 分层为唯一权威。

@@ -70,7 +70,10 @@ async fn ensure_daemon_spawns_and_reuses_existing_daemon() {
         .await
         .expect("initialize")
         .pid;
-    assert_eq!(second_pid, pid, "second ensure must connect to the same daemon");
+    assert_eq!(
+        second_pid, pid,
+        "second ensure must connect to the same daemon"
+    );
 
     drop(second);
     drop(first);

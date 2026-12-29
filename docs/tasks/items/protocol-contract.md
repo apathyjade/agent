@@ -1,8 +1,10 @@
 ---
 type: task
-status: 待办
+status: 待验收
 req: "[[prd/local-engine-embedding]]"
 id: local-engine-embedding#3
+change: protocol-contract
+verified: eaaeaff
 ---
 # 对外协议契约文档与核心类型化
 

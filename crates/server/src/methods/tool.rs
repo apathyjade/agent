@@ -3,9 +3,7 @@ use agent_protocol::jsonrpc::RpcError;
 use agent_protocol::params::RespondToolApprovalParams;
 use serde_json::Value;
 
-use super::params::{
-    internal, parse, required_bool, required_str, serialization_failure,
-};
+use super::params::{internal, parse, required_bool, required_str, serialization_failure};
 
 pub async fn list_tools(state: &AppState, _params: &Value) -> Result<Value, RpcError> {
     let tools = agent_api::tool::list_tools(state).await.map_err(internal)?;

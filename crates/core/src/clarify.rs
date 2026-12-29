@@ -31,7 +31,7 @@ pub enum ClarificationOutcome {
     Cancelled,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ClarificationRequestEvent {
     pub id: String,
     pub session_id: Option<String>,

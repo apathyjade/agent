@@ -322,8 +322,12 @@ mod tests {
         let mut ready = false;
         for _ in 0..100 {
             let events = sink.events();
-            let has_approval = events.iter().any(|event| event.0 == "tool_approval_request");
-            let has_clarification = events.iter().any(|event| event.0 == "clarification_request");
+            let has_approval = events
+                .iter()
+                .any(|event| event.0 == "tool_approval_request");
+            let has_clarification = events
+                .iter()
+                .any(|event| event.0 == "clarification_request");
             if has_approval && has_clarification {
                 ready = true;
                 break;

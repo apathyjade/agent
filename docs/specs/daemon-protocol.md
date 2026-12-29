@@ -125,8 +125,8 @@
 ```rust
 let engine = agent_sdk::Engine::connect_or_spawn(Default::default()).await?;
 let workspace = engine.open_workspace(path, true).await?;
-let session = engine.create_session(workspace, Default::default()).await?;
-let turn = engine.send_message_stream(&session.id, "你好").await?;
+let session = engine.create_session(&workspace, Default::default()).await?;
+let turn = engine.send_message_stream(session.id.as_str(), "你好").await?;
 let reply = turn.wait().await?;
 ```
 
