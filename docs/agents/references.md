@@ -6,7 +6,7 @@
 
 | 文件 | 何时加载 |
 |------|----------|
-| [architecture.md](../architecture.md) | **当前架构总入口**：进程拓扑、crate 分层、核心运行时、协议、回合/任务/澄清/子代理、Prompt/Persona/Agents、工具审批、LLM/记忆/Git/MCP/技能、生命周期/概览/工作流、可观测性、前端 |
+| [architecture.md](../architecture.md) | **当前架构总入口（主架构 + 分环节详解）**：先给整体拓扑与一次对话的完整旅程，再逐环节讲桌面连接、daemon 启动、会话/Git、回合、Prompt/Persona/Agents/Skills、LLM、工具、Harness、任务模式、澄清、子代理、MCP/记忆、工具链、生命周期、概览/工作流、可观测性与前端，附配置/数据表/事件/RPC/扩展点速查 |
 | [architecture.md](architecture.md) | 架构细则：技术栈、crate 分层、Rig、Agent 循环、工具、记忆、DB 与连接语义 |
 | [code-style.md](code-style.md) | 注释、类型安全、依赖、配置约定 |
 | [business.md](business.md) | 产品域、Agent 定义、branch-per-session、OpenSpec |

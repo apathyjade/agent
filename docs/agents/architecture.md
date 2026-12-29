@@ -2,7 +2,7 @@
 
 > 承接根 [AGENTS.md](../../AGENTS.md) 第 1 段。本文是架构细则，按需加载；代码风格见 [code-style.md](code-style.md)，业务域见 [business.md](business.md)。
 >
-> **完整架构总览见 [docs/architecture.md](../architecture.md)**（进程拓扑、回合 harness、任务模式、澄清、子代理、Prompt/Persona/Agents、工具审批、记忆、Git/MCP/技能、前端与可观测性）。本文保留技术栈、crate 表、Rig、工具/MCP/记忆/数据库速查与连接语义。
+> **完整架构文档见 [docs/architecture.md](../architecture.md)**（先是主架构与一次对话的完整旅程，再按环节详解：进程拓扑、回合 harness、任务模式、澄清、子代理、Prompt/Persona/Agents、工具审批、记忆、Git/MCP/技能、前端与可观测性，最后附速查表）。本文保留技术栈、crate 表、Rig、工具/MCP/记忆/数据库速查与连接语义。
 
 ## 技术栈
 
@@ -115,7 +115,7 @@ Provider 规格由 `crates/llm/src/catalog.rs` 的 `PROVIDER_SPECS` 数据驱动
 3. `persona.seed_defaults()`：仅在 `personas` 表为空时注入默认设定。
 4. `toolchain.detect_all()`、`mcp.connect_all(configs)`（失败只记日志）、`lifecycle.load_config()`、归档检查。
 
-完整启动/握手/关停流程见 [docs/architecture.md](../architecture.md#23-服务端启动与生命周期)。
+完整启动/握手/关停流程见 [docs/architecture.md 的 daemon 总装与启动](../architecture.md#daemon-startup)。
 
 ### 版本与陷阱
 
@@ -132,7 +132,7 @@ Provider 规格由 `crates/llm/src/catalog.rs` 的 `PROVIDER_SPECS` 数据驱动
 - 流式事件：`Content` / `ToolCall` / `ToolResult` / `Error` / `TurnLimitReached` / `Done`（`Done` 恰好一次）；`FinalResponse` 文本不重复追加。
 - 记忆注入：system prompt 之后插入 `<remembered_context>`（每次召回 10 秒超时，失败降级）。
 - **上下文窗口裁剪**：按模型 `context_window` 裁剪历史（保留 system + 最近消息，结合 `session_summaries` 压缩）。
-- **回合 harness**（`api/src/session/harness.rs` + `api/src/turn_harness.rs`）：按段运行 `ToolLoop`；根据 `SegmentEnd`（Completed/HitTurnLimit/Failed）、未完成 todo、失败工具与预算给出 `Continue/Closure/Retry/Finish/Abort`，用 `session.continuation/closure/retry` Prompt 生成下一段简报；详见 [docs/architecture.md](../architecture.md#63-harness-分段循环turn_harnessrs--sessionharnessrs)。
+- **回合 harness**（`api/src/session/harness.rs` + `api/src/turn_harness.rs`）：按段运行 `ToolLoop`；根据 `SegmentEnd`（Completed/HitTurnLimit/Failed）、未完成 todo、失败工具与预算给出 `Continue/Closure/Retry/Finish/Abort`，用 `session.continuation/closure/retry` Prompt 生成下一段简报；详见 [docs/architecture.md 的回合 Harness](../architecture.md#harness)。
 - **任务模式**：会话 `task_mode`（`auto`/`todo`/`dag`）通过任务协议与 `todo_write`/`plan_dag`/`ask_user` 工具接入，状态存 `session_task_state`，执行器为 `TodoExecutor`/`HarnessDagRunner`；子代理与 `tools_enabled=false` 不注入任务工具。
 
 ## 工具系统
@@ -147,10 +147,10 @@ Provider 规格由 `crates/llm/src/catalog.rs` 的 `PROVIDER_SPECS` 数据驱动
 | `delete` | ✅ | `rig-tools` | 删除文件（拒绝目录） |
 | `move` | ✅ | `rig-tools` | 移动/重命名文件 |
 | `shell` | ✅ | 自研 | 跨平台：Windows 优先 PowerShell（pwsh → powershell → cmd），Unix `sh -c`；每次需确认；支持后台运行 |
-| `shell_output` / `shell_kill` | ✅ | 自研 | 后台 shell 输出轮询与终止 |
+| `shell_output` / `shell_kill` | ❌（旧版迁移配置会自动加入） | 自研 | 后台 shell 输出轮询与终止 |
 | `fetch` | ✅ | 自研 | HTTP GET（仅 http/https，30s 超时，5MB 上限）；HTML 转文本；只读自动放行 |
 | `now` | ✅ | 自研 | 当前时间（UTC / 本地 / 偏移 / unix 毫秒）；只读 |
-| `toolchain_status` | ✅（未列入默认 enabled_tools） | 自研 | 读取项目工具链状态/建议 |
+| `toolchain_status` | ❌（未列入默认 enabled_tools） | 自研 | 读取项目工具链状态/建议 |
 | `project_overview` | ✅ | 自研 | 读取/触发项目概览 |
 | `remember` | ✅ | 自研 | 通过 `StateMemoryWriter` 写入当前记忆 provider |
 | `subagent` | 运行时注入 | 自研 | 仅主会话暴露可见子代理，派发后台子会话 |
@@ -196,7 +196,7 @@ Provider 规格由 `crates/llm/src/catalog.rs` 的 `PROVIDER_SPECS` 数据驱动
 - **迁移**：`migrate_tables()` 增量执行（重建 `sessions` 加列/删列、删除旧表/旧索引、旧会话恢复）
 - **当前表**：`projects`、`sessions`、`messages`、`settings`、`system_prompts`、`workflow_runs`、`runtime_version_cache`、`bound_projects`、`personas`、`persona_projects`、`session_summaries`、`clarification_sessions`、`session_turn_logs`、`session_task_state`、`session_llm_traces`
 - **旧数据**：`memories` / `memories_fts` 旧库若存在保留不 DROP，不再读写（仅首启幂等导出到 `memory/MEMORY.md`）；`execution_plans` / `execution_plan_steps`、`intents` / `intent_domains` / `resource_scopes` 等旧意图与执行计划表及 `sessions` 相关列在迁移时删除。
-- 各表字段与职责见 [docs/architecture.md](../architecture.md#43-sqlite-数据模型)。
+- 各表字段与职责见 [docs/architecture.md](../architecture.md#database)。
 
 ## 服务端连接与取消语义
 
@@ -205,4 +205,4 @@ Provider 规格由 `crates/llm/src/catalog.rs` 的 `PROVIDER_SPECS` 数据驱动
 - **读侧 EOF**：服务端读侧断开时直接中止已派发的请求任务（不等待其自然完成），用于尽快回收慢/已断开客户端的后台工作；连接关闭采用短超时回收。若未来需要“排空运行中任务再退出”，应在此处增加可配置宽限超时。
 - **优雅退出**：daemon 收到 Ctrl-C 后取消后台任务并终止托管 shell 进程；`serve_with_shutdown` 负责回收连接与 pipe 状态。
 - **回合生命周期**：`TurnLogBook::reserve` 在首个 `await` 前原子占位（同 `turn_id` 复用），`TurnGuard` 在未显式收尾时 Drop 兜底 `finish`；`session.cancel` 通过取消令牌停止 `fast_loop::run_stream` 与 harness 轮次；活动回合期间归档/删除被拒绝。
-- **传输拓扑**：`agent-server --pipe <NAME>`（本地 IPC，pipe 默认启用 bootstrap）或 `--stdio`（需 `--bootstrap`），`AGENT_SERVER_NO_BOOTSTRAP` 可禁用；桌面端连接失败自动拉起 daemon 并三次握手，协议不兼容且非 busy 时重启 daemon。详见 [docs/architecture.md](../architecture.md#2-进程与部署拓扑)。
+- **传输拓扑**：`agent-server --pipe <NAME>`（本地 IPC，pipe 默认启用 bootstrap）或 `--stdio`（需 `--bootstrap`），`AGENT_SERVER_NO_BOOTSTRAP` 可禁用；桌面端连接失败自动拉起 daemon 并三次握手，协议不兼容且非 busy 时重启 daemon。详见 [docs/architecture.md](../architecture.md#main-architecture)。
