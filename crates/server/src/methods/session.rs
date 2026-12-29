@@ -1,17 +1,26 @@
 use agent_api::state::AppState;
-use agent_core::error::AppError;
-use agent_protocol::jsonrpc::{codes, RpcError};
+use agent_protocol::jsonrpc::RpcError;
+use agent_protocol::params::{
+    CancelSessionParams, CreateSessionParams, DeleteSessionParams, IdParams, ListSessionsParams,
+    SendMessageStreamParams, SessionIdParams,
+};
 use serde_json::Value;
 
+use super::params::{
+    internal, invalid_params, optional_bool, optional_str, parse, required_str,
+    serialization_failure,
+};
+
 pub async fn create_session(state: &AppState, params: &Value) -> Result<Value, RpcError> {
+    let params: CreateSessionParams = parse(params)?;
     let session = agent_api::session::create_session(
         state,
-        required_str(params, "title")?,
-        required_str(params, "model_id")?,
-        optional_str(params, "provider")?.unwrap_or_default(),
-        optional_str(params, "system_prompt")?,
-        optional_str(params, "persona_id")?,
-        Some(required_str(params, "project_id")?),
+        params.title,
+        params.model_id,
+        params.provider.unwrap_or_default(),
+        params.system_prompt,
+        params.persona_id,
+        Some(params.project_id),
     )
     .await
     .map_err(internal)?;
@@ -20,13 +29,11 @@ pub async fn create_session(state: &AppState, params: &Value) -> Result<Value, R
 }
 
 pub async fn list_sessions(state: &AppState, params: &Value) -> Result<Value, RpcError> {
-    let sessions = agent_api::session::list_sessions(
-        state,
-        optional_bool(params, "include_archived")?,
-        optional_str(params, "project_id")?,
-    )
-    .await
-    .map_err(internal)?;
+    let params: ListSessionsParams = parse(params)?;
+    let sessions =
+        agent_api::session::list_sessions(state, params.include_archived, params.project_id)
+            .await
+            .map_err(internal)?;
 
     serde_json::to_value(sessions).map_err(|error| serialization_failure(&error))
 }
@@ -41,13 +48,14 @@ pub async fn list_children(state: &AppState, params: &Value) -> Result<Value, Rp
 }
 
 pub async fn send_message_stream(state: &AppState, params: &Value) -> Result<Value, RpcError> {
+    let params: SendMessageStreamParams = parse(params)?;
     let text = agent_api::session::send_message_stream(
         state,
-        required_str(params, "session_id")?,
-        required_str(params, "content")?,
-        optional_bool(params, "tools_enabled")?,
-        optional_str(params, "active_persona_id")?,
-        optional_str(params, "turn_id")?,
+        params.session_id,
+        params.content,
+        params.tools_enabled,
+        params.active_persona_id,
+        params.turn_id,
     )
     .await
     .map_err(internal)?;
@@ -56,15 +64,17 @@ pub async fn send_message_stream(state: &AppState, params: &Value) -> Result<Val
 }
 
 pub async fn get_session(state: &AppState, params: &Value) -> Result<Value, RpcError> {
-    let session = agent_api::session::get_session(state, required_str(params, "id")?)
+    let params: IdParams = parse(params)?;
+    let session = agent_api::session::get_session(state, params.id)
         .await
         .map_err(internal)?;
     serde_json::to_value(session).map_err(|error| serialization_failure(&error))
 }
 
 pub async fn delete_session(state: &AppState, params: &Value) -> Result<Value, RpcError> {
-    let force = optional_bool(params, "force")?.unwrap_or(false);
-    agent_api::session::delete_session(state, required_str(params, "id")?, force)
+    let params: DeleteSessionParams = parse(params)?;
+    let force = params.force.unwrap_or(false);
+    agent_api::session::delete_session(state, params.id, force)
         .await
         .map_err(internal)?;
     Ok(Value::Null)
@@ -156,9 +166,10 @@ pub async fn clear_session(state: &AppState, params: &Value) -> Result<Value, Rp
 }
 
 pub async fn cancel_session(state: &AppState, params: &Value) -> Result<Value, RpcError> {
-    let id = match optional_str(params, "id")? {
+    let params: CancelSessionParams = parse(params)?;
+    let id = match params.id.or(params.session_id) {
         Some(id) => id,
-        None => required_str(params, "session_id")?,
+        None => return Err(invalid_params("id")),
     };
     agent_api::session::cancel_session(state, &id)
         .await
@@ -180,7 +191,8 @@ pub async fn send_message(state: &AppState, params: &Value) -> Result<Value, Rpc
 }
 
 pub async fn get_messages(state: &AppState, params: &Value) -> Result<Value, RpcError> {
-    let messages = agent_api::session::get_messages(state, required_str(params, "session_id")?)
+    let params: SessionIdParams = parse(params)?;
+    let messages = agent_api::session::get_messages(state, params.session_id)
         .await
         .map_err(internal)?;
     serde_json::to_value(messages).map_err(|error| serialization_failure(&error))
@@ -224,48 +236,4 @@ pub async fn get_session_llm_trace(state: &AppState, params: &Value) -> Result<V
     serde_json::to_value(trace).map_err(|error| serialization_failure(&error))
 }
 
-fn required_str(params: &Value, key: &str) -> Result<String, RpcError> {
-    params
-        .get(key)
-        .and_then(Value::as_str)
-        .map(str::to_string)
-        .ok_or_else(|| invalid_params(key))
-}
 
-fn optional_str(params: &Value, key: &str) -> Result<Option<String>, RpcError> {
-    match params.get(key) {
-        None | Some(Value::Null) => Ok(None),
-        Some(Value::String(value)) => Ok(Some(value.clone())),
-        Some(_) => Err(invalid_params(key)),
-    }
-}
-
-fn optional_bool(params: &Value, key: &str) -> Result<Option<bool>, RpcError> {
-    match params.get(key) {
-        None | Some(Value::Null) => Ok(None),
-        Some(Value::Bool(value)) => Ok(Some(*value)),
-        Some(_) => Err(invalid_params(key)),
-    }
-}
-
-fn invalid_params(key: &str) -> RpcError {
-    RpcError::new(
-        codes::INVALID_PARAMS,
-        format!("invalid or missing parameter `{key}`"),
-    )
-}
-
-fn internal(error: AppError) -> RpcError {
-    let code = match error {
-        AppError::Busy(_) => codes::BUSY,
-        _ => codes::INTERNAL,
-    };
-    RpcError::new(code, error.to_string())
-}
-
-fn serialization_failure(error: &serde_json::Error) -> RpcError {
-    RpcError::new(
-        codes::INTERNAL,
-        format!("failed to serialize response: {error}"),
-    )
-}

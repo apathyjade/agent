@@ -18,7 +18,7 @@
 - **实施计划**：`docs/plans/`，与 design 一一对应（daemon 拆分见 `2026-12-03-agent-daemon-split-phase-a…b4.md`）。
 - **需求 / 规格 / 路线图**：
   - `docs/prd/`：`mcp-management-v3.md`、`mcp-workflow-v2.md`、`persona.md`
-  - `docs/specs/`：`conversation-lifecycle.md`、`project-structure.md`
+  - `docs/specs/`：`conversation-lifecycle.md`、`project-structure.md`、`daemon-protocol.md`（本机 daemon 对外协议与引擎嵌入契约）
   - `docs/roadmap/`：`2026-05-19-rd-plan.md`、`mcp-and-pipeline.md`
 
 ## 外部资料

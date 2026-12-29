@@ -9,6 +9,9 @@ pub mod codes {
     pub const INTERNAL: i64 = -32603;
     pub const BUSY: i64 = 1001;
     pub const UNIMPLEMENTED: i64 = 1002;
+    pub const NOT_FOUND: i64 = 1003;
+    pub const WORKSPACE_NOT_READY: i64 = 1004;
+    pub const MODEL_NOT_CONFIGURED: i64 = 1005;
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

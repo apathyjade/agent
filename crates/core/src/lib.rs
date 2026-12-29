@@ -1,3 +1,4 @@
+pub mod approval;
 pub mod clarify;
 pub mod db;
 pub mod error;

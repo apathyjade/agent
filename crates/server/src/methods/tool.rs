@@ -1,8 +1,11 @@
 use agent_api::state::AppState;
 use agent_protocol::jsonrpc::RpcError;
+use agent_protocol::params::RespondToolApprovalParams;
 use serde_json::Value;
 
-use super::params::{internal, required_bool, required_str, serialization_failure};
+use super::params::{
+    internal, parse, required_bool, required_str, serialization_failure,
+};
 
 pub async fn list_tools(state: &AppState, _params: &Value) -> Result<Value, RpcError> {
     let tools = agent_api::tool::list_tools(state).await.map_err(internal)?;
@@ -40,12 +43,9 @@ pub async fn kill_shell_process(state: &AppState, params: &Value) -> Result<Valu
 }
 
 pub async fn respond_tool_approval(state: &AppState, params: &Value) -> Result<Value, RpcError> {
-    agent_api::tool::respond_tool_approval(
-        state,
-        required_str(params, "id")?,
-        required_bool(params, "approved")?,
-    )
-    .await
-    .map_err(internal)?;
+    let params: RespondToolApprovalParams = parse(params)?;
+    agent_api::tool::respond_tool_approval(state, params.id, params.approved)
+        .await
+        .map_err(internal)?;
     Ok(Value::Null)
 }

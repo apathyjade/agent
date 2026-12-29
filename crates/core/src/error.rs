@@ -56,6 +56,9 @@ pub enum AppError {
     #[error("Workspace error: {0}")]
     Workspace(String),
 
+    #[error("Model not configured: {0}")]
+    ModelNotConfigured(String),
+
     #[error("MCP error: {0}")]
     Mcp(String),
 
@@ -106,6 +109,7 @@ impl AppError {
             AppError::Worker(_) => false,
             AppError::Critic(_) => false,
             AppError::Workspace(_) => false,
+            AppError::ModelNotConfigured(_) => false,
             AppError::Mcp(_) => false,
             AppError::TurnLimitReached(_) => false,
             AppError::Busy(_) => false,
@@ -115,6 +119,10 @@ impl AppError {
     pub fn code(&self) -> i64 {
         match self {
             AppError::Busy(_) => 1001,
+            AppError::NotFound(_) => 1003,
+            AppError::Workspace(_) => 1004,
+            AppError::ModelNotConfigured(_) => 1005,
+            AppError::InvalidInput(_) => -32602,
             _ => -32603,
         }
     }

@@ -1,8 +1,9 @@
 use agent_api::state::AppState;
 use agent_protocol::jsonrpc::RpcError;
+use agent_protocol::params::{CreateProjectParams, ProjectIdParams};
 use serde_json::Value;
 
-use super::params::{internal, optional_u32, required_str, serialization_failure};
+use super::params::{internal, optional_u32, parse, required_str, serialization_failure};
 
 pub async fn list_projects(state: &AppState, _params: &Value) -> Result<Value, RpcError> {
     let projects = agent_api::project::list_projects(state)
@@ -12,13 +13,10 @@ pub async fn list_projects(state: &AppState, _params: &Value) -> Result<Value, R
 }
 
 pub async fn create_project(state: &AppState, params: &Value) -> Result<Value, RpcError> {
-    let project = agent_api::project::create_project(
-        state,
-        required_str(params, "name")?,
-        required_str(params, "path")?,
-    )
-    .await
-    .map_err(internal)?;
+    let params: CreateProjectParams = parse(params)?;
+    let project = agent_api::project::create_project(state, params.name, params.path)
+        .await
+        .map_err(internal)?;
     serde_json::to_value(project).map_err(|error| serialization_failure(&error))
 }
 
@@ -118,8 +116,8 @@ pub async fn project_git_status(state: &AppState, params: &Value) -> Result<Valu
 }
 
 pub async fn project_git_init(state: &AppState, params: &Value) -> Result<Value, RpcError> {
-    let project_id = required_str(params, "project_id")?;
-    let status = agent_api::project::init_project_git(state, &project_id)
+    let params: ProjectIdParams = parse(params)?;
+    let status = agent_api::project::init_project_git(state, &params.project_id)
         .await
         .map_err(internal)?;
     serde_json::to_value(status).map_err(|error| serialization_failure(&error))

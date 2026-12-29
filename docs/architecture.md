@@ -1330,4 +1330,4 @@ API key 解析：优先 keychain（`resolve_provider_key`），再回退配置�
 | 构建陷阱、Rig 迁移史 | `docs/agents/traps.md` |
 | 按 crate/模块的代码说明 | `docs/code-notes/README.md` |
 | 历史设计与计划 | `docs/design/`、`docs/plans/` |
-| PRD / 规格 / 路线图 | `docs/prd/`、`docs/specs/`、`docs/roadmap/` |
+| PRD / 规格 / 路线图 | `docs/prd/`、`docs/specs/`（对外协议见 `docs/specs/daemon-protocol.md`）、`docs/roadmap/` |

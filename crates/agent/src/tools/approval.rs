@@ -2,7 +2,6 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use serde::Serialize;
 use serde_json::Value;
 use tokio::sync::oneshot;
 
@@ -10,15 +9,7 @@ use agent_core::events::{emit_serde, EventSink};
 use agent_core::ipc::StreamChunk;
 use agent_llm::provider::{ApprovalGate, ToolPolicy};
 
-#[derive(Debug, Clone, Serialize)]
-pub struct ToolApprovalRequest {
-    pub id: String,
-    pub tool_name: String,
-    pub arguments: Value,
-    pub reason: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub session_id: Option<String>,
-}
+pub use agent_core::approval::ToolApprovalRequest;
 
 struct PendingApproval {
     sender: oneshot::Sender<bool>,
