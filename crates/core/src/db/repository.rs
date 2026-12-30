@@ -4,7 +4,8 @@ use std::path::PathBuf;
 use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::db::models::{
-    BoundProjectModel, Project, RuntimeVersionCache, Session, WorkflowRunRecord,
+    parse_linked_mcp_servers, BoundProjectModel, Project, RuntimeVersionCache, Session,
+    WorkflowRunRecord,
 };
 use crate::error::Result;
 
@@ -277,6 +278,14 @@ impl Database {
                 first_trusted_at TEXT NOT NULL,
                 last_connected_at TEXT NOT NULL,
                 trust_level INTEGER NOT NULL DEFAULT 1
+            );
+
+            CREATE TABLE IF NOT EXISTS mcp_market_cache (
+                source TEXT NOT NULL,
+                server_id TEXT NOT NULL,
+                cache_json TEXT NOT NULL,
+                expires_at TEXT NOT NULL,
+                PRIMARY KEY (source, server_id)
             );
             ",
         )?;
@@ -637,6 +646,18 @@ impl Database {
                  ALTER TABLE sessions ADD COLUMN branch TEXT;
                  ALTER TABLE sessions ADD COLUMN worktree_path TEXT;",
             )?;
+        }
+
+        let has_linked_mcp = conn
+            .query_row(
+                "SELECT COUNT(*) FROM pragma_table_info('sessions') WHERE name='linked_mcp_servers'",
+                [],
+                |row| row.get::<_, i32>(0),
+            )
+            .unwrap_or(0);
+
+        if has_linked_mcp == 0 {
+            conn.execute_batch("ALTER TABLE sessions ADD COLUMN linked_mcp_servers TEXT;")?;
         }
 
         conn.execute_batch(
@@ -1017,7 +1038,7 @@ impl Database {
 
     pub fn get_sessions_by_project(&self, project_id: &str) -> Result<Vec<Session>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, title, model_id, system_prompt, persona_id, config, title_source, archived, created_at, updated_at, mode, project_id, provider, parent_session_id, agent_id, kind, task_mode, subagent_brief, base_branch, base_commit, branch, worktree_path
+            "SELECT id, title, model_id, system_prompt, persona_id, config, title_source, archived, created_at, updated_at, mode, project_id, provider, parent_session_id, agent_id, kind, task_mode, subagent_brief, base_branch, base_commit, branch, worktree_path, linked_mcp_servers
              FROM sessions WHERE project_id = ?1 ORDER BY updated_at DESC",
         )?;
         let sessions = stmt
@@ -1045,6 +1066,7 @@ impl Database {
                     base_commit: row.get(19)?,
                     branch: row.get(20)?,
                     worktree_path: row.get(21)?,
+                    linked_mcp_servers: parse_linked_mcp_servers(row.get(22)?),
                 })
             })?
             .collect::<std::result::Result<Vec<_>, _>>()?;
@@ -1084,6 +1106,7 @@ mod tests {
             base_commit: None,
             branch: None,
             worktree_path: None,
+            linked_mcp_servers: Vec::new(),
         }
     }
 

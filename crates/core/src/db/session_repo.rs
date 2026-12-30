@@ -1,7 +1,8 @@
 use rusqlite::{params, OptionalExtension};
 
 use crate::db::models::{
-    Message, Session, SessionSummary, SessionTaskState, Setting, SystemPrompt,
+    encode_linked_mcp_servers, parse_linked_mcp_servers, Message, Session, SessionSummary,
+    SessionTaskState, Setting, SystemPrompt,
 };
 use crate::db::repository::Database;
 use crate::error::Result;
@@ -9,9 +10,9 @@ use crate::error::Result;
 impl Database {
     pub fn create_session(&self, sess: &Session) -> Result<()> {
         self.conn.execute(
-            "INSERT INTO sessions (id, title, model_id, system_prompt, persona_id, config, title_source, archived, created_at, updated_at, mode, project_id, provider, parent_session_id, agent_id, kind, task_mode, subagent_brief, base_branch, base_commit, branch, worktree_path)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22)",
-            params![sess.id, sess.title, sess.model_id, sess.system_prompt, sess.persona_id, sess.config, sess.title_source, sess.archived as i32, sess.created_at, sess.updated_at, sess.mode, sess.project_id, sess.provider, sess.parent_session_id, sess.agent_id, sess.kind, sess.task_mode, sess.subagent_brief, sess.base_branch, sess.base_commit, sess.branch, sess.worktree_path],
+            "INSERT INTO sessions (id, title, model_id, system_prompt, persona_id, config, title_source, archived, created_at, updated_at, mode, project_id, provider, parent_session_id, agent_id, kind, task_mode, subagent_brief, base_branch, base_commit, branch, worktree_path, linked_mcp_servers)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23)",
+            params![sess.id, sess.title, sess.model_id, sess.system_prompt, sess.persona_id, sess.config, sess.title_source, sess.archived as i32, sess.created_at, sess.updated_at, sess.mode, sess.project_id, sess.provider, sess.parent_session_id, sess.agent_id, sess.kind, sess.task_mode, sess.subagent_brief, sess.base_branch, sess.base_commit, sess.branch, sess.worktree_path, encode_linked_mcp_servers(&sess.linked_mcp_servers)],
         )?;
         Ok(())
     }
@@ -55,6 +56,10 @@ impl Database {
             base_commit,
             branch,
             worktree_path,
+            linked_mcp_servers: parent
+                .as_ref()
+                .map(|item| item.linked_mcp_servers.clone())
+                .unwrap_or_default(),
         };
         self.create_session(&session)?;
         self.get_session(&session.id)?
@@ -63,7 +68,7 @@ impl Database {
 
     pub fn child_sessions(&self, parent_session_id: &str) -> Result<Vec<Session>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, title, model_id, system_prompt, persona_id, config, title_source, archived, created_at, updated_at, mode, project_id, provider, parent_session_id, agent_id, kind, task_mode, subagent_brief, base_branch, base_commit, branch, worktree_path FROM sessions WHERE parent_session_id = ?1 ORDER BY created_at ASC",
+            "SELECT id, title, model_id, system_prompt, persona_id, config, title_source, archived, created_at, updated_at, mode, project_id, provider, parent_session_id, agent_id, kind, task_mode, subagent_brief, base_branch, base_commit, branch, worktree_path, linked_mcp_servers FROM sessions WHERE parent_session_id = ?1 ORDER BY created_at ASC",
         )?;
         let sessions = stmt
             .query_map(params![parent_session_id], |row| {
@@ -90,6 +95,7 @@ impl Database {
                     base_commit: row.get(19)?,
                     branch: row.get(20)?,
                     worktree_path: row.get(21)?,
+                    linked_mcp_servers: parse_linked_mcp_servers(row.get(22)?),
                 })
             })?
             .collect::<std::result::Result<Vec<_>, _>>()?;
@@ -98,7 +104,7 @@ impl Database {
 
     pub fn list_sessions(&self) -> Result<Vec<Session>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, title, model_id, system_prompt, persona_id, config, title_source, archived, created_at, updated_at, mode, project_id, provider, parent_session_id, agent_id, kind, task_mode, subagent_brief, base_branch, base_commit, branch, worktree_path FROM sessions ORDER BY updated_at DESC",
+            "SELECT id, title, model_id, system_prompt, persona_id, config, title_source, archived, created_at, updated_at, mode, project_id, provider, parent_session_id, agent_id, kind, task_mode, subagent_brief, base_branch, base_commit, branch, worktree_path, linked_mcp_servers FROM sessions ORDER BY updated_at DESC",
         )?;
         let sessions = stmt
             .query_map([], |row| {
@@ -125,6 +131,7 @@ impl Database {
                     base_commit: row.get(19)?,
                     branch: row.get(20)?,
                     worktree_path: row.get(21)?,
+                    linked_mcp_servers: parse_linked_mcp_servers(row.get(22)?),
                 })
             })?
             .collect::<std::result::Result<Vec<_>, _>>()?;
@@ -133,7 +140,7 @@ impl Database {
 
     pub fn get_session(&self, id: &str) -> Result<Option<Session>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, title, model_id, system_prompt, persona_id, config, title_source, archived, created_at, updated_at, mode, project_id, provider, parent_session_id, agent_id, kind, task_mode, subagent_brief, base_branch, base_commit, branch, worktree_path FROM sessions WHERE id = ?1",
+            "SELECT id, title, model_id, system_prompt, persona_id, config, title_source, archived, created_at, updated_at, mode, project_id, provider, parent_session_id, agent_id, kind, task_mode, subagent_brief, base_branch, base_commit, branch, worktree_path, linked_mcp_servers FROM sessions WHERE id = ?1",
         )?;
         let sess = stmt
             .query_row(params![id], |row| {
@@ -160,6 +167,7 @@ impl Database {
                     base_commit: row.get(19)?,
                     branch: row.get(20)?,
                     worktree_path: row.get(21)?,
+                    linked_mcp_servers: parse_linked_mcp_servers(row.get(22)?),
                 })
             })
             .optional()?;
@@ -194,6 +202,14 @@ impl Database {
         self.conn.execute(
             "UPDATE sessions SET title = ?1, updated_at = datetime('now') WHERE id = ?2",
             params![title, id],
+        )?;
+        Ok(())
+    }
+
+    pub fn update_session_linked_mcp_servers(&self, id: &str, servers: &[String]) -> Result<()> {
+        self.conn.execute(
+            "UPDATE sessions SET linked_mcp_servers = ?1, updated_at = datetime('now') WHERE id = ?2",
+            params![encode_linked_mcp_servers(servers), id],
         )?;
         Ok(())
     }
@@ -513,5 +529,64 @@ impl Database {
             })
             .optional()?;
         Ok(prompt)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn linked_session() -> Session {
+        serde_json::from_value(serde_json::json!({
+            "id": "s-linked",
+            "title": "linked",
+            "model_id": "m1",
+            "provider": "openai",
+            "system_prompt": null,
+            "persona_id": null,
+            "config": null,
+            "title_source": "manual",
+            "archived": false,
+            "created_at": "2026-01-01T00:00:00Z",
+            "updated_at": "2026-01-01T00:00:00Z",
+            "mode": "chat",
+            "kind": "chat",
+            "task_mode": "auto"
+        }))
+        .expect("session fixture")
+    }
+
+    #[test]
+    fn session_linked_mcp_servers_round_trip_and_update() {
+        let db = Database::new_test().expect("db");
+        let mut session = linked_session();
+        session.linked_mcp_servers = vec!["github".to_string(), "filesystem".to_string()];
+        db.create_session(&session).expect("create session");
+        let loaded = db
+            .get_session("s-linked")
+            .expect("get session")
+            .expect("session present");
+        assert_eq!(
+            loaded.linked_mcp_servers,
+            vec!["github".to_string(), "filesystem".to_string()]
+        );
+
+        db.update_session_linked_mcp_servers("s-linked", &["filesystem".to_string()])
+            .expect("update linked");
+        let updated = db
+            .get_session("s-linked")
+            .expect("get updated")
+            .expect("session present");
+        assert_eq!(updated.linked_mcp_servers, vec!["filesystem".to_string()]);
+
+        db.update_session_linked_mcp_servers("s-linked", &[])
+            .expect("clear linked");
+        let cleared = db
+            .get_session("s-linked")
+            .expect("get cleared")
+            .expect("session present");
+        assert!(cleared.linked_mcp_servers.is_empty());
+        let listed = db.list_sessions().expect("list sessions");
+        assert!(listed[0].linked_mcp_servers.is_empty());
     }
 }

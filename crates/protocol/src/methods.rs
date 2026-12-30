@@ -172,6 +172,12 @@ pub const MCP_LIST_TEMPLATES: &str = "mcp.list_mcp_templates";
 pub const MCP_PARSE_COMMAND: &str = "mcp.parse_mcp_command";
 pub const MCP_INSTALL_TEMPLATE: &str = "mcp.install_mcp_template";
 pub const MCP_ADD_SERVER_FROM_COMMAND: &str = "mcp.add_mcp_server_from_command";
+pub const MCP_SEARCH_MARKET: &str = "mcp.search_mcp_market";
+pub const MCP_MARKET_DETAIL: &str = "mcp.get_mcp_market_detail";
+pub const MCP_INSTALL_FROM_MARKET: &str = "mcp.install_mcp_from_market";
+pub const MCP_UPDATE_SERVER: &str = "mcp.update_mcp_server";
+pub const MCP_TEST_CONNECTION: &str = "mcp.test_mcp_connection";
+pub const MCP_UPDATE_CONVERSATION: &str = "mcp.update_conversation_mcp";
 
 pub const LIFECYCLE_GET_SESSION_SUMMARIES: &str = "lifecycle.get_session_summaries";
 pub const LIFECYCLE_FORCE_SUMMARY: &str = "lifecycle.force_generate_summary";

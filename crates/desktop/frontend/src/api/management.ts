@@ -18,6 +18,11 @@ import type {
   McpTrustedServer,
   McpTemplate,
   ParsedMcpCommand,
+  McpMarketItem,
+  McpMarketSearchResult,
+  McpMarketSource,
+  McpTestResult,
+  UpdateMcpServerRequest,
   ConnectionStats,
   WorkflowInfo,
   WorkflowRunRecord,
@@ -318,6 +323,52 @@ export async function addMcpServerFromCommand(
   env: McpEnvValue[],
 ): Promise<McpConnectionInfo> {
   return rpc('mcp.add_mcp_server_from_command', { input, name, env });
+}
+
+export async function searchMcpMarket(
+  query: string,
+  source: McpMarketSource,
+  page = 1,
+  pageSize = 20,
+): Promise<McpMarketSearchResult> {
+  return rpc('mcp.search_mcp_market', { query, source, page, page_size: pageSize });
+}
+
+export async function getMcpMarketDetail(
+  serverId: string,
+  source: McpMarketSource = 'builtin',
+): Promise<McpMarketItem> {
+  return rpc('mcp.get_mcp_market_detail', { server_id: serverId, source });
+}
+
+export async function installMcpFromMarket(
+  serverId: string,
+  name: string | undefined,
+  env: McpEnvValue[],
+  headers: McpEnvValue[] = [],
+): Promise<McpConnectionInfo> {
+  return rpc('mcp.install_mcp_from_market', { server_id: serverId, name, env, headers });
+}
+
+export async function updateMcpServer(
+  id: string,
+  request: UpdateMcpServerRequest,
+): Promise<McpConnectionInfo> {
+  return rpc('mcp.update_mcp_server', { id, ...request });
+}
+
+export async function testMcpConnection(id: string): Promise<McpTestResult> {
+  return rpc('mcp.test_mcp_connection', { id });
+}
+
+export async function updateConversationMcp(
+  sessionId: string,
+  linkedMcpServers: string[],
+): Promise<string[]> {
+  return rpc('mcp.update_conversation_mcp', {
+    session_id: sessionId,
+    linked_mcp_servers: linkedMcpServers,
+  });
 }
 
 export async function listRuntimes(): Promise<RuntimeInfo[]> {

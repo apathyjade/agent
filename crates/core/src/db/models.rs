@@ -62,6 +62,25 @@ pub struct Session {
     pub branch: Option<String>,
     #[serde(default)]
     pub worktree_path: Option<String>,
+    #[serde(default)]
+    pub linked_mcp_servers: Vec<String>,
+}
+
+pub fn parse_linked_mcp_servers(raw: Option<String>) -> Vec<String> {
+    match raw {
+        Some(text) if !text.trim().is_empty() => {
+            serde_json::from_str::<Vec<String>>(&text).unwrap_or_default()
+        }
+        _ => Vec::new(),
+    }
+}
+
+pub fn encode_linked_mcp_servers(servers: &[String]) -> Option<String> {
+    if servers.is_empty() {
+        None
+    } else {
+        serde_json::to_string(servers).ok()
+    }
 }
 
 fn default_session_kind() -> String {
@@ -291,6 +310,7 @@ mod tests {
             base_commit: None,
             branch: None,
             worktree_path: None,
+            linked_mcp_servers: Vec::new(),
         }
     }
 

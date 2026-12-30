@@ -18,6 +18,7 @@ import {
   CheckCircle2,
   ShieldAlert,
   ScrollText,
+  Store,
 } from 'lucide-react';
 import { useStore } from '../../store';
 import { ManagerPageLayout } from '../common/ManagerPageLayout';
@@ -30,6 +31,7 @@ import type {
 import { McpTrustDialog } from './McpTrustDialog';
 import { McpAuditLogPage } from './McpAuditLogPage';
 import { McpEnvEditor } from './McpEnvEditor';
+import { McpMarketPage } from './McpMarketPage';
 
 const STATUS_CONFIG: Record<
   McpConnectionStatus,
@@ -207,7 +209,7 @@ export function McpManagerPage() {
 
   const [expandedConnId, setExpandedConnId] = useState<string | null>(null);
   const [pollError, setPollError] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<'servers' | 'audit'>('servers');
+  const [activeTab, setActiveTab] = useState<'servers' | 'market' | 'audit'>('servers');
   const [addTab, setAddTab] = useState<'templates' | 'paste' | 'manual'>('templates');
   const [selectedTemplateId, setSelectedTemplateId] = useState<string | null>(null);
   const [templateEnvValues, setTemplateEnvValues] = useState<Record<string, string>>({});
@@ -322,6 +324,16 @@ export function McpManagerPage() {
             <PlugZap size={14} /> 服务器
           </button>
           <button
+            onClick={() => setActiveTab('market')}
+            className={`flex items-center gap-1.5 px-3 py-2 text-sm border-b-2 -mb-px transition-colors ${
+              activeTab === 'market'
+                ? 'border-purple-500 text-purple-600 dark:text-purple-400 font-medium'
+                : 'border-transparent text-gray-500 hover:text-gray-700 dark:hover:text-gray-300'
+            }`}
+          >
+            <Store size={14} /> 市场
+          </button>
+          <button
             onClick={() => setActiveTab('audit')}
             className={`flex items-center gap-1.5 px-3 py-2 text-sm border-b-2 -mb-px transition-colors ${
               activeTab === 'audit'
@@ -332,6 +344,8 @@ export function McpManagerPage() {
             <ScrollText size={14} /> 审计日志
           </button>
         </div>
+
+        {activeTab === 'market' && <McpMarketPage />}
 
         {activeTab === 'audit' && <McpAuditLogPage />}
 

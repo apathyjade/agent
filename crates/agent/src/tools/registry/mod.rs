@@ -339,6 +339,40 @@ mod tests {
     }
 
     #[test]
+    fn linked_mcp_filter_keeps_selected_servers_and_builtin_tools() {
+        let mut registry = fake_registry(&["read"]);
+        registry.register_mcp("alpha", "alpha__search", echo_entry("alpha__search"), true);
+        registry.register_mcp("beta", "beta__search", echo_entry("beta__search"), true);
+
+        let names = |linked: Option<&[String]>| {
+            let mut found: Vec<String> = registry
+                .active_for_linked_mcp(linked)
+                .into_iter()
+                .map(|entry| entry.name())
+                .collect();
+            found.sort();
+            found
+        };
+
+        let all = names(None);
+        assert!(all.contains(&"read".to_string()));
+        assert!(all.contains(&"alpha__search".to_string()));
+        assert!(all.contains(&"beta__search".to_string()));
+        let empty = names(Some(&[]));
+        assert_eq!(all, empty);
+
+        let alpha_only = names(Some(&["alpha".to_string()]));
+        assert!(alpha_only.contains(&"read".to_string()));
+        assert!(alpha_only.contains(&"alpha__search".to_string()));
+        assert!(!alpha_only.contains(&"beta__search".to_string()));
+
+        let none = names(Some(&["missing".to_string()]));
+        assert!(none.contains(&"read".to_string()));
+        assert!(!none.contains(&"alpha__search".to_string()));
+        assert!(!none.contains(&"beta__search".to_string()));
+    }
+
+    #[test]
     fn unknown_tool_names_fall_back_to_other() {
         assert_eq!(category_of("no_such_tool"), "other");
         assert_eq!(category_of("srv__foo"), "mcp");

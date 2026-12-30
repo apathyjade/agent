@@ -5,11 +5,17 @@ use agent_core::error::{AppError, Result};
 use agent_features::mcp::audit::McpAuditEntry;
 use agent_features::mcp::config::{
     is_sensitive_key, ConfirmationMode, EnvValue, McpServerConfig, StartupPolicy, ToolConfig,
+    TransportType,
 };
 use agent_features::mcp::manager::{ConnectionInfo, ConnectionStats, McpToolInfo};
+use agent_features::mcp::market::{
+    find_builtin_market_item, search_builtin_market, search_market_source, MarketSource,
+    McpMarketItem, McpMarketSearchResult,
+};
 use agent_features::mcp::parser::{parse_command, ParsedMcpCommand};
 use agent_features::mcp::templates::{
-    builtin_templates, find_template, template_tool_configs, McpTemplate, McpTemplateEnv,
+    builtin_templates, default_confirmation_for_risk, find_template, template_tool_configs,
+    McpTemplate, McpTemplateEnv, TOOL_RISK_HIGH,
 };
 use agent_features::mcp::trust::server_hash;
 use serde::{Deserialize, Serialize};
@@ -28,9 +34,44 @@ pub struct McpConnectionView {
     pub error: Option<String>,
     pub server_hash: String,
     pub trusted: bool,
+    pub transport: String,
     pub command: String,
     pub args: Vec<String>,
+    pub url: Option<String>,
     pub env: Vec<EnvValue>,
+    pub headers: Vec<EnvValue>,
+    pub description: Option<String>,
+    pub tags: Vec<String>,
+    pub source: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct McpTestResult {
+    pub ok: bool,
+    pub transport: String,
+    pub message: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct UpdateMcpServerRequest {
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub tags: Option<Vec<String>>,
+    #[serde(default)]
+    pub transport: Option<TransportType>,
+    #[serde(default)]
+    pub url: Option<String>,
+    #[serde(default)]
+    pub headers: Option<Vec<EnvValue>>,
+    #[serde(default)]
+    pub command: Option<String>,
+    #[serde(default)]
+    pub args: Option<Vec<String>>,
+    #[serde(default)]
+    pub env: Option<Vec<EnvValue>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -142,9 +183,15 @@ fn build_view(
             error: info.error.clone(),
             server_hash: hash,
             trusted,
+            transport: config.transport.as_str().to_string(),
             command: config.command.clone(),
             args: config.args.clone(),
+            url: config.url.clone(),
             env: config.masked_env(),
+            headers: config.masked_headers(),
+            description: config.description.clone(),
+            tags: config.tags.clone(),
+            source: config.source.clone(),
         },
         None => McpConnectionView {
             id: config.id.clone(),
@@ -157,9 +204,15 @@ fn build_view(
             error: None,
             server_hash: hash,
             trusted,
+            transport: config.transport.as_str().to_string(),
             command: config.command.clone(),
             args: config.args.clone(),
+            url: config.url.clone(),
             env: config.masked_env(),
+            headers: config.masked_headers(),
+            description: config.description.clone(),
+            tags: config.tags.clone(),
+            source: config.source.clone(),
         },
     }
 }
@@ -288,9 +341,35 @@ struct AddMcpServerConfig {
     command: String,
     args: Vec<String>,
     env: Vec<EnvValue>,
+    transport: TransportType,
+    url: Option<String>,
+    headers: Vec<EnvValue>,
+    description: Option<String>,
+    tags: Vec<String>,
+    source: Option<String>,
     tool_configs: HashMap<String, ToolConfig>,
     runtime: Option<String>,
     audit_detail: Option<serde_json::Value>,
+}
+
+impl AddMcpServerConfig {
+    fn stdio(name: String, command: String, args: Vec<String>, env: Vec<EnvValue>) -> Self {
+        Self {
+            name,
+            command,
+            args,
+            env,
+            transport: TransportType::Stdio,
+            url: None,
+            headers: Vec::new(),
+            description: None,
+            tags: Vec::new(),
+            source: None,
+            tool_configs: HashMap::new(),
+            runtime: None,
+            audit_detail: None,
+        }
+    }
 }
 
 async fn add_mcp_server_config(
@@ -302,15 +381,33 @@ async fn add_mcp_server_config(
         command,
         args,
         env,
+        transport,
+        url,
+        headers,
+        description,
+        tags,
+        source,
         tool_configs,
         runtime,
         audit_detail,
     } = request;
-    if let Some(ref rt_str) = runtime {
-        if !rt_str.is_empty() && rt_str != "auto" {
-            if let Ok(rt) = rt_str.parse::<agent_runtime::toolchain::RuntimeType>() {
-                if let Err(msg) = state.toolchain.manager.validate_runtime(&rt).await {
-                    return Err(AppError::InvalidInput(msg));
+    let url = url.map(|value| value.trim().to_string());
+    let url = match url {
+        Some(value) if value.is_empty() => None,
+        other => other,
+    };
+    if transport.is_http() && url.is_none() {
+        return Err(AppError::InvalidInput(
+            "streamable_http MCP server requires a url".to_string(),
+        ));
+    }
+    if !transport.is_http() {
+        if let Some(ref rt_str) = runtime {
+            if !rt_str.is_empty() && rt_str != "auto" {
+                if let Ok(rt) = rt_str.parse::<agent_runtime::toolchain::RuntimeType>() {
+                    if let Err(msg) = state.toolchain.manager.validate_runtime(&rt).await {
+                        return Err(AppError::InvalidInput(msg));
+                    }
                 }
             }
         }
@@ -323,6 +420,12 @@ async fn add_mcp_server_config(
         command,
         args,
         env: normalize_env(env),
+        transport,
+        url,
+        headers: normalize_env(headers),
+        description: description.filter(|value| !value.trim().is_empty()),
+        tags,
+        source,
         startup: StartupPolicy::default(),
         auto_connect: true,
         tool_configs,
@@ -382,13 +485,8 @@ pub async fn add_mcp_server(
     add_mcp_server_config(
         state,
         AddMcpServerConfig {
-            name,
-            command,
-            args,
-            env: Vec::new(),
-            tool_configs: HashMap::new(),
             runtime,
-            audit_detail: None,
+            ..AddMcpServerConfig::stdio(name, command, args, Vec::new())
         },
     )
     .await
@@ -410,16 +508,12 @@ pub async fn install_mcp_template(
     add_mcp_server_config(
         state,
         AddMcpServerConfig {
-            name,
-            command: template.command.clone(),
-            args: template.args.clone(),
-            env,
             tool_configs,
-            runtime: None,
             audit_detail: Some(serde_json::json!({
                 "template_id": template.id,
                 "package": template.package
             })),
+            ..AddMcpServerConfig::stdio(name, template.command.clone(), template.args.clone(), env)
         },
     )
     .await
@@ -444,19 +538,279 @@ pub async fn add_mcp_server_from_command(
     add_mcp_server_config(
         state,
         AddMcpServerConfig {
-            name,
-            command: parsed.command.clone(),
-            args: parsed.args.clone(),
-            env,
             tool_configs,
-            runtime: None,
             audit_detail: Some(serde_json::json!({
                 "template_id": parsed.template_id,
                 "raw_input": parsed.raw_input
             })),
+            ..AddMcpServerConfig::stdio(name, parsed.command.clone(), parsed.args.clone(), env)
         },
     )
     .await
+}
+
+fn market_tool_configs(item: &McpMarketItem) -> HashMap<String, ToolConfig> {
+    item.tools
+        .iter()
+        .map(|tool| {
+            (
+                tool.name.clone(),
+                ToolConfig {
+                    enabled: tool.risk != TOOL_RISK_HIGH,
+                    confirmation: default_confirmation_for_risk(&tool.risk),
+                },
+            )
+        })
+        .collect()
+}
+
+pub async fn search_mcp_market(
+    state: &AppState,
+    query: String,
+    source: Option<String>,
+    page: u32,
+    page_size: u32,
+) -> Result<McpMarketSearchResult> {
+    let source = MarketSource::parse(source.as_deref());
+    let page = page.max(1);
+    let page_size = page_size.clamp(1, 100);
+    if source == MarketSource::Builtin {
+        return Ok(search_builtin_market(&query, page, page_size));
+    }
+    let cache_key = format!(
+        "{}|{}|{}",
+        query.trim().to_ascii_lowercase(),
+        page,
+        page_size
+    );
+    let now = chrono::Utc::now();
+    let cached = {
+        let db = state.db.lock().await;
+        db.get_mcp_market_cache(source.as_str(), &cache_key)?
+    };
+    if let Some((json, expires_at)) = cached {
+        if expires_at.as_str() > now.to_rfc3339().as_str() {
+            if let Ok(result) = serde_json::from_str::<McpMarketSearchResult>(&json) {
+                return Ok(result);
+            }
+        }
+    }
+    let items = search_market_source(source, &query, page, page_size, None).await;
+    let degraded = items.is_empty();
+    let result = McpMarketSearchResult {
+        total: items.len(),
+        items,
+        page,
+        page_size,
+        source: source.as_str().to_string(),
+        degraded,
+    };
+    if !result.degraded {
+        let expires_at = (now + chrono::Duration::hours(1)).to_rfc3339();
+        let json = serde_json::to_string(&result)
+            .map_err(|error| AppError::InvalidInput(error.to_string()))?;
+        let db = state.db.lock().await;
+        if let Err(error) = db.put_mcp_market_cache(source.as_str(), &cache_key, &json, &expires_at)
+        {
+            log::warn!("MCP market cache write failed: {error}");
+        }
+    }
+    Ok(result)
+}
+
+pub async fn get_mcp_market_detail(
+    _state: &AppState,
+    source: String,
+    server_id: String,
+) -> Result<McpMarketItem> {
+    let _ = source;
+    find_builtin_market_item(&server_id)
+        .ok_or_else(|| AppError::NotFound(format!("MCP market server '{}' not found", server_id)))
+}
+
+pub async fn install_mcp_from_market(
+    state: &AppState,
+    server_id: String,
+    name: Option<String>,
+    env: Vec<EnvValue>,
+    headers: Vec<EnvValue>,
+) -> Result<McpConnectionView> {
+    let item = find_builtin_market_item(&server_id).ok_or_else(|| {
+        AppError::NotFound(format!("MCP market server '{}' not found", server_id))
+    })?;
+    ensure_required_env(&item.required_env, &env)?;
+    let name = name
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| item.name.clone());
+    let tool_configs = market_tool_configs(&item);
+    add_mcp_server_config(
+        state,
+        AddMcpServerConfig {
+            name,
+            command: item.command.clone(),
+            args: item.args.clone(),
+            env,
+            transport: item.transport,
+            url: item.url.clone(),
+            headers,
+            description: Some(item.description.clone()),
+            tags: item.tags.clone(),
+            source: Some("market".to_string()),
+            tool_configs,
+            runtime: None,
+            audit_detail: Some(serde_json::json!({
+                "market_id": item.id,
+                "market_source": item.source,
+                "package": item.package
+            })),
+        },
+    )
+    .await
+}
+
+pub async fn update_mcp_server(
+    state: &AppState,
+    id: String,
+    request: UpdateMcpServerRequest,
+) -> Result<McpConnectionView> {
+    let server_name;
+    {
+        let mut config = state.config.lock().await;
+        let server = config
+            .mcp_servers
+            .iter_mut()
+            .find(|server| server.id == id)
+            .ok_or_else(|| AppError::NotFound(format!("MCP server '{}' not found", id)))?;
+        if let Some(name) = request.name {
+            let trimmed = name.trim();
+            if !trimmed.is_empty() {
+                server.name = trimmed.to_string();
+            }
+        }
+        if let Some(description) = request.description {
+            server.description = if description.trim().is_empty() {
+                None
+            } else {
+                Some(description)
+            };
+        }
+        if let Some(tags) = request.tags {
+            server.tags = tags;
+        }
+        if let Some(transport) = request.transport {
+            server.transport = transport;
+        }
+        if let Some(url) = request.url {
+            let trimmed = url.trim().to_string();
+            if trimmed.is_empty() {
+                if server.is_http() {
+                    return Err(AppError::InvalidInput(
+                        "streamable_http MCP server requires a url".to_string(),
+                    ));
+                }
+                server.url = None;
+            } else {
+                server.url = Some(trimmed);
+            }
+        }
+        if let Some(headers) = request.headers {
+            server.headers = normalize_env(headers);
+        }
+        if let Some(command) = request.command {
+            server.command = command;
+        }
+        if let Some(args) = request.args {
+            server.args = args;
+        }
+        if let Some(env) = request.env {
+            server.env = normalize_env(env);
+        }
+        if server.is_http() && server.url.as_deref().unwrap_or_default().trim().is_empty() {
+            return Err(AppError::InvalidInput(
+                "streamable_http MCP server requires a url".to_string(),
+            ));
+        }
+        server_name = server.name.clone();
+        config.save()?;
+    }
+    record_config_audit(state, &id, &server_name, "config.update_server", None).await;
+    let views = build_connection_views(state).await;
+    views
+        .into_iter()
+        .find(|view| view.id == id)
+        .ok_or_else(|| AppError::NotFound(format!("MCP server '{}' not found after update", id)))
+}
+
+pub async fn test_mcp_connection(state: &AppState, id: String) -> Result<McpTestResult> {
+    let config = find_mcp_config(state, &id).await?;
+    let transport = config.transport.as_str().to_string();
+    if config.is_http() {
+        let url = config.url.as_deref().map(str::trim).unwrap_or_default();
+        if !(url.starts_with("http://") || url.starts_with("https://")) {
+            return Ok(McpTestResult {
+                ok: false,
+                transport,
+                message: Some("invalid or missing HTTP url".to_string()),
+            });
+        }
+        return Ok(McpTestResult {
+            ok: true,
+            transport,
+            message: None,
+        });
+    }
+    if config.command.trim().is_empty() {
+        return Ok(McpTestResult {
+            ok: false,
+            transport,
+            message: Some("missing server command".to_string()),
+        });
+    }
+    if let Some(rt) = config.effective_runtime() {
+        if let Err(msg) = state.toolchain.manager.validate_runtime(&rt).await {
+            return Ok(McpTestResult {
+                ok: false,
+                transport,
+                message: Some(msg),
+            });
+        }
+    }
+    Ok(McpTestResult {
+        ok: true,
+        transport,
+        message: None,
+    })
+}
+
+pub async fn update_conversation_mcp(
+    state: &AppState,
+    session_id: String,
+    linked_mcp_servers: Vec<String>,
+) -> Result<Vec<String>> {
+    let servers = state.config.lock().await.mcp_servers.clone();
+    let mut normalized: Vec<String> = Vec::new();
+    for requested in linked_mcp_servers {
+        let target = requested.trim();
+        if target.is_empty() {
+            continue;
+        }
+        let matched = servers
+            .iter()
+            .find(|server| {
+                server.id.eq_ignore_ascii_case(target) || server.name.eq_ignore_ascii_case(target)
+            })
+            .ok_or_else(|| AppError::InvalidInput(format!("unknown MCP server '{target}'")))?;
+        if !normalized.iter().any(|name| name == &matched.name) {
+            normalized.push(matched.name.clone());
+        }
+    }
+    let db = state.db.lock().await;
+    let session = db
+        .get_session(&session_id)?
+        .ok_or_else(|| AppError::NotFound(format!("session '{}' not found", session_id)))?;
+    let _ = session;
+    db.update_session_linked_mcp_servers(&session_id, &normalized)?;
+    Ok(normalized)
 }
 
 pub async fn remove_mcp_server(state: &AppState, id: String) -> Result<()> {
@@ -892,6 +1246,12 @@ mod tests {
             command: command.to_string(),
             args: args.iter().map(|arg| (*arg).to_string()).collect(),
             env: None,
+            transport: TransportType::Stdio,
+            url: None,
+            headers: None,
+            description: None,
+            tags: Vec::new(),
+            source: None,
             startup: StartupPolicy::default(),
             auto_connect: true,
             tool_configs: HashMap::new(),
@@ -1239,5 +1599,173 @@ mod tests {
         .await
         .expect("revoke logs");
         assert_eq!(revoke_logs.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn market_search_detail_and_install_http_entry() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let state = test_state(dir.path());
+
+        let searched = search_mcp_market(
+            &state,
+            "linear".to_string(),
+            Some("builtin".to_string()),
+            1,
+            20,
+        )
+        .await
+        .expect("market search");
+        assert!(searched.items.iter().any(|item| item.id == "linear-http"));
+        assert!(searched.total >= 1);
+
+        let detail =
+            get_mcp_market_detail(&state, "builtin".to_string(), "linear-http".to_string())
+                .await
+                .expect("market detail");
+        assert_eq!(detail.id, "linear-http");
+        assert!(!detail.tools.is_empty());
+
+        let installed = install_mcp_from_market(
+            &state,
+            "linear-http".to_string(),
+            Some("linear".to_string()),
+            vec![EnvValue::new("LINEAR_API_KEY", "lin_api_1234")],
+            Vec::new(),
+        )
+        .await
+        .expect("install from market");
+        assert_eq!(installed.name, "linear");
+        assert_eq!(installed.transport, "streamable_http");
+        assert_eq!(installed.url.as_deref(), Some("https://mcp.linear.app/mcp"));
+        let stored = state
+            .config
+            .lock()
+            .await
+            .mcp_servers
+            .iter()
+            .find(|server| server.id == installed.id)
+            .cloned()
+            .expect("stored server");
+        assert_eq!(stored.source.as_deref(), Some("market"));
+        assert_eq!(stored.url.as_deref(), Some("https://mcp.linear.app/mcp"));
+        assert!(stored
+            .env_value("LINEAR_API_KEY")
+            .and_then(EnvValue::plaintext)
+            .is_some());
+
+        let missing = install_mcp_from_market(
+            &state,
+            "does-not-exist".to_string(),
+            None,
+            Vec::new(),
+            Vec::new(),
+        )
+        .await;
+        assert!(matches!(missing, Err(AppError::NotFound(_))));
+    }
+
+    #[tokio::test]
+    async fn update_mcp_server_and_test_connection() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let state = test_state(dir.path());
+        let mut server = server_config("h1", "remote", "", &[]);
+        server.transport = agent_features::mcp::config::TransportType::StreamableHttp;
+        server.url = Some("https://example.com/mcp".to_string());
+        state.config.lock().await.mcp_servers.push(server);
+
+        let updated = update_mcp_server(
+            &state,
+            "h1".to_string(),
+            UpdateMcpServerRequest {
+                name: Some("renamed".to_string()),
+                description: Some("new description".to_string()),
+                tags: Some(vec!["remote".to_string()]),
+                url: Some("https://example.com/v2".to_string()),
+                headers: Some(vec![EnvValue::new("Authorization", "Bearer abc1234")]),
+                ..UpdateMcpServerRequest::default()
+            },
+        )
+        .await
+        .expect("update server");
+        assert_eq!(updated.name, "renamed");
+        assert_eq!(updated.url.as_deref(), Some("https://example.com/v2"));
+        assert!(
+            updated
+                .headers
+                .iter()
+                .any(|entry| entry.key == "Authorization"
+                    && entry.value.as_deref() == Some("***1234"))
+        );
+
+        let checked = test_mcp_connection(&state, "h1".to_string())
+            .await
+            .expect("test connection");
+        assert!(checked.ok);
+        assert!(checked.transport == "streamable_http");
+
+        let invalid = update_mcp_server(
+            &state,
+            "h1".to_string(),
+            UpdateMcpServerRequest {
+                url: Some(String::new()),
+                ..UpdateMcpServerRequest::default()
+            },
+        )
+        .await;
+        assert!(invalid.is_err());
+    }
+
+    #[tokio::test]
+    async fn update_conversation_mcp_validates_and_persists_bindings() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let state = test_state(dir.path());
+        state.config.lock().await.mcp_servers.push(server_config(
+            "s1",
+            "github",
+            "npx",
+            &["-y", "pkg"],
+        ));
+        let session: agent_core::db::models::Session = serde_json::from_value(serde_json::json!({
+            "id": "sess-bind",
+            "title": "bind",
+            "model_id": "m1",
+            "provider": "openai",
+            "system_prompt": null,
+            "persona_id": null,
+            "config": null,
+            "title_source": "manual",
+            "archived": false,
+            "created_at": "2026-01-01T00:00:00Z",
+            "updated_at": "2026-01-01T00:00:00Z",
+            "mode": "chat",
+            "kind": "chat",
+            "task_mode": "auto"
+        }))
+        .expect("session fixture");
+        state
+            .db
+            .lock()
+            .await
+            .create_session(&session)
+            .expect("create session");
+
+        let saved =
+            update_conversation_mcp(&state, "sess-bind".to_string(), vec!["github".to_string()])
+                .await
+                .expect("bind server");
+        assert_eq!(saved, vec!["github".to_string()]);
+        let loaded = state
+            .db
+            .lock()
+            .await
+            .get_session("sess-bind")
+            .expect("get session")
+            .expect("session present");
+        assert_eq!(loaded.linked_mcp_servers, vec!["github".to_string()]);
+
+        let unknown =
+            update_conversation_mcp(&state, "sess-bind".to_string(), vec!["missing".to_string()])
+                .await;
+        assert!(unknown.is_err());
     }
 }

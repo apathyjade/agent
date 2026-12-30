@@ -18,6 +18,9 @@ pub fn server_hash_for(command: &str, args: &[String]) -> String {
 }
 
 pub fn server_hash(config: &McpServerConfig) -> String {
+    if config.is_http() {
+        return server_hash_for(config.url.as_deref().unwrap_or_default(), &[]);
+    }
     server_hash_for(&config.command, &config.args)
 }
 
@@ -38,5 +41,20 @@ mod tests {
         let a = server_hash_for("npx", &["-y".to_string(), "pkg-a".to_string()]);
         let b = server_hash_for("npx", &["-y".to_string(), "pkg-b".to_string()]);
         assert_ne!(a, b);
+    }
+
+    #[test]
+    fn http_server_hash_is_derived_from_url() {
+        let mut config: McpServerConfig = serde_json::from_str(
+            r#"{"id":"h1","name":"remote","command":"npx","args":["ignored"],"transport":"streamable_http","url":"https://example.com/mcp"}"#,
+        )
+        .expect("config");
+        let hash = server_hash(&config);
+        assert_eq!(hash, server_hash_for("https://example.com/mcp", &[]));
+        assert_ne!(hash, server_hash_for("npx", &["ignored".to_string()]));
+        if let Some(url) = config.url.as_mut() {
+            *url = "https://example.com/other".to_string();
+        }
+        assert_ne!(server_hash(&config), hash);
     }
 }

@@ -72,6 +72,7 @@ export interface SessionSlice {
   sendMessage: (content: string) => Promise<void>;
   updateSessionConfig: (id: string, config: Record<string, unknown>) => Promise<void>;
   updateSessionWorkspace: (id: string, workspacePath: string | null) => Promise<void>;
+  updateSessionMcpBindings: (id: string, servers: string[]) => Promise<boolean>;
   setTaskMode: (id: string, mode: TaskMode) => Promise<void>;
   setTaskState: (taskState: TaskState | null) => void;
 
@@ -355,6 +356,25 @@ export const createSessionSlice: StateCreator<AppState, [], [], SessionSlice> = 
         }));
       } catch (err) {
         console.error('Failed to update session config:', err);
+      }
+    },
+
+    updateSessionMcpBindings: async (id, servers) => {
+      try {
+        const normalized = await api.updateConversationMcp(id, servers);
+        set((state) => ({
+          sessions: state.sessions.map((s) =>
+            s.id === id ? { ...s, linked_mcp_servers: normalized } : s,
+          ),
+          currentSession:
+            state.currentSession?.id === id
+              ? { ...state.currentSession, linked_mcp_servers: normalized }
+              : state.currentSession,
+        }));
+        return true;
+      } catch (err) {
+        set({ error: String(err) });
+        return false;
       }
     },
 

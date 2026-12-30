@@ -289,6 +289,49 @@ impl Database {
         )?;
         Ok(affected)
     }
+
+    pub fn get_mcp_market_cache(
+        &self,
+        source: &str,
+        server_id: &str,
+    ) -> Result<Option<(String, String)>> {
+        let entry = self
+            .conn
+            .query_row(
+                "SELECT cache_json, expires_at FROM mcp_market_cache
+                 WHERE source = ?1 AND server_id = ?2",
+                params![source, server_id],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+            )
+            .optional()?;
+        Ok(entry)
+    }
+
+    pub fn put_mcp_market_cache(
+        &self,
+        source: &str,
+        server_id: &str,
+        cache_json: &str,
+        expires_at: &str,
+    ) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO mcp_market_cache (source, server_id, cache_json, expires_at)
+             VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(source, server_id) DO UPDATE SET
+               cache_json = excluded.cache_json,
+               expires_at = excluded.expires_at",
+            params![source, server_id, cache_json, expires_at],
+        )?;
+        Ok(())
+    }
+
+    pub fn clear_expired_mcp_market_cache(&self, now: &str) -> Result<usize> {
+        let affected = self.conn.execute(
+            "DELETE FROM mcp_market_cache WHERE expires_at <= ?1",
+            params![now],
+        )?;
+        Ok(affected)
+    }
 }
 
 #[cfg(test)]
@@ -485,5 +528,51 @@ mod tests {
         let remaining = db.list_mcp_trusted_servers().expect("list remaining");
         assert_eq!(remaining.len(), 1);
         assert_eq!(remaining[0].server_hash, "hash-b");
+    }
+
+    #[test]
+    fn market_cache_round_trip_and_expiry_cleanup() {
+        let db = Database::new_test().expect("db");
+        assert!(db
+            .get_mcp_market_cache("smithery", "github")
+            .expect("get empty")
+            .is_none());
+        db.put_mcp_market_cache(
+            "smithery",
+            "github",
+            r#"{"id":"github"}"#,
+            "2026-12-01T00:00:00Z",
+        )
+        .expect("put");
+        let (json, expires) = db
+            .get_mcp_market_cache("smithery", "github")
+            .expect("get")
+            .expect("cached");
+        assert_eq!(json, r#"{"id":"github"}"#);
+        assert_eq!(expires, "2026-12-01T00:00:00Z");
+        db.put_mcp_market_cache(
+            "smithery",
+            "github",
+            r#"{"id":"github-v2"}"#,
+            "2026-12-02T00:00:00Z",
+        )
+        .expect("upsert");
+        let (json, _) = db
+            .get_mcp_market_cache("smithery", "github")
+            .expect("get updated")
+            .expect("cached");
+        assert_eq!(json, r#"{"id":"github-v2"}"#);
+        let cleared = db
+            .clear_expired_mcp_market_cache("2026-12-01T12:00:00Z")
+            .expect("clear expired");
+        assert_eq!(cleared, 0);
+        let cleared = db
+            .clear_expired_mcp_market_cache("2026-12-03T00:00:00Z")
+            .expect("clear all");
+        assert_eq!(cleared, 1);
+        assert!(db
+            .get_mcp_market_cache("smithery", "github")
+            .expect("get cleared")
+            .is_none());
     }
 }

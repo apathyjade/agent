@@ -52,8 +52,19 @@ impl ToolRegistry {
         extras: Vec<ToolEntry>,
         session_id: Option<&str>,
     ) -> ToolRuntime {
+        self.tool_runtime_with_extras_linked(allowed, base, extras, session_id, None)
+    }
+
+    pub fn tool_runtime_with_extras_linked(
+        &self,
+        allowed: Option<&[String]>,
+        base: Option<&Path>,
+        extras: Vec<ToolEntry>,
+        session_id: Option<&str>,
+        linked_mcp: Option<&[String]>,
+    ) -> ToolRuntime {
         let entries: Vec<ToolEntry> = self
-            .active(None)
+            .active_for_linked_mcp(linked_mcp)
             .into_iter()
             .map(|entry| self.bind_entry(entry, base, session_id))
             .chain(extras)
@@ -97,11 +108,23 @@ impl ToolRegistry {
         extras: Vec<ToolEntry>,
         session_id: Option<&str>,
     ) -> ToolRuntime {
+        self.tool_runtime_with_policy_extras_linked(allowed, base, policy, extras, session_id, None)
+    }
+
+    pub fn tool_runtime_with_policy_extras_linked(
+        &self,
+        allowed: Option<&[String]>,
+        base: Option<&Path>,
+        policy: &crate::tools::policy::RunPolicy,
+        extras: Vec<ToolEntry>,
+        session_id: Option<&str>,
+        linked_mcp: Option<&[String]>,
+    ) -> ToolRuntime {
         let mut entries = Vec::new();
         let mut allow_list = Vec::new();
         let mut confirm_list = Vec::new();
 
-        for entry in self.active(None) {
+        for entry in self.active_for_linked_mcp(linked_mcp) {
             let name = entry.name();
             let selected = self.selected_for_policy(&name, allowed, policy.tools.as_deref());
             match crate::tools::policy::decide_for_rules(&policy.rules, &name, selected) {
@@ -220,6 +243,29 @@ impl ToolRegistry {
         self.tools
             .iter()
             .filter(|(name, _)| self.enabled.get(name.as_str()).copied().unwrap_or(false))
+            .map(|(_, entry)| entry.clone())
+            .collect()
+    }
+
+    pub fn active_for_linked_mcp(&self, linked: Option<&[String]>) -> Vec<ToolEntry> {
+        let linked = match linked {
+            Some(names) if !names.is_empty() => names,
+            _ => return self.active(None),
+        };
+        self.tools
+            .iter()
+            .filter(|(name, _)| {
+                if !self.enabled.get(name.as_str()).copied().unwrap_or(false) {
+                    return false;
+                }
+                match self.sources.get(name.as_str()).map(String::as_str) {
+                    Some(source) => match source.strip_prefix("mcp:") {
+                        Some(server) => linked.iter().any(|item| item.eq_ignore_ascii_case(server)),
+                        None => true,
+                    },
+                    None => true,
+                }
+            })
             .map(|(_, entry)| entry.clone())
             .collect()
     }

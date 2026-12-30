@@ -517,6 +517,24 @@ impl Server {
             methods::MCP_ADD_SERVER_FROM_COMMAND => {
                 mcp_methods::add_mcp_server_from_command(&self.state, &request.params).await
             }
+            methods::MCP_SEARCH_MARKET => {
+                mcp_methods::search_mcp_market(&self.state, &request.params).await
+            }
+            methods::MCP_MARKET_DETAIL => {
+                mcp_methods::get_mcp_market_detail(&self.state, &request.params).await
+            }
+            methods::MCP_INSTALL_FROM_MARKET => {
+                mcp_methods::install_mcp_from_market(&self.state, &request.params).await
+            }
+            methods::MCP_UPDATE_SERVER => {
+                mcp_methods::update_mcp_server(&self.state, &request.params).await
+            }
+            methods::MCP_TEST_CONNECTION => {
+                mcp_methods::test_mcp_connection(&self.state, &request.params).await
+            }
+            methods::MCP_UPDATE_CONVERSATION => {
+                mcp_methods::update_conversation_mcp(&self.state, &request.params).await
+            }
             methods::LIFECYCLE_GET_SESSION_SUMMARIES => {
                 lifecycle_methods::get_session_summaries(&self.state, &request.params).await
             }

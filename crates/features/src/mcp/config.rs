@@ -240,6 +240,28 @@ impl<'de> Deserialize<'de> for EnvValue {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TransportType {
+    #[default]
+    Stdio,
+    #[serde(alias = "streamable-http")]
+    StreamableHttp,
+}
+
+impl TransportType {
+    pub fn is_http(self) -> bool {
+        matches!(self, TransportType::StreamableHttp)
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            TransportType::Stdio => "stdio",
+            TransportType::StreamableHttp => "streamable_http",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct McpServerConfig {
     pub id: String,
@@ -248,6 +270,18 @@ pub struct McpServerConfig {
     pub args: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub env: Option<Vec<EnvValue>>,
+    #[serde(default, skip_serializing_if = "TransportType::is_stdio")]
+    pub transport: TransportType,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub headers: Option<Vec<EnvValue>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
     #[serde(default)]
     pub startup: StartupPolicy,
     #[serde(
@@ -260,6 +294,12 @@ pub struct McpServerConfig {
     pub tool_configs: HashMap<String, ToolConfig>,
     #[serde(default)]
     pub runtime: String,
+}
+
+impl TransportType {
+    fn is_stdio(&self) -> bool {
+        *self == TransportType::Stdio
+    }
 }
 
 fn is_false(b: &bool) -> bool {
@@ -275,7 +315,14 @@ where
 }
 
 impl McpServerConfig {
+    pub fn is_http(&self) -> bool {
+        self.transport.is_http()
+    }
+
     pub fn effective_runtime(&self) -> Option<RuntimeType> {
+        if self.is_http() {
+            return None;
+        }
         if self.runtime.is_empty() || self.runtime == "auto" {
             RuntimeType::infer_from_command(&self.command)
         } else {
@@ -297,26 +344,40 @@ impl McpServerConfig {
     }
 
     pub fn masked_env(&self) -> Vec<EnvValue> {
-        let Some(entries) = &self.env else {
-            return Vec::new();
-        };
-        entries
-            .iter()
-            .map(|entry| {
-                let value = match &entry.value {
-                    Some(raw) if raw.is_empty() => None,
-                    Some(raw) if entry.sensitive => Some(mask_env_value(raw)),
-                    Some(raw) => Some(raw.clone()),
-                    None => None,
-                };
-                EnvValue {
-                    key: entry.key.clone(),
-                    value,
-                    sensitive: entry.sensitive,
-                }
-            })
-            .collect()
+        mask_entries(self.env.as_deref())
     }
+
+    pub fn masked_headers(&self) -> Vec<EnvValue> {
+        mask_entries(self.headers.as_deref())
+    }
+
+    pub fn header_value(&self, key: &str) -> Option<&EnvValue> {
+        self.headers
+            .as_ref()
+            .and_then(|entries| entries.iter().find(|entry| entry.key == key))
+    }
+}
+
+fn mask_entries(entries: Option<&[EnvValue]>) -> Vec<EnvValue> {
+    let Some(entries) = entries else {
+        return Vec::new();
+    };
+    entries
+        .iter()
+        .map(|entry| {
+            let value = match &entry.value {
+                Some(raw) if raw.is_empty() => None,
+                Some(raw) if entry.sensitive => Some(mask_env_value(raw)),
+                Some(raw) => Some(raw.clone()),
+                None => None,
+            };
+            EnvValue {
+                key: entry.key.clone(),
+                value,
+                sensitive: entry.sensitive,
+            }
+        })
+        .collect()
 }
 
 fn mask_env_value(raw: &str) -> String {
@@ -354,6 +415,12 @@ mod tests {
             command: "npx".to_string(),
             args: Vec::new(),
             env: None,
+            transport: super::TransportType::Stdio,
+            url: None,
+            headers: None,
+            description: None,
+            tags: Vec::new(),
+            source: None,
             startup: StartupPolicy {
                 launch_on_demand,
                 ..StartupPolicy::default()
@@ -468,5 +535,66 @@ mod tests {
         assert_eq!(masked[2].value, None);
         assert_eq!(masked[3].value.as_deref(), Some("info"));
         assert!(!masked[3].sensitive);
+    }
+
+    #[test]
+    fn legacy_config_defaults_to_stdio_transport() {
+        let server: McpServerConfig = serde_json::from_str(
+            r#"{"id":"s1","name":"legacy","command":"npx","args":["-y","pkg"]}"#,
+        )
+        .expect("legacy config should parse");
+        assert_eq!(server.transport, super::TransportType::Stdio);
+        assert!(server.url.is_none());
+        assert!(server.headers.is_none());
+        assert!(server.tags.is_empty());
+        assert!(!server.is_http());
+    }
+
+    #[test]
+    fn parses_streamable_http_config_with_url_headers_and_metadata() {
+        let server: McpServerConfig = serde_json::from_str(
+            r#"{
+                "id":"h1",
+                "name":"remote",
+                "command":"",
+                "args":[],
+                "transport":"streamable_http",
+                "url":"https://example.com/mcp",
+                "headers":[{"key":"Authorization","value":"Bearer tok","sensitive":true}],
+                "description":"Remote server",
+                "tags":["remote","http"],
+                "source":"market"
+            }"#,
+        )
+        .expect("http config should parse");
+        assert_eq!(server.transport, super::TransportType::StreamableHttp);
+        assert_eq!(server.url.as_deref(), Some("https://example.com/mcp"));
+        assert_eq!(
+            server
+                .headers
+                .as_ref()
+                .and_then(|entries| entries.first())
+                .and_then(|entry| entry.plaintext()),
+            Some("Bearer tok")
+        );
+        assert_eq!(server.description.as_deref(), Some("Remote server"));
+        assert_eq!(server.tags, vec!["remote".to_string(), "http".to_string()]);
+        assert_eq!(server.source.as_deref(), Some("market"));
+        assert!(server.is_http());
+        assert!(server.effective_runtime().is_none());
+    }
+
+    #[test]
+    fn masked_headers_masks_sensitive_values() {
+        let mut server = config("remote", false);
+        server.transport = super::TransportType::StreamableHttp;
+        server.url = Some("https://example.com/mcp".to_string());
+        server.headers = Some(vec![
+            EnvValue::new("Authorization", "Bearer secret-1234"),
+            EnvValue::new("X-Trace", "trace").with_sensitive(false),
+        ]);
+        let masked = server.masked_headers();
+        assert_eq!(masked[0].value.as_deref(), Some("***1234"));
+        assert_eq!(masked[1].value.as_deref(), Some("trace"));
     }
 }

@@ -1,6 +1,6 @@
 ---
 type: task
-status: 待办
+status: 进行中
 req: "[[prd/mcp-management-v3]]"
 id: mcp-platform-integration#1
 change: mcp-platform-integration

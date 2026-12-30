@@ -195,6 +195,7 @@ pub struct ToolLoop {
     policy: Option<crate::tools::policy::RunPolicy>,
     subagent_agents: Option<Vec<(String, String)>>,
     task_extras: Option<Vec<crate::tools::convert::ToolEntry>>,
+    linked_mcp: Vec<String>,
     cancel: CancelToken,
 }
 
@@ -210,6 +211,7 @@ impl ToolLoop {
             policy: None,
             subagent_agents: None,
             task_extras: None,
+            linked_mcp: Vec::new(),
             cancel: CancelToken::new(),
         }
     }
@@ -257,6 +259,11 @@ impl ToolLoop {
         self
     }
 
+    pub fn with_linked_mcp(mut self, linked_mcp: Vec<String>) -> Self {
+        self.linked_mcp = linked_mcp;
+        self
+    }
+
     async fn build_runtime(
         &self,
         tools_enabled: bool,
@@ -275,19 +282,22 @@ impl ToolLoop {
         if let Some(entries) = &self.task_extras {
             extras.extend(entries.iter().cloned());
         }
+        let linked = self.linked_mcp.as_slice();
         match &self.policy {
-            Some(policy) => registry.tool_runtime_with_policy_extras(
+            Some(policy) => registry.tool_runtime_with_policy_extras_linked(
                 allowed_tools,
                 self.workspace.as_deref(),
                 policy,
                 extras,
                 self.session_id.as_deref(),
+                Some(linked),
             ),
-            None => registry.tool_runtime_with_extras(
+            None => registry.tool_runtime_with_extras_linked(
                 allowed_tools,
                 self.workspace.as_deref(),
                 extras,
                 self.session_id.as_deref(),
+                Some(linked),
             ),
         }
     }

@@ -19,6 +19,7 @@ import { SessionShellProcessBar } from './SessionShellProcessBar';
 import { SessionLogPanel } from './SessionLogPanel';
 import { ClarifyPrompt } from './ClarifyPrompt';
 import { SessionGitBadge } from '../chat/SessionGitBadge';
+import { ConversationMcpSettings } from './ConversationMcpSettings';
 
 interface SubagentStackEntry {
   item: TimelineSubagentItem;
@@ -74,6 +75,7 @@ const ChatAreaHeader = memo(function ChatAreaHeader() {
         )}
       </div>
       <div className="flex items-center gap-3 text-[11px] text-gray-400 dark:text-gray-500 flex-shrink-0 ml-3">
+        <ConversationMcpSettings />
         <button
           type="button"
           onClick={openSessionLog}

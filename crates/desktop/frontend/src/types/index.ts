@@ -21,6 +21,7 @@ export interface Session {
   base_commit?: string | null;
   branch?: string | null;
   worktree_path?: string | null;
+  linked_mcp_servers?: string[];
 }
 
 export interface GitStatusInfo {
@@ -513,9 +514,15 @@ export interface McpConnectionInfo {
   error?: string | null;
   server_hash?: string;
   trusted?: boolean;
+  transport?: string;
   command?: string;
   args?: string[];
+  url?: string | null;
   env?: McpEnvValue[];
+  headers?: McpEnvValue[];
+  description?: string | null;
+  tags?: string[];
+  source?: string | null;
 }
 
 export interface McpAuditLogRecord {
@@ -598,6 +605,54 @@ export interface ParsedMcpCommand {
   template_id?: string | null;
   required_env: McpTemplateEnv[];
   raw_input: string;
+}
+
+export type McpTransportType = 'stdio' | 'streamable_http';
+
+export type McpMarketSource = 'builtin' | 'smithery' | 'npm' | 'community';
+
+export interface McpMarketItem {
+  id: string;
+  name: string;
+  description: string;
+  source: string;
+  transport: McpTransportType;
+  command: string;
+  args: string[];
+  package: string;
+  url?: string | null;
+  required_env: McpTemplateEnv[];
+  tools: McpTemplateTool[];
+  tags: string[];
+  stars?: number | null;
+  downloads?: number | null;
+}
+
+export interface McpMarketSearchResult {
+  items: McpMarketItem[];
+  total: number;
+  page: number;
+  page_size: number;
+  source: string;
+  degraded: boolean;
+}
+
+export interface UpdateMcpServerRequest {
+  name?: string;
+  description?: string;
+  tags?: string[];
+  transport?: McpTransportType;
+  url?: string;
+  headers?: McpEnvValue[];
+  command?: string;
+  args?: string[];
+  env?: McpEnvValue[];
+}
+
+export interface McpTestResult {
+  ok: boolean;
+  transport: string;
+  message?: string | null;
 }
 
 export type RuntimeType = 'node' | 'python' | 'docker' | 'uv' | 'go' | 'rust' | 'java' | 'deno';

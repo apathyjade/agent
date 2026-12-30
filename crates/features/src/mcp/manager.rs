@@ -286,43 +286,71 @@ impl McpManagerInner {
     ) -> Result<EstablishedConnection> {
         self.validate_runtime(config, status).await?;
 
-        let cmd = McpServerManager::build_command(config);
-
-        log::info!(
-            "Spawning MCP server '{}': {} {:?}",
-            config.name,
-            config.command,
-            config.args
-        );
-
-        let (transport, stderr_opt) = TokioChildProcess::builder(cmd)
-            .stderr(std::process::Stdio::piped())
-            .spawn()
-            .map_err(|e| {
+        let (running, cmd_display) = if config.is_http() {
+            let transport =
+                crate::mcp::transport::HttpTransport::from_config(config).map_err(|e| {
+                    AppError::Mcp(format!(
+                        "Invalid MCP HTTP transport for '{}': {}",
+                        config.name, e
+                    ))
+                })?;
+            let display = config.url.clone().unwrap_or_default();
+            log::info!(
+                "Connecting MCP server '{}' over HTTP: {}",
+                config.name,
+                display
+            );
+            let running = ().serve(transport).await.map_err(|e| {
+                McpServerManager::set_status(
+                    status,
+                    ConnectionStatus::Error(format!("MCP handshake failed: {}", e)),
+                );
                 AppError::Mcp(format!(
-                    "Failed to spawn MCP server '{}' (command: `{} {:?}`): {}",
-                    config.name, config.command, config.args, e
+                    "MCP handshake failed for '{}' (url: `{}`): {}",
+                    config.name, display, e
                 ))
             })?;
+            (running, display)
+        } else {
+            let cmd = McpServerManager::build_command(config);
 
-        McpServerManager::capture_stderr(
-            stderr_opt,
-            stderr_buffer.clone(),
-            config.name.clone(),
-            shutdown,
-        );
-
-        let cmd_display = format!("{} {:?}", config.command, config.args);
-        let running = ().serve(transport).await.map_err(|e| {
-            McpServerManager::set_status(
-                status,
-                ConnectionStatus::Error(format!("MCP handshake failed: {}", e)),
+            log::info!(
+                "Spawning MCP server '{}': {} {:?}",
+                config.name,
+                config.command,
+                config.args
             );
-            AppError::Mcp(format!(
-                "MCP handshake failed for '{}' (command: `{}`): {}",
-                config.name, cmd_display, e
-            ))
-        })?;
+
+            let (transport, stderr_opt) = TokioChildProcess::builder(cmd)
+                .stderr(std::process::Stdio::piped())
+                .spawn()
+                .map_err(|e| {
+                    AppError::Mcp(format!(
+                        "Failed to spawn MCP server '{}' (command: `{} {:?}`): {}",
+                        config.name, config.command, config.args, e
+                    ))
+                })?;
+
+            McpServerManager::capture_stderr(
+                stderr_opt,
+                stderr_buffer.clone(),
+                config.name.clone(),
+                shutdown,
+            );
+
+            let cmd_display = format!("{} {:?}", config.command, config.args);
+            let running = ().serve(transport).await.map_err(|e| {
+                McpServerManager::set_status(
+                    status,
+                    ConnectionStatus::Error(format!("MCP handshake failed: {}", e)),
+                );
+                AppError::Mcp(format!(
+                    "MCP handshake failed for '{}' (command: `{}`): {}",
+                    config.name, cmd_display, e
+                ))
+            })?;
+            (running, cmd_display)
+        };
 
         let mcp_tools: Vec<McpTool> = running.list_all_tools().await.map_err(|e| {
             McpServerManager::set_status(
@@ -1118,6 +1146,12 @@ mod cancellation_tests {
             command: "node".to_string(),
             args: Vec::new(),
             env: None,
+            transport: Default::default(),
+            url: None,
+            headers: None,
+            description: None,
+            tags: Vec::new(),
+            source: None,
             startup: Default::default(),
             auto_connect: false,
             tool_configs: HashMap::new(),
@@ -1466,6 +1500,12 @@ rl.on('line', (line) => {
                 state_path.to_string_lossy().to_string(),
             )
             .with_sensitive(false)]),
+            transport: Default::default(),
+            url: None,
+            headers: None,
+            description: None,
+            tags: Vec::new(),
+            source: None,
             startup: StartupPolicy {
                 max_retries: 3,
                 retry_delay_ms: 50,

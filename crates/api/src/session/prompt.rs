@@ -887,6 +887,7 @@ pub(crate) fn build_tool_loop(
         .with_session_id(Some(turn.session.id.clone()))
         .with_policy(agent_policy)
         .with_subagent_agents(subagent_agents)
+        .with_linked_mcp(turn.session.linked_mcp_servers.clone())
         .with_task_extras(task_tool_entries(state, turn, max_turns, total_turns))
         .with_cancel(state.turn_logs.cancel_token(&turn.session.id))
         .with_max_iterations(max_turns);

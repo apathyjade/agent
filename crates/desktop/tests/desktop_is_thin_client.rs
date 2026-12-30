@@ -308,9 +308,12 @@ fn workspace_dependencies_follow_hygiene() {
         .any(|line| line.trim() == "uuid = { version = \"1\", features = [\"v4\"] }"));
 
     let features = manifest("crates/features/Cargo.toml");
-    assert!(features
-        .lines()
-        .any(|line| line.contains("reqwest") && line.contains("features = [\"json\"]")));
+    assert!(
+        features
+            .lines()
+            .any(|line| line.contains("reqwest")
+                && line.contains("features = [\"json\", \"stream\"]"))
+    );
     let api = manifest("crates/api/Cargo.toml");
     assert!(api
         .lines()

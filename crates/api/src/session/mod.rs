@@ -300,6 +300,7 @@ pub async fn create_session(
         base_commit: Some(base_commit),
         branch: Some(branch.clone()),
         worktree_path: Some(worktree_path.to_string_lossy().into_owned()),
+        linked_mcp_servers: Vec::new(),
     };
 
     {
@@ -964,6 +965,7 @@ mod tests {
             base_commit: None,
             branch: None,
             worktree_path: None,
+            linked_mcp_servers: Vec::new(),
         }
     }
 

@@ -136,6 +136,7 @@ dependencies = [
  "chrono",
  "dirs 5.0.1",
  "futures",
+ "futures-util",
  "git2",
  "log",
  "notify 7.0.0",

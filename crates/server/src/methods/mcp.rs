@@ -28,6 +28,13 @@ fn env_entries(params: &Value) -> Result<Vec<EnvValue>, RpcError> {
     }
 }
 
+fn headers_entries(params: &Value) -> Result<Vec<EnvValue>, RpcError> {
+    match params.get("headers") {
+        None | Some(Value::Null) => Ok(Vec::new()),
+        Some(value) => serde_json::from_value(value.clone()).map_err(|_| invalid_params("headers")),
+    }
+}
+
 pub async fn list_mcp_connections(state: &AppState, _params: &Value) -> Result<Value, RpcError> {
     let connections = agent_api::mcp::list_mcp_connections(state)
         .await
@@ -239,4 +246,67 @@ pub async fn add_mcp_server_from_command(
     .await
     .map_err(internal)?;
     serde_json::to_value(view).map_err(|error| serialization_failure(&error))
+}
+
+pub async fn search_mcp_market(state: &AppState, params: &Value) -> Result<Value, RpcError> {
+    let query = optional_str(params, "query")?.unwrap_or_default();
+    let source = optional_str(params, "source")?;
+    let page = optional_u32(params, "page")?.unwrap_or(1);
+    let page_size = optional_u32(params, "page_size")?.unwrap_or(20);
+    let result = agent_api::mcp::search_mcp_market(state, query, source, page, page_size)
+        .await
+        .map_err(internal)?;
+    serde_json::to_value(result).map_err(|error| serialization_failure(&error))
+}
+
+pub async fn get_mcp_market_detail(state: &AppState, params: &Value) -> Result<Value, RpcError> {
+    let detail = agent_api::mcp::get_mcp_market_detail(
+        state,
+        optional_str(params, "source")?.unwrap_or_default(),
+        required_str(params, "server_id")?,
+    )
+    .await
+    .map_err(internal)?;
+    serde_json::to_value(detail).map_err(|error| serialization_failure(&error))
+}
+
+pub async fn install_mcp_from_market(state: &AppState, params: &Value) -> Result<Value, RpcError> {
+    let view = agent_api::mcp::install_mcp_from_market(
+        state,
+        required_str(params, "server_id")?,
+        optional_str(params, "name")?,
+        env_entries(params)?,
+        headers_entries(params)?,
+    )
+    .await
+    .map_err(internal)?;
+    serde_json::to_value(view).map_err(|error| serialization_failure(&error))
+}
+
+pub async fn update_mcp_server(state: &AppState, params: &Value) -> Result<Value, RpcError> {
+    let request: agent_api::mcp::UpdateMcpServerRequest =
+        serde_json::from_value(params.clone()).map_err(|_| invalid_params("params"))?;
+    let view = agent_api::mcp::update_mcp_server(state, required_str(params, "id")?, request)
+        .await
+        .map_err(internal)?;
+    serde_json::to_value(view).map_err(|error| serialization_failure(&error))
+}
+
+pub async fn test_mcp_connection(state: &AppState, params: &Value) -> Result<Value, RpcError> {
+    let result = agent_api::mcp::test_mcp_connection(state, required_str(params, "id")?)
+        .await
+        .map_err(internal)?;
+    serde_json::to_value(result).map_err(|error| serialization_failure(&error))
+}
+
+pub async fn update_conversation_mcp(state: &AppState, params: &Value) -> Result<Value, RpcError> {
+    let session_id = match optional_str(params, "session_id")? {
+        Some(value) if !value.trim().is_empty() => value,
+        _ => required_str(params, "conversation_id")?,
+    };
+    let linked = optional_string_array(params, "linked_mcp_servers")?.unwrap_or_default();
+    let result = agent_api::mcp::update_conversation_mcp(state, session_id, linked)
+        .await
+        .map_err(internal)?;
+    serde_json::to_value(result).map_err(|error| serialization_failure(&error))
 }

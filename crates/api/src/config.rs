@@ -625,9 +625,10 @@ impl AppConfig {
         let env_needs_key = persisted.mcp_servers.iter().any(|server| {
             server
                 .env
-                .as_ref()
-                .map(|entries| entries.iter().any(env_entry_needs_encryption))
-                .unwrap_or(false)
+                .iter()
+                .chain(server.headers.iter())
+                .flatten()
+                .any(env_entry_needs_encryption)
         });
         if workflow_needs_key || env_needs_key {
             let key_path = agent_core::workflow_secrets::key_path(&config_dir);
@@ -639,17 +640,19 @@ impl AppConfig {
                 *value = agent_core::workflow_secrets::encrypt(value, &key)?;
             }
             for server in persisted.mcp_servers.iter_mut() {
-                let Some(entries) = server.env.as_mut() else {
-                    continue;
-                };
-                for entry in entries.iter_mut() {
-                    if !env_entry_needs_encryption(entry) {
-                        continue;
+                for entries in [server.env.as_mut(), server.headers.as_mut()]
+                    .into_iter()
+                    .flatten()
+                {
+                    for entry in entries.iter_mut() {
+                        if !env_entry_needs_encryption(entry) {
+                            continue;
+                        }
+                        let Some(plaintext) = entry.value.as_deref() else {
+                            continue;
+                        };
+                        entry.value = Some(agent_core::workflow_secrets::encrypt(plaintext, &key)?);
                     }
-                    let Some(plaintext) = entry.value.as_deref() else {
-                        continue;
-                    };
-                    entry.value = Some(agent_core::workflow_secrets::encrypt(plaintext, &key)?);
                 }
             }
         }
@@ -701,18 +704,17 @@ impl AppConfig {
         let needs_key = self.mcp_servers.iter().any(|server| {
             server
                 .env
-                .as_ref()
-                .map(|entries| {
-                    entries.iter().any(|entry| {
-                        entry.sensitive
-                            && entry
-                                .value
-                                .as_deref()
-                                .map(agent_core::workflow_secrets::is_encrypted)
-                                .unwrap_or(false)
-                    })
+                .iter()
+                .chain(server.headers.iter())
+                .flatten()
+                .any(|entry| {
+                    entry.sensitive
+                        && entry
+                            .value
+                            .as_deref()
+                            .map(agent_core::workflow_secrets::is_encrypted)
+                            .unwrap_or(false)
                 })
-                .unwrap_or(false)
         });
         if !needs_key {
             return;
@@ -725,18 +727,20 @@ impl AppConfig {
                     "config: workflow secret key missing; clearing encrypted MCP env values"
                 );
                 for server in self.mcp_servers.iter_mut() {
-                    let Some(entries) = server.env.as_mut() else {
-                        continue;
-                    };
-                    for entry in entries.iter_mut() {
-                        if entry.sensitive
-                            && entry
-                                .value
-                                .as_deref()
-                                .map(agent_core::workflow_secrets::is_encrypted)
-                                .unwrap_or(false)
-                        {
-                            entry.value = None;
+                    for entries in [server.env.as_mut(), server.headers.as_mut()]
+                        .into_iter()
+                        .flatten()
+                    {
+                        for entry in entries.iter_mut() {
+                            if entry.sensitive
+                                && entry
+                                    .value
+                                    .as_deref()
+                                    .map(agent_core::workflow_secrets::is_encrypted)
+                                    .unwrap_or(false)
+                            {
+                                entry.value = None;
+                            }
                         }
                     }
                 }
@@ -748,21 +752,26 @@ impl AppConfig {
             }
         };
         for server in self.mcp_servers.iter_mut() {
-            let Some(entries) = server.env.as_mut() else {
-                continue;
-            };
-            for entry in entries.iter_mut() {
-                let Some(value) = entry.value.as_deref() else {
-                    continue;
-                };
-                if !entry.sensitive || !agent_core::workflow_secrets::is_encrypted(value) {
-                    continue;
-                }
-                match agent_core::workflow_secrets::decrypt(value, &key) {
-                    Ok(plaintext) => entry.value = Some(plaintext),
-                    Err(error) => {
-                        log::warn!("config: failed to decrypt MCP env '{}': {error}", entry.key);
-                        entry.value = None;
+            for entries in [server.env.as_mut(), server.headers.as_mut()]
+                .into_iter()
+                .flatten()
+            {
+                for entry in entries.iter_mut() {
+                    let Some(value) = entry.value.as_deref() else {
+                        continue;
+                    };
+                    if !entry.sensitive || !agent_core::workflow_secrets::is_encrypted(value) {
+                        continue;
+                    }
+                    match agent_core::workflow_secrets::decrypt(value, &key) {
+                        Ok(plaintext) => entry.value = Some(plaintext),
+                        Err(error) => {
+                            log::warn!(
+                                "config: failed to decrypt MCP env '{}': {error}",
+                                entry.key
+                            );
+                            entry.value = None;
+                        }
                     }
                 }
             }
@@ -1075,6 +1084,12 @@ mod tests {
             command: "npx".to_string(),
             args: vec!["-y".to_string(), "@anthropic/mcp-server-github".to_string()],
             env: Some(env),
+            transport: Default::default(),
+            url: None,
+            headers: None,
+            description: None,
+            tags: Vec::new(),
+            source: None,
             startup: Default::default(),
             auto_connect: true,
             tool_configs: Default::default(),
