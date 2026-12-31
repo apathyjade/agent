@@ -1,9 +1,12 @@
 ---
 type: task
-status: 进行中
+status: 已归档
 req: "[[prd/persona]]"
 id: persona-completion#1
 change: persona-completion
+progress: 5/5
+verified: 3eacde3
+completed: 2026-12-31
 ---
 # 补齐 Persona 模型配置生效与管理页
 
