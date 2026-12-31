@@ -1,6 +1,7 @@
 ---
 type: task
-status: 进行中
+status: 待验收
+verified: 4679c86
 req: "[[prd/session-structure-refactor-followups]]"
 id: session-structure-refactor-followups#1
 change: session-structure-refactor-fixes
