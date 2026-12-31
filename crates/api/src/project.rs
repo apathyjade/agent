@@ -92,12 +92,16 @@ pub async fn delete_project(state: &AppState, id: String) -> Result<()> {
     db.delete_project(&id)
 }
 
-pub async fn get_project_sessions(state: &AppState, project_id: String) -> Result<Vec<DbSession>> {
+pub async fn get_project_sessions(
+    state: &AppState,
+    project_id: String,
+) -> Result<Vec<crate::session::SessionSummary>> {
     let db = state.db.lock().await;
     Ok(db
         .get_sessions_by_project(&project_id)?
-        .into_iter()
+        .iter()
         .filter(|s| s.kind != "subagent")
+        .map(crate::session::SessionSummary::from)
         .collect())
 }
 

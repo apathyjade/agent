@@ -396,12 +396,13 @@ pub async fn archive_session(
     }
 }
 
-pub async fn list_archived_sessions(state: &AppState) -> Result<Vec<DbSession>> {
+pub async fn list_archived_sessions(state: &AppState) -> Result<Vec<SessionSummary>> {
     let db = state.db.lock().await;
     let all = db.list_sessions()?;
     Ok(all
-        .into_iter()
+        .iter()
         .filter(|s| s.archived && !is_subagent(s))
+        .map(SessionSummary::from)
         .collect())
 }
 
@@ -422,7 +423,7 @@ pub async fn unarchive_session(state: &AppState, id: String) -> Result<()> {
     crate::blocking::run_db(&state.db, move |db| db.set_session_archived(&id, false)).await
 }
 
-pub async fn get_session(state: &AppState, id: String) -> Result<Option<DbSession>> {
+pub async fn get_session(state: &AppState, id: String) -> Result<Option<SessionDetail>> {
     let db = state.db.lock().await;
     db.get_session(&id)
 }

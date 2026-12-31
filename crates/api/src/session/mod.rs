@@ -355,11 +355,46 @@ fn is_subagent(session: &DbSession) -> bool {
     session.kind == "subagent"
 }
 
+pub type SessionDetail = DbSession;
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SessionSummary {
+    pub id: String,
+    pub title: String,
+    pub model_id: String,
+    pub provider: String,
+    pub project_id: Option<String>,
+    pub kind: String,
+    pub archived: bool,
+    pub task_mode: String,
+    pub parent_session_id: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+impl From<&DbSession> for SessionSummary {
+    fn from(session: &DbSession) -> Self {
+        Self {
+            id: session.id.clone(),
+            title: session.title.clone(),
+            model_id: session.model_id.clone(),
+            provider: session.provider.clone(),
+            project_id: session.project_id.clone(),
+            kind: session.kind.clone(),
+            archived: session.archived,
+            task_mode: session.task_mode.clone(),
+            parent_session_id: session.parent_session_id.clone(),
+            created_at: session.created_at.clone(),
+            updated_at: session.updated_at.clone(),
+        }
+    }
+}
+
 pub async fn list_sessions(
     state: &AppState,
     include_archived: Option<bool>,
     project_id: Option<String>,
-) -> Result<Vec<DbSession>> {
+) -> Result<Vec<SessionSummary>> {
     let db = state.db.lock().await;
     let all = if let Some(pid) = project_id {
         db.get_sessions_by_project(&pid)?
@@ -367,17 +402,18 @@ pub async fn list_sessions(
         db.list_sessions()?
     };
     let all: Vec<DbSession> = all.into_iter().filter(|s| !is_subagent(s)).collect();
-    if include_archived.unwrap_or(false) {
-        Ok(all)
+    let filtered: Vec<DbSession> = if include_archived.unwrap_or(false) {
+        all
     } else {
-        Ok(all.into_iter().filter(|s| !s.archived).collect())
-    }
+        all.into_iter().filter(|s| !s.archived).collect()
+    };
+    Ok(filtered.iter().map(SessionSummary::from).collect())
 }
 
 #[derive(Debug, Clone, Serialize)]
 pub struct ChildSessionInfo {
     #[serde(flatten)]
-    pub session: DbSession,
+    pub session: SessionSummary,
     pub running: bool,
 }
 
@@ -390,10 +426,10 @@ pub async fn list_child_sessions(
         db.child_sessions(&parent_session_id)?
     };
     Ok(children
-        .into_iter()
+        .iter()
         .map(|session| ChildSessionInfo {
             running: state.background.is_running(&session.id),
-            session,
+            session: SessionSummary::from(session),
         })
         .collect())
 }

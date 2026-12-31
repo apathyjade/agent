@@ -805,10 +805,12 @@ pub async fn update_conversation_mcp(
         }
     }
     let db = state.db.lock().await;
-    let session = db
-        .get_session(&session_id)?
-        .ok_or_else(|| AppError::NotFound(format!("session '{}' not found", session_id)))?;
-    let _ = session;
+    if !db.get_session(&session_id)?.is_some() {
+        return Err(AppError::NotFound(format!(
+            "session '{}' not found",
+            session_id
+        )));
+    }
     db.update_session_linked_mcp_servers(&session_id, &normalized)?;
     Ok(normalized)
 }

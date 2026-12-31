@@ -154,3 +154,59 @@ async fn list_child_sessions_returns_only_children_of_parent() {
         .expect("missing parent");
     assert!(none.is_empty(), "不存在的父会话返回空数组");
 }
+
+#[tokio::test]
+async fn subagent_detail_inherits_parent_git_and_mcp_effective_values() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let state = test_state(dir.path());
+    let project_id = support::git_project_id(&state, &dir.path().join("repo")).await;
+    let parent = agent_api::session::create_session(
+        &state,
+        "parent".to_string(),
+        "m".to_string(),
+        "p".to_string(),
+        None,
+        None,
+        Some(project_id),
+        None,
+    )
+    .await
+    .expect("parent");
+    {
+        let db = state.db.lock().await;
+        db.update_session_linked_mcp_servers(&parent.id, &["github".to_string()])
+            .expect("mcp binding");
+    }
+    let child = {
+        let db = state.db.lock().await;
+        db.create_subagent_session(&parent.id, "explorer", "child", "m", "p", None)
+            .expect("child")
+    };
+
+    let parent_detail = agent_api::session::get_session(&state, parent.id.clone())
+        .await
+        .expect("get parent")
+        .expect("parent exists");
+    let child_detail = agent_api::session::get_session(&state, child.id.clone())
+        .await
+        .expect("get child")
+        .expect("child exists");
+    assert_eq!(child_detail.branch, parent_detail.branch);
+    assert_eq!(child_detail.base_branch, parent_detail.base_branch);
+    assert_eq!(child_detail.base_commit, parent_detail.base_commit);
+    assert_eq!(child_detail.worktree_path, parent_detail.worktree_path);
+    assert_eq!(
+        child_detail.linked_mcp_servers,
+        vec!["github".to_string()]
+    );
+    assert!(child_detail.parent_session_id.is_some());
+    assert_eq!(child_detail.agent_id.as_deref(), Some("explorer"));
+
+    let children = agent_api::session::list_child_sessions(&state, parent.id.clone())
+        .await
+        .expect("children");
+    let summary = serde_json::to_value(&children[0]).expect("serialize child summary");
+    assert!(summary.get("config").is_none());
+    assert!(summary.get("linked_mcp_servers").is_none());
+    assert_eq!(summary["running"], false);
+}

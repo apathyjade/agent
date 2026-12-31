@@ -408,3 +408,176 @@ async fn lifecycle_force_generate_summary_validates_session() {
         .await;
     assert_eq!(error_code(&empty), -32602);
 }
+
+#[tokio::test]
+async fn session_list_is_summary_and_get_is_full_detail() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = test_server(dir.path());
+    let project_id = project_with_repo(&server, dir.path(), "proj").await;
+
+    let created = server
+        .handle(request(
+            "session.create_session",
+            json!({ "title": "T", "model_id": "m1", "project_id": project_id }),
+        ))
+        .await;
+    let id = result_of(&created)["id"]
+        .as_str()
+        .expect("session id")
+        .to_string();
+
+    let updated = server
+        .handle(request(
+            "session.update_session_config",
+            json!({ "id": id, "config": { "enabled_tools": ["read"] } }),
+        ))
+        .await;
+    assert_eq!(result_of(&updated), Value::Null);
+
+    let detail = server
+        .handle(request("session.get_session", json!({ "id": id })))
+        .await;
+    let detail = result_of(&detail);
+    assert_eq!(detail["config"]["enabled_tools"], json!(["read"]));
+    assert!(detail.get("system_prompt").is_some());
+    assert!(detail.get("base_branch").is_some());
+    assert!(detail.get("worktree_path").is_some());
+    assert_eq!(detail["linked_mcp_servers"], json!([]));
+
+    let listed = server
+        .handle(request("session.list_sessions", json!({})))
+        .await;
+    let listed = result_of(&listed);
+    let summary = listed
+        .as_array()
+        .expect("sessions")
+        .iter()
+        .find(|item| item["id"] == id)
+        .expect("session summary");
+    assert_eq!(summary["kind"], "primary");
+    assert_eq!(summary["task_mode"], "auto");
+    assert_eq!(summary["archived"], false);
+    assert!(summary.get("system_prompt").is_none());
+    assert!(summary.get("config").is_none());
+    assert!(summary.get("base_branch").is_none());
+    assert!(summary.get("base_commit").is_none());
+    assert!(summary.get("branch").is_none());
+    assert!(summary.get("worktree_path").is_none());
+    assert!(summary.get("linked_mcp_servers").is_none());
+}
+
+#[tokio::test]
+async fn session_update_config_requires_typed_object() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = test_server(dir.path());
+    let project_id = project_with_repo(&server, dir.path(), "proj").await;
+
+    let created = server
+        .handle(request(
+            "session.create_session",
+            json!({ "title": "T", "model_id": "m1", "project_id": project_id }),
+        ))
+        .await;
+    let id = result_of(&created)["id"]
+        .as_str()
+        .expect("session id")
+        .to_string();
+
+    let bad_params = [
+        json!({ "id": id, "config": "{}" }),
+        json!({ "id": id, "config": { "workspace_path": "/tmp/ws" } }),
+        json!({ "id": id, "config": { "enabled_tools": "read" } }),
+        json!({ "id": id, "config": null }),
+        json!({ "id": id }),
+    ];
+    for params in bad_params {
+        let outcome = server
+            .handle(request("session.update_session_config", params))
+            .await;
+        assert_eq!(error_code(&outcome), -32602);
+    }
+
+    let empty = server
+        .handle(request(
+            "session.update_session_config",
+            json!({ "id": id, "config": {} }),
+        ))
+        .await;
+    assert_eq!(result_of(&empty), Value::Null);
+    let detail = server
+        .handle(request("session.get_session", json!({ "id": id })))
+        .await;
+    assert_eq!(result_of(&detail)["config"], json!({}));
+
+    let zero_tools = server
+        .handle(request(
+            "session.update_session_config",
+            json!({ "id": id, "config": { "enabled_tools": [] } }),
+        ))
+        .await;
+    assert_eq!(result_of(&zero_tools), Value::Null);
+    let detail = server
+        .handle(request("session.get_session", json!({ "id": id })))
+        .await;
+    assert_eq!(
+        result_of(&detail)["config"],
+        json!({ "enabled_tools": [] })
+    );
+}
+
+#[tokio::test]
+async fn project_delete_rejects_sessions_and_persona_delete_nulls_reference() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = test_server(dir.path());
+    let project_id = project_with_repo(&server, dir.path(), "proj").await;
+    let persona = server
+        .handle(request(
+            "persona.create_persona",
+            json!({ "params": { "name": "tester", "system_prompt": "prompt" } }),
+        ))
+        .await;
+    let persona_id = result_of(&persona)["id"]
+        .as_str()
+        .expect("persona id")
+        .to_string();
+    let created = server
+        .handle(request(
+            "session.create_session",
+            json!({
+                "title": "T",
+                "model_id": "m1",
+                "project_id": project_id,
+                "persona_id": persona_id
+            }),
+        ))
+        .await;
+    let session_id = result_of(&created)["id"]
+        .as_str()
+        .expect("session id")
+        .to_string();
+
+    let rejected = server
+        .handle(request("project.delete_project", json!({ "id": project_id })))
+        .await;
+    assert_eq!(error_code(&rejected), -32602);
+    let projects = server
+        .handle(request("project.list_projects", json!({})))
+        .await;
+    assert!(result_of(&projects)
+        .as_array()
+        .expect("projects")
+        .iter()
+        .any(|item| item["id"] == project_id));
+
+    let deleted_persona = server
+        .handle(request(
+            "persona.delete_persona",
+            json!({ "id": persona_id }),
+        ))
+        .await;
+    assert_eq!(result_of(&deleted_persona), Value::Null);
+    let detail = server
+        .handle(request("session.get_session", json!({ "id": session_id })))
+        .await;
+    assert_eq!(result_of(&detail)["persona_id"], Value::Null);
+}
