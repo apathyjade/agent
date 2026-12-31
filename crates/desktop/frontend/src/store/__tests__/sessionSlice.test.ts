@@ -8,6 +8,8 @@ vi.mock('../../api/tauri', () => ({
   getPendingClarification: vi.fn(),
   getSessionTaskState: vi.fn(),
   createSession: vi.fn(),
+  updateSessionConfig: vi.fn().mockResolvedValue(undefined),
+  updateConversationMcp: vi.fn().mockResolvedValue([]),
   updateSessionTaskMode: vi.fn().mockResolvedValue(undefined),
   listChildSessions: vi.fn().mockResolvedValue([]),
 }));
@@ -469,5 +471,35 @@ describe('sessionSlice task mode', () => {
 
     expect(store.getState().currentSession?.id).toBe('session-2');
     expect(store.getState().taskState).toBeNull();
+  });
+});
+
+describe('sessionSlice config and bindings', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    apiMock.updateSessionConfig.mockResolvedValue(undefined);
+    apiMock.updateConversationMcp.mockResolvedValue([]);
+  });
+
+  it('updateSessionConfig 传递对象并更新当前会话配置', async () => {
+    const { store } = testStore();
+    seedSession(store);
+
+    await store.getState().updateSessionConfig('session-1', { enabled_tools: [] });
+
+    expect(apiMock.updateSessionConfig).toHaveBeenCalledWith('session-1', { enabled_tools: [] });
+    expect(store.getState().currentSession?.config).toEqual({ enabled_tools: [] });
+  });
+
+  it('updateSessionMcpBindings 用归一化结果更新当前会话绑定', async () => {
+    apiMock.updateConversationMcp.mockResolvedValue(['github']);
+    const { store } = testStore();
+    seedSession(store);
+
+    const ok = await store.getState().updateSessionMcpBindings('session-1', [' github ', '']);
+
+    expect(ok).toBe(true);
+    expect(apiMock.updateConversationMcp).toHaveBeenCalledWith('session-1', [' github ', '']);
+    expect(store.getState().currentSession?.linked_mcp_servers).toEqual(['github']);
   });
 });

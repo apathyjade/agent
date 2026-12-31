@@ -32,7 +32,7 @@ describe('ProjectSessionInfo', () => {
         id: 'session-1',
         title: '重构右侧面板',
         model_id: 'model-a',
-        mode: 'chat',
+        task_mode: 'todo',
         created_at: '2026-01-01T10:00:00Z',
         updated_at: '2026-01-01T10:00:00Z',
       },
@@ -43,6 +43,7 @@ describe('ProjectSessionInfo', () => {
 
     expect(screen.getByText('重构右侧面板')).toBeTruthy();
     expect(screen.getAllByText('model-a').length).toBeGreaterThan(0);
+    expect(screen.getByText('清单')).toBeTruthy();
     expect(screen.getByText('助手甲')).toBeTruthy();
     expect(screen.getByText('2')).toBeTruthy();
     expect(screen.getByText('2.0s')).toBeTruthy();

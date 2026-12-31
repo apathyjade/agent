@@ -1,4 +1,4 @@
-import type { Message, Session, SessionSummary } from '../../types';
+import type { ChildSessionInfo, ConversationSummary, Message } from '../../types';
 
 export type SubagentStatus = 'calling' | 'running' | 'completed' | 'failed' | 'stopped';
 
@@ -27,7 +27,7 @@ export interface TimelineSubagentItem {
   prompt: string;
   status: SubagentStatus;
   childSessionId: string | null;
-  childSession: Session | null;
+  childSession: ChildSessionInfo | null;
   report: string | null;
   createdAt: string;
 }
@@ -166,10 +166,10 @@ const LEGACY_REPORT_RE = /^\[([^\]]+)\]\s*([\s\S]*)$/;
 
 export function buildSessionTimeline(
   messages: Message[],
-  childSessions: Session[] = [],
-  summaries: SessionSummary[] = [],
+  childSessions: ChildSessionInfo[] = [],
+  summaries: ConversationSummary[] = [],
 ): TimelineItem[] {
-  const summariesByEnd = new Map<string, SessionSummary[]>();
+  const summariesByEnd = new Map<string, ConversationSummary[]>();
   for (const summary of summaries) {
     const list = summariesByEnd.get(summary.message_end_id) ?? [];
     list.push(summary);

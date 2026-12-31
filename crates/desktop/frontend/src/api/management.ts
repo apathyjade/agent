@@ -53,7 +53,7 @@ import type {
   UpdatePersonaParams,
   ResolveResult,
   Project,
-  Session,
+  SessionSummary,
   ProjectFileChange,
   ProjectFilePair,
   ProjectTreeNode,
@@ -605,7 +605,7 @@ export async function deleteProject(id: string): Promise<void> {
   return rpc('project.delete_project', { id });
 }
 
-export async function getProjectSessions(projectId: string): Promise<Session[]> {
+export async function getProjectSessions(projectId: string): Promise<SessionSummary[]> {
   return rpc('project.get_project_sessions', { project_id: projectId });
 }
 

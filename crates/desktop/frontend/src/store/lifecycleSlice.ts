@@ -1,11 +1,11 @@
 import type { StateCreator } from 'zustand';
 import type { AppState } from './index';
-import type { LifecycleConfig, Session } from '../types';
+import type { LifecycleConfig, SessionSummary } from '../types';
 import * as api from '../api/tauri';
 
 export interface LifecycleSlice {
   lifecycleConfig: LifecycleConfig;
-  archivedSessions: Session[];
+  archivedSessions: SessionSummary[];
   fetchLifecycleConfig: () => Promise<void>;
   updateLifecycleConfig: (config: LifecycleConfig) => Promise<void>;
   fetchArchivedSessions: () => Promise<void>;

@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { SubagentDetailView } from '../SubagentDetailView';
 import { useStore } from '../../../store';
 import type { TimelineSubagentItem } from '../sessionTimeline';
-import type { Message, Session } from '../../../types';
+import type { ChildSessionInfo, Message } from '../../../types';
 
 const { listChildSessionsMock } = vi.hoisted(() => ({ listChildSessionsMock: vi.fn() }));
 vi.mock('../../../api/tauri', async (importOriginal) => {
@@ -167,7 +167,7 @@ describe('SubagentDetailView', () => {
   });
 
   it('嵌套子代理结合子会话列表展示运行态与停止按钮', async () => {
-    const nested: Session = {
+    const nested: ChildSessionInfo = {
       id: 'c2',
       title: '子会话 c2',
       model_id: 'm',

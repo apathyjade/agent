@@ -1,9 +1,11 @@
 import type { StateCreator } from 'zustand';
 import type { AppState } from './index';
 import type {
-  Session,
+  ChildSessionInfo,
   Message,
-  SessionMode,
+  Session,
+  SessionConfig,
+  SessionSummary,
   ExecutionLogEntry,
   ToolInfo,
   SystemPrompt,
@@ -20,11 +22,10 @@ import * as api from '../api/tauri';
 import { parseTaskState } from '../types';
 
 export interface SessionSlice {
-  sessions: Session[];
+  sessions: SessionSummary[];
   currentSession: Session | null;
   messages: Message[];
 
-  sessionMode: SessionMode;
   executionLogs: ExecutionLogEntry[];
 
   clarifyPrompt: { question: string; round: number; max_rounds: number } | null;
@@ -36,7 +37,7 @@ export interface SessionSlice {
   llmTracesByTurn: Record<string, LlmTraceSummary[]>;
   panelWidth: number;
 
-  childSessions: Session[];
+  childSessions: ChildSessionInfo[];
   childMessagesBySession: Record<string, Message[]>;
   fetchChildSessions: (parentId?: string) => Promise<void>;
   fetchChildMessages: (childId: string) => Promise<void>;
@@ -71,13 +72,11 @@ export interface SessionSlice {
   clearSession: () => Promise<void>;
   newChat: () => void;
   sendMessage: (content: string) => Promise<void>;
-  updateSessionConfig: (id: string, config: Record<string, unknown>) => Promise<void>;
-  updateSessionWorkspace: (id: string, workspacePath: string | null) => Promise<void>;
+  updateSessionConfig: (id: string, config: SessionConfig) => Promise<void>;
   updateSessionMcpBindings: (id: string, servers: string[]) => Promise<boolean>;
   setTaskMode: (id: string, mode: TaskMode) => Promise<void>;
   setTaskState: (taskState: TaskState | null) => void;
 
-  setSessionMode: (mode: SessionMode) => void;
   addExecutionLog: (entry: ExecutionLogEntry) => void;
   clearExecutionLogs: () => void;
 
@@ -100,7 +99,6 @@ export const createSessionSlice: StateCreator<AppState, [], [], SessionSlice> = 
     messages: [],
     tools: [],
     systemPrompts: [],
-    sessionMode: 'chat',
     executionLogs: [],
     taskState: null,
     clarifyPrompt: null,
@@ -244,7 +242,7 @@ export const createSessionSlice: StateCreator<AppState, [], [], SessionSlice> = 
         await api.deleteSession(id, force);
         const isCurrent = get().currentSession?.id === id;
         set((state) => ({
-          sessions: state.sessions.filter((c: Session) => c.id !== id),
+          sessions: state.sessions.filter((c: SessionSummary) => c.id !== id),
           currentSession: isCurrent ? null : state.currentSession,
           messages: isCurrent ? [] : state.messages,
           loading: false,
@@ -261,7 +259,7 @@ export const createSessionSlice: StateCreator<AppState, [], [], SessionSlice> = 
       try {
         await api.updateSessionTitle(id, title);
         set((state) => ({
-          sessions: state.sessions.map((c: Session) => (c.id === id ? { ...c, title } : c)),
+          sessions: state.sessions.map((c: SessionSummary) => (c.id === id ? { ...c, title } : c)),
           currentSession:
             state.currentSession?.id === id
               ? { ...state.currentSession, title }
@@ -276,7 +274,7 @@ export const createSessionSlice: StateCreator<AppState, [], [], SessionSlice> = 
       try {
         await api.updateSessionModel(id, modelId, provider);
         set((state) => ({
-          sessions: state.sessions.map((c: Session) =>
+          sessions: state.sessions.map((c: SessionSummary) =>
             c.id === id ? { ...c, model_id: modelId, provider: provider ?? c.provider } : c,
           ),
           currentSession:
@@ -347,13 +345,11 @@ export const createSessionSlice: StateCreator<AppState, [], [], SessionSlice> = 
 
     updateSessionConfig: async (id, config) => {
       try {
-        const configStr = JSON.stringify(config);
-        await api.updateSessionConfig(id, configStr);
+        await api.updateSessionConfig(id, config);
         set((state) => ({
-          sessions: state.sessions.map((s) => (s.id === id ? { ...s, config: configStr } : s)),
           currentSession:
             state.currentSession?.id === id
-              ? { ...state.currentSession, config: configStr }
+              ? { ...state.currentSession, config }
               : state.currentSession,
         }));
       } catch (err) {
@@ -365,9 +361,6 @@ export const createSessionSlice: StateCreator<AppState, [], [], SessionSlice> = 
       try {
         const normalized = await api.updateConversationMcp(id, servers);
         set((state) => ({
-          sessions: state.sessions.map((s) =>
-            s.id === id ? { ...s, linked_mcp_servers: normalized } : s,
-          ),
           currentSession:
             state.currentSession?.id === id
               ? { ...state.currentSession, linked_mcp_servers: normalized }
@@ -515,8 +508,6 @@ export const createSessionSlice: StateCreator<AppState, [], [], SessionSlice> = 
       }
     },
 
-    setSessionMode: (mode) => set({ sessionMode: mode }),
-
     addExecutionLog: (entry) => {
       const sessionId = get().currentSession?.id;
       if (!sessionId) return;
@@ -531,27 +522,6 @@ export const createSessionSlice: StateCreator<AppState, [], [], SessionSlice> = 
         executionLogs: [...state.executionLogs, entry].slice(-200),
         messages: [...state.messages, logMsg],
       }));
-    },
-
-    updateSessionWorkspace: async (id, workspacePath) => {
-      const state: SessionSlice = get();
-      const session = state.sessions.find((s) => s.id === id);
-      if (!session) return;
-      let config: Record<string, unknown> = {};
-      const rawConfig = session.config;
-      if (rawConfig) {
-        try {
-          config = JSON.parse(rawConfig);
-        } catch {
-          config = {};
-        }
-      }
-      if (workspacePath) {
-        config.workspace_path = workspacePath;
-      } else {
-        delete config.workspace_path;
-      }
-      await get().updateSessionConfig(id, config);
     },
 
     clearExecutionLogs: () => set({ executionLogs: [] }),

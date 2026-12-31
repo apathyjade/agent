@@ -9,7 +9,7 @@ import { ProjectOutputSection } from './ProjectOutputSection';
 import * as mgmt from '../../api/management';
 import { getSessionTurnLogs } from '../../api/session';
 import type { TurnLogSummary } from '../../types';
-import type { Project, Session } from '../../types';
+import type { Project, SessionSummary } from '../../types';
 
 type PanelTab = 'changes' | 'files' | 'session' | 'output';
 
@@ -31,7 +31,7 @@ export function ProjectDetailPanel() {
   const currentSessionId = useStore((s) => s.currentSession?.id);
   const fetchSessionLogs = useStore((s) => s.fetchSessionLogs);
   const [project, setProject] = useState<Project | null>(null);
-  const [sessions, setSessions] = useState<Session[]>([]);
+  const [sessions, setSessions] = useState<SessionSummary[]>([]);
   const [audit, setAudit] = useState<TurnLogSummary[]>([]);
   const [collapsed, setCollapsed] = useState(false);
   const [tab, setTab] = useState<PanelTab>('changes');

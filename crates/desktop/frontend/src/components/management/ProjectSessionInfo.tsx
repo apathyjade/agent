@@ -4,9 +4,10 @@ import { useStore } from '../../store';
 import type { TurnLogSummary } from '../../types';
 import { formatDuration } from '../session/SessionLogContent';
 
-const modeLabels: Record<string, string> = {
-  chat: '对话',
-  autonomous: '自主',
+const taskModeLabels: Record<string, string> = {
+  auto: '自动',
+  todo: '清单',
+  dag: 'DAG',
 };
 
 function latestPersona(logs: TurnLogSummary[]): string {
@@ -58,7 +59,11 @@ export function ProjectSessionInfo() {
   const rows: Array<{ label: string; value: string }> = [
     { label: '标题', value: currentSession.title },
     { label: '模型', value: currentSession.model_id },
-    { label: '模式', value: modeLabels[currentSession.mode ?? ''] ?? currentSession.mode ?? '—' },
+    {
+      label: '模式',
+      value:
+        taskModeLabels[currentSession.task_mode ?? 'auto'] ?? currentSession.task_mode ?? '—',
+    },
     { label: '人设', value: latestPersona(sessionLogs) },
   ];
 

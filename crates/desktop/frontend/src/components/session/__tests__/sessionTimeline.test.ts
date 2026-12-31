@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { buildSessionTimeline, buildTurnBlocks, groupConsecutiveTools } from '../sessionTimeline';
 import type { TimelineItem, TimelineToolItem, TurnActivityItem } from '../sessionTimeline';
-import type { Message, Session } from '../../../types';
+import type { ChildSessionInfo, Message } from '../../../types';
 
 function toolItem(id: string, name: string, status = 'completed'): TimelineToolItem {
   return {
@@ -26,7 +26,7 @@ function msg(overrides: Partial<Message>): Message {
   };
 }
 
-function child(id: string, overrides: Partial<Session> = {}): Session {
+function child(id: string, overrides: Partial<ChildSessionInfo> = {}): ChildSessionInfo {
   return {
     id,
     title: id,
@@ -35,6 +35,7 @@ function child(id: string, overrides: Partial<Session> = {}): Session {
     updated_at: '2026-01-01T00:00:00Z',
     parent_session_id: 'parent',
     kind: 'subagent',
+    running: false,
     ...overrides,
   };
 }

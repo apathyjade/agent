@@ -1,9 +1,12 @@
 import { rpc } from './rpc';
 import { listen } from '@tauri-apps/api/event';
 import type {
-  Session,
-  SessionSummary,
+  ChildSessionInfo,
+  ConversationSummary,
   Message,
+  Session,
+  SessionConfig,
+  SessionSummary,
   StreamChunk,
   TaskMode,
   SessionTaskRecord,
@@ -39,11 +42,11 @@ export async function createSession(
 export async function listSessions(
   includeArchived?: boolean,
   projectId?: string,
-): Promise<Session[]> {
+): Promise<SessionSummary[]> {
   return rpc('session.list_sessions', { include_archived: includeArchived, project_id: projectId });
 }
 
-export async function listChildSessions(sessionId: string): Promise<Session[]> {
+export async function listChildSessions(sessionId: string): Promise<ChildSessionInfo[]> {
   return rpc('session.list_children', { session_id: sessionId });
 }
 
@@ -71,7 +74,7 @@ export async function clearSession(sessionId: string): Promise<void> {
   return rpc('session.clear_session', { session_id: sessionId });
 }
 
-export async function updateSessionConfig(id: string, config: string): Promise<void> {
+export async function updateSessionConfig(id: string, config: SessionConfig): Promise<void> {
   return rpc('session.update_session_config', { id, config });
 }
 
@@ -131,11 +134,11 @@ export async function getRequestContext(sessionId: string): Promise<string | nul
   return rpc('session.get_request_context', { session_id: sessionId });
 }
 
-export async function getSessionSummaries(sessionId: string): Promise<SessionSummary[]> {
+export async function getSessionSummaries(sessionId: string): Promise<ConversationSummary[]> {
   return rpc('lifecycle.get_session_summaries', { session_id: sessionId });
 }
 
-export async function forceGenerateSummary(sessionId: string): Promise<SessionSummary> {
+export async function forceGenerateSummary(sessionId: string): Promise<ConversationSummary> {
   return rpc('lifecycle.force_generate_summary', { session_id: sessionId });
 }
 
@@ -147,7 +150,7 @@ export async function unarchiveSession(id: string): Promise<void> {
   return rpc('session.unarchive_session', { id });
 }
 
-export async function listArchivedSessions(): Promise<Session[]> {
+export async function listArchivedSessions(): Promise<SessionSummary[]> {
   return rpc('session.list_archived_sessions', {});
 }
 

@@ -3,7 +3,7 @@ import { Button, Empty, Popconfirm, Tag } from 'antd';
 import { ArrowLeft, Bot, CheckCircle2, Loader2, Square, XCircle } from 'lucide-react';
 import { useStore } from '../../store';
 import * as api from '../../api/tauri';
-import type { Session } from '../../types';
+import type { ChildSessionInfo } from '../../types';
 import { MessageBubble, ToolCallCard } from './MessageBubble';
 import { SubagentCard } from './SubagentCard';
 import { ToolGroupCard } from './ToolGroupCard';
@@ -55,7 +55,7 @@ export function SubagentDetailView({
   );
   const fetchChildMessages = useStore((s) => s.fetchChildMessages);
   const cancelChildSession = useStore((s) => s.cancelChildSession);
-  const [nestedChildSessions, setNestedChildSessions] = useState<Session[]>([]);
+  const [nestedChildSessions, setNestedChildSessions] = useState<ChildSessionInfo[]>([]);
 
   const running = item.status === 'running' || item.status === 'calling';
 

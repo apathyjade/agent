@@ -5,7 +5,7 @@ import { Col } from '@jelper/component';
 import { useStore } from '../../store';
 import * as mgmt from '../../api/management';
 import { getSessionDeleteRisk } from '../../api/session';
-import type { Project, Session, SessionDeleteRisk } from '../../types';
+import type { Project, SessionDeleteRisk, SessionSummary } from '../../types';
 
 export function Sidebar() {
   const sessions = useStore((s) => s.sessions);
@@ -62,9 +62,9 @@ export function Sidebar() {
           setActiveProjectId(latest.id);
           const store = useStore.getState();
           const recent = store.sessions
-            .filter((s: Session) => s.project_id === latest.id && !s.archived)
+            .filter((s: SessionSummary) => s.project_id === latest.id && !s.archived)
             .sort(
-              (a: Session, b: Session) =>
+              (a: SessionSummary, b: SessionSummary) =>
                 new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime(),
             )[0];
           if (recent) {
@@ -81,7 +81,7 @@ export function Sidebar() {
     (s) => s.kind !== 'subagent' && (showArchived ? s.archived : !s.archived),
   );
 
-  const sessionsByProject = new Map<string | null, Session[]>();
+  const sessionsByProject = new Map<string | null, SessionSummary[]>();
   for (const sess of filteredSessions) {
     const pid = sess.project_id ?? null;
     if (!sessionsByProject.has(pid)) {
@@ -162,7 +162,7 @@ export function Sidebar() {
   };
 
   const getMostRecentSession = useCallback(
-    (projectId: string): Session | undefined => {
+    (projectId: string): SessionSummary | undefined => {
       return sessions
         .filter((s) => s.project_id === projectId && !s.archived && s.kind !== 'subagent')
         .sort((a, b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime())[0];
@@ -179,7 +179,7 @@ export function Sidebar() {
     }
   };
 
-  const renderSessionItem = (sess: Session) => (
+  const renderSessionItem = (sess: SessionSummary) => (
     <div
       key={sess.id}
       className={`sess${currentSession?.id === sess.id ? ' active' : ''}`}

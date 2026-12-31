@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { StreamChunk, Message, PersonaInfo, SessionSummary, TaskMode } from '../types';
+import type { StreamChunk, Message, PersonaInfo, ConversationSummary, TaskMode } from '../types';
 import * as api from '../api/tauri';
 import { applyStreamChunk } from './streamChunk';
 
@@ -45,7 +45,7 @@ export type AppState = UISlice &
   ApprovalSlice &
   ProjectSlice &
   StreamSlice & {
-    summaries: SessionSummary[];
+    summaries: ConversationSummary[];
     fetchSummaries: (sessionId: string) => Promise<void>;
     activePersonaId: string | null;
     activePersonaInfo: PersonaInfo | null;

@@ -1,27 +1,37 @@
-export interface Session {
+export interface SessionConfig {
+  enabled_tools?: string[] | null;
+}
+
+export interface SessionSummary {
   id: string;
   title: string;
   model_id: string;
   provider?: string;
+  project_id?: string | null;
+  kind?: string;
+  archived?: boolean;
+  task_mode?: TaskMode;
+  parent_session_id?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Session extends SessionSummary {
   system_prompt?: string | null;
   persona_id?: string | null;
   title_source?: string;
-  archived?: boolean;
-  config?: string | null;
-  created_at: string;
-  updated_at: string;
-  mode?: string;
-  task_mode?: TaskMode;
-  project_id?: string | null;
-  parent_session_id?: string | null;
+  config?: SessionConfig;
   agent_id?: string | null;
-  kind?: string;
-  running?: boolean;
+  subagent_brief?: string | null;
   base_branch?: string | null;
   base_commit?: string | null;
   branch?: string | null;
   worktree_path?: string | null;
   linked_mcp_servers?: string[];
+}
+
+export interface ChildSessionInfo extends SessionSummary {
+  running: boolean;
 }
 
 export interface GitStatusInfo {
@@ -941,7 +951,7 @@ export interface VersionManager {
   install_url?: string | null;
 }
 
-export interface SessionSummary {
+export interface ConversationSummary {
   id: string;
   session_id: string;
   message_start_id: string;
@@ -963,8 +973,6 @@ export interface LifecycleConfig {
   auto_archive_enabled: boolean;
   archive_after_days: number;
 }
-
-export type SessionMode = 'chat' | 'autonomous';
 
 export interface ExecutionLogEntry {
   timestamp: string;

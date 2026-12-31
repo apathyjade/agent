@@ -4,10 +4,10 @@ import userEvent from '@testing-library/user-event';
 import { SubagentCard } from '../SubagentCard';
 import { useStore } from '../../../store';
 import type { TimelineSubagentItem } from '../sessionTimeline';
-import type { Session } from '../../../types';
+import type { ChildSessionInfo } from '../../../types';
 
 function makeItem(overrides: Partial<TimelineSubagentItem> = {}): TimelineSubagentItem {
-  const child: Session = {
+  const child: ChildSessionInfo = {
     id: 'c1',
     title: '子会话 c1',
     model_id: 'm',

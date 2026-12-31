@@ -66,7 +66,10 @@ describe('ChatArea 子代理子页面切换', () => {
       summaries: [],
       clarifyPrompt: null,
       childSessions: [
-        makeSession({ id: 'c1', kind: 'subagent', parent_session_id: 's1', running: false }),
+        {
+          ...makeSession({ id: 'c1', kind: 'subagent', parent_session_id: 's1' }),
+          running: false,
+        },
       ],
       childMessagesBySession: {
         c1: [
@@ -141,7 +144,10 @@ describe('ChatArea 子代理子页面切换', () => {
     useStore.setState({
       messages: [userMessage('主会话内容'), subagentToolMessage('explorer', 'c1')],
       childSessions: [
-        makeSession({ id: 'c1', kind: 'subagent', parent_session_id: 's1', running: true }),
+        {
+          ...makeSession({ id: 'c1', kind: 'subagent', parent_session_id: 's1' }),
+          running: true,
+        },
       ],
     });
     const user = userEvent.setup();
@@ -166,7 +172,10 @@ describe('ChatArea 子代理子页面切换', () => {
         },
       ],
       childSessions: [
-        makeSession({ id: 'c1', kind: 'subagent', parent_session_id: 's1', running: false }),
+        {
+          ...makeSession({ id: 'c1', kind: 'subagent', parent_session_id: 's1' }),
+          running: false,
+        },
       ],
     });
 
