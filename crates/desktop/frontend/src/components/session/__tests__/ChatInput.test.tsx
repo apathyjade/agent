@@ -34,4 +34,17 @@ describe('ChatInput send', () => {
 
     expect(onSend).toHaveBeenCalledWith('你好');
   });
+
+  it('renders toolbarStart and notice inside the composer dock', () => {
+    render(
+      <ChatInput
+        onSend={vi.fn()}
+        toolbarStart={<button type="button">锚点分支触发器</button>}
+        notice={<span>分支提示内容</span>}
+      />,
+    );
+
+    expect(screen.getByRole('button', { name: '锚点分支触发器' })).toBeTruthy();
+    expect(screen.getByText('分支提示内容')).toBeTruthy();
+  });
 });

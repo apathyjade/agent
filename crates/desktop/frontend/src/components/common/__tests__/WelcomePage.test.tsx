@@ -40,6 +40,11 @@ describe('WelcomePage Git 未初始化引导', () => {
   let anchorList: AnchorBranchList = defaultAnchors;
   let fetchError: Error | null = null;
 
+  const openAnchorPanel = async () => {
+    fireEvent.click(await screen.findByRole('button', { name: /锚点分支/ }));
+    return (await screen.findByLabelText('锚点分支')) as HTMLSelectElement;
+  };
+
   beforeEach(() => {
     vi.clearAllMocks();
     hasRemote = true;
@@ -193,10 +198,19 @@ describe('WelcomePage Git 未初始化引导', () => {
     expect(sendMessageStream).not.toHaveBeenCalled();
   });
 
+  it('锚点面板默认收起，点击触发器展开', async () => {
+    render(<WelcomePage />);
+    const trigger = await screen.findByRole('button', { name: /锚点分支/ });
+    expect(screen.queryByLabelText('锚点分支')).toBeNull();
+    fireEvent.click(trigger);
+    expect(await screen.findByLabelText('锚点分支')).toBeTruthy();
+  });
+
   it('默认选中当前分支并在创建会话时透传锚点', async () => {
     render(<WelcomePage />);
-    const select = (await screen.findByLabelText('锚点分支')) as HTMLSelectElement;
+    const select = await openAnchorPanel();
     await waitFor(() => expect(select.value).toBe('main'));
+    expect(screen.getByRole('button', { name: /锚点分支/ }).textContent).toContain('main');
 
     fireEvent.change(screen.getByPlaceholderText('有什么可以帮你的？'), {
       target: { value: '你好' },
@@ -213,7 +227,7 @@ describe('WelcomePage Git 未初始化引导', () => {
     };
     render(<WelcomePage />);
 
-    const select = (await screen.findByLabelText('锚点分支')) as HTMLSelectElement;
+    const select = await openAnchorPanel();
     await waitFor(() => expect((screen.getByLabelText('发送') as HTMLButtonElement).disabled).toBe(true));
     expect(select.value).toBe('');
     expect(screen.getByText(/请选择锚点分支/)).toBeTruthy();
@@ -256,7 +270,7 @@ describe('WelcomePage Git 未初始化引导', () => {
       remote: [{ remote: 'origin', name: 'topic', local_exists: false }],
     };
     render(<WelcomePage />);
-    await screen.findByLabelText('锚点分支');
+    await openAnchorPanel();
 
     fireEvent.click(await screen.findByRole('button', { name: '同步远程' }));
     await waitFor(() =>
@@ -270,7 +284,7 @@ describe('WelcomePage Git 未初始化引导', () => {
   it('同步远程失败时提示错误且本地分支列表仍可用', async () => {
     fetchError = new Error('network down');
     render(<WelcomePage />);
-    const select = (await screen.findByLabelText('锚点分支')) as HTMLSelectElement;
+    const select = await openAnchorPanel();
     await waitFor(() => expect(select.value).toBe('main'));
 
     fireEvent.click(await screen.findByRole('button', { name: '同步远程' }));
@@ -281,6 +295,7 @@ describe('WelcomePage Git 未初始化引导', () => {
   it('无 remote 时禁用同步远程并提示', async () => {
     hasRemote = false;
     render(<WelcomePage />);
+    await openAnchorPanel();
     const button = (await screen.findByRole('button', { name: '同步远程' })) as HTMLButtonElement;
     await waitFor(() => expect(button.disabled).toBe(true));
     expect(screen.getByText(/未配置 remote/)).toBeTruthy();
@@ -292,6 +307,7 @@ describe('WelcomePage Git 未初始化引导', () => {
       remote: [{ remote: 'origin', name: 'topic', local_exists: false }],
     };
     render(<WelcomePage />);
+    await openAnchorPanel();
     const remoteButton = await screen.findByRole('button', { name: /origin\/topic/ });
     fireEvent.click(remoteButton);
 
@@ -312,6 +328,7 @@ describe('WelcomePage Git 未初始化引导', () => {
       remote: [{ remote: 'origin', name: 'main', local_exists: true }],
     };
     render(<WelcomePage />);
+    await openAnchorPanel();
     const button = await screen.findByRole('button', { name: '快进同步' });
     fireEvent.click(button);
 
@@ -329,6 +346,7 @@ describe('WelcomePage Git 未初始化引导', () => {
       remote: [{ remote: 'origin', name: 'main', local_exists: true }],
     };
     render(<WelcomePage />);
+    await openAnchorPanel();
     expect(await screen.findByText(/正被 worktree 检出.*项目拉取/)).toBeTruthy();
     expect(screen.queryByRole('button', { name: '快进同步' })).toBeNull();
   });

@@ -17,7 +17,7 @@ export function TaskModeSwitch() {
 
   return (
     <div
-      className="inline-flex items-center rounded-md border border-gray-200 dark:border-gray-700 overflow-hidden text-[11px]"
+      className="inline-flex items-center gap-0.5 h-7 p-0.5 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800/70 text-[11px]"
       data-testid="task-mode-switch"
     >
       {MODES.map((item) => {
@@ -32,10 +32,10 @@ export function TaskModeSwitch() {
               if (currentSession) void setTaskMode(currentSession.id, item.value);
               else setPendingTaskMode(item.value);
             }}
-            className={`px-2 py-0.5 transition-colors ${
+            className={`px-2 py-0.5 rounded-md transition-colors ${
               active
-                ? 'bg-purple-50 dark:bg-purple-900/30 text-purple-600 dark:text-purple-400'
-                : 'text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800'
+                ? 'bg-purple-50 dark:bg-purple-900/40 text-purple-600 dark:text-purple-400 font-medium'
+                : 'text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-700/60'
             }`}
           >
             {item.label}

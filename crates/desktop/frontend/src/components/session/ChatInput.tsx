@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
+import type { ReactNode } from 'react';
 import { Send, Loader2, X, Sparkles } from 'lucide-react';
 import { Dropdown, Select } from 'antd';
 import { useStore } from '../../store';
@@ -10,9 +11,17 @@ interface ChatInputProps {
   onSend: (content: string) => void | Promise<void>;
   disabled?: boolean;
   placeholder?: string;
+  toolbarStart?: ReactNode;
+  notice?: ReactNode;
 }
 
-export function ChatInput({ onSend, disabled, placeholder }: ChatInputProps) {
+export function ChatInput({
+  onSend,
+  disabled,
+  placeholder,
+  toolbarStart,
+  notice,
+}: ChatInputProps) {
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
   const [input, setInput] = useState('');
@@ -115,18 +124,19 @@ export function ChatInput({ onSend, disabled, placeholder }: ChatInputProps) {
   const modelOptions = buildModelOptions(providers);
 
   return (
-    <div>
+    <div className="rounded-2xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 shadow-sm focus-within:border-purple-300 dark:focus-within:border-purple-700 focus-within:ring-2 focus-within:ring-purple-100/70 dark:focus-within:ring-purple-900/30 transition-all overflow-hidden text-left">
       {activePersonaInfo && (
-        <div className="mb-2 flex items-center gap-2">
-          <span className="text-xs text-gray-400 dark:text-gray-500">persona:</span>
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-purple-50 dark:bg-purple-900/30 border border-purple-200 dark:border-purple-800 text-sm">
+        <div className="flex items-center gap-2 px-4 pt-3">
+          <span className="text-[11px] text-gray-400 dark:text-gray-500">persona</span>
+          <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-purple-50 dark:bg-purple-900/30 border border-purple-200 dark:border-purple-800 text-xs">
             <span>{activePersonaInfo.emoji}</span>
             <span className="font-medium text-purple-700 dark:text-purple-300">
               {activePersonaInfo.name}
             </span>
             <button
               onClick={() => setActivePersona(null)}
-              className="ml-1 p-0.5 rounded hover:bg-purple-200 dark:hover:bg-purple-800 transition-colors"
+              aria-label="移除 persona"
+              className="ml-0.5 p-0.5 rounded hover:bg-purple-200 dark:hover:bg-purple-800 transition-colors"
             >
               <X size={12} className="text-purple-400" />
             </button>
@@ -162,8 +172,8 @@ export function ChatInput({ onSend, disabled, placeholder }: ChatInputProps) {
         placement="topLeft"
         trigger={[]}
       >
-        <div className="flex items-start gap-3 bg-gray-50 dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 focus-within:border-purple-400 dark:focus-within:border-purple-500 focus-within:ring-2 focus-within:ring-purple-100 dark:focus-within:ring-purple-900/50 transition-all px-4 py-3">
-          <span className="text-gray-400 dark:text-gray-500 font-mono text-sm leading-6 flex-shrink-0 select-none">
+        <div className="flex items-start gap-3 px-4 py-3">
+          <span className="text-gray-300 dark:text-gray-600 font-mono text-sm leading-6 flex-shrink-0 select-none">
             &gt;
           </span>
           <textarea
@@ -176,43 +186,51 @@ export function ChatInput({ onSend, disabled, placeholder }: ChatInputProps) {
             rows={1}
             disabled={disabled}
           />
-          <button
-            onClick={handleSend}
-            aria-label="发送"
-            disabled={!input.trim() || disabled}
-            className="flex-shrink-0 p-1.5 rounded-xl bg-gradient-to-r from-purple-600 to-indigo-600 text-white disabled:opacity-30 disabled:cursor-not-allowed hover:shadow-md transition-all mt-0.5"
-          >
-            {disabled ? <Loader2 size={16} className="animate-spin" /> : <Send size={16} />}
-          </button>
         </div>
       </Dropdown>
 
-      <div className="flex items-center justify-start gap-2.5 pt-2 mt-2 border-t border-gray-100 dark:border-gray-700/50">
-        <TaskModeSwitch />
-        <div className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-gray-50 dark:bg-gray-800/60 border border-gray-150 dark:border-gray-700/50 rounded-full">
-          <Sparkles size={11} className="text-purple-500 flex-shrink-0" />
-          <Select
-            value={selectedModel || undefined}
-            onChange={handleModelChange}
-            size="small"
-            variant="borderless"
-            popupMatchSelectWidth={false}
-            className="text-[11px] min-w-[80px]"
-            dropdownStyle={{ minWidth: 200 }}
-            options={modelOptions.map((option) => ({
-              value: option.value,
-              label: option.label,
-              provider: option.provider,
-            }))}
-            optionRender={(option) => (
-              <div className="flex items-center justify-between gap-4 py-0.5">
-                <span className="text-xs">{option.data.label}</span>
-                <span className="text-[10px] text-gray-400">{option.data.provider}</span>
-              </div>
-            )}
-            notFoundContent="没有可用模型"
-          />
+      {notice && (
+        <div className="px-4 pb-2 -mt-1 space-y-1 text-[11px] leading-relaxed">{notice}</div>
+      )}
+
+      <div className="flex items-center justify-between gap-2 px-3 py-2 border-t border-gray-100 dark:border-gray-800 bg-gray-50/70 dark:bg-gray-900/60">
+        <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
+          {toolbarStart}
+          <TaskModeSwitch />
+          <div className="inline-flex items-center gap-1 h-7 px-2 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800/70">
+            <Sparkles size={11} className="text-purple-500 flex-shrink-0" />
+            <Select
+              value={selectedModel || undefined}
+              onChange={handleModelChange}
+              size="small"
+              variant="borderless"
+              aria-label="模型"
+              popupMatchSelectWidth={false}
+              className="text-[11px] min-w-[96px]"
+              styles={{ popup: { root: { minWidth: 220 } } }}
+              options={modelOptions.map((option) => ({
+                value: option.value,
+                label: option.label,
+                provider: option.provider,
+              }))}
+              optionRender={(option) => (
+                <div className="flex items-center justify-between gap-4 py-0.5">
+                  <span className="text-xs">{option.data.label}</span>
+                  <span className="text-[10px] text-gray-400">{option.data.provider}</span>
+                </div>
+              )}
+              notFoundContent="没有可用模型"
+            />
+          </div>
         </div>
+        <button
+          onClick={handleSend}
+          aria-label="发送"
+          disabled={!input.trim() || disabled}
+          className="flex-shrink-0 h-8 w-8 flex items-center justify-center rounded-lg bg-gradient-to-r from-purple-600 to-indigo-600 text-white disabled:opacity-30 disabled:cursor-not-allowed hover:shadow-md transition-all"
+        >
+          {disabled ? <Loader2 size={15} className="animate-spin" /> : <Send size={15} />}
+        </button>
       </div>
     </div>
   );
