@@ -195,10 +195,7 @@ async fn subagent_detail_inherits_parent_git_and_mcp_effective_values() {
     assert_eq!(child_detail.base_branch, parent_detail.base_branch);
     assert_eq!(child_detail.base_commit, parent_detail.base_commit);
     assert_eq!(child_detail.worktree_path, parent_detail.worktree_path);
-    assert_eq!(
-        child_detail.linked_mcp_servers,
-        vec!["github".to_string()]
-    );
+    assert_eq!(child_detail.linked_mcp_servers, vec!["github".to_string()]);
     assert!(child_detail.parent_session_id.is_some());
     assert_eq!(child_detail.agent_id.as_deref(), Some("explorer"));
 

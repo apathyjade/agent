@@ -249,9 +249,9 @@ impl Database {
 
     pub fn get_session(&self, id: &str) -> Result<Option<Session>> {
         let mut session = {
-            let mut stmt = self
-                .conn
-                .prepare(&format!("SELECT {SESSION_COLUMNS} FROM sessions WHERE id = ?1"))?;
+            let mut stmt = self.conn.prepare(&format!(
+                "SELECT {SESSION_COLUMNS} FROM sessions WHERE id = ?1"
+            ))?;
             stmt.query_row(params![id], map_session_row).optional()?
         };
         if let Some(session) = &mut session {

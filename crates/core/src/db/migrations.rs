@@ -688,13 +688,11 @@ fn migrate_data(conn: &Connection) -> Result<()> {
     }
 
     for row in &migrated {
-        let is_subagent = matches!(
-            row.kind.as_str(),
-            "subagent"
-        ) || row
-            .parent_session_id
-            .as_ref()
-            .is_some_and(|parent| parent != &row.id && session_ids.contains(parent));
+        let is_subagent = matches!(row.kind.as_str(), "subagent")
+            || row
+                .parent_session_id
+                .as_ref()
+                .is_some_and(|parent| parent != &row.id && session_ids.contains(parent));
         if is_subagent {
             continue;
         }
@@ -725,8 +723,11 @@ fn migrate_data(conn: &Connection) -> Result<()> {
 
     let mut request_keys: Vec<(String, String)> = Vec::new();
     {
-        let mut stmt = conn.prepare("SELECT key, value FROM settings WHERE key LIKE 'request_ctx:%'")?;
-        let rows = stmt.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?;
+        let mut stmt =
+            conn.prepare("SELECT key, value FROM settings WHERE key LIKE 'request_ctx:%'")?;
+        let rows = stmt.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
         for row in rows {
             request_keys.push(row?);
         }

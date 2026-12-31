@@ -519,10 +519,7 @@ async fn session_update_config_requires_typed_object() {
     let detail = server
         .handle(request("session.get_session", json!({ "id": id })))
         .await;
-    assert_eq!(
-        result_of(&detail)["config"],
-        json!({ "enabled_tools": [] })
-    );
+    assert_eq!(result_of(&detail)["config"], json!({ "enabled_tools": [] }));
 }
 
 #[tokio::test]
@@ -557,7 +554,10 @@ async fn project_delete_rejects_sessions_and_persona_delete_nulls_reference() {
         .to_string();
 
     let rejected = server
-        .handle(request("project.delete_project", json!({ "id": project_id })))
+        .handle(request(
+            "project.delete_project",
+            json!({ "id": project_id }),
+        ))
         .await;
     assert_eq!(error_code(&rejected), -32602);
     let projects = server

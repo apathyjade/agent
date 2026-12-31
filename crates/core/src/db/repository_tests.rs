@@ -432,7 +432,10 @@ fn fresh_database_uses_v2_schema() {
         "session_mcp_bindings",
         "session_request_context",
     ] {
-        assert!(table_exists_for_test(&db.conn, table), "missing table {table}");
+        assert!(
+            table_exists_for_test(&db.conn, table),
+            "missing table {table}"
+        );
     }
     let legacy_columns: i64 = db
         .conn
@@ -694,7 +697,10 @@ fn session_checks_reject_unknown_kind_and_task_mode() {
     let mut ok = mk_session("ok-mode");
     ok.task_mode = "todo".to_string();
     db.create_session(&ok).unwrap();
-    assert_eq!(db.get_session("ok-mode").unwrap().unwrap().task_mode, "todo");
+    assert_eq!(
+        db.get_session("ok-mode").unwrap().unwrap().task_mode,
+        "todo"
+    );
 }
 
 #[test]
@@ -928,10 +934,7 @@ fn session_git_binding_round_trips_and_child_inherits() {
     assert_eq!(updated.branch.as_deref(), Some("ai/new"));
     assert_eq!(updated.base_branch.as_deref(), Some("develop"));
     assert_eq!(updated.base_commit.as_deref(), Some("def456"));
-    assert_eq!(
-        updated.worktree_path.as_deref(),
-        Some("/tmp/worktrees/new")
-    );
+    assert_eq!(updated.worktree_path.as_deref(), Some("/tmp/worktrees/new"));
 
     db.set_session_git_binding("git-parent", None, None, None, None)
         .unwrap();
@@ -956,7 +959,5 @@ fn request_context_round_trips_on_its_own_table() {
         Some("[2]")
     );
     let settings = db.get_all_settings().unwrap();
-    assert!(settings
-        .iter()
-        .all(|s| !s.key.starts_with("request_ctx:")));
+    assert!(settings.iter().all(|s| !s.key.starts_with("request_ctx:")));
 }
