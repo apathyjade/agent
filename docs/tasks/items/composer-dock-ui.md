@@ -1,9 +1,10 @@
 ---
 type: task
-status: 进行中
+status: 待验收
 req: "[[prd/composer-dock-ui]]"
 id: composer-dock-ui#1
 change: composer-dock-ui
+verified: fa37731
 ---
 # 统一输入坞与锚点分支浮层 UI
 
