@@ -23,7 +23,7 @@ log = "0.4"
 async-trait = "0.1"
 rig = "0.46"
 reqwest = { version = "0.12", features = ["json"] }
-zip = "2"
+zip = "9"
 tar = "0.4"
 flate2 = "1.0"
 
