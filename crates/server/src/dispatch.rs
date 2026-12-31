@@ -202,6 +202,9 @@ impl Server {
             methods::PERSONA_UNBIND_PROJECT => {
                 persona_methods::unbind_persona_project(&self.state, &request.params).await
             }
+            methods::PERSONA_LIST_PROJECTS => {
+                persona_methods::list_persona_projects(&self.state, &request.params).await
+            }
             methods::PROMPT_CREATE => {
                 prompt_methods::create_system_prompt(&self.state, &request.params).await
             }

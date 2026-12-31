@@ -45,6 +45,7 @@ import type {
   BranchInfo,
   GitCommit,
   PersonaInfo,
+  PersonaProjectBinding,
   CreatePersonaParams,
   UpdatePersonaParams,
   ResolveResult,
@@ -551,6 +552,10 @@ export async function unbindPersonaProject(personaId: string, projectPath: strin
     persona_id: personaId,
     project_path: projectPath,
   });
+}
+
+export async function listPersonaProjects(personaId: string): Promise<PersonaProjectBinding[]> {
+  return rpc('persona.list_persona_projects', { persona_id: personaId });
 }
 
 export async function getMemoryConfig(): Promise<MemoryConfig> {

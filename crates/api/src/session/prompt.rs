@@ -6,6 +6,7 @@ pub(crate) struct PreparedTurn {
     pub allowed_tools: Option<Vec<String>>,
     pub workspace: Option<std::path::PathBuf>,
     pub model_id: String,
+    pub temperature: Option<f64>,
     pub fast_messages: Vec<Message>,
     pub user_content: String,
     pub turn_id: String,
@@ -110,8 +111,8 @@ pub(crate) async fn prepare_turn_with_inputs(
     let session_system_prompt =
         append_skill_appendix(&session_system_prompt, rendered_skills.as_deref());
 
-    let (persona_block, persona_model, persona_name) = if is_subagent {
-        (None, None, None)
+    let persona = if is_subagent {
+        PersonaContext::default()
     } else {
         resolve_persona_context(state, &inputs.session, content, active_persona_id).await
     };
@@ -142,7 +143,8 @@ pub(crate) async fn prepare_turn_with_inputs(
         state,
         &inputs.session,
         subagent_model,
-        persona_model.as_deref(),
+        persona.model_provider.as_deref(),
+        persona.model_name.as_deref(),
     )
     .await;
     report_skipped_models(state, &skipped_models);
@@ -150,7 +152,7 @@ pub(crate) async fn prepare_turn_with_inputs(
     let allowed_tools = resolve_allowed_tools(&inputs.session, agent_catalog.as_deref());
     state
         .turn_logs
-        .set_meta(&turn_id, Some(&model_id), persona_name.as_deref());
+        .set_meta(&turn_id, Some(&model_id), persona.name.as_deref());
     log_turn(
         state,
         Some(&turn_id),
@@ -169,7 +171,7 @@ pub(crate) async fn prepare_turn_with_inputs(
         ),
         Some(serde_json::json!({
             "model_id": model_id,
-            "persona": persona_model,
+            "persona": persona.model_name,
             "history_count": inputs.messages.len(),
             "tools_enabled": tools_enabled.unwrap_or(true),
             "allowed_tools": allowed_tools,
@@ -183,7 +185,7 @@ pub(crate) async fn prepare_turn_with_inputs(
     let scaffold = fast_reasoning_scaffold(&prompt_catalog, content);
     let fast_messages = assemble_fast_messages_with_ids(
         &session_system_prompt,
-        persona_block.as_deref(),
+        persona.block.as_deref(),
         task_protocol.as_deref(),
         scaffold.as_deref(),
         memory_prompt.as_deref(),
@@ -198,6 +200,7 @@ pub(crate) async fn prepare_turn_with_inputs(
         allowed_tools,
         workspace,
         model_id,
+        temperature: persona.temperature,
         fast_messages,
         user_content: content.to_string(),
         turn_id,
@@ -268,12 +271,21 @@ pub(crate) fn resolve_system_prompt(
         })
 }
 
+#[derive(Default)]
+pub(crate) struct PersonaContext {
+    pub block: Option<String>,
+    pub model_provider: Option<String>,
+    pub model_name: Option<String>,
+    pub temperature: Option<f64>,
+    pub name: Option<String>,
+}
+
 pub(crate) async fn resolve_persona_context(
     state: &AppState,
     session: &DbSession,
     content: &str,
     active_persona_id: Option<String>,
-) -> (Option<String>, Option<String>, Option<String>) {
+) -> PersonaContext {
     let effective_persona_id = active_persona_id.or_else(|| session.persona_id.clone());
     let project_dir = state
         .paths
@@ -288,12 +300,16 @@ pub(crate) async fn resolve_persona_context(
             effective_persona_id.as_deref(),
         )
         .await;
-
-    (
-        persona_block(&active_persona),
-        persona_model_name(&active_persona),
-        persona_info(&active_persona).map(|persona| persona.name.clone()),
-    )
+    let info = persona_info(&active_persona);
+    PersonaContext {
+        block: persona_block(&active_persona),
+        model_provider: info
+            .map(|persona| persona.model_provider.trim().to_string())
+            .filter(|provider| !provider.is_empty()),
+        model_name: persona_model_name(&active_persona),
+        temperature: info.map(|persona| persona.temperature),
+        name: info.map(|persona| persona.name.clone()),
+    }
 }
 
 pub(crate) struct SubagentSetup {
@@ -355,6 +371,7 @@ pub(crate) async fn resolve_turn_model(
     state: &AppState,
     session: &DbSession,
     model_override: Option<&str>,
+    persona_provider: Option<&str>,
     persona_model: Option<&str>,
 ) -> (String, Vec<String>) {
     let config = state.config.lock().await;
@@ -372,26 +389,6 @@ pub(crate) async fn resolve_turn_model(
         })
         .collect();
 
-    let infer = |model_id: Option<&str>, prefer: &str| -> Option<crate::config::ModelRef> {
-        let model_id = model_id?.trim();
-        if model_id.is_empty() {
-            return None;
-        }
-        if let Some(hit) = available
-            .iter()
-            .find(|reference| reference.model_id == model_id && reference.provider == prefer)
-        {
-            return Some(hit.clone());
-        }
-        available
-            .iter()
-            .find(|reference| reference.model_id == model_id)
-            .cloned()
-    };
-
-    let override_ref = infer(model_override, &session.provider);
-    let persona_ref = infer(persona_model, &session.provider);
-    let session_ref = infer(Some(session.model_id.as_str()), &session.provider);
     let default_ref = config.default_model.clone();
 
     let mut skipped: Vec<String> = Vec::new();
@@ -412,18 +409,14 @@ pub(crate) async fn resolve_turn_model(
         }
         skipped.push(raw.to_string());
     }
-    let selected = resolve_model_ref(
-        override_ref.as_ref(),
-        persona_ref.as_ref(),
-        session_ref.as_ref(),
-        None,
-    )
-    .or_else(|| {
-        default_ref
-            .clone()
-            .filter(|reference| available.contains(reference))
-            .or_else(|| available.first().cloned())
-    });
+    let selected = select_turn_model_ref(
+        &available,
+        model_override,
+        persona_provider,
+        persona_model,
+        session,
+        default_ref.as_ref(),
+    );
 
     let target = match &selected {
         Some(reference) => config
@@ -445,6 +438,48 @@ pub(crate) async fn resolve_turn_model(
     }
 
     (model_id, skipped)
+}
+
+pub(crate) fn select_turn_model_ref(
+    available: &[crate::config::ModelRef],
+    model_override: Option<&str>,
+    persona_provider: Option<&str>,
+    persona_model: Option<&str>,
+    session: &DbSession,
+    default: Option<&crate::config::ModelRef>,
+) -> Option<crate::config::ModelRef> {
+    let infer = |model_id: Option<&str>, prefer: &str| -> Option<crate::config::ModelRef> {
+        let model_id = model_id?.trim();
+        if model_id.is_empty() {
+            return None;
+        }
+        if let Some(hit) = available
+            .iter()
+            .find(|reference| reference.model_id == model_id && reference.provider == prefer)
+        {
+            return Some(hit.clone());
+        }
+        available
+            .iter()
+            .find(|reference| reference.model_id == model_id)
+            .cloned()
+    };
+
+    let override_ref = infer(model_override, &session.provider);
+    let persona_prefer = persona_provider
+        .map(str::trim)
+        .filter(|provider| !provider.is_empty())
+        .unwrap_or(session.provider.as_str());
+    let persona_ref = infer(persona_model, persona_prefer);
+    let session_ref = infer(Some(session.model_id.as_str()), &session.provider);
+    let default_ref = default.filter(|reference| available.contains(reference));
+    resolve_model_ref(
+        override_ref.as_ref(),
+        persona_ref.as_ref(),
+        session_ref.as_ref(),
+        default_ref,
+    )
+    .or_else(|| available.first().cloned())
 }
 
 pub(crate) fn report_skipped_models(state: &AppState, skipped_models: &[String]) {
@@ -920,6 +955,7 @@ pub(crate) fn build_tool_loop(
         .with_linked_mcp(turn.session.linked_mcp_servers.clone())
         .with_task_extras(task_tool_entries(state, turn, max_turns, total_turns))
         .with_cancel(state.turn_logs.cancel_token(&turn.session.id))
+        .with_temperature(turn.temperature)
         .with_max_iterations(max_turns);
     (loop_, max_turns)
 }
@@ -960,5 +996,159 @@ mod prompt_unit_tests {
             append_skill_appendix("base", Some("skills")),
             "base\n\nskills"
         );
+    }
+
+    fn persona_fixture(model_provider: &str, model_name: &str, style: &str) -> PersonaInfo {
+        PersonaInfo {
+            id: "p-1".to_string(),
+            name: "Ada".to_string(),
+            title: "Tester".to_string(),
+            emoji: "A".to_string(),
+            description: String::new(),
+            system_prompt: "persona prompt".to_string(),
+            temperature: 0.7,
+            response_style: style.to_string(),
+            model_provider: model_provider.to_string(),
+            model_name: model_name.to_string(),
+            is_default: false,
+            created_at: "2026-01-01T00:00:00Z".to_string(),
+            updated_at: "2026-01-01T00:00:00Z".to_string(),
+        }
+    }
+
+    fn session_fixture(provider: &str, model_id: &str) -> DbSession {
+        DbSession {
+            id: "session-1".to_string(),
+            title: "session".to_string(),
+            model_id: model_id.to_string(),
+            provider: provider.to_string(),
+            system_prompt: None,
+            persona_id: None,
+            config: None,
+            title_source: "manual".to_string(),
+            archived: false,
+            created_at: "2026-11-09T00:00:00Z".to_string(),
+            updated_at: "2026-11-09T00:00:00Z".to_string(),
+            mode: "chat".to_string(),
+            project_id: None,
+            parent_session_id: None,
+            agent_id: None,
+            kind: "primary".to_string(),
+            task_mode: "auto".to_string(),
+            subagent_brief: None,
+            base_branch: None,
+            base_commit: None,
+            branch: None,
+            worktree_path: None,
+            linked_mcp_servers: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn persona_block_includes_response_style_guidance() {
+        let concise = persona_block(&PersonaResolution::Auto(persona_fixture("", "", "concise")))
+            .expect("block");
+        assert!(concise.contains("persona prompt"));
+        assert!(concise.contains("简洁"));
+
+        let verbose = persona_block(&PersonaResolution::Auto(persona_fixture("", "", "verbose")))
+            .expect("block");
+        assert!(verbose.contains("详尽"));
+
+        let academic = persona_block(&PersonaResolution::Auto(persona_fixture(
+            "", "", "academic",
+        )))
+        .expect("block");
+        assert!(academic.contains("学术"));
+    }
+
+    #[test]
+    fn select_turn_model_prefers_persona_provider_for_same_model_id() {
+        let available = vec![
+            crate::config::ModelRef {
+                provider: "openai".to_string(),
+                model_id: "shared".to_string(),
+            },
+            crate::config::ModelRef {
+                provider: "openrouter".to_string(),
+                model_id: "shared".to_string(),
+            },
+        ];
+        let session = session_fixture("openai", "other");
+        let selected = select_turn_model_ref(
+            &available,
+            None,
+            Some("openrouter"),
+            Some("shared"),
+            &session,
+            None,
+        )
+        .expect("selected");
+        assert_eq!(selected.provider, "openrouter");
+        assert_eq!(selected.model_id, "shared");
+    }
+
+    #[test]
+    fn select_turn_model_keeps_override_and_fallback_order() {
+        let available = vec![
+            crate::config::ModelRef {
+                provider: "openai".to_string(),
+                model_id: "session".to_string(),
+            },
+            crate::config::ModelRef {
+                provider: "openai".to_string(),
+                model_id: "override".to_string(),
+            },
+        ];
+        let session = session_fixture("openai", "session");
+        let selected =
+            select_turn_model_ref(&available, Some("override"), None, None, &session, None)
+                .expect("selected");
+        assert_eq!(selected.model_id, "override");
+
+        let fallback =
+            select_turn_model_ref(&available, None, None, Some("missing"), &session, None)
+                .expect("selected");
+        assert_eq!(fallback.model_id, "session");
+    }
+
+    #[tokio::test]
+    async fn resolve_persona_context_exposes_model_temperature_and_style() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let state = crate::state::AppState::new(
+            Arc::new(agent_core::events::RecordingSink::default()),
+            crate::state::Paths {
+                data_dir: dir.path().join("data"),
+                config_dir: dir.path().join("config"),
+                resource_dir: dir.path().join("resource"),
+            },
+        )
+        .expect("state");
+        let persona = crate::persona::create_persona(
+            &state,
+            agent_features::persona::CreatePersonaParams {
+                name: "Ada".to_string(),
+                title: Some("Tester".to_string()),
+                emoji: None,
+                description: None,
+                system_prompt: "persona prompt".to_string(),
+                temperature: Some(0.7),
+                response_style: Some("academic".to_string()),
+                model_provider: Some("openrouter".to_string()),
+                model_name: Some("gpt-x".to_string()),
+                is_default: Some(false),
+            },
+        )
+        .await
+        .expect("persona");
+        let session = session_fixture("openai", "default-model");
+        let context = resolve_persona_context(&state, &session, "hello", Some(persona.id)).await;
+        assert_eq!(context.temperature, Some(0.7));
+        assert_eq!(context.model_provider.as_deref(), Some("openrouter"));
+        assert_eq!(context.model_name.as_deref(), Some("gpt-x"));
+        assert_eq!(context.name.as_deref(), Some("Ada"));
+        let block = context.block.expect("block");
+        assert!(block.contains("persona prompt"));
+        assert!(block.contains("学术"));
     }
 }

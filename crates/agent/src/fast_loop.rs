@@ -197,6 +197,7 @@ pub struct ToolLoop {
     task_extras: Option<Vec<crate::tools::convert::ToolEntry>>,
     linked_mcp: Vec<String>,
     cancel: CancelToken,
+    temperature: Option<f64>,
 }
 
 impl ToolLoop {
@@ -213,7 +214,13 @@ impl ToolLoop {
             task_extras: None,
             linked_mcp: Vec::new(),
             cancel: CancelToken::new(),
+            temperature: None,
         }
+    }
+
+    pub fn with_temperature(mut self, temperature: Option<f64>) -> Self {
+        self.temperature = temperature;
+        self
     }
 
     pub fn with_cancel(mut self, cancel: CancelToken) -> Self {
@@ -341,6 +348,7 @@ impl ToolLoop {
                     tools,
                     max_turns,
                     self.session_id.as_deref(),
+                    self.temperature,
                 )
                 .await
         } else {
@@ -352,6 +360,7 @@ impl ToolLoop {
                     tools,
                     max_turns,
                     self.session_id.as_deref(),
+                    self.temperature,
                 )
                 .await
         };
@@ -423,6 +432,7 @@ impl ToolLoop {
         let trace = self.trace.clone();
         let model_id = model_id.to_string();
         let session_id = self.session_id.clone();
+        let temperature = self.temperature;
 
         let cancel = self.cancel.clone();
         tokio::spawn(async move {
@@ -442,6 +452,7 @@ impl ToolLoop {
                     tools,
                     max_turns,
                     session_id.as_deref(),
+                    temperature,
                 ) => match result {
                     Ok(stream) => stream,
                     Err(e) => {
@@ -644,6 +655,7 @@ impl ToolLoop {
                 tools,
                 max_turns,
                 self.session_id.as_deref(),
+                self.temperature,
             )
             .await
     }
@@ -842,6 +854,132 @@ mod tests {
 }
 
 #[cfg(test)]
+mod temperature_tests {
+    use std::collections::HashMap;
+    use std::sync::Arc;
+
+    use futures::stream::BoxStream;
+    use rig::agent::StreamingResult;
+
+    use super::*;
+    use agent_llm::provider::ProviderBox;
+
+    struct RecordingProvider {
+        seen: Arc<Mutex<Vec<Option<f64>>>>,
+    }
+
+    #[async_trait::async_trait]
+    impl ProviderBox for RecordingProvider {
+        fn model_id(&self) -> &str {
+            "temperature-model"
+        }
+
+        async fn prompt(
+            &self,
+            _preamble: &str,
+            _prompt: &str,
+            _session_id: Option<&str>,
+        ) -> Result<String> {
+            Err(AppError::Provider("not used in test".to_string()))
+        }
+
+        async fn call_tool(
+            &self,
+            _preamble: &str,
+            _prompt: &str,
+            _tool_name: &str,
+            _parameters: serde_json::Value,
+            _force: bool,
+            _session_id: Option<&str>,
+        ) -> Result<serde_json::Value> {
+            Err(AppError::Provider("not used in test".to_string()))
+        }
+
+        async fn chat(
+            &self,
+            _preamble: &str,
+            _prompt: &str,
+            _history: &mut Vec<Message>,
+            _session_id: Option<&str>,
+        ) -> Result<String> {
+            Err(AppError::Provider("not used in test".to_string()))
+        }
+
+        #[allow(clippy::too_many_arguments)]
+        async fn prompt_with_tools(
+            &self,
+            _preamble: &str,
+            _prompt: &str,
+            _tools: ToolRuntime,
+            _max_turns: usize,
+            _session_id: Option<&str>,
+            temperature: Option<f64>,
+        ) -> Result<TurnOutcome> {
+            self.seen.lock().await.push(temperature);
+            Ok(TurnOutcome::text("ok".to_string()))
+        }
+
+        #[allow(clippy::too_many_arguments)]
+        async fn chat_with_tools(
+            &self,
+            _preamble: &str,
+            _prompt: &str,
+            _history: &[Message],
+            _tools: ToolRuntime,
+            _max_turns: usize,
+            _session_id: Option<&str>,
+            _temperature: Option<f64>,
+        ) -> Result<TurnOutcome> {
+            Err(AppError::Provider("not used in test".to_string()))
+        }
+
+        async fn stream_prompt(
+            &self,
+            _preamble: &str,
+            _prompt: &str,
+            _session_id: Option<&str>,
+        ) -> Result<BoxStream<'static, Result<String>>> {
+            Err(AppError::Provider("not used in test".to_string()))
+        }
+
+        #[allow(clippy::too_many_arguments)]
+        async fn stream_with_tools(
+            &self,
+            _preamble: &str,
+            _prompt: &str,
+            _history: &[Message],
+            _tools: ToolRuntime,
+            _max_turns: usize,
+            _session_id: Option<&str>,
+            _temperature: Option<f64>,
+        ) -> Result<StreamingResult> {
+            Err(AppError::Provider("not used in test".to_string()))
+        }
+    }
+
+    #[tokio::test]
+    async fn tool_loop_passes_temperature_to_provider() {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let provider = Arc::new(RecordingProvider { seen: seen.clone() });
+        let mut map: HashMap<String, Arc<dyn ProviderBox>> = HashMap::new();
+        map.insert("temperature-model".to_string(), provider);
+        let registry = ProviderRegistry::from_providers(map, None);
+        let tool_loop = ToolLoop::new(
+            Arc::new(Mutex::new(registry)),
+            Arc::new(Mutex::new(ToolRegistry::new())),
+        )
+        .with_temperature(Some(0.4));
+
+        let outcome = tool_loop
+            .run("temperature-model", vec![Message::user("hi")], false, None)
+            .await
+            .expect("run");
+        assert_eq!(outcome.output, "ok");
+        assert_eq!(seen.lock().await.clone(), vec![Some(0.4)]);
+    }
+}
+
+#[cfg(test)]
 mod cancel_stream_tests {
     use std::collections::HashMap;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -915,6 +1053,7 @@ mod cancel_stream_tests {
             Err(AppError::Provider("not used in test".to_string()))
         }
 
+        #[allow(clippy::too_many_arguments)]
         async fn prompt_with_tools(
             &self,
             _preamble: &str,
@@ -922,10 +1061,12 @@ mod cancel_stream_tests {
             _tools: ToolRuntime,
             _max_turns: usize,
             _session_id: Option<&str>,
+            _temperature: Option<f64>,
         ) -> Result<TurnOutcome> {
             Err(AppError::Provider("not used in test".to_string()))
         }
 
+        #[allow(clippy::too_many_arguments)]
         async fn chat_with_tools(
             &self,
             _preamble: &str,
@@ -934,6 +1075,7 @@ mod cancel_stream_tests {
             _tools: ToolRuntime,
             _max_turns: usize,
             _session_id: Option<&str>,
+            _temperature: Option<f64>,
         ) -> Result<TurnOutcome> {
             Err(AppError::Provider("not used in test".to_string()))
         }
@@ -947,6 +1089,7 @@ mod cancel_stream_tests {
             Err(AppError::Provider("not used in test".to_string()))
         }
 
+        #[allow(clippy::too_many_arguments)]
         async fn stream_with_tools(
             &self,
             _preamble: &str,
@@ -955,6 +1098,7 @@ mod cancel_stream_tests {
             _tools: ToolRuntime,
             _max_turns: usize,
             _session_id: Option<&str>,
+            _temperature: Option<f64>,
         ) -> Result<StreamingResult> {
             self.calls.fetch_add(1, Ordering::SeqCst);
             let produced = self.produced.clone();

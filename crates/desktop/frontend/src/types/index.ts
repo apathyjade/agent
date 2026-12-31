@@ -876,6 +876,11 @@ export interface UpdatePersonaParams {
   is_default?: boolean;
 }
 
+export interface PersonaProjectBinding {
+  project_path: string;
+  auto_select: boolean;
+}
+
 export interface ResolveResult {
   persona: PersonaInfo;
   mode: 'manual' | 'auto' | 'default';

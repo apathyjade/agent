@@ -188,6 +188,7 @@ pub trait ProviderBox: Send + Sync {
         session_id: Option<&str>,
     ) -> Result<String>;
 
+    #[allow(clippy::too_many_arguments)]
     async fn prompt_with_tools(
         &self,
         preamble: &str,
@@ -195,8 +196,10 @@ pub trait ProviderBox: Send + Sync {
         tools: ToolRuntime,
         max_turns: usize,
         session_id: Option<&str>,
+        temperature: Option<f64>,
     ) -> Result<TurnOutcome>;
 
+    #[allow(clippy::too_many_arguments)]
     async fn chat_with_tools(
         &self,
         preamble: &str,
@@ -205,6 +208,7 @@ pub trait ProviderBox: Send + Sync {
         tools: ToolRuntime,
         max_turns: usize,
         session_id: Option<&str>,
+        temperature: Option<f64>,
     ) -> Result<TurnOutcome>;
 
     async fn stream_prompt(
@@ -214,6 +218,7 @@ pub trait ProviderBox: Send + Sync {
         session_id: Option<&str>,
     ) -> Result<BoxStream<'static, Result<String>>>;
 
+    #[allow(clippy::too_many_arguments)]
     async fn stream_with_tools(
         &self,
         preamble: &str,
@@ -222,6 +227,7 @@ pub trait ProviderBox: Send + Sync {
         tools: ToolRuntime,
         max_turns: usize,
         session_id: Option<&str>,
+        temperature: Option<f64>,
     ) -> Result<StreamingResult>;
 }
 

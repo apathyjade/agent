@@ -91,3 +91,10 @@ pub async fn unbind_persona_project(
         .unbind_project(&persona_id, &project_path)
         .await
 }
+
+pub async fn list_persona_project_bindings(
+    state: &AppState,
+    persona_id: String,
+) -> Result<Vec<agent_core::db::models::PersonaProjectBinding>> {
+    state.persona.list_project_bindings(&persona_id).await
+}

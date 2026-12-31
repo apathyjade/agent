@@ -42,8 +42,12 @@ impl RigProvider {
         }
     }
 
-    fn agent(&self, preamble: &str) -> AgentBuilder {
-        AgentBuilder::new(self.model.clone()).preamble(preamble)
+    fn agent(&self, preamble: &str, temperature: Option<f64>) -> AgentBuilder {
+        let builder = AgentBuilder::new(self.model.clone()).preamble(preamble);
+        match temperature {
+            Some(temperature) => builder.temperature(temperature),
+            None => builder,
+        }
     }
 
     fn agent_with_tools(
@@ -51,9 +55,10 @@ impl RigProvider {
         preamble: &str,
         runtime: ToolRuntime,
         state: SharedPolicyState,
+        temperature: Option<f64>,
     ) -> AgentBuilder {
         let builder = self
-            .agent(preamble)
+            .agent(preamble, temperature)
             .add_hook(ToolPolicyHook::new(
                 state,
                 runtime.approval.clone().or_else(|| self.approval.clone()),
@@ -80,7 +85,7 @@ impl ProviderBox for RigProvider {
         prompt: &str,
         session_id: Option<&str>,
     ) -> Result<String> {
-        let agent = self.agent(preamble).build();
+        let agent = self.agent(preamble, None).build();
 
         agent
             .prompt(Message::user(prompt))
@@ -141,7 +146,7 @@ impl ProviderBox for RigProvider {
         history: &mut Vec<Message>,
         session_id: Option<&str>,
     ) -> Result<String> {
-        let agent = self.agent(preamble).build();
+        let agent = self.agent(preamble, None).build();
 
         let response = agent
             .prompt(Message::user(prompt))
@@ -153,6 +158,7 @@ impl ProviderBox for RigProvider {
         Ok(response.output())
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn prompt_with_tools(
         &self,
         preamble: &str,
@@ -160,10 +166,11 @@ impl ProviderBox for RigProvider {
         tools: ToolRuntime,
         max_turns: usize,
         session_id: Option<&str>,
+        temperature: Option<f64>,
     ) -> Result<TurnOutcome> {
         let state = shared_state();
         let agent = self
-            .agent_with_tools(preamble, tools, state.clone())
+            .agent_with_tools(preamble, tools, state.clone(), temperature)
             .build();
 
         let response = agent
@@ -180,6 +187,7 @@ impl ProviderBox for RigProvider {
         Ok(turn_outcome(response, &state))
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn chat_with_tools(
         &self,
         preamble: &str,
@@ -188,10 +196,11 @@ impl ProviderBox for RigProvider {
         tools: ToolRuntime,
         max_turns: usize,
         session_id: Option<&str>,
+        temperature: Option<f64>,
     ) -> Result<TurnOutcome> {
         let state = shared_state();
         let agent = self
-            .agent_with_tools(preamble, tools, state.clone())
+            .agent_with_tools(preamble, tools, state.clone(), temperature)
             .build();
 
         let response = agent
@@ -215,7 +224,7 @@ impl ProviderBox for RigProvider {
         prompt: &str,
         session_id: Option<&str>,
     ) -> Result<BoxStream<'static, Result<String>>> {
-        let agent = self.agent(preamble).build();
+        let agent = self.agent(preamble, None).build();
         Ok(box_stream(
             agent
                 .prompt(Message::user(prompt))
@@ -224,6 +233,7 @@ impl ProviderBox for RigProvider {
         ))
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn stream_with_tools(
         &self,
         preamble: &str,
@@ -232,9 +242,12 @@ impl ProviderBox for RigProvider {
         tools: ToolRuntime,
         max_turns: usize,
         session_id: Option<&str>,
+        temperature: Option<f64>,
     ) -> Result<StreamingResult> {
         let state = shared_state();
-        let agent = self.agent_with_tools(preamble, tools, state).build();
+        let agent = self
+            .agent_with_tools(preamble, tools, state, temperature)
+            .build();
         let runner = agent
             .prompt(Message::user(prompt))
             .max_turns(max_turns)

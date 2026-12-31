@@ -1,6 +1,6 @@
 use rusqlite::{params, OptionalExtension};
 
-use crate::db::models::PersonaRecord;
+use crate::db::models::{PersonaProjectBinding, PersonaRecord};
 use crate::db::repository::Database;
 use crate::error::Result;
 
@@ -118,17 +118,60 @@ impl Database {
         Ok(())
     }
 
-    pub fn get_personas_for_project(&self, project_path: &str) -> Result<Vec<PersonaRecord>> {
+    pub fn get_personas_for_project(
+        &self,
+        project_path: &str,
+    ) -> Result<Vec<(PersonaRecord, bool)>> {
         let mut stmt = self.conn.prepare(
-            "SELECT p.id, p.name, p.title, p.emoji, p.description, p.system_prompt, p.temperature, p.response_style, p.model_provider, p.model_name, p.is_default, p.created_at, p.updated_at
+            "SELECT p.id, p.name, p.title, p.emoji, p.description, p.system_prompt, p.temperature, p.response_style, p.model_provider, p.model_name, p.is_default, p.created_at, p.updated_at, pp.auto_select
              FROM personas p
              JOIN persona_projects pp ON p.id = pp.persona_id
              WHERE pp.project_path = ?1
              ORDER BY pp.auto_select DESC, p.name ASC"
         )?;
         let personas = stmt
-            .query_map(params![project_path], Self::map_persona_row)?
+            .query_map(params![project_path], |row| {
+                let persona = Self::map_persona_row(row)?;
+                let auto_select: bool = row.get(13)?;
+                Ok((persona, auto_select))
+            })?
             .collect::<std::result::Result<Vec<_>, _>>()?;
         Ok(personas)
+    }
+
+    pub fn list_persona_project_bindings(
+        &self,
+        persona_id: &str,
+    ) -> Result<Vec<PersonaProjectBinding>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT project_path, auto_select FROM persona_projects
+             WHERE persona_id = ?1 ORDER BY project_path ASC",
+        )?;
+        let bindings = stmt
+            .query_map(params![persona_id], |row| {
+                Ok(PersonaProjectBinding {
+                    project_path: row.get(0)?,
+                    auto_select: row.get(1)?,
+                })
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        Ok(bindings)
+    }
+
+    pub fn get_most_used_persona(&self) -> Result<Option<PersonaRecord>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT p.id, p.name, p.title, p.emoji, p.description, p.system_prompt, p.temperature, p.response_style, p.model_provider, p.model_name, p.is_default, p.created_at, p.updated_at
+             FROM personas p
+             JOIN (
+                 SELECT persona_id, COUNT(*) AS usage_count, MAX(updated_at) AS last_used
+                 FROM sessions
+                 WHERE persona_id IS NOT NULL AND persona_id != ''
+                 GROUP BY persona_id
+             ) usage ON p.id = usage.persona_id
+             ORDER BY usage.usage_count DESC, usage.last_used DESC, p.name ASC
+             LIMIT 1",
+        )?;
+        let persona = stmt.query_row([], Self::map_persona_row).optional()?;
+        Ok(persona)
     }
 }

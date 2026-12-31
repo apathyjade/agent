@@ -87,3 +87,13 @@ pub async fn unbind_persona_project(state: &AppState, params: &Value) -> Result<
     .map_err(internal)?;
     Ok(Value::Null)
 }
+
+pub async fn list_persona_projects(state: &AppState, params: &Value) -> Result<Value, RpcError> {
+    let bindings = agent_api::persona::list_persona_project_bindings(
+        state,
+        required_str(params, "persona_id")?,
+    )
+    .await
+    .map_err(internal)?;
+    serde_json::to_value(bindings).map_err(|error| serialization_failure(&error))
+}

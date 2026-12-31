@@ -639,12 +639,26 @@ pub(crate) fn persona_info(resolution: &PersonaResolution) -> Option<&PersonaInf
     }
 }
 
+fn response_style_guidance(style: &str) -> Option<&'static str> {
+    match style.trim() {
+        "concise" => Some("回复风格：简洁。保持直接、简短，避免冗余展开。"),
+        "verbose" => Some("回复风格：详尽。展开关键推理、背景与细节，确保信息完整。"),
+        "academic" => Some("回复风格：学术。使用严谨、结构化的表述，必要时给出依据与论证。"),
+        _ => None,
+    }
+}
+
 pub(crate) fn persona_block(resolution: &PersonaResolution) -> Option<String> {
     persona_info(resolution).map(|persona| {
-        format!(
+        let mut block = format!(
             "你的当前角色：{} {}\n{}",
             persona.emoji, persona.title, persona.system_prompt
-        )
+        );
+        if let Some(guidance) = response_style_guidance(&persona.response_style) {
+            block.push('\n');
+            block.push_str(guidance);
+        }
+        block
     })
 }
 

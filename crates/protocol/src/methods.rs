@@ -50,6 +50,7 @@ pub const PERSONA_DELETE: &str = "persona.delete_persona";
 pub const PERSONA_RESOLVE: &str = "persona.resolve_persona";
 pub const PERSONA_BIND_PROJECT: &str = "persona.bind_persona_project";
 pub const PERSONA_UNBIND_PROJECT: &str = "persona.unbind_persona_project";
+pub const PERSONA_LIST_PROJECTS: &str = "persona.list_persona_projects";
 
 pub const PROMPT_CREATE: &str = "prompt.create_system_prompt";
 pub const PROMPT_LIST: &str = "prompt.list_system_prompts";

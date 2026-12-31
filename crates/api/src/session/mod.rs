@@ -1103,6 +1103,7 @@ mod tests {
             allowed_tools: None,
             workspace: None,
             model_id: "test-model".to_string(),
+            temperature: None,
             fast_messages: Vec::new(),
             user_content: "test".to_string(),
             turn_id: "turn-task-test".to_string(),

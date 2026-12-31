@@ -16,7 +16,7 @@ import {
 import * as api from '../../api/tauri';
 import { useStore } from '../../store';
 import { ManagerPageLayout } from '../common/ManagerPageLayout';
-import type { PersonaInfo } from '../../types';
+import type { PersonaInfo, PersonaProjectBinding, Project } from '../../types';
 
 const PERSONA_ICONS: Record<string, { icon: React.ReactNode; color: string }> = {
   Dev: { icon: <Terminal size={20} />, color: 'text-blue-500' },
@@ -58,7 +58,11 @@ function PersonaDialog({
   const [systemPrompt, setSystemPrompt] = useState('');
   const [temperature, setTemperature] = useState(0.3);
   const [responseStyle, setResponseStyle] = useState('concise');
+  const [modelProvider, setModelProvider] = useState('');
+  const [modelName, setModelName] = useState('');
   const [isDefault, setIsDefault] = useState(false);
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [bindings, setBindings] = useState<PersonaProjectBinding[]>([]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const isEdit = persona !== null;
@@ -73,6 +77,8 @@ function PersonaDialog({
       setSystemPrompt(persona.system_prompt);
       setTemperature(persona.temperature);
       setResponseStyle(persona.response_style);
+      setModelProvider(persona.model_provider ?? '');
+      setModelName(persona.model_name ?? '');
       setIsDefault(persona.is_default);
     } else {
       setName('');
@@ -82,12 +88,57 @@ function PersonaDialog({
       setSystemPrompt('');
       setTemperature(0.3);
       setResponseStyle('concise');
+      setModelProvider('');
+      setModelName('');
       setIsDefault(false);
     }
     setError('');
   }, [open, persona]);
 
+  useEffect(() => {
+    if (!open || !persona) {
+      setProjects([]);
+      setBindings([]);
+      return;
+    }
+    let cancelled = false;
+    Promise.all([api.listProjects(), api.listPersonaProjects(persona.id)])
+      .then(([projectList, bindingList]) => {
+        if (cancelled) return;
+        setProjects(projectList);
+        setBindings(bindingList);
+      })
+      .catch((err) => {
+        if (!cancelled) setError(String(err));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, persona]);
+
   if (!open) return null;
+
+  const handleBind = async (projectPath: string) => {
+    if (!persona) return;
+    try {
+      await api.bindPersonaProject(persona.id, projectPath, true);
+      const next = await api.listPersonaProjects(persona.id);
+      setBindings(next);
+    } catch (err) {
+      setError(String(err));
+    }
+  };
+
+  const handleUnbind = async (projectPath: string) => {
+    if (!persona) return;
+    try {
+      await api.unbindPersonaProject(persona.id, projectPath);
+      const next = await api.listPersonaProjects(persona.id);
+      setBindings(next);
+    } catch (err) {
+      setError(String(err));
+    }
+  };
 
   const handleSave = async () => {
     if (!name.trim()) {
@@ -109,6 +160,8 @@ function PersonaDialog({
         system_prompt: systemPrompt,
         temperature,
         response_style: responseStyle,
+        model_provider: modelProvider.trim() || undefined,
+        model_name: modelName.trim() || undefined,
         is_default: isDefault || undefined,
       };
       let saved: PersonaInfo | null = null;
@@ -233,6 +286,71 @@ function PersonaDialog({
               </select>
             </div>
           </div>
+          <div className="grid grid-cols-2 gap-4">
+            <div>
+              <label className="block text-sm font-medium text-gray-600 dark:text-gray-300 mb-1">
+                模型提供商
+              </label>
+              <input
+                value={modelProvider}
+                onChange={(e) => setModelProvider(e.target.value)}
+                placeholder="openai"
+                className="w-full px-3 py-2 border border-gray-200 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-gray-600 dark:text-gray-300 mb-1">
+                模型名称
+              </label>
+              <input
+                value={modelName}
+                onChange={(e) => setModelName(e.target.value)}
+                placeholder="gpt-4o"
+                className="w-full px-3 py-2 border border-gray-200 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-700 text-sm"
+              />
+            </div>
+          </div>
+          {isEdit && (
+            <div>
+              <label className="block text-sm font-medium text-gray-600 dark:text-gray-300 mb-1">
+                项目绑定
+              </label>
+              {projects.length === 0 ? (
+                <p className="text-xs text-gray-400 dark:text-gray-500">暂无可绑定项目</p>
+              ) : (
+                <div className="space-y-2">
+                  {projects.map((project) => {
+                    const bound = bindings.some((b) => b.project_path === project.path);
+                    return (
+                      <div
+                        key={project.id}
+                        className="flex items-center justify-between gap-2 px-3 py-2 bg-gray-50 dark:bg-gray-900/50 rounded-lg"
+                      >
+                        <span className="text-sm text-gray-700 dark:text-gray-200 truncate">
+                          {project.name}
+                        </span>
+                        {bound ? (
+                          <button
+                            onClick={() => handleUnbind(project.path)}
+                            className="px-2.5 py-1 text-xs text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20 rounded-lg"
+                          >
+                            解绑
+                          </button>
+                        ) : (
+                          <button
+                            onClick={() => handleBind(project.path)}
+                            className="px-2.5 py-1 text-xs text-purple-500 hover:bg-purple-50 dark:hover:bg-purple-900/20 rounded-lg"
+                          >
+                            绑定
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
           <div className="flex items-center gap-2">
             <input
               type="checkbox"

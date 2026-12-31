@@ -1,6 +1,6 @@
 ---
 type: task
-status: 待办
+status: 进行中
 req: "[[prd/persona]]"
 id: persona-completion#1
 change: persona-completion

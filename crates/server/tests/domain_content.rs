@@ -180,6 +180,54 @@ async fn persona_create_then_list() {
 }
 
 #[tokio::test]
+async fn persona_list_project_bindings_round_trip() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = test_server(dir.path());
+
+    let created = server
+        .handle(request(
+            "persona.create_persona",
+            json!({
+                "params": {
+                    "name": "binder",
+                    "system_prompt": "You bind things."
+                }
+            }),
+        ))
+        .await;
+    let persona_id = result_of(&created)["id"]
+        .as_str()
+        .expect("persona id")
+        .to_string();
+
+    let bound = server
+        .handle(request(
+            "persona.bind_persona_project",
+            json!({
+                "persona_id": persona_id,
+                "project_path": "/repo/demo",
+                "auto_select": true
+            }),
+        ))
+        .await;
+    assert!(result_of(&bound).is_null());
+
+    let listed = server
+        .handle(request(
+            "persona.list_persona_projects",
+            json!({ "persona_id": persona_id }),
+        ))
+        .await;
+    let bindings = result_of(&listed)
+        .as_array()
+        .expect("bindings array")
+        .clone();
+    assert_eq!(bindings.len(), 1);
+    assert_eq!(bindings[0]["project_path"], "/repo/demo");
+    assert_eq!(bindings[0]["auto_select"], true);
+}
+
+#[tokio::test]
 async fn prompt_create_then_set_default() {
     let dir = tempfile::tempdir().unwrap();
     let server = test_server(dir.path());

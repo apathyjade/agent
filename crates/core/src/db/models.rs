@@ -18,6 +18,12 @@ pub struct PersonaRecord {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PersonaProjectBinding {
+    pub project_path: String,
+    pub auto_select: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Project {
     pub id: String,
     pub name: String,

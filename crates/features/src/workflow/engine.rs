@@ -615,6 +615,7 @@ mod tests {
             Err(AppError::Provider("not used in test".to_string()))
         }
 
+        #[allow(clippy::too_many_arguments)]
         async fn prompt_with_tools(
             &self,
             _preamble: &str,
@@ -622,10 +623,12 @@ mod tests {
             _tools: ToolRuntime,
             _max_turns: usize,
             _session_id: Option<&str>,
+            _temperature: Option<f64>,
         ) -> Result<TurnOutcome> {
             Err(AppError::Provider("not used in test".to_string()))
         }
 
+        #[allow(clippy::too_many_arguments)]
         async fn chat_with_tools(
             &self,
             _preamble: &str,
@@ -634,6 +637,7 @@ mod tests {
             _tools: ToolRuntime,
             _max_turns: usize,
             _session_id: Option<&str>,
+            _temperature: Option<f64>,
         ) -> Result<TurnOutcome> {
             Err(AppError::Provider("not used in test".to_string()))
         }
@@ -647,6 +651,7 @@ mod tests {
             Err(AppError::Provider("not used in test".to_string()))
         }
 
+        #[allow(clippy::too_many_arguments)]
         async fn stream_with_tools(
             &self,
             _preamble: &str,
@@ -655,6 +660,7 @@ mod tests {
             _tools: ToolRuntime,
             _max_turns: usize,
             _session_id: Option<&str>,
+            _temperature: Option<f64>,
         ) -> Result<StreamingResult> {
             Err(AppError::Provider("not used in test".to_string()))
         }

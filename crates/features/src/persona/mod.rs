@@ -6,7 +6,7 @@ use tokio::sync::Mutex;
 
 pub mod seeds;
 
-use agent_core::db::models::PersonaRecord;
+use agent_core::db::models::{PersonaProjectBinding, PersonaRecord};
 use agent_core::db::repository::Database;
 use agent_core::error::Result;
 
@@ -278,6 +278,14 @@ impl PersonaManager {
         Ok(())
     }
 
+    pub async fn list_project_bindings(
+        &self,
+        persona_id: &str,
+    ) -> Result<Vec<PersonaProjectBinding>> {
+        let db = self.db.lock().await;
+        db.list_persona_project_bindings(persona_id)
+    }
+
     pub fn extract_persona_from_message(msg: &str) -> Option<String> {
         let msg = msg.trim();
         if let Some(rest) = msg.strip_prefix("/persona ") {
@@ -303,42 +311,105 @@ impl PersonaManager {
         None
     }
 
+    fn push_keyword(keywords: &mut Vec<String>, keyword: &str) {
+        if !keywords.iter().any(|existing| existing == keyword) {
+            keywords.push(keyword.to_string());
+        }
+    }
+
+    fn detection_keywords(project_path: &str) -> Vec<String> {
+        let mut keywords = Vec::new();
+        let dir = std::path::Path::new(project_path);
+        let cargo_manifest = dir.join("Cargo.toml");
+        let package_manifest = dir.join("package.json");
+        let has_cargo = cargo_manifest.is_file();
+        let has_package = package_manifest.is_file();
+
+        if has_cargo {
+            Self::push_keyword(&mut keywords, "rust");
+            Self::push_keyword(&mut keywords, "cargo");
+        }
+
+        if has_package {
+            for keyword in ["frontend", "\u{524d}\u{7aef}", "web"] {
+                Self::push_keyword(&mut keywords, keyword);
+            }
+            if let Ok(text) = std::fs::read_to_string(&package_manifest) {
+                if let Ok(json) = serde_json::from_str::<serde_json::Value>(&text) {
+                    let mut deps: Vec<String> = Vec::new();
+                    for section in ["dependencies", "devDependencies", "peerDependencies"] {
+                        if let Some(obj) = json.get(section).and_then(|v| v.as_object()) {
+                            deps.extend(obj.keys().map(|k| k.to_lowercase()));
+                        }
+                    }
+                    for token in ["typescript", "react", "vue"] {
+                        if deps.iter().any(|dep| dep == token) {
+                            Self::push_keyword(&mut keywords, token);
+                        }
+                    }
+                }
+            }
+        }
+
+        let path_lower = project_path.to_lowercase();
+        if !has_cargo && path_lower.contains("rust") {
+            Self::push_keyword(&mut keywords, "rust");
+            Self::push_keyword(&mut keywords, "cargo");
+        }
+        if !has_package
+            && ["node", "js", "ts", "react", "vue"]
+                .iter()
+                .any(|hint| path_lower.contains(hint))
+        {
+            for keyword in ["frontend", "\u{524d}\u{7aef}", "web"] {
+                Self::push_keyword(&mut keywords, keyword);
+            }
+            for keyword in ["typescript", "react", "vue"] {
+                if path_lower.contains(keyword) {
+                    Self::push_keyword(&mut keywords, keyword);
+                }
+            }
+        }
+
+        keywords
+    }
+
+    fn score_persona(persona: &PersonaRecord, keywords: &[String]) -> i32 {
+        let fields = [
+            (persona.name.to_lowercase(), 5),
+            (persona.title.to_lowercase(), 10),
+            (persona.description.to_lowercase(), 5),
+            (persona.system_prompt.to_lowercase(), 5),
+        ];
+        let mut score = 0;
+        for keyword in keywords {
+            for (text, weight) in &fields {
+                if text.contains(keyword.as_str()) {
+                    score += weight;
+                }
+            }
+        }
+        score
+    }
+
     pub async fn detect_for_project(&self, project_path: &str) -> Result<Option<PersonaInfo>> {
         let db = self.db.lock().await;
 
         let bound = db.get_personas_for_project(project_path)?;
-        if let Some(p) = bound.into_iter().find(|p| p.is_default) {
+        if let Some((p, _)) = bound.into_iter().find(|(_, auto_select)| *auto_select) {
             return Ok(Some(PersonaInfo::from(p)));
         }
 
-        let all = db.list_personas()?;
-        let path_lower = project_path.to_lowercase();
+        let keywords = Self::detection_keywords(project_path);
+        if keywords.is_empty() {
+            return Ok(None);
+        }
 
+        let all = db.list_personas()?;
         let mut scored: Vec<(i32, PersonaRecord)> = all
             .into_iter()
             .filter_map(|p| {
-                let lower_name = p.name.to_lowercase();
-                let lower_title = p.title.to_lowercase();
-                let score = if path_lower.contains("rust")
-                    && (lower_name.contains("rust") || lower_title.contains("rust"))
-                {
-                    10
-                } else if (path_lower.contains("node")
-                    || path_lower.contains("js")
-                    || path_lower.contains("ts")
-                    || path_lower.contains("react")
-                    || path_lower.contains("vue"))
-                    && (lower_name.contains("type")
-                        || lower_title.contains("type")
-                        || lower_title.contains("front")
-                        || lower_title.contains("web"))
-                {
-                    8
-                } else if p.is_default {
-                    5
-                } else {
-                    0
-                };
+                let score = Self::score_persona(&p, &keywords);
                 if score > 0 {
                     Some((score, p))
                 } else {
@@ -347,13 +418,17 @@ impl PersonaManager {
             })
             .collect();
 
-        scored.sort_by_key(|item| std::cmp::Reverse(item.0));
+        scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.name.cmp(&b.1.name)));
 
         if scored.len() == 1 {
             return Ok(Some(PersonaInfo::from(scored[0].1.clone())));
         }
-        if scored.len() >= 2 && scored[0].0 - scored[1].0 >= 3 {
-            return Ok(Some(PersonaInfo::from(scored[0].1.clone())));
+        if scored.len() >= 2 {
+            let top = scored[0].0;
+            let second = scored[1].0;
+            if (top - second) * 100 >= top * 20 {
+                return Ok(Some(PersonaInfo::from(scored[0].1.clone())));
+            }
         }
 
         Ok(None)
@@ -405,6 +480,16 @@ impl PersonaManager {
             return PersonaResolution::Default(p);
         }
 
+        if let Ok(Some(p)) = self.most_used().await {
+            return PersonaResolution::Auto(p);
+        }
+
         PersonaResolution::None
+    }
+
+    pub async fn most_used(&self) -> Result<Option<PersonaInfo>> {
+        let db = self.db.lock().await;
+        let record = db.get_most_used_persona()?;
+        Ok(record.map(PersonaInfo::from))
     }
 }
