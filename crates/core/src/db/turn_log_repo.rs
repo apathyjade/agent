@@ -121,9 +121,15 @@ mod tests {
         }
     }
 
+    fn seed_session(db: &Database, id: &str) {
+        let session = crate::db::session_repo::test_session_fixture(id);
+        db.create_session(&session).unwrap();
+    }
+
     #[test]
     fn round_trip_preserves_entries() {
         let db = Database::new_test().unwrap();
+        seed_session(&db, "s1");
         db.insert_turn_log(&record("t1", "s1", "2026-01-01T00:00:00Z"))
             .unwrap();
 
@@ -137,6 +143,8 @@ mod tests {
     #[test]
     fn list_orders_by_started_at_desc() {
         let db = Database::new_test().unwrap();
+        seed_session(&db, "s1");
+        seed_session(&db, "s2");
         db.insert_turn_log(&record("old", "s1", "2026-01-01T00:00:00Z"))
             .unwrap();
         db.insert_turn_log(&record("new", "s1", "2026-02-01T00:00:00Z"))
@@ -159,6 +167,7 @@ mod tests {
     #[test]
     fn delete_session_cascades_turn_logs() {
         let db = Database::new_test().unwrap();
+        seed_session(&db, "s1");
         db.insert_turn_log(&record("t1", "s1", "2026-01-01T00:00:00Z"))
             .unwrap();
         db.delete_session("s1").unwrap();

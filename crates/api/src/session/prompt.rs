@@ -547,12 +547,7 @@ pub(crate) async fn resolve_workspace(
 }
 
 pub(crate) fn session_enabled_tools(session: &DbSession) -> Option<Vec<String>> {
-    session.config.as_ref().and_then(|c| {
-        serde_json::from_str::<serde_json::Value>(c)
-            .ok()
-            .and_then(|v| v.get("enabled_tools").cloned())
-            .and_then(|v| serde_json::from_value(v).ok())
-    })
+    session.config.enabled_tools.clone()
 }
 
 pub(crate) fn intersect_ceiling(
@@ -1024,12 +1019,11 @@ mod prompt_unit_tests {
             provider: provider.to_string(),
             system_prompt: None,
             persona_id: None,
-            config: None,
+            config: Default::default(),
             title_source: "manual".to_string(),
             archived: false,
             created_at: "2026-11-09T00:00:00Z".to_string(),
             updated_at: "2026-11-09T00:00:00Z".to_string(),
-            mode: "chat".to_string(),
             project_id: None,
             parent_session_id: None,
             agent_id: None,

@@ -220,6 +220,11 @@ mod tests {
         Database::new_test().expect("in-memory db")
     }
 
+    fn seed_session(db: &Database, id: &str) {
+        let session = crate::db::session_repo::test_session_fixture(id);
+        db.create_session(&session).expect("seed session");
+    }
+
     fn new_session<'a>(session_id: &'a str, content: &'a str) -> NewClarification<'a> {
         NewClarification {
             session_id,
@@ -233,6 +238,7 @@ mod tests {
     #[test]
     fn push_round_increments_and_persists_answer() {
         let db = db();
+        seed_session(&db, "s1");
         let created = db
             .create_clarification(new_session("s1", "帮我弄一下"))
             .expect("create");
@@ -258,6 +264,7 @@ mod tests {
     #[test]
     fn finish_clears_pending_lookup() {
         let db = db();
+        seed_session(&db, "s2");
         let created = db
             .create_clarification(new_session("s2", "x"))
             .expect("create");
@@ -279,6 +286,8 @@ mod tests {
     #[test]
     fn cancel_stale_only_touches_old_pending_sessions() {
         let db = db();
+        seed_session(&db, "s3");
+        seed_session(&db, "s4");
         let stale = db
             .create_clarification(new_session("s3", "旧"))
             .expect("create stale");
@@ -318,6 +327,7 @@ mod tests {
     #[test]
     fn recording_an_answer_fills_the_last_round_without_bumping_it() {
         let db = db();
+        seed_session(&db, "s5");
         let created = db
             .create_clarification(new_session("s5", "帮我弄一下"))
             .expect("create");

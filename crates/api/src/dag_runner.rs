@@ -1419,6 +1419,23 @@ mod tests {
     #[tokio::test]
     async fn no_streaming_or_child_session() {
         let db = Arc::new(Mutex::new(Database::new_test().expect("内存数据库")));
+        let session: agent_core::db::models::Session = serde_json::from_value(serde_json::json!({
+            "id": "parent-session",
+            "title": "parent",
+            "model_id": "m",
+            "provider": "p",
+            "system_prompt": null,
+            "persona_id": null,
+            "config": {},
+            "title_source": "manual",
+            "archived": false,
+            "created_at": "2026-01-01T00:00:00Z",
+            "updated_at": "2026-01-01T00:00:00Z",
+            "kind": "primary",
+            "task_mode": "auto"
+        }))
+        .unwrap();
+        db.lock().await.create_session(&session).unwrap();
         let sink = Arc::new(RecordingSink::default());
         let store = Arc::new(DbTaskStateStore::new(db.clone(), sink.clone()));
         let context = test_context("parent-session");
@@ -1454,7 +1471,8 @@ mod tests {
         }
 
         let sessions = db.lock().await.list_sessions().expect("列出会话");
-        assert!(sessions.is_empty(), "节点执行不应创建任何会话");
+        assert_eq!(sessions.len(), 1, "节点执行不应创建任何会话");
+        assert_eq!(sessions[0].id, "parent-session");
     }
 
     #[test]

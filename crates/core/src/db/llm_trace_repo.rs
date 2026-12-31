@@ -148,9 +148,15 @@ mod tests {
         }
     }
 
+    fn seed_session(db: &Database, id: &str) {
+        let session = crate::db::session_repo::test_session_fixture(id);
+        db.create_session(&session).unwrap();
+    }
+
     #[test]
     fn round_trip_preserves_raw() {
         let db = Database::new_test().unwrap();
+        seed_session(&db, "s1");
         db.insert_llm_trace(&record("t1", "turn-1", "s1", 1))
             .unwrap();
 
@@ -170,6 +176,7 @@ mod tests {
     #[test]
     fn oversize_marks_truncated() {
         let db = Database::new_test().unwrap();
+        seed_session(&db, "s1");
         let mut rec = record("big", "turn-1", "s1", 1);
         rec.request_json = "a".repeat(LLM_TRACE_MAX_FIELD_BYTES + 1024);
         db.insert_llm_trace(&rec).unwrap();
@@ -183,6 +190,7 @@ mod tests {
     #[test]
     fn list_orders_by_seq() {
         let db = Database::new_test().unwrap();
+        seed_session(&db, "s1");
         db.insert_llm_trace(&record("c", "turn-1", "s1", 3))
             .unwrap();
         db.insert_llm_trace(&record("a", "turn-1", "s1", 1))
@@ -206,6 +214,7 @@ mod tests {
     #[test]
     fn delete_session_cascades_traces() {
         let db = Database::new_test().unwrap();
+        seed_session(&db, "s1");
         db.insert_llm_trace(&record("t1", "turn-1", "s1", 1))
             .unwrap();
         db.delete_session("s1").unwrap();

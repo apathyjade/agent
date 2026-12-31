@@ -11,7 +11,7 @@ use crate::turn_harness::{
     HarnessTracker, SegmentSummary,
 };
 use crate::ui::Ui;
-use agent_core::db::models::{Message as DbMessage, Session as DbSession};
+use agent_core::db::models::{Message as DbMessage, Session as DbSession, SessionConfig};
 use agent_core::error::{AppError, Result};
 use agent_core::ipc::{StreamChunk, ToolCallEvent};
 use agent_core::llm_trace::TraceCtx;
@@ -315,12 +315,11 @@ pub async fn create_session(
         provider,
         system_prompt,
         persona_id,
-        config: None,
+        config: SessionConfig::default(),
         title_source: String::from("manual"),
         archived: false,
         created_at: now.clone(),
         updated_at: now,
-        mode: "chat".to_string(),
         project_id: Some(project_id),
         parent_session_id: None,
         agent_id: None,
@@ -423,7 +422,11 @@ pub async fn update_session_system_prompt(
     db.update_session_system_prompt(&id, &system_prompt)
 }
 
-pub async fn update_session_config(state: &AppState, id: String, config: String) -> Result<()> {
+pub async fn update_session_config(
+    state: &AppState,
+    id: String,
+    config: SessionConfig,
+) -> Result<()> {
     let db = state.db.lock().await;
     db.update_session_config(&id, &config)
 }
@@ -495,12 +498,12 @@ pub async fn save_request_context(
     messages_json: String,
 ) -> Result<()> {
     let db = state.db.lock().await;
-    db.set_setting(&format!("request_ctx:{}", session_id), &messages_json)
+    db.save_request_context(&session_id, &messages_json)
 }
 
 pub async fn get_request_context(state: &AppState, session_id: String) -> Result<Option<String>> {
     let db = state.db.lock().await;
-    db.get_setting(&format!("request_ctx:{}", session_id))
+    db.get_request_context(&session_id)
 }
 
 fn spawn_lifecycle_hooks(state: &AppState, session_id: &str, model_id: &str) {
@@ -800,7 +803,9 @@ mod tests {
             None,
         )]);
         let mut session = subagent_session_with_brief("reviewer", None);
-        session.config = Some(r#"{"enabled_tools":["read","shell"]}"#.to_string());
+        session.config = SessionConfig {
+            enabled_tools: Some(vec!["read".to_string(), "shell".to_string()]),
+        };
 
         assert_eq!(
             resolve_allowed_tools(&session, Some(&catalog)),
@@ -992,12 +997,11 @@ mod tests {
             provider: "test".to_string(),
             system_prompt: None,
             persona_id: None,
-            config: None,
+            config: Default::default(),
             title_source: "manual".to_string(),
             archived: false,
             created_at: "2026-11-09T00:00:00Z".to_string(),
             updated_at: "2026-11-09T00:00:00Z".to_string(),
-            mode: "chat".to_string(),
             project_id: None,
             parent_session_id: None,
             agent_id: None,

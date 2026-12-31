@@ -32,6 +32,13 @@ pub struct Project {
     pub updated_at: String,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SessionConfig {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enabled_tools: Option<Vec<String>>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Session {
     pub id: String,
@@ -41,13 +48,12 @@ pub struct Session {
     pub provider: String,
     pub system_prompt: Option<String>,
     pub persona_id: Option<String>,
-    pub config: Option<String>,
+    #[serde(default)]
+    pub config: SessionConfig,
     pub title_source: String,
     pub archived: bool,
     pub created_at: String,
     pub updated_at: String,
-    #[serde(default)]
-    pub mode: String,
     #[serde(default)]
     pub project_id: Option<String>,
     #[serde(default)]
@@ -72,21 +78,18 @@ pub struct Session {
     pub linked_mcp_servers: Vec<String>,
 }
 
-pub fn parse_linked_mcp_servers(raw: Option<String>) -> Vec<String> {
-    match raw {
-        Some(text) if !text.trim().is_empty() => {
-            serde_json::from_str::<Vec<String>>(&text).unwrap_or_default()
+pub fn normalize_mcp_servers(servers: &[String]) -> Vec<String> {
+    let mut normalized = Vec::new();
+    for server in servers {
+        let name = server.trim();
+        if name.is_empty() {
+            continue;
         }
-        _ => Vec::new(),
+        if !normalized.iter().any(|existing| existing == name) {
+            normalized.push(name.to_string());
+        }
     }
-}
-
-pub fn encode_linked_mcp_servers(servers: &[String]) -> Option<String> {
-    if servers.is_empty() {
-        None
-    } else {
-        serde_json::to_string(servers).ok()
-    }
+    normalized
 }
 
 fn default_session_kind() -> String {
@@ -300,12 +303,11 @@ mod tests {
             provider: "test".to_string(),
             system_prompt: None,
             persona_id: None,
-            config: None,
+            config: SessionConfig::default(),
             title_source: "manual".to_string(),
             archived: false,
             created_at: "2026-11-05T00:00:00Z".to_string(),
             updated_at: "2026-11-05T00:00:00Z".to_string(),
-            mode: "chat".to_string(),
             project_id: None,
             parent_session_id: None,
             agent_id: None,

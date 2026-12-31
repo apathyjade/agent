@@ -1256,6 +1256,23 @@ mod tests {
         let db = Arc::new(tokio::sync::Mutex::new(
             agent_core::db::repository::Database::new_test().unwrap(),
         ));
+        let session: agent_core::db::models::Session = serde_json::from_value(serde_json::json!({
+            "id": "s1",
+            "title": "t",
+            "model_id": "m",
+            "provider": "p",
+            "system_prompt": null,
+            "persona_id": null,
+            "config": {},
+            "title_source": "manual",
+            "archived": false,
+            "created_at": "2026-01-01T00:00:00Z",
+            "updated_at": "2026-01-01T00:00:00Z",
+            "kind": "primary",
+            "task_mode": "auto"
+        }))
+        .unwrap();
+        db.lock().await.create_session(&session).unwrap();
 
         let turn_id = book.begin("s1", Some("t1"), "你好", false);
         book.push(&turn_id, "answer", "info", "输出回答", "2 字", None);

@@ -89,7 +89,6 @@ pub async fn list_project_files(
 
 pub async fn delete_project(state: &AppState, id: String) -> Result<()> {
     let db = state.db.lock().await;
-    db.set_sessions_project_null(&id)?;
     db.delete_project(&id)
 }
 

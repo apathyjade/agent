@@ -144,13 +144,12 @@ pub async fn update_session_model(state: &AppState, params: &Value) -> Result<Va
 }
 
 pub async fn update_session_config(state: &AppState, params: &Value) -> Result<Value, RpcError> {
-    agent_api::session::update_session_config(
-        state,
-        required_str(params, "id")?,
-        required_str(params, "config")?,
-    )
-    .await
-    .map_err(internal)?;
+    let config_value = params.get("config").cloned().unwrap_or(Value::Null);
+    let config: agent_core::db::models::SessionConfig =
+        serde_json::from_value(config_value).map_err(|_| invalid_params("config"))?;
+    agent_api::session::update_session_config(state, required_str(params, "id")?, config)
+        .await
+        .map_err(internal)?;
     Ok(Value::Null)
 }
 

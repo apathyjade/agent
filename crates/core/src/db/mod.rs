@@ -1,6 +1,7 @@
 ﻿pub mod clarification_repo;
 pub mod llm_trace_repo;
 pub mod mcp_repo;
+pub mod migrations;
 pub mod models;
 pub mod persona_repo;
 pub mod repository;

@@ -223,7 +223,7 @@ pub(crate) async fn run_stream_turn(
     );
     {
         let db = state.db.lock().await;
-        let _ = db.set_setting(&format!("request_ctx:{}", session_id), &messages_json);
+        let _ = db.save_request_context(&session_id, &messages_json);
     }
 
     let full_content = execute_harness_streaming(state, app_handle, &turn).await?;

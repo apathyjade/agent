@@ -142,12 +142,11 @@ fn make_session(id: &str, title_source: &str, updated_at: &str) -> Session {
         provider: "p".to_string(),
         system_prompt: None,
         persona_id: None,
-        config: None,
+        config: Default::default(),
         title_source: title_source.to_string(),
         archived: false,
         created_at: "2020-01-01T00:00:00Z".to_string(),
         updated_at: updated_at.to_string(),
-        mode: "chat".to_string(),
         project_id: None,
         parent_session_id: None,
         agent_id: None,
@@ -255,6 +254,8 @@ fn compress_keeps_system_and_under_limit_messages_unchanged() {
 #[test]
 fn compress_injects_summary_system_message_for_covered_block() {
     let db = test_db();
+    db.create_session(&make_session("s1", "manual", "2026-01-01T00:00:00Z"))
+        .expect("seed session");
     db.insert_summary(&SessionSummary {
         id: "sum1".to_string(),
         session_id: "s1".to_string(),

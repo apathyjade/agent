@@ -1732,13 +1732,12 @@ mod tests {
             "provider": "openai",
             "system_prompt": null,
             "persona_id": null,
-            "config": null,
+            "config": {},
             "title_source": "manual",
             "archived": false,
             "created_at": "2026-01-01T00:00:00Z",
             "updated_at": "2026-01-01T00:00:00Z",
-            "mode": "chat",
-            "kind": "chat",
+            "kind": "primary",
             "task_mode": "auto"
         }))
         .expect("session fixture");

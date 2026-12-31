@@ -1,19 +1,197 @@
-use rusqlite::{params, OptionalExtension};
+use std::collections::HashSet;
+
+use rusqlite::{params, OptionalExtension, Row};
 
 use crate::db::models::{
-    encode_linked_mcp_servers, parse_linked_mcp_servers, Message, Session, SessionSummary,
-    SessionTaskState, Setting, SystemPrompt,
+    normalize_mcp_servers, Message, Session, SessionConfig, SessionSummary, SessionTaskState,
+    Setting, SystemPrompt,
 };
 use crate::db::repository::Database;
-use crate::error::Result;
+use crate::error::{AppError, Result};
+
+pub(crate) const SESSION_COLUMNS: &str = "id, title, title_source, model_id, provider, system_prompt, persona_id, project_id, parent_session_id, agent_id, kind, task_mode, subagent_brief, config, archived, created_at, updated_at";
+
+fn map_session_row(row: &Row<'_>) -> rusqlite::Result<Session> {
+    let config_text: String = row.get(13)?;
+    let config = serde_json::from_str::<SessionConfig>(&config_text).unwrap_or_default();
+    Ok(Session {
+        id: row.get(0)?,
+        title: row.get(1)?,
+        title_source: row.get(2)?,
+        model_id: row.get(3)?,
+        provider: row.get(4)?,
+        system_prompt: row.get(5)?,
+        persona_id: row.get(6)?,
+        project_id: row.get(7)?,
+        parent_session_id: row.get(8)?,
+        agent_id: row.get(9)?,
+        kind: row.get(10)?,
+        task_mode: row.get(11)?,
+        subagent_brief: row.get(12)?,
+        config,
+        archived: row.get::<_, i32>(14)? != 0,
+        created_at: row.get(15)?,
+        updated_at: row.get(16)?,
+        base_branch: None,
+        base_commit: None,
+        branch: None,
+        worktree_path: None,
+        linked_mcp_servers: Vec::new(),
+    })
+}
+
+type GitBindingRow = (String, String, String, String);
 
 impl Database {
-    pub fn create_session(&self, sess: &Session) -> Result<()> {
-        self.conn.execute(
-            "INSERT INTO sessions (id, title, model_id, system_prompt, persona_id, config, title_source, archived, created_at, updated_at, mode, project_id, provider, parent_session_id, agent_id, kind, task_mode, subagent_brief, base_branch, base_commit, branch, worktree_path, linked_mcp_servers)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23)",
-            params![sess.id, sess.title, sess.model_id, sess.system_prompt, sess.persona_id, sess.config, sess.title_source, sess.archived as i32, sess.created_at, sess.updated_at, sess.mode, sess.project_id, sess.provider, sess.parent_session_id, sess.agent_id, sess.kind, sess.task_mode, sess.subagent_brief, sess.base_branch, sess.base_commit, sess.branch, sess.worktree_path, encode_linked_mcp_servers(&sess.linked_mcp_servers)],
+    pub(crate) fn query_sessions<P: rusqlite::Params>(
+        &self,
+        suffix: &str,
+        params: P,
+    ) -> Result<Vec<Session>> {
+        let sql = format!("SELECT {SESSION_COLUMNS} FROM sessions {suffix}");
+        let mut sessions = {
+            let mut stmt = self.conn.prepare(&sql)?;
+            let mapped = stmt.query_map(params, map_session_row)?;
+            mapped.collect::<std::result::Result<Vec<_>, _>>()?
+        };
+        for session in &mut sessions {
+            self.hydrate_session(session)?;
+        }
+        Ok(sessions)
+    }
+
+    fn load_git_binding(&self, session_id: &str) -> Result<Option<GitBindingRow>> {
+        let binding = self
+            .conn
+            .query_row(
+                "SELECT base_branch, base_commit, branch, worktree_path
+                 FROM session_git_bindings WHERE session_id = ?1",
+                params![session_id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )
+            .optional()?;
+        Ok(binding)
+    }
+
+    fn load_mcp_bindings(&self, session_id: &str) -> Result<Vec<String>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT server_name FROM session_mcp_bindings
+             WHERE session_id = ?1 ORDER BY rowid ASC",
         )?;
+        let names = stmt
+            .query_map(params![session_id], |row| row.get::<_, String>(0))?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        Ok(names)
+    }
+
+    fn binding_owner_id(&self, session: &Session) -> Result<String> {
+        let mut owner_id = session.id.clone();
+        if session.kind != "subagent" {
+            return Ok(owner_id);
+        }
+        let mut visited = HashSet::new();
+        visited.insert(owner_id.clone());
+        let mut parent = session.parent_session_id.clone();
+        while let Some(parent_id) = parent {
+            if !visited.insert(parent_id.clone()) {
+                break;
+            }
+            owner_id = parent_id.clone();
+            let next = self
+                .conn
+                .query_row(
+                    "SELECT kind, parent_session_id FROM sessions WHERE id = ?1",
+                    params![parent_id],
+                    |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?)),
+                )
+                .optional()?;
+            match next {
+                Some((kind, next_parent)) if kind == "subagent" => parent = next_parent,
+                Some(_) => break,
+                None => break,
+            }
+        }
+        Ok(owner_id)
+    }
+
+    fn hydrate_session(&self, session: &mut Session) -> Result<()> {
+        let owner_id = self.binding_owner_id(session)?;
+        if let Some((base_branch, base_commit, branch, worktree_path)) =
+            self.load_git_binding(&owner_id)?
+        {
+            session.base_branch = Some(base_branch);
+            session.base_commit = Some(base_commit);
+            session.branch = Some(branch);
+            session.worktree_path = Some(worktree_path);
+        }
+        session.linked_mcp_servers = self.load_mcp_bindings(&owner_id)?;
+        Ok(())
+    }
+
+    fn session_kind(&self, id: &str) -> Result<Option<String>> {
+        let kind = self
+            .conn
+            .query_row(
+                "SELECT kind FROM sessions WHERE id = ?1",
+                params![id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(kind)
+    }
+
+    pub fn create_session(&self, sess: &Session) -> Result<()> {
+        let config_json = serde_json::to_string(&sess.config)?;
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute(
+            "INSERT INTO sessions
+                (id, title, title_source, model_id, provider, system_prompt, persona_id,
+                 project_id, parent_session_id, agent_id, kind, task_mode, subagent_brief,
+                 config, archived, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
+            params![
+                sess.id,
+                sess.title,
+                sess.title_source,
+                sess.model_id,
+                sess.provider,
+                sess.system_prompt,
+                sess.persona_id,
+                sess.project_id,
+                sess.parent_session_id,
+                sess.agent_id,
+                sess.kind,
+                sess.task_mode,
+                sess.subagent_brief,
+                config_json,
+                sess.archived as i32,
+                sess.created_at,
+                sess.updated_at,
+            ],
+        )?;
+        if sess.kind != "subagent" {
+            if let (Some(base_branch), Some(base_commit), Some(branch), Some(worktree_path)) = (
+                sess.base_branch.as_deref().filter(|v| !v.is_empty()),
+                sess.base_commit.as_deref().filter(|v| !v.is_empty()),
+                sess.branch.as_deref().filter(|v| !v.is_empty()),
+                sess.worktree_path.as_deref().filter(|v| !v.is_empty()),
+            ) {
+                tx.execute(
+                    "INSERT INTO session_git_bindings
+                        (session_id, base_branch, base_commit, branch, worktree_path)
+                     VALUES (?1, ?2, ?3, ?4, ?5)",
+                    params![sess.id, base_branch, base_commit, branch, worktree_path],
+                )?;
+            }
+            for server in normalize_mcp_servers(&sess.linked_mcp_servers) {
+                tx.execute(
+                    "INSERT OR IGNORE INTO session_mcp_bindings (session_id, server_name)
+                     VALUES (?1, ?2)",
+                    params![sess.id, server],
+                )?;
+            }
+        }
+        tx.commit()?;
         Ok(())
     }
 
@@ -28,10 +206,6 @@ impl Database {
     ) -> Result<Session> {
         let parent = self.get_session(parent_session_id)?;
         let project_id = parent.as_ref().and_then(|item| item.project_id.clone());
-        let base_branch = parent.as_ref().and_then(|item| item.base_branch.clone());
-        let base_commit = parent.as_ref().and_then(|item| item.base_commit.clone());
-        let branch = parent.as_ref().and_then(|item| item.branch.clone());
-        let worktree_path = parent.as_ref().and_then(|item| item.worktree_path.clone());
         let now = chrono::Utc::now().to_rfc3339();
         let session = Session {
             id: uuid::Uuid::new_v4().to_string(),
@@ -40,161 +214,77 @@ impl Database {
             provider: provider.to_string(),
             system_prompt: None,
             persona_id: None,
-            config: None,
+            config: SessionConfig::default(),
             title_source: "auto_generated".to_string(),
             archived: false,
             created_at: now.clone(),
             updated_at: now,
-            mode: "chat".to_string(),
             project_id,
             parent_session_id: Some(parent_session_id.to_string()),
             agent_id: Some(agent_id.to_string()),
             kind: "subagent".to_string(),
             task_mode: "auto".to_string(),
             subagent_brief: brief.map(str::to_string),
-            base_branch,
-            base_commit,
-            branch,
-            worktree_path,
-            linked_mcp_servers: parent
-                .as_ref()
-                .map(|item| item.linked_mcp_servers.clone())
-                .unwrap_or_default(),
+            base_branch: None,
+            base_commit: None,
+            branch: None,
+            worktree_path: None,
+            linked_mcp_servers: Vec::new(),
         };
         self.create_session(&session)?;
         self.get_session(&session.id)?
-            .ok_or_else(|| crate::error::AppError::Database(rusqlite::Error::QueryReturnedNoRows))
+            .ok_or_else(|| AppError::Database(rusqlite::Error::QueryReturnedNoRows))
     }
 
     pub fn child_sessions(&self, parent_session_id: &str) -> Result<Vec<Session>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT id, title, model_id, system_prompt, persona_id, config, title_source, archived, created_at, updated_at, mode, project_id, provider, parent_session_id, agent_id, kind, task_mode, subagent_brief, base_branch, base_commit, branch, worktree_path, linked_mcp_servers FROM sessions WHERE parent_session_id = ?1 ORDER BY created_at ASC",
-        )?;
-        let sessions = stmt
-            .query_map(params![parent_session_id], |row| {
-                Ok(Session {
-                    id: row.get(0)?,
-                    title: row.get(1)?,
-                    model_id: row.get(2)?,
-                    provider: row.get(12)?,
-                    system_prompt: row.get(3)?,
-                    persona_id: row.get(4)?,
-                    config: row.get(5)?,
-                    title_source: row.get(6)?,
-                    archived: row.get::<_, i32>(7)? != 0,
-                    created_at: row.get(8)?,
-                    updated_at: row.get(9)?,
-                    mode: row.get(10)?,
-                    project_id: row.get(11)?,
-                    parent_session_id: row.get(13)?,
-                    agent_id: row.get(14)?,
-                    kind: row.get(15)?,
-                    task_mode: row.get(16)?,
-                    subagent_brief: row.get(17)?,
-                    base_branch: row.get(18)?,
-                    base_commit: row.get(19)?,
-                    branch: row.get(20)?,
-                    worktree_path: row.get(21)?,
-                    linked_mcp_servers: parse_linked_mcp_servers(row.get(22)?),
-                })
-            })?
-            .collect::<std::result::Result<Vec<_>, _>>()?;
-        Ok(sessions)
+        self.query_sessions(
+            "WHERE parent_session_id = ?1 ORDER BY created_at ASC",
+            params![parent_session_id],
+        )
     }
 
     pub fn list_sessions(&self) -> Result<Vec<Session>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT id, title, model_id, system_prompt, persona_id, config, title_source, archived, created_at, updated_at, mode, project_id, provider, parent_session_id, agent_id, kind, task_mode, subagent_brief, base_branch, base_commit, branch, worktree_path, linked_mcp_servers FROM sessions ORDER BY updated_at DESC",
-        )?;
-        let sessions = stmt
-            .query_map([], |row| {
-                Ok(Session {
-                    id: row.get(0)?,
-                    title: row.get(1)?,
-                    model_id: row.get(2)?,
-                    provider: row.get(12)?,
-                    system_prompt: row.get(3)?,
-                    persona_id: row.get(4)?,
-                    config: row.get(5)?,
-                    title_source: row.get(6)?,
-                    archived: row.get::<_, i32>(7)? != 0,
-                    created_at: row.get(8)?,
-                    updated_at: row.get(9)?,
-                    mode: row.get(10)?,
-                    project_id: row.get(11)?,
-                    parent_session_id: row.get(13)?,
-                    agent_id: row.get(14)?,
-                    kind: row.get(15)?,
-                    task_mode: row.get(16)?,
-                    subagent_brief: row.get(17)?,
-                    base_branch: row.get(18)?,
-                    base_commit: row.get(19)?,
-                    branch: row.get(20)?,
-                    worktree_path: row.get(21)?,
-                    linked_mcp_servers: parse_linked_mcp_servers(row.get(22)?),
-                })
-            })?
-            .collect::<std::result::Result<Vec<_>, _>>()?;
-        Ok(sessions)
+        self.query_sessions("ORDER BY updated_at DESC", [])
     }
 
     pub fn get_session(&self, id: &str) -> Result<Option<Session>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT id, title, model_id, system_prompt, persona_id, config, title_source, archived, created_at, updated_at, mode, project_id, provider, parent_session_id, agent_id, kind, task_mode, subagent_brief, base_branch, base_commit, branch, worktree_path, linked_mcp_servers FROM sessions WHERE id = ?1",
-        )?;
-        let sess = stmt
-            .query_row(params![id], |row| {
-                Ok(Session {
-                    id: row.get(0)?,
-                    title: row.get(1)?,
-                    model_id: row.get(2)?,
-                    provider: row.get(12)?,
-                    system_prompt: row.get(3)?,
-                    persona_id: row.get(4)?,
-                    config: row.get(5)?,
-                    title_source: row.get(6)?,
-                    archived: row.get::<_, i32>(7)? != 0,
-                    created_at: row.get(8)?,
-                    updated_at: row.get(9)?,
-                    mode: row.get(10)?,
-                    project_id: row.get(11)?,
-                    parent_session_id: row.get(13)?,
-                    agent_id: row.get(14)?,
-                    kind: row.get(15)?,
-                    task_mode: row.get(16)?,
-                    subagent_brief: row.get(17)?,
-                    base_branch: row.get(18)?,
-                    base_commit: row.get(19)?,
-                    branch: row.get(20)?,
-                    worktree_path: row.get(21)?,
-                    linked_mcp_servers: parse_linked_mcp_servers(row.get(22)?),
-                })
-            })
-            .optional()?;
-        Ok(sess)
+        let mut session = {
+            let mut stmt = self
+                .conn
+                .prepare(&format!("SELECT {SESSION_COLUMNS} FROM sessions WHERE id = ?1"))?;
+            stmt.query_row(params![id], map_session_row).optional()?
+        };
+        if let Some(session) = &mut session {
+            self.hydrate_session(session)?;
+        }
+        Ok(session)
     }
 
     pub fn delete_session(&self, id: &str) -> Result<()> {
-        self.conn.execute(
-            "DELETE FROM session_turn_logs WHERE session_id = ?1",
-            params![id],
-        )?;
-        self.conn.execute(
-            "DELETE FROM session_llm_traces WHERE session_id = ?1",
-            params![id],
-        )?;
-        self.conn.execute(
-            "DELETE FROM session_summaries WHERE session_id = ?1",
-            params![id],
-        )?;
-        self.conn
-            .execute("DELETE FROM messages WHERE session_id = ?1", params![id])?;
-        self.conn
-            .execute("DELETE FROM sessions WHERE id = ?1", params![id])?;
-        self.conn.execute(
-            "DELETE FROM settings WHERE key = ?1",
-            params![format!("request_ctx:{}", id)],
-        )?;
+        let tx = self.conn.unchecked_transaction()?;
+        let descendant_ids = {
+            let mut stmt = tx.prepare(
+                "WITH RECURSIVE descendants(id) AS (
+                     SELECT ?1
+                     UNION
+                     SELECT s.id FROM sessions s
+                     JOIN descendants d ON s.parent_session_id = d.id
+                 )
+                 SELECT id FROM descendants",
+            )?;
+            let ids = stmt
+                .query_map(params![id], |row| row.get::<_, String>(0))?
+                .collect::<std::result::Result<Vec<_>, _>>()?;
+            ids
+        };
+        for descendant in descendant_ids {
+            tx.execute(
+                "DELETE FROM settings WHERE key = ?1",
+                params![format!("request_ctx:{descendant}")],
+            )?;
+        }
+        tx.execute("DELETE FROM sessions WHERE id = ?1", params![id])?;
+        tx.commit()?;
         Ok(())
     }
 
@@ -207,10 +297,32 @@ impl Database {
     }
 
     pub fn update_session_linked_mcp_servers(&self, id: &str, servers: &[String]) -> Result<()> {
-        self.conn.execute(
-            "UPDATE sessions SET linked_mcp_servers = ?1, updated_at = datetime('now') WHERE id = ?2",
-            params![encode_linked_mcp_servers(servers), id],
+        let Some(kind) = self.session_kind(id)? else {
+            return Ok(());
+        };
+        if kind == "subagent" {
+            return Err(AppError::InvalidInput(
+                "cannot bind MCP servers to a subagent session".to_string(),
+            ));
+        }
+        let normalized = normalize_mcp_servers(servers);
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute(
+            "DELETE FROM session_mcp_bindings WHERE session_id = ?1",
+            params![id],
         )?;
+        for server in &normalized {
+            tx.execute(
+                "INSERT OR IGNORE INTO session_mcp_bindings (session_id, server_name)
+                 VALUES (?1, ?2)",
+                params![id, server],
+            )?;
+        }
+        tx.execute(
+            "UPDATE sessions SET updated_at = datetime('now') WHERE id = ?1",
+            params![id],
+        )?;
+        tx.commit()?;
         Ok(())
     }
 
@@ -230,10 +342,11 @@ impl Database {
         Ok(())
     }
 
-    pub fn update_session_config(&self, id: &str, config: &str) -> Result<()> {
+    pub fn update_session_config(&self, id: &str, config: &SessionConfig) -> Result<()> {
+        let config_json = serde_json::to_string(config)?;
         self.conn.execute(
             "UPDATE sessions SET config = ?1, updated_at = datetime('now') WHERE id = ?2",
-            params![config, id],
+            params![config_json, id],
         )?;
         Ok(())
     }
@@ -254,11 +367,70 @@ impl Database {
         base_commit: Option<&str>,
         worktree_path: Option<&str>,
     ) -> Result<()> {
+        let Some(kind) = self.session_kind(id)? else {
+            return Ok(());
+        };
+        if kind == "subagent" {
+            return Ok(());
+        }
+        let tx = self.conn.unchecked_transaction()?;
+        match (branch, base_branch, base_commit, worktree_path) {
+            (Some(branch), Some(base_branch), Some(base_commit), Some(worktree_path))
+                if !branch.is_empty()
+                    && !base_branch.is_empty()
+                    && !base_commit.is_empty()
+                    && !worktree_path.is_empty() =>
+            {
+                tx.execute(
+                    "INSERT INTO session_git_bindings
+                        (session_id, base_branch, base_commit, branch, worktree_path)
+                     VALUES (?1, ?2, ?3, ?4, ?5)
+                     ON CONFLICT(session_id) DO UPDATE SET
+                        base_branch = excluded.base_branch,
+                        base_commit = excluded.base_commit,
+                        branch = excluded.branch,
+                        worktree_path = excluded.worktree_path",
+                    params![id, base_branch, base_commit, branch, worktree_path],
+                )?;
+            }
+            _ => {
+                tx.execute(
+                    "DELETE FROM session_git_bindings WHERE session_id = ?1",
+                    params![id],
+                )?;
+            }
+        }
+        tx.execute(
+            "UPDATE sessions SET updated_at = datetime('now') WHERE id = ?1",
+            params![id],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn save_request_context(&self, session_id: &str, messages_json: &str) -> Result<()> {
+        let now = chrono::Utc::now().to_rfc3339();
         self.conn.execute(
-            "UPDATE sessions SET branch = ?1, base_branch = ?2, base_commit = ?3, worktree_path = ?4, updated_at = datetime('now') WHERE id = ?5",
-            params![branch, base_branch, base_commit, worktree_path, id],
+            "INSERT INTO session_request_context (session_id, messages_json, updated_at)
+             VALUES (?1, ?2, ?3)
+             ON CONFLICT(session_id) DO UPDATE SET
+                messages_json = excluded.messages_json,
+                updated_at = excluded.updated_at",
+            params![session_id, messages_json, now],
         )?;
         Ok(())
+    }
+
+    pub fn get_request_context(&self, session_id: &str) -> Result<Option<String>> {
+        let messages = self
+            .conn
+            .query_row(
+                "SELECT messages_json FROM session_request_context WHERE session_id = ?1",
+                params![session_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(messages)
     }
 
     pub fn update_session_task_mode(&self, id: &str, mode: &str) -> Result<()> {
@@ -307,14 +479,36 @@ impl Database {
     }
 
     pub fn clear_messages(&self, session_id: &str) -> Result<()> {
-        self.conn.execute(
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute(
             "DELETE FROM messages WHERE session_id = ?1",
             params![session_id],
         )?;
-        self.conn.execute(
+        tx.execute(
+            "DELETE FROM session_summaries WHERE session_id = ?1",
+            params![session_id],
+        )?;
+        tx.execute(
+            "DELETE FROM clarification_sessions WHERE session_id = ?1",
+            params![session_id],
+        )?;
+        tx.execute(
+            "DELETE FROM session_task_state WHERE session_id = ?1",
+            params![session_id],
+        )?;
+        tx.execute(
+            "DELETE FROM session_request_context WHERE session_id = ?1",
+            params![session_id],
+        )?;
+        tx.execute(
+            "DELETE FROM settings WHERE key = ?1",
+            params![format!("request_ctx:{session_id}")],
+        )?;
+        tx.execute(
             "UPDATE sessions SET updated_at = datetime('now') WHERE id = ?1",
             params![session_id],
         )?;
+        tx.commit()?;
         Ok(())
     }
 
@@ -542,6 +736,34 @@ impl Database {
 }
 
 #[cfg(test)]
+pub(crate) fn test_session_fixture(id: &str) -> Session {
+    Session {
+        id: id.to_string(),
+        title: format!("session-{id}"),
+        model_id: "model-a".to_string(),
+        provider: "test".to_string(),
+        system_prompt: None,
+        persona_id: None,
+        config: SessionConfig::default(),
+        title_source: "manual".to_string(),
+        archived: false,
+        created_at: "2026-11-05T00:00:00Z".to_string(),
+        updated_at: "2026-11-05T00:00:00Z".to_string(),
+        project_id: None,
+        parent_session_id: None,
+        agent_id: None,
+        kind: "primary".to_string(),
+        task_mode: "auto".to_string(),
+        subagent_brief: None,
+        base_branch: None,
+        base_commit: None,
+        branch: None,
+        worktree_path: None,
+        linked_mcp_servers: Vec::new(),
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -553,13 +775,12 @@ mod tests {
             "provider": "openai",
             "system_prompt": null,
             "persona_id": null,
-            "config": null,
+            "config": {},
             "title_source": "manual",
             "archived": false,
             "created_at": "2026-01-01T00:00:00Z",
             "updated_at": "2026-01-01T00:00:00Z",
-            "mode": "chat",
-            "kind": "chat",
+            "kind": "primary",
             "task_mode": "auto"
         }))
         .expect("session fixture")
@@ -580,7 +801,7 @@ mod tests {
             vec!["github".to_string(), "filesystem".to_string()]
         );
 
-        db.update_session_linked_mcp_servers("s-linked", &["filesystem".to_string()])
+        db.update_session_linked_mcp_servers("s-linked", &[" filesystem ".to_string()])
             .expect("update linked");
         let updated = db
             .get_session("s-linked")
@@ -597,5 +818,42 @@ mod tests {
         assert!(cleared.linked_mcp_servers.is_empty());
         let listed = db.list_sessions().expect("list sessions");
         assert!(listed[0].linked_mcp_servers.is_empty());
+    }
+
+    #[test]
+    fn config_round_trips_and_preserves_none_vs_empty_tools() {
+        let db = Database::new_test().expect("db");
+        let session = linked_session();
+        db.create_session(&session).expect("create session");
+        let loaded = db.get_session("s-linked").unwrap().unwrap();
+        assert_eq!(loaded.config.enabled_tools, None);
+
+        db.update_session_config(
+            "s-linked",
+            &SessionConfig {
+                enabled_tools: Some(Vec::new()),
+            },
+        )
+        .unwrap();
+        let loaded = db.get_session("s-linked").unwrap().unwrap();
+        assert_eq!(loaded.config.enabled_tools, Some(Vec::new()));
+
+        db.update_session_config(
+            "s-linked",
+            &SessionConfig {
+                enabled_tools: Some(vec!["read".to_string()]),
+            },
+        )
+        .unwrap();
+        let loaded = db.get_session("s-linked").unwrap().unwrap();
+        assert_eq!(loaded.config.enabled_tools, Some(vec!["read".to_string()]));
+    }
+
+    #[test]
+    fn config_rejects_unknown_fields_and_bad_types() {
+        assert!(serde_json::from_str::<SessionConfig>(r#"{"workspace_path":"/tmp"}"#).is_err());
+        assert!(serde_json::from_str::<SessionConfig>(r#"{"enabled_tools":"read"}"#).is_err());
+        assert!(serde_json::from_str::<SessionConfig>(r#"{"enabled_tools":[1]}"#).is_err());
+        assert!(serde_json::from_str::<SessionConfig>(r#"{"enabled_tools":["read"]}"#).is_ok());
     }
 }
