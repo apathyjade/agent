@@ -242,6 +242,7 @@ async fn list_children_returns_only_this_parents_children() {
         None,
         None,
         Some(project_id.clone()),
+        None,
     )
     .await
     .expect("parent");
@@ -253,6 +254,7 @@ async fn list_children_returns_only_this_parents_children() {
         None,
         None,
         Some(project_id),
+        None,
     )
     .await
     .expect("other");

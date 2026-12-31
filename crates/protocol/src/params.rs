@@ -26,6 +26,8 @@ pub struct CreateSessionParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub persona_id: Option<String>,
     pub project_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchor_branch: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
@@ -105,6 +107,30 @@ mod tests {
         assert_eq!(params.provider.as_deref(), Some("openai"));
         assert_eq!(params.system_prompt, None);
         assert_eq!(serde_json::to_value(&params).unwrap(), value);
+    }
+
+    #[test]
+    fn create_session_params_accept_optional_anchor_branch() {
+        let value = json!({
+            "title": "demo",
+            "model_id": "m1",
+            "project_id": "p1",
+            "anchor_branch": "develop"
+        });
+        let params: CreateSessionParams =
+            serde_json::from_value(value.clone()).expect("create_session params");
+        assert_eq!(params.anchor_branch.as_deref(), Some("develop"));
+        assert_eq!(serde_json::to_value(&params).unwrap(), value);
+
+        let legacy = json!({
+            "title": "demo",
+            "model_id": "m1",
+            "project_id": "p1"
+        });
+        let params: CreateSessionParams =
+            serde_json::from_value(legacy.clone()).expect("legacy create_session params");
+        assert_eq!(params.anchor_branch, None);
+        assert_eq!(serde_json::to_value(&params).unwrap(), legacy);
     }
 
     #[test]

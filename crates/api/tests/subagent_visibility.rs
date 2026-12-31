@@ -36,6 +36,7 @@ async fn main_lists_and_project_sessions_hide_subagent_sessions() {
         None,
         None,
         Some(project.id.clone()),
+        None,
     )
     .await
     .expect("parent session");
@@ -107,6 +108,7 @@ async fn list_child_sessions_returns_only_children_of_parent() {
         None,
         None,
         Some(project_id.clone()),
+        None,
     )
     .await
     .expect("parent A");
@@ -118,6 +120,7 @@ async fn list_child_sessions_returns_only_children_of_parent() {
         None,
         None,
         Some(project_id),
+        None,
     )
     .await
     .expect("parent B");

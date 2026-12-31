@@ -79,7 +79,7 @@ export function SessionGitBadge({ sessionId }: SessionGitBadgeProps = {}) {
       {branch ? (
         <span
           className="inline-flex items-center px-2 py-0.5 bg-purple-50 dark:bg-purple-900/30 text-purple-600 dark:text-purple-400 text-[11px] rounded-md leading-relaxed whitespace-nowrap"
-          title={branch}
+          title={baseBranch ? `${branch} ← ${baseBranch}` : branch}
         >
           分支 {shortBranch(branch)}
         </span>
@@ -92,9 +92,9 @@ export function SessionGitBadge({ sessionId }: SessionGitBadgeProps = {}) {
       {baseBranch && (
         <span
           className="inline-flex items-center px-2 py-0.5 bg-blue-50 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400 text-[11px] rounded-md leading-relaxed whitespace-nowrap"
-          title={`基线分支：${baseBranch}`}
+          title={`锚点分支：${baseBranch}`}
         >
-          基线 {baseBranch}
+          ← {baseBranch}
         </span>
       )}
 
@@ -116,7 +116,7 @@ export function SessionGitBadge({ sessionId }: SessionGitBadgeProps = {}) {
           description={
             <div className="w-64 space-y-1.5 text-xs">
               <div>
-                基线分支：<span className="font-medium">{baseBranch ?? '未知'}</span>
+                锚点分支：<span className="font-medium">{baseBranch ?? '未知'}</span>
               </div>
               {dirtyCount > 0 && (
                 <div className="text-amber-600 dark:text-amber-400">
@@ -139,7 +139,18 @@ export function SessionGitBadge({ sessionId }: SessionGitBadgeProps = {}) {
             try {
               const outcome = await archiveActiveSession(archiveMessage, targetId);
               if (outcome && outcome.status !== 'conflict') {
-                message.success('会话已归档并合并');
+                if (outcome.status === 'legacy') {
+                  message.success('会话已归档');
+                } else {
+                  const target = outcome.target_branch || baseBranch || '锚点分支';
+                  if (outcome.status === 'nothing_to_merge') {
+                    message.success(`会话已归档，无需合并到 ${target}`);
+                  } else if (outcome.status === 'fast_forwarded') {
+                    message.success(`会话已归档并快进合并到 ${target}`);
+                  } else {
+                    message.success(`会话已归档并合并到 ${target}`);
+                  }
+                }
               }
             } catch (err) {
               message.error(`归档失败：${errorText(err)}`);
@@ -232,7 +243,9 @@ export function SessionGitBadge({ sessionId }: SessionGitBadgeProps = {}) {
                   </li>
                 ))}
               </ul>
-              <div>主工作区已回滚，分支与 worktree 已保留。</div>
+              <div>
+                目标分支 {baseBranch ?? '未知'} 已回滚，会话分支与 worktree 已保留。
+              </div>
             </div>
           }
         />

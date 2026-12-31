@@ -24,6 +24,7 @@ async fn concurrent_subagent_requests_get_distinct_child_sessions() {
         None,
         None,
         Some(project_id),
+        None,
     )
     .await
     .expect("create parent session");

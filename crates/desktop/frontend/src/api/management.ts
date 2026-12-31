@@ -45,6 +45,7 @@ import type {
   MemoryFilesView,
   GitStatusInfo,
   BranchInfo,
+  AnchorBranchList,
   GitCommit,
   PersonaInfo,
   PersonaProjectBinding,
@@ -693,4 +694,34 @@ export async function pullProjectGit(projectId: string): Promise<string> {
 
 export async function pushProjectGit(projectId: string): Promise<string> {
   return rpc('project.git_push', { project_id: projectId });
+}
+
+export async function getProjectGitAnchorBranches(projectId: string): Promise<AnchorBranchList> {
+  return rpc('project.git_anchor_branches', { project_id: projectId });
+}
+
+export async function fetchProjectGit(projectId: string): Promise<string> {
+  return rpc('project.git_fetch', { project_id: projectId });
+}
+
+export async function createProjectGitBranchFromRemote(
+  projectId: string,
+  remote: string,
+  branch: string,
+): Promise<void> {
+  return rpc('project.git_branch_create_from_remote', {
+    project_id: projectId,
+    remote,
+    branch,
+  });
+}
+
+export async function fastForwardProjectGitBranch(
+  projectId: string,
+  localBranch: string,
+): Promise<string> {
+  return rpc('project.git_branch_fast_forward', {
+    project_id: projectId,
+    local_branch: localBranch,
+  });
 }

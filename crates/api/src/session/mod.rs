@@ -254,6 +254,7 @@ pub(crate) fn assistant_row(session_id: &str, content: String) -> DbMessage {
 
 const MEMORY_PROMPT_LIMIT: i64 = 5;
 
+#[allow(clippy::too_many_arguments)]
 pub async fn create_session(
     state: &AppState,
     title: String,
@@ -262,6 +263,7 @@ pub async fn create_session(
     system_prompt: Option<String>,
     persona_id: Option<String>,
     project_id: Option<String>,
+    anchor_branch: Option<String>,
 ) -> Result<DbSession> {
     let project_id = project_id
         .ok_or_else(|| AppError::InvalidInput("session must bind a project".to_string()))?;
@@ -279,12 +281,21 @@ pub async fn create_session(
             "project git not initialized; run project.git_init first".to_string(),
         ));
     }
-    let base_branch = git
-        .current_branch()?
-        .ok_or_else(|| AppError::Workspace("cannot resolve current branch".to_string()))?;
-    let base_commit = git
-        .head()?
-        .ok_or_else(|| AppError::Workspace("repository has no commits".to_string()))?;
+    let (base_branch, base_commit) = match anchor_branch {
+        Some(anchor) => {
+            let commit = git.validate_anchor_branch(&anchor)?;
+            (anchor, commit)
+        }
+        None => {
+            let branch = git
+                .current_branch()?
+                .ok_or_else(|| AppError::Workspace("cannot resolve current branch".to_string()))?;
+            let commit = git
+                .head()?
+                .ok_or_else(|| AppError::Workspace("repository has no commits".to_string()))?;
+            (branch, commit)
+        }
+    };
 
     let id = Uuid::new_v4().to_string();
     let branch = format!("ai/{id}");
@@ -1031,6 +1042,7 @@ mod tests {
             None,
             None,
             Some(project_id),
+            None,
         )
         .await
         .expect("session");
@@ -1217,6 +1229,7 @@ mod tests {
             None,
             None,
             Some(project_id),
+            None,
         )
         .await
         .expect("session");

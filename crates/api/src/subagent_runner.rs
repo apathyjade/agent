@@ -504,6 +504,7 @@ mod tests {
             None,
             None,
             Some(project_id),
+            None,
         )
         .await
         .expect("create parent session");
@@ -566,6 +567,7 @@ mod tests {
             None,
             None,
             Some(project_id),
+            None,
         )
         .await
         .expect("create parent session");

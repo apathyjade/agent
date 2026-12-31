@@ -251,7 +251,7 @@ export function Sidebar() {
         ) : (
           <Popconfirm
             title="归档并合并此会话？"
-            description="会提交会话改动并合并回基线分支。"
+            description="会提交会话改动并合并回锚点分支。"
             onConfirm={() => archiveSession(sess.id)}
             okText="确认"
             cancelText="取消"

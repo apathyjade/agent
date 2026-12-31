@@ -40,6 +40,26 @@ export interface BranchInfo {
   is_remote: boolean;
 }
 
+export interface AnchorLocalBranch {
+  name: string;
+  is_current: boolean;
+  upstream: string | null;
+  ahead: number;
+  behind: number;
+  can_fast_forward: boolean;
+}
+
+export interface AnchorRemoteBranch {
+  remote: string;
+  name: string;
+  local_exists: boolean;
+}
+
+export interface AnchorBranchList {
+  local: AnchorLocalBranch[];
+  remote: AnchorRemoteBranch[];
+}
+
 export interface GitCommit {
   hash: string;
   author: string;

@@ -91,14 +91,33 @@ describe('SessionGitBadge', () => {
     });
   });
 
-  it('展示分支与基线徽标', async () => {
+  it('展示会话分支与锚点分支', async () => {
     mockRpc();
 
     render(<SessionGitBadge />);
 
     expect(await screen.findByText(/ai\/12345678/)).toBeTruthy();
-    expect(screen.getByTitle(`ai/${SESSION_ID}`)).toBeTruthy();
-    expect(screen.getByText(/基线\s*main/)).toBeTruthy();
+    expect(screen.getByTitle(`ai/${SESSION_ID} ← main`)).toBeTruthy();
+    expect(screen.getByText(/←\s*main/)).toBeTruthy();
+  });
+
+  it('归档成功提示回显合并目标分支', async () => {
+    mockRpc({
+      archive: {
+        status: 'merged',
+        target_branch: 'develop',
+        base_commit: 'base123',
+        merge_commit: 'merge456',
+        changed_paths: ['src/a.ts'],
+      },
+    });
+
+    render(<SessionGitBadge />);
+    await screen.findByText(/ai\/12345678/);
+    fireEvent.click(screen.getByRole('button', { name: '归档并合并' }));
+    fireEvent.click(await screen.findByRole('button', { name: '确认归档' }));
+
+    expect(await screen.findByText(/已归档.*develop/)).toBeTruthy();
   });
 
   it('归档弹窗中修改提交信息后调用 session.archive 携带 commit_message', async () => {
@@ -130,12 +149,12 @@ describe('SessionGitBadge', () => {
     );
   });
 
-  it('归档返回 conflict 时展示冲突 Alert 并列出路径', async () => {
+  it('归档返回 conflict 时展示冲突 Alert、目标分支与路径', async () => {
     mockRpc({
       archive: {
         status: 'conflict',
         paths: ['src/a.ts', 'src/b.ts'],
-        message: '合并冲突，已回滚主工作区；会话分支与 worktree 保留，请手动解决后重试',
+        message: "合并冲突（目标分支 'main'），已回滚该分支；会话分支与 worktree 保留",
       },
     });
 
@@ -147,7 +166,8 @@ describe('SessionGitBadge', () => {
 
     expect(await screen.findByText('src/a.ts')).toBeTruthy();
     expect(screen.getByText('src/b.ts')).toBeTruthy();
-    expect(screen.getByText(/主工作区已回滚/)).toBeTruthy();
+    expect(screen.getByText(/目标分支 main 已回滚/)).toBeTruthy();
+    expect(screen.getByText(/目标分支 'main'/)).toBeTruthy();
     expect(useStore.getState().archiveConflict).not.toBeNull();
   });
 

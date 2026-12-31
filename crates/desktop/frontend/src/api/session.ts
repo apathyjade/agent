@@ -23,6 +23,7 @@ export async function createSession(
   personaId?: string,
   projectId?: string,
   provider?: string,
+  anchorBranch?: string,
 ): Promise<Session> {
   return rpc('session.create_session', {
     title,
@@ -31,6 +32,7 @@ export async function createSession(
     system_prompt: systemPrompt,
     persona_id: personaId,
     project_id: projectId,
+    anchor_branch: anchorBranch,
   });
 }
 

@@ -22,6 +22,7 @@
 | [server](crates/server.md) | `crates/server.md` |
 | [前端（crates/desktop/frontend）](frontend.md) | `frontend.md` |
 | [脚本（scripts）](scripts.md) | `scripts.md` |
+| [会话锚点分支与远程同步](session-anchor-branch.md) | `session-anchor-branch.md` |
 
 ## 维护约定
 

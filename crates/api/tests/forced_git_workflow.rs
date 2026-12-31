@@ -94,9 +94,38 @@ async fn new_session(state: &AppState, project_id: &str, title: &str) -> DbSessi
         None,
         None,
         Some(project_id.to_string()),
+        None,
     )
     .await
     .expect("create session")
+}
+
+async fn new_anchor_session(
+    state: &AppState,
+    project_id: &str,
+    title: &str,
+    anchor: &str,
+) -> DbSession {
+    create_session(
+        state,
+        title.to_string(),
+        "test-model".to_string(),
+        "test".to_string(),
+        None,
+        None,
+        Some(project_id.to_string()),
+        Some(anchor.to_string()),
+    )
+    .await
+    .expect("create anchor session")
+}
+
+fn temp_archive_entries(env: &TestEnv) -> usize {
+    let dir = env.root.join("data").join("archive-worktrees");
+    match std::fs::read_dir(dir) {
+        Ok(entries) => entries.count(),
+        Err(_) => 0,
+    }
 }
 
 fn worktree_dir(session: &DbSession) -> PathBuf {
@@ -119,6 +148,7 @@ async fn create_session_requires_project_binding() {
         "t".into(),
         "test-model".into(),
         "test".into(),
+        None,
         None,
         None,
         None,
@@ -155,6 +185,7 @@ async fn create_session_rejects_non_git_project() {
         None,
         None,
         Some(project.id.clone()),
+        None,
     )
     .await
     .expect_err("非 git 项目必须被拒绝");
@@ -450,7 +481,7 @@ async fn archive_session_without_changes_is_nothing_to_merge() {
 }
 
 #[tokio::test]
-async fn archive_session_rejects_when_main_not_on_base_branch() {
+async fn archive_session_merges_into_anchor_when_main_on_other_branch() {
     let env = test_env();
     let (project_id, repo) = project_with_repo(&env, "repo").await;
     let session = new_session(&env.state, &project_id, "会话").await;
@@ -458,13 +489,184 @@ async fn archive_session_rejects_when_main_not_on_base_branch() {
     std::fs::write(worktree.join("a.txt"), "a\n").expect("write a");
 
     git(&repo, &["checkout", "-b", "other"]);
+    std::fs::write(repo.join("other-dirty.txt"), "keep\n").expect("dirty other");
+    let outcome = archive_session(&env.state, session.id.clone(), None)
+        .await
+        .expect("archive into anchor");
+    match &outcome {
+        ArchiveOutcome::Merged { target_branch, .. }
+        | ArchiveOutcome::FastForwarded { target_branch, .. } => {
+            assert_eq!(target_branch, "main");
+        }
+        other => panic!("expected merged, got {other:?}"),
+    }
+    assert!(session_archived(&env.state, &session.id).await);
+    assert!(!worktree.is_dir());
+    assert!(git(&repo, &["branch", "--list", &format!("ai/{}", session.id)]).is_empty());
+    assert_eq!(git(&repo, &["rev-parse", "--abbrev-ref", "HEAD"]), "other");
+    assert_eq!(
+        std::fs::read_to_string(repo.join("other-dirty.txt")).expect("dirty file"),
+        "keep\n"
+    );
+    assert_eq!(git(&repo, &["show", "main:a.txt"]), "a");
+    assert!(!repo.join("a.txt").exists());
+    assert_eq!(temp_archive_entries(&env), 0);
+}
+
+#[tokio::test]
+async fn archive_session_with_explicit_anchor_merges_into_anchor() {
+    let env = test_env();
+    let (project_id, repo) = project_with_repo(&env, "repo").await;
+    git(&repo, &["branch", "develop"]);
+    let session = new_anchor_session(&env.state, &project_id, "锚点", "develop").await;
+    let worktree = worktree_dir(&session);
+    std::fs::write(worktree.join("feature.txt"), "feature\n").expect("write feature");
+    std::fs::write(repo.join("main-dirty.txt"), "keep\n").expect("dirty main");
+    let main_head = git(&repo, &["rev-parse", "refs/heads/main"]);
+
+    let outcome = archive_session(&env.state, session.id.clone(), None)
+        .await
+        .expect("archive");
+    match &outcome {
+        ArchiveOutcome::Merged { target_branch, .. }
+        | ArchiveOutcome::FastForwarded { target_branch, .. } => {
+            assert_eq!(target_branch, "develop");
+        }
+        other => panic!("expected merged, got {other:?}"),
+    }
+    assert!(session_archived(&env.state, &session.id).await);
+    assert!(!worktree.is_dir());
+    assert_eq!(git(&repo, &["rev-parse", "refs/heads/main"]), main_head);
+    assert_eq!(git(&repo, &["rev-parse", "--abbrev-ref", "HEAD"]), "main");
+    assert_eq!(git(&repo, &["show", "develop:feature.txt"]), "feature");
+    assert_eq!(
+        std::fs::read_to_string(repo.join("main-dirty.txt")).expect("dirty"),
+        "keep\n"
+    );
+    assert_eq!(temp_archive_entries(&env), 0);
+    let events = env.sink.events();
+    let merged = events
+        .iter()
+        .find(|event| event.0 == agent_protocol::events::BRANCH_MERGED)
+        .expect("branch_merged event");
+    assert_eq!(merged.3["target_branch"], serde_json::json!("develop"));
+}
+
+#[tokio::test]
+async fn archive_session_anchor_deleted_fails_without_side_effects() {
+    let env = test_env();
+    let (project_id, repo) = project_with_repo(&env, "repo").await;
+    git(&repo, &["branch", "develop"]);
+    let session = new_anchor_session(&env.state, &project_id, "锚点", "develop").await;
+    let worktree = worktree_dir(&session);
+    std::fs::write(worktree.join("a.txt"), "a\n").expect("write a");
+    git(&repo, &["branch", "-D", "develop"]);
+
     let err = archive_session(&env.state, session.id.clone(), None)
         .await
-        .expect_err("主工作区不在基线分支必须报错");
-    assert!(err.to_string().contains("not on base branch"), "err={err}");
+        .expect_err("missing anchor");
+    assert!(err.to_string().contains("does not exist"), "err={err}");
     assert!(!session_archived(&env.state, &session.id).await);
     assert!(worktree.is_dir());
     assert!(!git(&repo, &["branch", "--list", &format!("ai/{}", session.id)]).is_empty());
+    assert_eq!(temp_archive_entries(&env), 0);
+}
+
+#[tokio::test]
+async fn archive_session_anchor_checked_out_elsewhere_fails_without_side_effects() {
+    let env = test_env();
+    let (project_id, repo) = project_with_repo(&env, "repo").await;
+    git(&repo, &["branch", "develop"]);
+    let session = new_anchor_session(&env.state, &project_id, "锚点", "develop").await;
+    let worktree = worktree_dir(&session);
+    std::fs::write(worktree.join("a.txt"), "a\n").expect("write a");
+    let other_wt = env.root.join("develop-wt");
+    git(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            other_wt.to_string_lossy().as_ref(),
+            "develop",
+        ],
+    );
+
+    let err = archive_session(&env.state, session.id.clone(), None)
+        .await
+        .expect_err("anchor checked out elsewhere");
+    assert!(err.to_string().contains("checked out"), "err={err}");
+    assert!(!session_archived(&env.state, &session.id).await);
+    assert!(worktree.is_dir());
+    assert!(other_wt.is_dir());
+    assert!(!git(&repo, &["branch", "--list", &format!("ai/{}", session.id)]).is_empty());
+    assert_eq!(temp_archive_entries(&env), 0);
+}
+
+#[tokio::test]
+async fn archive_session_anchor_advanced_without_session_changes_is_nothing_to_merge() {
+    let env = test_env();
+    let (project_id, repo) = project_with_repo(&env, "repo").await;
+    git(&repo, &["branch", "develop"]);
+    let session = new_anchor_session(&env.state, &project_id, "锚点", "develop").await;
+    let worktree = worktree_dir(&session);
+    git(&repo, &["checkout", "develop"]);
+    std::fs::write(repo.join("anchor.txt"), "anchor\n").expect("write anchor");
+    git(&repo, &["add", "-A"]);
+    git(&repo, &["commit", "-m", "advance anchor"]);
+    let develop_tip = git(&repo, &["rev-parse", "refs/heads/develop"]);
+    git(&repo, &["checkout", "main"]);
+
+    let outcome = archive_session(&env.state, session.id.clone(), None)
+        .await
+        .expect("archive");
+    assert!(
+        matches!(outcome, ArchiveOutcome::NothingToMerge { ref target_branch } if target_branch == "develop"),
+        "{outcome:?}"
+    );
+    assert!(session_archived(&env.state, &session.id).await);
+    assert!(!worktree.is_dir());
+    assert_eq!(
+        git(&repo, &["rev-parse", "refs/heads/develop"]),
+        develop_tip
+    );
+    assert_eq!(git(&repo, &["rev-parse", "--abbrev-ref", "HEAD"]), "main");
+    assert_eq!(temp_archive_entries(&env), 0);
+}
+
+#[tokio::test]
+async fn archive_session_anchor_conflict_cleans_temp_worktree() {
+    let env = test_env();
+    let (project_id, repo) = project_with_repo(&env, "repo").await;
+    git(&repo, &["branch", "develop"]);
+    let session = new_anchor_session(&env.state, &project_id, "锚点", "develop").await;
+    let worktree = worktree_dir(&session);
+    std::fs::write(worktree.join("README.md"), "session change\n").expect("write session");
+    git(&repo, &["checkout", "develop"]);
+    std::fs::write(repo.join("README.md"), "develop change\n").expect("write develop");
+    git(&repo, &["add", "-A"]);
+    git(&repo, &["commit", "-m", "develop change"]);
+    let develop_tip = git(&repo, &["rev-parse", "refs/heads/develop"]);
+    git(&repo, &["checkout", "main"]);
+
+    let outcome = archive_session(&env.state, session.id.clone(), None)
+        .await
+        .expect("conflict is an outcome");
+    match outcome {
+        ArchiveOutcome::Conflict { paths, message } => {
+            assert!(paths.iter().any(|p| p == "README.md"), "paths={paths:?}");
+            assert!(message.contains("develop"), "message={message}");
+        }
+        other => panic!("expected conflict, got {other:?}"),
+    }
+    assert!(!session_archived(&env.state, &session.id).await);
+    assert!(worktree.is_dir());
+    assert!(!git(&repo, &["branch", "--list", &format!("ai/{}", session.id)]).is_empty());
+    assert_eq!(
+        git(&repo, &["rev-parse", "refs/heads/develop"]),
+        develop_tip
+    );
+    assert_eq!(git(&repo, &["rev-parse", "--abbrev-ref", "HEAD"]), "main");
+    assert_eq!(temp_archive_entries(&env), 0);
 }
 
 #[tokio::test]
@@ -662,4 +864,97 @@ async fn delete_session_clean_session_needs_no_confirmation() {
         let db = env.state.db.lock().await;
         assert!(db.get_session(&session.id).expect("get").is_none());
     }
+}
+
+#[tokio::test]
+async fn create_session_with_anchor_uses_anchor_branch_tip() {
+    let env = test_env();
+    let (project_id, repo) = project_with_repo(&env, "repo").await;
+    let main_tip = git(&repo, &["rev-parse", "HEAD"]);
+    git(&repo, &["checkout", "-b", "develop"]);
+    std::fs::write(repo.join("develop.txt"), "develop\n").expect("write develop");
+    git(&repo, &["add", "-A"]);
+    git(&repo, &["commit", "-m", "develop work"]);
+    let develop_tip = git(&repo, &["rev-parse", "HEAD"]);
+    git(&repo, &["checkout", "main"]);
+
+    let session = create_session(
+        &env.state,
+        "锚点会话".into(),
+        "test-model".into(),
+        "test".into(),
+        None,
+        None,
+        Some(project_id.clone()),
+        Some("develop".into()),
+    )
+    .await
+    .expect("create with anchor");
+    assert_eq!(session.base_branch.as_deref(), Some("develop"));
+    assert_eq!(session.base_commit.as_deref(), Some(develop_tip.as_str()));
+    let worktree = worktree_dir(&session);
+    assert_eq!(git(&worktree, &["rev-parse", "HEAD"]), develop_tip);
+    assert!(worktree.join("develop.txt").is_file());
+    assert_eq!(git(&repo, &["rev-parse", "HEAD"]), main_tip);
+    assert_eq!(git(&repo, &["rev-parse", "--abbrev-ref", "HEAD"]), "main");
+
+    let child = {
+        let db = env.state.db.lock().await;
+        db.create_subagent_session(
+            &session.id,
+            "explorer",
+            "子会话",
+            "test-model",
+            "test",
+            None,
+        )
+        .expect("child")
+    };
+    assert_eq!(child.base_branch.as_deref(), Some("develop"));
+    assert_eq!(child.base_commit.as_deref(), Some(develop_tip.as_str()));
+}
+
+#[tokio::test]
+async fn create_session_rejects_invalid_anchor_without_leftovers() {
+    let env = test_env();
+    let (project_id, repo) = project_with_repo(&env, "repo").await;
+    let main_tip = git(&repo, &["rev-parse", "HEAD"]);
+
+    let err = create_session(
+        &env.state,
+        "坏锚点".into(),
+        "test-model".into(),
+        "test".into(),
+        None,
+        None,
+        Some(project_id.clone()),
+        Some("missing".into()),
+    )
+    .await
+    .expect_err("missing anchor");
+    assert!(err.to_string().contains("does not exist"), "err={err}");
+
+    let err = create_session(
+        &env.state,
+        "坏锚点".into(),
+        "test-model".into(),
+        "test".into(),
+        None,
+        None,
+        Some(project_id.clone()),
+        Some("ai/other".into()),
+    )
+    .await
+    .expect_err("ai anchor");
+    assert!(err.to_string().contains("ai/"), "err={err}");
+
+    let sessions = agent_api::session::list_sessions(&env.state, Some(true), None)
+        .await
+        .expect("list");
+    assert!(sessions.is_empty());
+    let branches = git(&repo, &["branch", "--list", "ai/*"]);
+    assert!(branches.is_empty(), "branches={branches}");
+    assert_eq!(git(&repo, &["rev-parse", "HEAD"]), main_tip);
+    let worktrees = env.root.join("data").join("worktrees");
+    assert!(!worktrees.exists() || std::fs::read_dir(worktrees).unwrap().next().is_none());
 }

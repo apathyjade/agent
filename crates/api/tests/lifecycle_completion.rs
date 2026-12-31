@@ -27,6 +27,7 @@ async fn create_test_session(
         None,
         None,
         Some(project_id),
+        None,
     )
     .await
     .expect("session")

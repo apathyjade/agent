@@ -2,11 +2,19 @@ import type { StateCreator } from 'zustand';
 import { listen } from '@tauri-apps/api/event';
 import * as api from '../api/tauri';
 import type { AppState } from './index';
-import type { ArchiveOutcome, GitStatusInfo, SessionGitStatus } from '../types';
+import type {
+  AnchorBranchList,
+  ArchiveOutcome,
+  GitStatusInfo,
+  SessionGitStatus,
+} from '../types';
 
 export interface GitSlice {
   projectGitStatus: GitStatusInfo | null;
   sessionGitStatus: SessionGitStatus | null;
+  anchorBranches: AnchorBranchList;
+  anchorBranchesLoading: boolean;
+  anchorBranchesError: string | null;
   gitBusy: boolean;
   gitError: string | null;
   archiveConflict: { paths: string[]; message: string } | null;
@@ -21,6 +29,14 @@ export interface GitSlice {
   deleteBranch: (name: string, projectId?: string | null) => Promise<void>;
   pullProjectGit: (projectId?: string | null) => Promise<string | null>;
   pushProjectGit: (projectId?: string | null) => Promise<string | null>;
+  loadAnchorBranches: (projectId?: string | null) => Promise<AnchorBranchList>;
+  fetchAnchorBranches: (projectId?: string | null) => Promise<void>;
+  createAnchorBranchFromRemote: (
+    remote: string,
+    branch: string,
+    projectId?: string | null,
+  ) => Promise<void>;
+  fastForwardAnchorBranch: (localBranch: string, projectId?: string | null) => Promise<string>;
   clearArchiveConflict: () => void;
   archiveActiveSession: (
     commitMessage?: string,
@@ -76,9 +92,14 @@ export const createGitSlice: StateCreator<AppState, [], [], GitSlice> = (set, ge
     }
   };
 
+  const emptyAnchorBranches: AnchorBranchList = { local: [], remote: [] };
+
   return {
     projectGitStatus: null,
     sessionGitStatus: null,
+    anchorBranches: emptyAnchorBranches,
+    anchorBranchesLoading: false,
+    anchorBranchesError: null,
     gitBusy: false,
     gitError: null,
     archiveConflict: null,
@@ -219,6 +240,68 @@ export const createGitSlice: StateCreator<AppState, [], [], GitSlice> = (set, ge
         return output;
       } catch (err) {
         set({ gitError: String(err), gitBusy: false });
+        throw err;
+      }
+    },
+
+    loadAnchorBranches: async (projectId) => {
+      const pid = projectId ?? get().activeProjectId;
+      if (!pid) {
+        set({
+          anchorBranches: emptyAnchorBranches,
+          anchorBranchesLoading: false,
+          anchorBranchesError: null,
+        });
+        return emptyAnchorBranches;
+      }
+      set({ anchorBranchesLoading: true, anchorBranchesError: null });
+      try {
+        const list = await api.getProjectGitAnchorBranches(pid);
+        const normalized = list ?? emptyAnchorBranches;
+        set({ anchorBranches: normalized, anchorBranchesLoading: false });
+        return normalized;
+      } catch (err) {
+        set({ anchorBranchesLoading: false, anchorBranchesError: String(err) });
+        return get().anchorBranches;
+      }
+    },
+
+    fetchAnchorBranches: async (projectId) => {
+      const pid = projectId ?? get().activeProjectId;
+      if (!pid) return;
+      set({ anchorBranchesLoading: true });
+      try {
+        await api.fetchProjectGit(pid);
+        await get().loadAnchorBranches(pid);
+      } catch (err) {
+        set({ anchorBranchesLoading: false });
+        throw err;
+      }
+    },
+
+    createAnchorBranchFromRemote: async (remote, branch, projectId) => {
+      const pid = projectId ?? get().activeProjectId;
+      if (!pid) return;
+      set({ anchorBranchesLoading: true });
+      try {
+        await api.createProjectGitBranchFromRemote(pid, remote, branch);
+        await get().loadAnchorBranches(pid);
+      } catch (err) {
+        set({ anchorBranchesLoading: false });
+        throw err;
+      }
+    },
+
+    fastForwardAnchorBranch: async (localBranch, projectId) => {
+      const pid = projectId ?? get().activeProjectId;
+      if (!pid) return '';
+      set({ anchorBranchesLoading: true });
+      try {
+        const head = await api.fastForwardProjectGitBranch(pid, localBranch);
+        await get().loadAnchorBranches(pid);
+        return head ?? '';
+      } catch (err) {
+        set({ anchorBranchesLoading: false });
         throw err;
       }
     },

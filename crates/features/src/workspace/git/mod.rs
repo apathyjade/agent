@@ -60,6 +60,29 @@ pub struct BranchInfo {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AnchorLocalBranch {
+    pub name: String,
+    pub is_current: bool,
+    pub upstream: Option<String>,
+    pub ahead: usize,
+    pub behind: usize,
+    pub can_fast_forward: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AnchorRemoteBranch {
+    pub remote: String,
+    pub name: String,
+    pub local_exists: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct AnchorBranchList {
+    pub local: Vec<AnchorLocalBranch>,
+    pub remote: Vec<AnchorRemoteBranch>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum MergeOutcome {
     MergeCommit { merge_commit: String },
     FastForward { merge_commit: String },
@@ -201,6 +224,272 @@ impl GitIntegration {
         Ok(results)
     }
 
+    fn checked_out_branches(&self) -> Result<BTreeSet<String>> {
+        let out = self.run_git(&["worktree", "list", "--porcelain"])?;
+        if !out.success {
+            return Err(AppError::Workspace(out.stderr.trim().to_string()));
+        }
+        let mut branches = BTreeSet::new();
+        for line in out.stdout.lines() {
+            if let Some(name) = line.strip_prefix("branch refs/heads/") {
+                branches.insert(name.trim().to_string());
+            }
+        }
+        Ok(branches)
+    }
+
+    fn repository(&self) -> Result<&git2::Repository> {
+        self.repo
+            .as_ref()
+            .ok_or_else(|| AppError::Workspace("not a git repository".to_string()))
+    }
+
+    pub fn validate_anchor_branch(&self, name: &str) -> Result<String> {
+        if name.trim().is_empty() || name.starts_with("ai/") || name.starts_with('-') {
+            return Err(AppError::InvalidInput(format!(
+                "invalid anchor branch '{name}': must be a local branch and cannot start with 'ai/'"
+            )));
+        }
+        let repo = self.repository()?;
+        let branch = repo
+            .find_branch(name, git2::BranchType::Local)
+            .map_err(|_| AppError::Workspace(format!("anchor branch '{name}' does not exist")))?;
+        let commit = branch
+            .get()
+            .peel_to_commit()
+            .map_err(|e| AppError::Workspace(format!("anchor branch '{name}' error: {e}")))?;
+        Ok(commit.id().to_string())
+    }
+
+    pub fn list_anchor_branches(&self) -> Result<AnchorBranchList> {
+        let Some(repo) = &self.repo else {
+            return Ok(AnchorBranchList::default());
+        };
+        let current = self.current_branch()?;
+        let checked_out = self.checked_out_branches()?;
+        let remotes = repo
+            .remotes()
+            .map_err(|e| AppError::Workspace(format!("Git remotes error: {e}")))?;
+        let mut remote_names: Vec<String> = remotes.iter().flatten().map(str::to_string).collect();
+        remote_names.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
+
+        let mut local = Vec::new();
+        let branches = repo
+            .branches(Some(git2::BranchType::Local))
+            .map_err(|e| AppError::Workspace(format!("Git branches error: {e}")))?;
+        for item in branches {
+            let (branch, _) =
+                item.map_err(|e| AppError::Workspace(format!("Git branch error: {e}")))?;
+            let Some(name) = branch.name().ok().flatten().map(str::to_string) else {
+                continue;
+            };
+            if name.starts_with("ai/") {
+                continue;
+            }
+            let is_current = current.as_deref() == Some(name.as_str());
+            let mut upstream = None;
+            let mut ahead = 0usize;
+            let mut behind = 0usize;
+            let mut can_fast_forward = false;
+            if let Ok(upstream_branch) = branch.upstream() {
+                let upstream_ref = upstream_branch.get();
+                let upstream_name = upstream_ref.name().unwrap_or("");
+                if let Some(short) = upstream_name.strip_prefix("refs/remotes/") {
+                    upstream = Some(short.to_string());
+                }
+                if let (Some(local_oid), Some(upstream_oid)) =
+                    (branch.get().target(), upstream_ref.target())
+                {
+                    if let Ok((a, b)) = repo.graph_ahead_behind(local_oid, upstream_oid) {
+                        ahead = a;
+                        behind = b;
+                    }
+                }
+                if let Some((_, remote_branch)) = upstream_name
+                    .strip_prefix("refs/remotes/")
+                    .and_then(|rest| rest.split_once('/'))
+                {
+                    can_fast_forward = remote_branch == name
+                        && ahead == 0
+                        && behind > 0
+                        && !checked_out.contains(&name);
+                }
+            }
+            local.push(AnchorLocalBranch {
+                name,
+                is_current,
+                upstream,
+                ahead,
+                behind,
+                can_fast_forward,
+            });
+        }
+        local.sort_by(|a, b| {
+            b.is_current
+                .cmp(&a.is_current)
+                .then_with(|| a.name.cmp(&b.name))
+        });
+
+        let mut remote = Vec::new();
+        let remote_branches = repo
+            .branches(Some(git2::BranchType::Remote))
+            .map_err(|e| AppError::Workspace(format!("Git branches error: {e}")))?;
+        for item in remote_branches {
+            let (branch, _) =
+                item.map_err(|e| AppError::Workspace(format!("Git branch error: {e}")))?;
+            let Some(full_name) = branch.name().ok().flatten().map(str::to_string) else {
+                continue;
+            };
+            let Some((remote_name, branch_name)) = remote_names.iter().find_map(|remote| {
+                full_name
+                    .strip_prefix(&format!("{remote}/"))
+                    .map(|rest| (remote.clone(), rest.to_string()))
+            }) else {
+                continue;
+            };
+            if branch_name == "HEAD" || branch_name.starts_with("ai/") {
+                continue;
+            }
+            let local_exists = repo
+                .find_branch(&branch_name, git2::BranchType::Local)
+                .is_ok();
+            remote.push(AnchorRemoteBranch {
+                remote: remote_name,
+                name: branch_name,
+                local_exists,
+            });
+        }
+        remote.sort_by(|a, b| a.remote.cmp(&b.remote).then_with(|| a.name.cmp(&b.name)));
+
+        Ok(AnchorBranchList { local, remote })
+    }
+
+    pub fn fetch_all_prune(&self) -> Result<String> {
+        let out = self.run_git(&["fetch", "--all", "--prune"])?;
+        if !out.success {
+            let message = if out.stderr.trim().is_empty() {
+                out.stdout.trim()
+            } else {
+                out.stderr.trim()
+            };
+            return Err(AppError::Workspace(format!("git fetch failed: {message}")));
+        }
+        Ok(out.stdout)
+    }
+
+    pub fn create_branch_from_remote(&self, remote: &str, branch: &str) -> Result<()> {
+        if remote.trim().is_empty()
+            || remote.starts_with('-')
+            || branch.trim().is_empty()
+            || branch.starts_with('-')
+            || branch == "HEAD"
+            || branch.starts_with("ai/")
+        {
+            return Err(AppError::InvalidInput(format!(
+                "invalid remote branch '{remote}/{branch}'"
+            )));
+        }
+        let repo = self.repository()?;
+        repo.find_remote(remote)
+            .map_err(|_| AppError::Workspace(format!("remote '{remote}' does not exist")))?;
+        if repo.find_branch(branch, git2::BranchType::Local).is_ok() {
+            return Err(AppError::InvalidInput(format!(
+                "local branch '{branch}' already exists"
+            )));
+        }
+        let remote_ref = format!("refs/remotes/{remote}/{branch}");
+        if repo.find_reference(&remote_ref).is_err() {
+            return Err(AppError::Workspace(format!(
+                "remote branch '{remote}/{branch}' does not exist"
+            )));
+        }
+        let tracking_target = format!("{remote}/{branch}");
+        let out = self.run_git(&["branch", "--track", branch, &tracking_target])?;
+        if !out.success {
+            return Err(AppError::Workspace(out.stderr.trim().to_string()));
+        }
+        Ok(())
+    }
+
+    pub fn fast_forward_branch(&self, local_branch: &str) -> Result<String> {
+        if local_branch.trim().is_empty()
+            || local_branch.starts_with('-')
+            || local_branch.starts_with("ai/")
+        {
+            return Err(AppError::InvalidInput(format!(
+                "invalid local branch '{local_branch}'"
+            )));
+        }
+        let repo = self.repository()?;
+        let local = repo
+            .find_branch(local_branch, git2::BranchType::Local)
+            .map_err(|_| {
+                AppError::Workspace(format!("local branch '{local_branch}' does not exist"))
+            })?;
+        if local.upstream().is_err() {
+            return Err(AppError::Workspace(format!(
+                "branch '{local_branch}' has no upstream"
+            )));
+        }
+        let upstream = local
+            .upstream()
+            .map_err(|e| AppError::Workspace(format!("Git upstream error: {e}")))?;
+        let upstream_ref = upstream.get();
+        let upstream_name = upstream_ref.name().unwrap_or("");
+        let Some((_, remote_branch)) = upstream_name
+            .strip_prefix("refs/remotes/")
+            .and_then(|rest| rest.split_once('/'))
+        else {
+            return Err(AppError::Workspace(format!(
+                "branch '{local_branch}' does not track a remote branch"
+            )));
+        };
+        if remote_branch != local_branch {
+            return Err(AppError::Workspace(format!(
+                "branch '{local_branch}' does not track a remote branch with the same name"
+            )));
+        }
+        let local_oid = local
+            .get()
+            .target()
+            .ok_or_else(|| AppError::Workspace(format!("branch '{local_branch}' has no commit")))?;
+        let upstream_oid = upstream_ref.target().ok_or_else(|| {
+            AppError::Workspace(format!("upstream '{upstream_name}' has no commit"))
+        })?;
+        let (ahead, behind) = repo
+            .graph_ahead_behind(local_oid, upstream_oid)
+            .map_err(|e| AppError::Workspace(format!("Git ahead/behind error: {e}")))?;
+        if ahead > 0 && behind > 0 {
+            return Err(AppError::Workspace(format!(
+                "branch '{local_branch}' has diverged from its upstream"
+            )));
+        }
+        if ahead > 0 {
+            return Err(AppError::Workspace(format!(
+                "branch '{local_branch}' is ahead of its upstream"
+            )));
+        }
+        if behind == 0 {
+            return Err(AppError::Workspace(format!(
+                "branch '{local_branch}' is not behind its upstream"
+            )));
+        }
+        let checked_out = self.checked_out_branches()?;
+        if checked_out.contains(local_branch) {
+            return Err(AppError::Workspace(format!(
+                "branch '{local_branch}' is checked out in a worktree; use project pull instead"
+            )));
+        }
+        let new_oid = upstream_oid.to_string();
+        let old_oid = local_oid.to_string();
+        let ref_name = format!("refs/heads/{local_branch}");
+        let out = self.run_git(&["update-ref", &ref_name, &new_oid, &old_oid])?;
+        if !out.success {
+            return Err(AppError::Workspace(out.stderr.trim().to_string()));
+        }
+        Ok(new_oid)
+    }
+
     pub fn is_dirty(&self) -> Result<bool> {
         Ok(!self.status()?.is_empty())
     }
@@ -301,6 +590,23 @@ impl GitIntegration {
             return Err(AppError::Workspace(out.stderr.trim().to_string()));
         }
         Ok(())
+    }
+
+    pub fn attach_worktree(&self, path: &Path, branch: &str) -> Result<()> {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| AppError::Workspace(format!("Create worktree dir error: {e}")))?;
+        }
+        let path_str = path.to_string_lossy().into_owned();
+        let out = self.run_git(&["worktree", "add", &path_str, branch])?;
+        if !out.success {
+            return Err(AppError::Workspace(out.stderr.trim().to_string()));
+        }
+        Ok(())
+    }
+
+    pub fn is_branch_checked_out(&self, branch: &str) -> Result<bool> {
+        Ok(self.checked_out_branches()?.contains(branch))
     }
 
     pub fn remove_worktree(&self, path: &Path) -> Result<()> {
@@ -1123,5 +1429,291 @@ mod tests {
 
         let paths = git.changed_paths_between(&base, &tip).unwrap();
         assert_eq!(paths, vec!["added.txt".to_string(), "base.txt".to_string()]);
+    }
+
+    fn run_git_cmd(dir: &Path, args: &[&str]) -> String {
+        let output = std::process::Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "git {:?} failed: stdout={} stderr={}",
+            args,
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8_lossy(&output.stdout).trim().to_string()
+    }
+
+    fn init_repo_at(dir: &Path, branch: &str) {
+        fs::create_dir_all(dir).unwrap();
+        run_git_cmd(dir, &["init", "-b", branch]);
+        run_git_cmd(dir, &["config", "user.name", "Test"]);
+        run_git_cmd(dir, &["config", "user.email", "test@test.com"]);
+        fs::write(dir.join("base.txt"), "base\n").unwrap();
+        run_git_cmd(dir, &["add", "-A"]);
+        run_git_cmd(dir, &["commit", "-m", "init"]);
+    }
+
+    fn repo_with_remote() -> (TempDir, PathBuf, PathBuf, GitIntegration) {
+        let base = TempDir::new().unwrap();
+        let remote = base.path().join("remote.git");
+        fs::create_dir_all(&remote).unwrap();
+        run_git_cmd(&remote, &["init", "--bare"]);
+        let repo = base.path().join("repo");
+        init_repo_at(&repo, "main");
+        let remote_str = remote.to_string_lossy().into_owned();
+        run_git_cmd(&repo, &["remote", "add", "origin", &remote_str]);
+        run_git_cmd(&repo, &["push", "-u", "origin", "main"]);
+        run_git_cmd(&repo, &["fetch", "origin"]);
+        let git = GitIntegration::open(&repo).unwrap();
+        (base, repo, remote, git)
+    }
+
+    fn push_remote_commit(base: &Path, remote: &Path, branch: &str, file: &str, content: &str) {
+        let other = base.join(format!("other-{branch}"));
+        run_git_cmd(
+            base,
+            &[
+                "clone",
+                remote.to_string_lossy().as_ref(),
+                other.to_string_lossy().as_ref(),
+            ],
+        );
+        run_git_cmd(&other, &["config", "user.name", "Test"]);
+        run_git_cmd(&other, &["config", "user.email", "test@test.com"]);
+        run_git_cmd(&other, &["checkout", branch]);
+        fs::write(other.join(file), content).unwrap();
+        run_git_cmd(&other, &["add", "-A"]);
+        run_git_cmd(&other, &["commit", "-m", "remote change"]);
+        run_git_cmd(&other, &["push", "origin", branch]);
+    }
+
+    #[test]
+    fn test_validate_anchor_branch_rejects_ai_and_missing() {
+        let dir = init_clean_repo();
+        let git = GitIntegration::open(dir.path()).unwrap();
+        assert_eq!(
+            git.validate_anchor_branch("master").unwrap(),
+            git.head().unwrap().unwrap()
+        );
+        let err = git.validate_anchor_branch("ai/foo").unwrap_err();
+        assert!(err.to_string().contains("ai/"), "err={err}");
+        let err = git.validate_anchor_branch("missing").unwrap_err();
+        assert!(err.to_string().contains("does not exist"), "err={err}");
+    }
+
+    #[test]
+    fn test_list_anchor_branches_filters_and_reports_fast_forward() {
+        let (base, repo, remote, git) = repo_with_remote();
+        run_git_cmd(&repo, &["checkout", "-b", "feature"]);
+        fs::write(repo.join("feature.txt"), "one\n").unwrap();
+        run_git_cmd(&repo, &["add", "-A"]);
+        run_git_cmd(&repo, &["commit", "-m", "feature one"]);
+        run_git_cmd(&repo, &["push", "-u", "origin", "feature"]);
+        run_git_cmd(&repo, &["checkout", "main"]);
+        run_git_cmd(&repo, &["branch", "ai/hidden"]);
+        run_git_cmd(
+            &repo,
+            &[
+                "symbolic-ref",
+                "refs/remotes/origin/HEAD",
+                "refs/remotes/origin/main",
+            ],
+        );
+        push_remote_commit(base.path(), &remote, "feature", "feature.txt", "two\n");
+        run_git_cmd(&repo, &["fetch", "origin"]);
+
+        let list = git.list_anchor_branches().unwrap();
+        assert!(list.local.iter().any(|b| b.name == "main" && b.is_current));
+        assert!(list.local.iter().any(|b| b.name == "feature"));
+        assert!(!list.local.iter().any(|b| b.name.starts_with("ai/")));
+
+        let feature = list.local.iter().find(|b| b.name == "feature").unwrap();
+        assert_eq!(feature.upstream.as_deref(), Some("origin/feature"));
+        assert_eq!((feature.ahead, feature.behind), (0, 1));
+        assert!(feature.can_fast_forward);
+
+        let main = list.local.iter().find(|b| b.name == "main").unwrap();
+        assert_eq!(main.upstream.as_deref(), Some("origin/main"));
+        assert_eq!((main.ahead, main.behind), (0, 0));
+        assert!(!main.can_fast_forward);
+
+        assert!(list
+            .remote
+            .iter()
+            .any(|r| r.remote == "origin" && r.name == "feature" && r.local_exists));
+        assert!(!list.remote.iter().any(|r| r.name == "HEAD"));
+
+        let wt = base.path().join("wt-feature");
+        run_git_cmd(
+            &repo,
+            &["worktree", "add", wt.to_string_lossy().as_ref(), "feature"],
+        );
+        let list = git.list_anchor_branches().unwrap();
+        let feature = list.local.iter().find(|b| b.name == "feature").unwrap();
+        assert!(!feature.can_fast_forward);
+    }
+
+    #[test]
+    fn test_remote_branch_without_local_branch_is_reported() {
+        let (base, repo, remote, git) = repo_with_remote();
+        let other = base.path().join("other-topic");
+        run_git_cmd(
+            base.path(),
+            &[
+                "clone",
+                remote.to_string_lossy().as_ref(),
+                other.to_string_lossy().as_ref(),
+            ],
+        );
+        run_git_cmd(&other, &["config", "user.name", "Test"]);
+        run_git_cmd(&other, &["config", "user.email", "test@test.com"]);
+        run_git_cmd(&other, &["checkout", "-b", "topic"]);
+        fs::write(other.join("topic.txt"), "topic\n").unwrap();
+        run_git_cmd(&other, &["add", "-A"]);
+        run_git_cmd(&other, &["commit", "-m", "topic"]);
+        run_git_cmd(&other, &["push", "origin", "topic"]);
+        run_git_cmd(&repo, &["fetch", "origin"]);
+
+        let list = git.list_anchor_branches().unwrap();
+        let topic = list
+            .remote
+            .iter()
+            .find(|r| r.remote == "origin" && r.name == "topic")
+            .expect("remote topic");
+        assert!(!topic.local_exists);
+    }
+
+    #[test]
+    fn test_fetch_all_prune_updates_remote_refs_only() {
+        let (_base, repo, remote, git) = repo_with_remote();
+        run_git_cmd(&repo, &["checkout", "-b", "gone"]);
+        fs::write(repo.join("gone.txt"), "gone\n").unwrap();
+        run_git_cmd(&repo, &["add", "-A"]);
+        run_git_cmd(&repo, &["commit", "-m", "gone"]);
+        run_git_cmd(&repo, &["push", "-u", "origin", "gone"]);
+        run_git_cmd(&repo, &["checkout", "main"]);
+        let main_before = run_git_cmd(&repo, &["rev-parse", "refs/heads/main"]);
+        run_git_cmd(&remote, &["branch", "-D", "gone"]);
+        git.fetch_all_prune().unwrap();
+        assert!(!run_git_cmd(&repo, &["branch", "-r"]).contains("origin/gone"));
+        assert_eq!(
+            run_git_cmd(&repo, &["rev-parse", "refs/heads/main"]),
+            main_before
+        );
+        assert_eq!(
+            run_git_cmd(&repo, &["rev-parse", "--abbrev-ref", "HEAD"]),
+            "main"
+        );
+        assert!(run_git_cmd(&repo, &["branch", "--list", "gone"]).contains("gone"));
+    }
+
+    #[test]
+    fn test_fetch_all_prune_reports_failure() {
+        let (_base, repo, _remote, git) = repo_with_remote();
+        run_git_cmd(
+            &repo,
+            &[
+                "remote",
+                "set-url",
+                "origin",
+                "file:///definitely/missing/repo.git",
+            ],
+        );
+        let err = git.fetch_all_prune().unwrap_err();
+        assert!(err.to_string().contains("fetch"), "err={err}");
+    }
+
+    #[test]
+    fn test_create_branch_from_remote_creates_tracking_branch_without_switch() {
+        let (base, repo, remote, git) = repo_with_remote();
+        let other = base.path().join("other-topic");
+        run_git_cmd(
+            base.path(),
+            &[
+                "clone",
+                remote.to_string_lossy().as_ref(),
+                other.to_string_lossy().as_ref(),
+            ],
+        );
+        run_git_cmd(&other, &["config", "user.name", "Test"]);
+        run_git_cmd(&other, &["config", "user.email", "test@test.com"]);
+        run_git_cmd(&other, &["checkout", "-b", "topic"]);
+        fs::write(other.join("topic.txt"), "topic\n").unwrap();
+        run_git_cmd(&other, &["add", "-A"]);
+        run_git_cmd(&other, &["commit", "-m", "topic"]);
+        run_git_cmd(&other, &["push", "origin", "topic"]);
+        run_git_cmd(&repo, &["fetch", "origin"]);
+
+        git.create_branch_from_remote("origin", "topic").unwrap();
+        assert_eq!(git.current_branch().unwrap().as_deref(), Some("main"));
+        assert_eq!(
+            run_git_cmd(&repo, &["rev-parse", "--abbrev-ref", "topic@{upstream}"]),
+            "origin/topic"
+        );
+        let err = git
+            .create_branch_from_remote("origin", "topic")
+            .unwrap_err();
+        assert!(err.to_string().contains("already exists"), "err={err}");
+    }
+
+    #[test]
+    fn test_fast_forward_branch_rejects_ineligible_and_updates_eligible() {
+        let (base, repo, remote, git) = repo_with_remote();
+        run_git_cmd(&repo, &["checkout", "-b", "feature"]);
+        fs::write(repo.join("feature.txt"), "one\n").unwrap();
+        run_git_cmd(&repo, &["add", "-A"]);
+        run_git_cmd(&repo, &["commit", "-m", "feature one"]);
+        run_git_cmd(&repo, &["push", "-u", "origin", "feature"]);
+        let old_feature = run_git_cmd(&repo, &["rev-parse", "refs/heads/feature"]);
+        run_git_cmd(&repo, &["branch", "busy", &old_feature]);
+        run_git_cmd(&repo, &["push", "-u", "origin", "busy"]);
+        run_git_cmd(&repo, &["checkout", "main"]);
+        push_remote_commit(base.path(), &remote, "feature", "feature.txt", "two\n");
+        push_remote_commit(base.path(), &remote, "busy", "busy.txt", "remote\n");
+        run_git_cmd(&repo, &["fetch", "origin"]);
+        let remote_feature = run_git_cmd(&repo, &["rev-parse", "refs/remotes/origin/feature"]);
+
+        let err = git.fast_forward_branch("main").unwrap_err();
+        assert!(err.to_string().contains("not behind"), "err={err}");
+
+        run_git_cmd(&repo, &["branch", "local-only"]);
+        let err = git.fast_forward_branch("local-only").unwrap_err();
+        assert!(err.to_string().contains("no upstream"), "err={err}");
+
+        let wt = base.path().join("wt-busy");
+        run_git_cmd(
+            &repo,
+            &["worktree", "add", wt.to_string_lossy().as_ref(), "busy"],
+        );
+        let err = git.fast_forward_branch("busy").unwrap_err();
+        assert!(err.to_string().contains("checked out"), "err={err}");
+
+        let new_head = git.fast_forward_branch("feature").unwrap();
+        assert_eq!(new_head, remote_feature);
+        assert_eq!(
+            run_git_cmd(&repo, &["rev-parse", "refs/heads/feature"]),
+            remote_feature
+        );
+        assert_eq!(
+            run_git_cmd(&repo, &["rev-parse", "--abbrev-ref", "HEAD"]),
+            "main"
+        );
+
+        run_git_cmd(&repo, &["checkout", "-b", "ahead"]);
+        fs::write(repo.join("ahead.txt"), "local\n").unwrap();
+        run_git_cmd(&repo, &["add", "-A"]);
+        run_git_cmd(&repo, &["commit", "-m", "local ahead"]);
+        run_git_cmd(&repo, &["push", "-u", "origin", "ahead"]);
+        fs::write(repo.join("ahead.txt"), "local more\n").unwrap();
+        run_git_cmd(&repo, &["add", "-A"]);
+        run_git_cmd(&repo, &["commit", "-m", "local ahead 2"]);
+        run_git_cmd(&repo, &["checkout", "main"]);
+        let err = git.fast_forward_branch("ahead").unwrap_err();
+        assert!(err.to_string().contains("ahead"), "err={err}");
     }
 }

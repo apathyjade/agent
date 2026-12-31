@@ -440,6 +440,7 @@ impl Engine {
             system_prompt: options.system_prompt,
             persona_id: options.persona_id,
             project_id: workspace.project_id.clone(),
+            anchor_branch: None,
         };
         let value = self
             .request_value(

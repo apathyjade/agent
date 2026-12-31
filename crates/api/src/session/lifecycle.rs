@@ -48,62 +48,15 @@ pub(crate) enum ArchiveGitStep {
     },
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn prepare_archive_git(
-    project_root: &std::path::Path,
-    worktree_path: &std::path::Path,
+fn merge_into_branch(
+    git: &GitIntegration,
     branch: &str,
-    base_branch: &str,
     base_commit: &str,
-    title: &str,
-    id: &str,
-    commit_message: Option<String>,
 ) -> Result<ArchiveGitStep> {
-    let main_git = GitIntegration::open(project_root)?;
-    let worktree_git = GitIntegration::open(worktree_path)?;
-
-    if worktree_path.is_dir() && worktree_git.is_dirty()? {
-        let message = commit_message
-            .filter(|m| !m.trim().is_empty())
-            .unwrap_or_else(|| format!("session: {title} ({id})"));
-        worktree_git.commit_all(&message)?;
-    }
-
-    let current = main_git.current_branch()?;
-    if current.as_deref() != Some(base_branch) {
-        return Err(AppError::Workspace(format!(
-            "main workspace is not on base branch '{base_branch}'; switch back before archiving"
-        )));
-    }
-    if main_git.is_dirty()? {
-        return Err(AppError::Workspace(
-            "main workspace has uncommitted changes; commit or stash them manually before archiving"
-                .to_string(),
-        ));
-    }
-
-    let worktree_head = worktree_git
-        .head()?
-        .unwrap_or_else(|| base_commit.to_string());
-    let worktree_changes = if worktree_git.is_repo() {
-        worktree_git
-            .changed_paths_between(base_commit, &worktree_head)
-            .unwrap_or_default()
-    } else {
-        Vec::new()
-    };
-    let main_head = main_git.head()?;
-    if worktree_changes.is_empty()
-        && worktree_head == base_commit
-        && main_head.as_deref() == Some(base_commit)
-    {
-        return Ok(ArchiveGitStep::NothingToMerge);
-    }
-
-    match main_git.merge_branch(branch)? {
+    match git.merge_branch(branch)? {
         MergeOutcome::Conflict { paths } => Ok(ArchiveGitStep::Conflict { paths }),
         MergeOutcome::UpToDate { head } => {
-            let changed_paths = main_git
+            let changed_paths = git
                 .changed_paths_between(base_commit, &head)
                 .unwrap_or_default();
             if changed_paths.is_empty() {
@@ -117,7 +70,7 @@ pub(crate) fn prepare_archive_git(
             }
         }
         MergeOutcome::MergeCommit { merge_commit } => {
-            let changed_paths = main_git.changed_paths_between(base_commit, &merge_commit)?;
+            let changed_paths = git.changed_paths_between(base_commit, &merge_commit)?;
             Ok(ArchiveGitStep::Merged {
                 merge_commit,
                 changed_paths,
@@ -125,12 +78,102 @@ pub(crate) fn prepare_archive_git(
             })
         }
         MergeOutcome::FastForward { merge_commit } => {
-            let changed_paths = main_git.changed_paths_between(base_commit, &merge_commit)?;
+            let changed_paths = git.changed_paths_between(base_commit, &merge_commit)?;
             Ok(ArchiveGitStep::Merged {
                 merge_commit,
                 changed_paths,
                 fast_forward: true,
             })
+        }
+    }
+}
+
+fn cleanup_temp_worktree(main_git: &GitIntegration, path: &std::path::Path) -> Result<()> {
+    let mut result = main_git.remove_worktree(path);
+    if path.exists() {
+        let _ = std::fs::remove_dir_all(path);
+        result = main_git.remove_worktree(path);
+    }
+    result
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn prepare_archive_git(
+    project_root: &std::path::Path,
+    worktree_path: &std::path::Path,
+    branch: &str,
+    base_branch: &str,
+    base_commit: &str,
+    title: &str,
+    id: &str,
+    commit_message: Option<String>,
+    temp_root: &std::path::Path,
+) -> Result<ArchiveGitStep> {
+    let main_git = GitIntegration::open(project_root)?;
+    let worktree_git = GitIntegration::open(worktree_path)?;
+
+    if worktree_path.is_dir() && worktree_git.is_dirty()? {
+        let message = commit_message
+            .filter(|m| !m.trim().is_empty())
+            .unwrap_or_else(|| format!("session: {title} ({id})"));
+        worktree_git.commit_all(&message)?;
+    }
+
+    main_git.validate_anchor_branch(base_branch)?;
+
+    let current = main_git.current_branch()?;
+    let on_current_branch = current.as_deref() == Some(base_branch);
+    if on_current_branch && main_git.is_dirty()? {
+        return Err(AppError::Workspace(
+            "main workspace has uncommitted changes; commit or stash them manually before archiving"
+                .to_string(),
+        ));
+    }
+    if !on_current_branch && main_git.is_branch_checked_out(base_branch)? {
+        return Err(AppError::Workspace(format!(
+            "anchor branch '{base_branch}' is checked out in another worktree; switch away from it or remove that worktree before archiving"
+        )));
+    }
+
+    let worktree_head = worktree_git
+        .head()?
+        .unwrap_or_else(|| base_commit.to_string());
+    let worktree_changes = if worktree_git.is_repo() {
+        worktree_git
+            .changed_paths_between(base_commit, &worktree_head)
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    if worktree_changes.is_empty() && worktree_head == base_commit {
+        return Ok(ArchiveGitStep::NothingToMerge);
+    }
+
+    if on_current_branch {
+        return merge_into_branch(&main_git, branch, base_commit);
+    }
+
+    let temp_path = temp_root.join(format!("archive-{id}"));
+    if temp_path.exists() {
+        let _ = cleanup_temp_worktree(&main_git, &temp_path);
+    }
+    if let Err(error) = main_git.attach_worktree(&temp_path, base_branch) {
+        let _ = cleanup_temp_worktree(&main_git, &temp_path);
+        return Err(error);
+    }
+    let outcome = GitIntegration::open(&temp_path)
+        .and_then(|temp_git| merge_into_branch(&temp_git, branch, base_commit));
+    let cleanup = cleanup_temp_worktree(&main_git, &temp_path);
+    match outcome {
+        Ok(step) => {
+            cleanup?;
+            Ok(step)
+        }
+        Err(error) => {
+            if let Err(cleanup_error) = cleanup {
+                log::warn!("failed to cleanup archive temp worktree: {cleanup_error}");
+            }
+            Err(error)
         }
     }
 }
@@ -269,6 +312,7 @@ pub async fn archive_session(
         let base_commit = base_commit.clone();
         let title = session.title.clone();
         let session_id = session.id.clone();
+        let temp_root = state.paths.data_dir.join("archive-worktrees");
         crate::blocking::run_blocking(move || {
             prepare_archive_git(
                 &project_root,
@@ -279,6 +323,7 @@ pub async fn archive_session(
                 &title,
                 &session_id,
                 commit_message,
+                &temp_root,
             )
         })
         .await?
@@ -287,8 +332,9 @@ pub async fn archive_session(
     match step {
         ArchiveGitStep::Conflict { paths } => Ok(ArchiveOutcome::Conflict {
             paths,
-            message: "合并冲突，已回滚主工作区；会话分支与 worktree 保留，请手动解决后重试"
-                .to_string(),
+            message: format!(
+                "合并冲突（目标分支 '{base_branch}'），已回滚该分支；会话分支与 worktree 保留，请手动解决后重试"
+            ),
         }),
         ArchiveGitStep::NothingToMerge => {
             cleanup_archive_git_blocking(

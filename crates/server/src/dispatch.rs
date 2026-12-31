@@ -295,6 +295,19 @@ impl Server {
             methods::PROJECT_GIT_PUSH => {
                 project_methods::project_git_push(&self.state, &request.params).await
             }
+            methods::PROJECT_GIT_ANCHOR_BRANCHES => {
+                project_methods::project_git_anchor_branches(&self.state, &request.params).await
+            }
+            methods::PROJECT_GIT_FETCH => {
+                project_methods::project_git_fetch(&self.state, &request.params).await
+            }
+            methods::PROJECT_GIT_BRANCH_CREATE_FROM_REMOTE => {
+                project_methods::project_git_branch_create_from_remote(&self.state, &request.params)
+                    .await
+            }
+            methods::PROJECT_GIT_BRANCH_FAST_FORWARD => {
+                project_methods::project_git_branch_fast_forward(&self.state, &request.params).await
+            }
             methods::PROJECT_ENV_SCAN => {
                 project_env_methods::scan_project(&self.state, &request.params).await
             }

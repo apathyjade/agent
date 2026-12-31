@@ -62,6 +62,7 @@ export interface SessionSlice {
     personaId?: string,
     projectId?: string,
     provider?: string,
+    anchorBranch?: string,
   ) => Promise<void>;
   selectSession: (id: string) => Promise<void>;
   deleteSession: (id: string, force?: boolean) => Promise<void>;
@@ -140,7 +141,7 @@ export const createSessionSlice: StateCreator<AppState, [], [], SessionSlice> = 
       }
     },
 
-    createSession: async (title, modelId, systemPrompt, personaId, projectId, provider) => {
+    createSession: async (title, modelId, systemPrompt, personaId, projectId, provider, anchorBranch) => {
       get().setLoading(true);
       try {
         const conv = await api.createSession(
@@ -150,6 +151,7 @@ export const createSessionSlice: StateCreator<AppState, [], [], SessionSlice> = 
           personaId,
           projectId,
           provider,
+          anchorBranch,
         );
 
         set((state) => ({

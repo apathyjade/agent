@@ -21,6 +21,7 @@ pub async fn create_session(state: &AppState, params: &Value) -> Result<Value, R
         params.system_prompt,
         params.persona_id,
         Some(params.project_id),
+        params.anchor_branch,
     )
     .await
     .map_err(internal)?;

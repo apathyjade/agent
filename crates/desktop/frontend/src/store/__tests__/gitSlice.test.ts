@@ -144,4 +144,67 @@ describe('gitSlice', () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(unlisten).toHaveBeenCalledTimes(2);
   });
+
+  it('loadAnchorBranches 读取锚点列表，失败时保留本地列表', async () => {
+    const list = {
+      local: [
+        {
+          name: 'main',
+          is_current: true,
+          upstream: 'origin/main',
+          ahead: 0,
+          behind: 0,
+          can_fast_forward: false,
+        },
+      ],
+      remote: [{ remote: 'origin', name: 'topic', local_exists: false }],
+    };
+    mockRpc({ 'project.git_anchor_branches': list });
+
+    const loaded = await useStore.getState().loadAnchorBranches('p1');
+    expect(loaded).toEqual(list);
+    expect(useStore.getState().anchorBranches).toEqual(list);
+    expect(rpcMock).toHaveBeenCalledWith('project.git_anchor_branches', { project_id: 'p1' });
+
+    rpcMock.mockRejectedValueOnce(new Error('boom'));
+    await useStore.getState().loadAnchorBranches('p1');
+    expect(useStore.getState().anchorBranches).toEqual(list);
+    expect(useStore.getState().anchorBranchesError).toContain('boom');
+  });
+
+  it('fetchAnchorBranches 先 fetch 再刷新列表', async () => {
+    mockRpc({
+      'project.git_fetch': '',
+      'project.git_anchor_branches': { local: [], remote: [] },
+    });
+
+    await useStore.getState().fetchAnchorBranches('p1');
+
+    const methods = rpcMock.mock.calls.map(([method]) => method);
+    expect(methods).toContain('project.git_fetch');
+    expect(methods).toContain('project.git_anchor_branches');
+    expect(rpcMock).toHaveBeenCalledWith('project.git_fetch', { project_id: 'p1' });
+  });
+
+  it('createAnchorBranchFromRemote 与 fastForwardAnchorBranch 透传参数并刷新', async () => {
+    mockRpc({
+      'project.git_branch_create_from_remote': null,
+      'project.git_branch_fast_forward': 'abc123',
+      'project.git_anchor_branches': { local: [], remote: [] },
+    });
+
+    await useStore.getState().createAnchorBranchFromRemote('origin', 'topic', 'p1');
+    expect(rpcMock).toHaveBeenCalledWith('project.git_branch_create_from_remote', {
+      project_id: 'p1',
+      remote: 'origin',
+      branch: 'topic',
+    });
+
+    const sha = await useStore.getState().fastForwardAnchorBranch('topic', 'p1');
+    expect(sha).toBe('abc123');
+    expect(rpcMock).toHaveBeenCalledWith('project.git_branch_fast_forward', {
+      project_id: 'p1',
+      local_branch: 'topic',
+    });
+  });
 });

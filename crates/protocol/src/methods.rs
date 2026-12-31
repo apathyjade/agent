@@ -86,6 +86,10 @@ pub const PROJECT_GIT_BRANCH_SWITCH: &str = "project.git_branch_switch";
 pub const PROJECT_GIT_BRANCH_DELETE: &str = "project.git_branch_delete";
 pub const PROJECT_GIT_PULL: &str = "project.git_pull";
 pub const PROJECT_GIT_PUSH: &str = "project.git_push";
+pub const PROJECT_GIT_ANCHOR_BRANCHES: &str = "project.git_anchor_branches";
+pub const PROJECT_GIT_FETCH: &str = "project.git_fetch";
+pub const PROJECT_GIT_BRANCH_CREATE_FROM_REMOTE: &str = "project.git_branch_create_from_remote";
+pub const PROJECT_GIT_BRANCH_FAST_FORWARD: &str = "project.git_branch_fast_forward";
 
 pub const PROJECT_ENV_SCAN: &str = "project_env.scan_project";
 pub const PROJECT_ENV_ADD: &str = "project_env.add_bound_project";

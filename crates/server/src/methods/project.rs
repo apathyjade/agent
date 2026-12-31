@@ -200,3 +200,47 @@ pub async fn project_git_push(state: &AppState, params: &Value) -> Result<Value,
         .map_err(internal)?;
     serde_json::to_value(output).map_err(|error| serialization_failure(&error))
 }
+
+pub async fn project_git_anchor_branches(
+    state: &AppState,
+    params: &Value,
+) -> Result<Value, RpcError> {
+    let project_id = required_str(params, "project_id")?;
+    let branches = agent_api::project::project_git_anchor_branches(state, &project_id)
+        .await
+        .map_err(internal)?;
+    serde_json::to_value(branches).map_err(|error| serialization_failure(&error))
+}
+
+pub async fn project_git_fetch(state: &AppState, params: &Value) -> Result<Value, RpcError> {
+    let project_id = required_str(params, "project_id")?;
+    let output = agent_api::project::project_git_fetch(state, &project_id)
+        .await
+        .map_err(internal)?;
+    serde_json::to_value(output).map_err(|error| serialization_failure(&error))
+}
+
+pub async fn project_git_branch_create_from_remote(
+    state: &AppState,
+    params: &Value,
+) -> Result<Value, RpcError> {
+    let project_id = required_str(params, "project_id")?;
+    let remote = required_str(params, "remote")?;
+    let branch = required_str(params, "branch")?;
+    agent_api::project::project_git_create_branch_from_remote(state, &project_id, remote, branch)
+        .await
+        .map_err(internal)?;
+    Ok(Value::Null)
+}
+
+pub async fn project_git_branch_fast_forward(
+    state: &AppState,
+    params: &Value,
+) -> Result<Value, RpcError> {
+    let project_id = required_str(params, "project_id")?;
+    let local_branch = required_str(params, "local_branch")?;
+    let head = agent_api::project::project_git_fast_forward(state, &project_id, local_branch)
+        .await
+        .map_err(internal)?;
+    serde_json::to_value(head).map_err(|error| serialization_failure(&error))
+}

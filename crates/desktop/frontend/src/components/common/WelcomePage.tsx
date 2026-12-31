@@ -1,10 +1,11 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Sparkles, Search, Code, PenTool, Image, Globe } from 'lucide-react';
 import { Modal, message } from 'antd';
 import { Row } from '@jelper/component';
 import { useStore } from '../../store';
 import { parseModelValue } from '../../modelOptions';
 import { ChatInput } from '../session/ChatInput';
+import type { AnchorRemoteBranch } from '../../types';
 
 function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
@@ -24,6 +25,21 @@ export function WelcomePage() {
   const setPendingTaskMode = useStore((state) => state.setPendingTaskMode);
   const activeProjectId = useStore((state) => state.activeProjectId);
   const initProjectGit = useStore((state) => state.initProjectGit);
+  const projectGitStatus = useStore((state) => state.projectGitStatus);
+  const anchorBranches = useStore((state) => state.anchorBranches);
+  const anchorBranchesLoading = useStore((state) => state.anchorBranchesLoading);
+  const anchorBranchesError = useStore((state) => state.anchorBranchesError);
+  const refreshProjectGitStatus = useStore((state) => state.refreshProjectGitStatus);
+  const loadAnchorBranches = useStore((state) => state.loadAnchorBranches);
+  const fetchAnchorBranches = useStore((state) => state.fetchAnchorBranches);
+  const createAnchorBranchFromRemote = useStore((state) => state.createAnchorBranchFromRemote);
+  const fastForwardAnchorBranch = useStore((state) => state.fastForwardAnchorBranch);
+
+  const projectId = pendingProjectId ?? activeProjectId ?? null;
+  const [selectedAnchor, setSelectedAnchor] = useState('');
+  const [syncingRemote, setSyncingRemote] = useState(false);
+  const [actionBusy, setActionBusy] = useState(false);
+  const pendingSelectRef = useRef<string | null>(null);
 
   const [gitInitPrompt, setGitInitPrompt] = useState<{
     projectId: string;
@@ -31,17 +47,57 @@ export function WelcomePage() {
     title: string;
     modelId: string;
     provider: string;
+    anchorBranch?: string;
   } | null>(null);
   const [gitInitBusy, setGitInitBusy] = useState(false);
 
+  useEffect(() => {
+    setSelectedAnchor('');
+    pendingSelectRef.current = null;
+    if (!projectId) return;
+    void refreshProjectGitStatus(projectId);
+    void loadAnchorBranches(projectId);
+  }, [projectId, refreshProjectGitStatus, loadAnchorBranches]);
+
+  useEffect(() => {
+    const names = anchorBranches.local.map((branch) => branch.name);
+    setSelectedAnchor((previous) => {
+      if (pendingSelectRef.current) {
+        if (names.includes(pendingSelectRef.current)) return pendingSelectRef.current;
+        return previous;
+      }
+      if (previous && names.includes(previous)) return previous;
+      const current = anchorBranches.local.find((branch) => branch.is_current);
+      return current ? current.name : '';
+    });
+  }, [anchorBranches]);
+
+  const gitInitialized = !!projectGitStatus && projectGitStatus.initialized && !!projectGitStatus.head;
+  const hasRemote = !!projectGitStatus?.has_remote;
+  const localBranches = anchorBranches.local;
+  const anchorCheckReady = projectGitStatus !== null && !anchorBranchesLoading;
+  const hasNoLocal = anchorCheckReady && gitInitialized && localBranches.length === 0;
+  const anchorMissing =
+    anchorCheckReady && gitInitialized && localBranches.length > 0 && !selectedAnchor;
+  const sendDisabled = hasNoLocal || anchorMissing;
+
   const createAndSend = async (
-    projectId: string,
+    targetProjectId: string,
     prompt: string,
     title: string,
     modelId: string,
     provider: string,
+    anchorBranch?: string,
   ) => {
-    await createSession(title, modelId, undefined, undefined, projectId, provider || undefined);
+    await createSession(
+      title,
+      modelId,
+      undefined,
+      undefined,
+      targetProjectId,
+      provider || undefined,
+      anchorBranch || undefined,
+    );
     setPendingProjectId(null);
     const created = useStore.getState().currentSession;
     if (created) {
@@ -62,18 +118,36 @@ export function WelcomePage() {
       message.warning('请先在设置中选择默认模型');
       return;
     }
-    const projectId = pendingProjectId ?? activeProjectId ?? undefined;
-    if (!projectId) {
+    const targetProjectId = pendingProjectId ?? activeProjectId ?? undefined;
+    if (!targetProjectId) {
       message.warning('请先在侧边栏选择或创建项目');
       return;
     }
+    if (gitInitialized && !anchorBranchesLoading) {
+      if (localBranches.length === 0) {
+        message.warning('没有可用的本地锚点分支，请先创建分支或从远程分支创建');
+        return;
+      }
+      if (!selectedAnchor) {
+        message.warning('请选择锚点分支');
+        return;
+      }
+    }
     const title = prompt.trim().slice(0, 30) || 'New Chat';
+    const anchorBranch = selectedAnchor || undefined;
     try {
-      await createAndSend(projectId, prompt, title, modelId, provider);
+      await createAndSend(targetProjectId, prompt, title, modelId, provider, anchorBranch);
     } catch (err) {
       const text = errorText(err);
       if (isGitNotInitializedText(text)) {
-        setGitInitPrompt({ projectId, prompt, title, modelId, provider });
+        setGitInitPrompt({
+          projectId: targetProjectId,
+          prompt,
+          title,
+          modelId,
+          provider,
+          anchorBranch,
+        });
         return;
       }
       message.error(`创建会话失败：${text}`);
@@ -91,12 +165,59 @@ export function WelcomePage() {
         gitInitPrompt.title,
         gitInitPrompt.modelId,
         gitInitPrompt.provider,
+        gitInitPrompt.anchorBranch,
       );
       setGitInitPrompt(null);
     } catch (retryErr) {
       message.error(`初始化 Git 或创建会话失败：${errorText(retryErr)}`);
     } finally {
       setGitInitBusy(false);
+    }
+  };
+
+  const handleFetchRemote = async () => {
+    if (!projectId || !hasRemote) return;
+    setSyncingRemote(true);
+    try {
+      await fetchAnchorBranches(projectId);
+      message.success('已同步远程分支');
+    } catch (err) {
+      message.error(`同步远程失败：${errorText(err)}`);
+    } finally {
+      setSyncingRemote(false);
+    }
+  };
+
+  const handleRemoteBranch = async (remote: string, branch: string, localExists: boolean) => {
+    if (!projectId) return;
+    if (localExists) {
+      setSelectedAnchor(branch);
+      return;
+    }
+    pendingSelectRef.current = branch;
+    setActionBusy(true);
+    try {
+      await createAnchorBranchFromRemote(remote, branch, projectId);
+      setSelectedAnchor(branch);
+    } catch (err) {
+      pendingSelectRef.current = null;
+      message.error(`创建本地跟踪分支失败：${errorText(err)}`);
+    } finally {
+      pendingSelectRef.current = null;
+      setActionBusy(false);
+    }
+  };
+
+  const handleFastForward = async (branch: string) => {
+    if (!projectId) return;
+    setActionBusy(true);
+    try {
+      const head = await fastForwardAnchorBranch(branch, projectId);
+      message.success(`已快进同步 ${branch}${head ? ` 到 ${head.slice(0, 7)}` : ''}`);
+    } catch (err) {
+      message.error(`快进同步失败：${errorText(err)}`);
+    } finally {
+      setActionBusy(false);
     }
   };
 
@@ -109,8 +230,10 @@ export function WelcomePage() {
     { icon: <Sparkles size={20} />, title: '深度思考', desc: '复杂问题推理' },
   ];
 
+  const busy = actionBusy || anchorBranchesLoading;
+
   return (
-    <div className="flex flex-col items-center justify-center p-8 bg-gradient-to-b from-purple-50/50 to-white dark:from-gray-800/50 dark:to-gray-900 h-full">
+    <div className="flex flex-col items-center justify-center p-8 bg-gradient-to-b from-purple-50/50 to-white dark:from-gray-800/50 dark:to-gray-900 h-full overflow-y-auto">
       <div className="max-w-2xl w-full text-center">
         <div className="mb-8">
           <div className="w-16 h-16 mx-auto mb-4 rounded-2xl bg-gradient-to-br from-purple-600 to-indigo-600 flex items-center justify-center shadow-lg">
@@ -120,15 +243,144 @@ export function WelcomePage() {
             你好，我是 Agent
           </h1>
           <p className="text-gray-500 dark:text-gray-400">你的 AI 智能助手，随时为你提供帮助</p>
-          {(pendingProjectId ?? activeProjectId) && (
+          {projectId && (
             <p className="text-xs text-purple-500 dark:text-purple-400 mt-2">
               会话将创建在当前项目下
             </p>
           )}
         </div>
 
+        {projectId && (
+          <div className="mb-6 text-left rounded-xl border border-gray-200 dark:border-gray-700 bg-white/80 dark:bg-gray-800/70 p-3 space-y-2">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div className="flex items-center gap-2">
+                <label
+                  htmlFor="welcome-anchor-branch"
+                  className="text-xs font-medium text-gray-700 dark:text-gray-200"
+                >
+                  锚点分支
+                </label>
+                {gitInitialized ? (
+                  <select
+                    id="welcome-anchor-branch"
+                    value={selectedAnchor}
+                    onChange={(e) => setSelectedAnchor(e.target.value)}
+                    disabled={busy || localBranches.length === 0}
+                    className="text-xs px-2 py-1 rounded-md border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 text-gray-700 dark:text-gray-100 disabled:opacity-50"
+                  >
+                    <option value="">选择分支</option>
+                    {localBranches.map((branch) => (
+                      <option key={branch.name} value={branch.name}>
+                        {branch.name}
+                        {branch.is_current ? '（当前）' : ''}
+                        {branch.behind > 0 ? ` · 落后 ${branch.behind}` : ''}
+                        {branch.ahead > 0 ? ` · 领先 ${branch.ahead}` : ''}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <span className="text-xs text-amber-600 dark:text-amber-400">
+                    项目尚未初始化 Git 或无提交
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handleFetchRemote()}
+                  disabled={!gitInitialized || !hasRemote || syncingRemote || busy}
+                  className="px-2.5 py-1 text-[11px] rounded-md border border-purple-200 dark:border-purple-800 text-purple-600 dark:text-purple-400 hover:bg-purple-50 dark:hover:bg-purple-900/30 disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  同步远程
+                </button>
+              </div>
+            </div>
+
+            {gitInitialized && hasNoLocal && (
+              <div className="text-xs text-amber-600 dark:text-amber-400">
+                没有可用的本地锚点分支（已排除 ai/*），请先创建分支或从远程分支创建
+              </div>
+            )}
+            {gitInitialized && !hasNoLocal && anchorMissing && (
+              <div className="text-xs text-amber-600 dark:text-amber-400">
+                请选择锚点分支后再创建会话
+              </div>
+            )}
+            {gitInitialized && !hasRemote && (
+              <div className="text-xs text-gray-500 dark:text-gray-400">
+                未配置 remote，无法同步远程分支
+              </div>
+            )}
+            {anchorBranchesError && (
+              <div className="text-xs text-red-500">读取锚点分支失败：{anchorBranchesError}</div>
+            )}
+
+            {gitInitialized && localBranches.length > 0 && (
+              <div className="flex flex-wrap gap-2 pt-1">
+                {localBranches
+                  .filter((branch) => branch.behind > 0)
+                  .map((branch) => (
+                    <div
+                      key={branch.name}
+                      className="flex items-center gap-1.5 text-[11px] text-gray-600 dark:text-gray-300"
+                    >
+                      <span className="font-mono">{branch.name}</span>
+                      {branch.can_fast_forward ? (
+                        <>
+                          <span className="text-amber-600 dark:text-amber-400">
+                            落后 {branch.behind}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => void handleFastForward(branch.name)}
+                            disabled={busy}
+                            className="px-2 py-0.5 rounded border border-amber-200 dark:border-amber-800 text-amber-600 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-900/30 disabled:opacity-50"
+                          >
+                            快进同步
+                          </button>
+                        </>
+                      ) : (
+                        <span className="text-gray-400 dark:text-gray-500">
+                          落后 {branch.behind}，正被 worktree 检出，无法在此处快进，请在项目拉取入口处理
+                        </span>
+                      )}
+                    </div>
+                  ))}
+              </div>
+            )}
+
+            {gitInitialized && anchorBranches.remote.length > 0 && (
+              <div className="pt-1 border-t border-gray-100 dark:border-gray-700/60">
+                <div className="text-[11px] text-gray-400 dark:text-gray-500 mb-1">
+                  远程分支
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {anchorBranches.remote.map((item: AnchorRemoteBranch) => (
+                    <button
+                      key={`${item.remote}/${item.name}`}
+                      type="button"
+                      onClick={() =>
+                        void handleRemoteBranch(item.remote, item.name, item.local_exists)
+                      }
+                      disabled={busy}
+                      className="px-2 py-0.5 text-[11px] rounded border border-gray-200 dark:border-gray-700 text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800 disabled:opacity-50"
+                    >
+                      {item.remote}/{item.name}
+                      {item.local_exists ? ' · 已有本地分支' : ' · 创建本地跟踪分支'}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
         <div className="mb-8">
-          <ChatInput onSend={handleQuickStart} placeholder="有什么可以帮你的？" />
+          <ChatInput
+            onSend={handleQuickStart}
+            disabled={sendDisabled}
+            placeholder="有什么可以帮你的？"
+          />
         </div>
 
         <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
@@ -136,7 +388,8 @@ export function WelcomePage() {
             <button
               key={feature.title}
               onClick={() => handleQuickStart(feature.desc)}
-              className="p-4 bg-white dark:bg-gray-800 border border-gray-100 dark:border-gray-700 rounded-xl hover:border-purple-200 dark:hover:border-purple-700 hover:shadow-md transition-all text-left group"
+              disabled={sendDisabled}
+              className="p-4 bg-white dark:bg-gray-800 border border-gray-100 dark:border-gray-700 rounded-xl hover:border-purple-200 dark:hover:border-purple-700 hover:shadow-md transition-all text-left group disabled:opacity-50 disabled:cursor-not-allowed"
             >
               <Row $align="center" $gap={12}>
                 <Row.Item $fixed>

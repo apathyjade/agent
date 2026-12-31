@@ -279,3 +279,116 @@ async fn project_git_rpc_roundtrip() {
         .await;
     assert_eq!(result_of(&deleted), Value::Null);
 }
+
+#[tokio::test]
+async fn project_git_anchor_branch_rpcs_roundtrip() {
+    let dir = tempfile::tempdir().unwrap();
+    let remote = dir.path().join("remote.git");
+    std::fs::create_dir_all(&remote).unwrap();
+    git(&remote, &["init", "--bare"]);
+    let repo = dir.path().join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-b", "main"]);
+    git(&repo, &["config", "user.name", "Test"]);
+    git(&repo, &["config", "user.email", "test@example.com"]);
+    std::fs::write(repo.join("note.txt"), "one\n").unwrap();
+    git(&repo, &["add", "-A"]);
+    git(&repo, &["commit", "-m", "init"]);
+    git(
+        &repo,
+        &["remote", "add", "origin", remote.to_string_lossy().as_ref()],
+    );
+    git(&repo, &["push", "-u", "origin", "main"]);
+    git(&repo, &["branch", "ai/hidden"]);
+
+    let other = dir.path().join("other");
+    git(
+        dir.path(),
+        &[
+            "clone",
+            remote.to_string_lossy().as_ref(),
+            other.to_string_lossy().as_ref(),
+        ],
+    );
+    git(&other, &["config", "user.name", "Test"]);
+    git(&other, &["config", "user.email", "test@example.com"]);
+    git(&other, &["checkout", "-b", "topic"]);
+    std::fs::write(other.join("topic.txt"), "topic\n").unwrap();
+    git(&other, &["add", "-A"]);
+    git(&other, &["commit", "-m", "topic"]);
+    git(&other, &["push", "origin", "topic"]);
+
+    let server = test_server(dir.path());
+    let created = server
+        .handle(request(
+            "project.create_project",
+            json!({ "name": "demo", "path": repo.to_string_lossy() }),
+        ))
+        .await;
+    let project_id = result_of(&created)["id"].as_str().unwrap().to_string();
+
+    let fetched = server
+        .handle(request(
+            "project.git_fetch",
+            json!({ "project_id": project_id }),
+        ))
+        .await;
+    assert!(result_of(&fetched).is_string());
+
+    let listed = server
+        .handle(request(
+            "project.git_anchor_branches",
+            json!({ "project_id": project_id }),
+        ))
+        .await;
+    let anchor = result_of(&listed);
+    let local = anchor["local"].as_array().unwrap();
+    assert!(local.iter().any(|item| item["name"] == "main"
+        && item["is_current"] == true
+        && item["upstream"] == "origin/main"));
+    assert!(!local
+        .iter()
+        .any(|item| item["name"].as_str().unwrap_or_default().starts_with("ai/")));
+    let remote_items = anchor["remote"].as_array().unwrap();
+    let topic = remote_items
+        .iter()
+        .find(|item| item["remote"] == "origin" && item["name"] == "topic")
+        .expect("remote topic");
+    assert_eq!(topic["local_exists"], false);
+
+    let created_branch = server
+        .handle(request(
+            "project.git_branch_create_from_remote",
+            json!({ "project_id": project_id, "remote": "origin", "branch": "topic" }),
+        ))
+        .await;
+    assert_eq!(result_of(&created_branch), Value::Null);
+    assert_eq!(git(&repo, &["rev-parse", "--abbrev-ref", "HEAD"]), "main");
+    assert_eq!(
+        git(&repo, &["rev-parse", "--abbrev-ref", "topic@{upstream}"]),
+        "origin/topic"
+    );
+
+    let listed_again = server
+        .handle(request(
+            "project.git_anchor_branches",
+            json!({ "project_id": project_id }),
+        ))
+        .await;
+    let anchor = result_of(&listed_again);
+    let topic_local = anchor["local"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["name"] == "topic")
+        .expect("local topic");
+    assert_eq!(topic_local["upstream"], "origin/topic");
+
+    let rejected = server
+        .handle(request(
+            "project.git_branch_fast_forward",
+            json!({ "project_id": project_id, "local_branch": "main" }),
+        ))
+        .await;
+    assert_eq!(error_code(&rejected), 1004);
+}

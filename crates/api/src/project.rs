@@ -6,7 +6,7 @@ use uuid::Uuid;
 use agent_core::db::models::{Project, Session as DbSession};
 use agent_core::error::{AppError, Result};
 use agent_features::workspace::git::{
-    BranchInfo, CommitInfo, GitFileChange, GitIntegration, GitStatusInfo,
+    AnchorBranchList, BranchInfo, CommitInfo, GitFileChange, GitIntegration, GitStatusInfo,
 };
 use agent_features::workspace::tree::{
     self, ProjectFileContent, ProjectFileMatch, ProjectFilePair, ProjectTreeNode,
@@ -281,6 +281,38 @@ pub async fn project_git_pull(state: &AppState, project_id: &str) -> Result<Stri
 pub async fn project_git_push(state: &AppState, project_id: &str) -> Result<String> {
     let git = open_project_git(state, project_id).await?;
     git.push()
+}
+
+pub async fn project_git_anchor_branches(
+    state: &AppState,
+    project_id: &str,
+) -> Result<AnchorBranchList> {
+    let git = open_project_git(state, project_id).await?;
+    git.list_anchor_branches()
+}
+
+pub async fn project_git_fetch(state: &AppState, project_id: &str) -> Result<String> {
+    let git = open_project_git(state, project_id).await?;
+    git.fetch_all_prune()
+}
+
+pub async fn project_git_create_branch_from_remote(
+    state: &AppState,
+    project_id: &str,
+    remote: String,
+    branch: String,
+) -> Result<()> {
+    let git = open_project_git(state, project_id).await?;
+    git.create_branch_from_remote(&remote, &branch)
+}
+
+pub async fn project_git_fast_forward(
+    state: &AppState,
+    project_id: &str,
+    local_branch: String,
+) -> Result<String> {
+    let git = open_project_git(state, project_id).await?;
+    git.fast_forward_branch(&local_branch)
 }
 
 fn count_unmerged_commits(worktree: &Path, base_commit: &str) -> usize {
