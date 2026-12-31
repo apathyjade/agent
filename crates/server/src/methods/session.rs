@@ -89,6 +89,20 @@ pub async fn archive_session(state: &AppState, params: &Value) -> Result<Value, 
     serde_json::to_value(outcome).map_err(|error| serialization_failure(&error))
 }
 
+pub async fn unarchive_session(state: &AppState, params: &Value) -> Result<Value, RpcError> {
+    agent_api::session::unarchive_session(state, required_str(params, "id")?)
+        .await
+        .map_err(internal)?;
+    Ok(Value::Null)
+}
+
+pub async fn list_archived_sessions(state: &AppState, _params: &Value) -> Result<Value, RpcError> {
+    let sessions = agent_api::session::list_archived_sessions(state)
+        .await
+        .map_err(internal)?;
+    serde_json::to_value(sessions).map_err(|error| serialization_failure(&error))
+}
+
 pub async fn session_git_status(state: &AppState, params: &Value) -> Result<Value, RpcError> {
     let session_id = required_str(params, "session_id")?;
     let status = agent_api::project::session_git_status(state, &session_id)

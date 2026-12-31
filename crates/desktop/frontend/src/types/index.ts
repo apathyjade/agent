@@ -900,7 +900,7 @@ export interface SessionSummary {
   message_start_id: string;
   message_end_id: string;
   summary: string;
-  key_points: string[] | null;
+  key_points: string | null;
   original_token_count: number;
   summary_token_count: number;
   model_used: string | null;

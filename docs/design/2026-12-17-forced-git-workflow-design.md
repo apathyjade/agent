@@ -51,7 +51,7 @@
 - **删除会话**：检查是否已提交 / 有无未提交改动；有未提交改动则强确认“将丢失”，用户确认后才删除。
 - 未初始化 Git 时：项目页提示 + 会话入口拦截，用户确认后才 `git init`。
 - 远端操作（拉取 / 推送）仅用户手动点击触发。
-- **归档即终态**：归档并合并后会话只读，项目会话不再支持 unarchive 还原；继续工作必须新建会话从当前基线拉新分支。
+- **归档即终态**：归档并合并后会话只读，项目会话不再支持 unarchive 还原；继续工作必须新建会话从当前基线拉新分支。（2026-12-31 策略变更：已提供 `session.unarchive_session` 与前端恢复入口，恢复仅解除只读，不重建 worktree / branch，详见 `docs/design/2026-12-31-session-lifecycle-completion-decisions.md`。）
 - **所有会话必须绑定项目**（`project_id` 非空；当前存在不绑项目的会话视为 bug，需修复）；Git 门禁与 worktree 对（绑定项目的）会话生效。
 - **子代理会话**共享父会话的 worktree，不单独建分支 / worktree。
 - **旧会话**（功能上线前创建、无 worktree / branch）：保持原行为、不追溯迁移。
@@ -94,7 +94,7 @@
 5. 成功：发出 `branch_merged { target_branch, base_commit, merge_commit, changed_paths }` 事件，
    项目概况据此把基线分支快照标 stale（或按指纹提升会话快照）。
 6. 清理：移除 worktree、删除已合并分支；会话标记已归档。无任何改动的会话：跳过提交，直接归档关闭。
-7. **归档即终态**：归档后的会话只读、不能继续对话；项目会话禁用 / 移除 unarchive 还原；
+7. **归档即终态**：归档后的会话只读、不能继续对话；项目会话禁用 / 移除 unarchive 还原；（2026-12-31 策略变更：归档会话可经 `session.unarchive_session` 恢复为可写，恢复不重建 worktree / branch，详见 `docs/design/2026-12-31-session-lifecycle-completion-decisions.md`。）
    继续工作需新建会话，从当前基线拉新分支。
 
 ### 5.4 删除 / 放弃会话

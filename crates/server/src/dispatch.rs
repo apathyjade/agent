@@ -81,6 +81,12 @@ impl Server {
             methods::SESSION_ARCHIVE => {
                 session_methods::archive_session(&self.state, &request.params).await
             }
+            methods::SESSION_UNARCHIVE => {
+                session_methods::unarchive_session(&self.state, &request.params).await
+            }
+            methods::SESSION_LIST_ARCHIVED => {
+                session_methods::list_archived_sessions(&self.state, &request.params).await
+            }
             methods::SESSION_GIT_STATUS => {
                 session_methods::session_git_status(&self.state, &request.params).await
             }

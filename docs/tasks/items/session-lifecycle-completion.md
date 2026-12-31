@@ -1,6 +1,6 @@
 ---
 type: task
-status: 待办
+status: 进行中
 req: "[[prd/session-lifecycle-completion]]"
 id: session-lifecycle-completion#1
 change: session-lifecycle-completion

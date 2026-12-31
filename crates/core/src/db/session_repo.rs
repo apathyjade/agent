@@ -380,6 +380,15 @@ impl Database {
         Ok(())
     }
 
+    #[cfg(any(test, feature = "test-util"))]
+    pub fn set_session_updated_at_for_test(&self, id: &str, updated_at: &str) -> Result<()> {
+        self.conn.execute(
+            "UPDATE sessions SET updated_at = ?1 WHERE id = ?2",
+            params![updated_at, id],
+        )?;
+        Ok(())
+    }
+
     pub fn update_session_title_with_source(
         &self,
         id: &str,

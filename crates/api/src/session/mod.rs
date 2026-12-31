@@ -34,7 +34,7 @@ pub(crate) use prompt::*;
 
 pub use lifecycle::{
     archive_session, delete_session, get_session, list_archived_sessions, session_delete_risk,
-    ArchiveOutcome, SessionDeleteRisk,
+    unarchive_session, ArchiveOutcome, SessionDeleteRisk,
 };
 pub use turn::{cancel_session, send_message, send_message_stream};
 
@@ -47,11 +47,11 @@ fn parse_tool_calls(raw: Option<&str>) -> Vec<rig::message::ToolCall> {
     serde_json::from_str::<Vec<rig::message::ToolCall>>(raw).unwrap_or_default()
 }
 
-fn history_messages(messages: &[DbMessage]) -> Vec<Message> {
+fn history_messages_with_ids(messages: &[DbMessage]) -> Vec<(Option<String>, Message)> {
     use rig::message::{AssistantContent, AssistantMessage, CallId, ToolName};
     use std::collections::HashSet;
 
-    let mut out: Vec<Message> = Vec::new();
+    let mut out: Vec<(Option<String>, Message)> = Vec::new();
     let mut pending_calls: HashSet<String> = HashSet::new();
 
     for message in messages {
@@ -66,7 +66,10 @@ fn history_messages(messages: &[DbMessage]) -> Vec<Message> {
                     content.push(AssistantContent::ToolCall(call));
                 }
                 if !content.is_empty() {
-                    out.push(Message::Assistant(AssistantMessage::new(content)));
+                    out.push((
+                        Some(message.id.clone()),
+                        Message::Assistant(AssistantMessage::new(content)),
+                    ));
                 }
             }
             "tool" => {
@@ -81,19 +84,36 @@ fn history_messages(messages: &[DbMessage]) -> Vec<Message> {
                     .clone()
                     .unwrap_or_else(|| "tool".to_string());
                 if let Ok(name) = ToolName::new(name) {
-                    out.push(Message::tool_result(
-                        CallId::from_wire(call_id),
-                        name,
-                        message.content.clone(),
+                    out.push((
+                        Some(message.id.clone()),
+                        Message::tool_result(
+                            CallId::from_wire(call_id),
+                            name,
+                            message.content.clone(),
+                        ),
                     ));
                 }
             }
-            "system" => out.push(Message::system(message.content.clone())),
-            _ => out.push(Message::user(message.content.clone())),
+            "system" => out.push((
+                Some(message.id.clone()),
+                Message::system(message.content.clone()),
+            )),
+            _ => out.push((
+                Some(message.id.clone()),
+                Message::user(message.content.clone()),
+            )),
         }
     }
 
     out
+}
+
+#[cfg(test)]
+fn history_messages(messages: &[DbMessage]) -> Vec<Message> {
+    history_messages_with_ids(messages)
+        .into_iter()
+        .map(|(_, message)| message)
+        .collect()
 }
 
 #[allow(dead_code)]
@@ -486,11 +506,23 @@ fn spawn_lifecycle_hooks(state: &AppState, session_id: &str, model_id: &str) {
     let lifecycle2 = state.lifecycle.clone();
     let sid2 = session_id.to_string();
     let mid2 = model_id.to_string();
+    let state_config = state.config.clone();
     tokio::spawn(async move {
+        let context_window = {
+            let config = state_config.lock().await;
+            config
+                .providers
+                .iter()
+                .flat_map(|provider| provider.models.iter())
+                .find(|model| model.id == mid2)
+                .and_then(|model| model.context_window)
+                .map(|value| value as usize)
+        };
         let _ = agent_features::session::lifecycle::summarizer::maybe_generate_summary(
             &lifecycle2,
             &sid2,
             &mid2,
+            context_window,
         )
         .await;
     });

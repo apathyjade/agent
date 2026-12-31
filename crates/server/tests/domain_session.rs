@@ -296,3 +296,113 @@ async fn list_children_returns_only_this_parents_children() {
         .await;
     assert_eq!(error_code(&missing), -32602);
 }
+
+#[tokio::test]
+async fn session_unarchive_and_list_archived_roundtrip() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = test_server(dir.path());
+    let project_id = project_with_repo(&server, dir.path(), "proj").await;
+
+    let created = server
+        .handle(request(
+            "session.create_session",
+            json!({ "title": "T", "model_id": "m1", "project_id": project_id }),
+        ))
+        .await;
+    let id = result_of(&created)["id"]
+        .as_str()
+        .expect("session id")
+        .to_string();
+
+    let archived = server
+        .handle(request("session.archive_session", json!({ "id": id })))
+        .await;
+    assert_eq!(result_of(&archived)["status"], "nothing_to_merge");
+
+    let listed = server
+        .handle(request("session.list_archived_sessions", json!({})))
+        .await;
+    let listed = result_of(&listed);
+    assert!(listed
+        .as_array()
+        .expect("archived sessions")
+        .iter()
+        .any(|s| s["id"] == id));
+
+    let restored = server
+        .handle(request("session.unarchive_session", json!({ "id": id })))
+        .await;
+    assert_eq!(result_of(&restored), Value::Null);
+
+    let listed = server
+        .handle(request("session.list_archived_sessions", json!({})))
+        .await;
+    let listed = result_of(&listed);
+    assert!(listed
+        .as_array()
+        .expect("archived sessions")
+        .iter()
+        .all(|s| s["id"] != id));
+
+    let fetched = server
+        .handle(request("session.get_session", json!({ "id": id })))
+        .await;
+    assert_eq!(result_of(&fetched)["archived"], false);
+
+    let again = server
+        .handle(request("session.unarchive_session", json!({ "id": id })))
+        .await;
+    assert_eq!(error_code(&again), -32602);
+
+    let missing_param = server
+        .handle(request("session.unarchive_session", json!({})))
+        .await;
+    assert_eq!(error_code(&missing_param), -32602);
+
+    let unknown = server
+        .handle(request(
+            "session.unarchive_session",
+            json!({ "id": "no-such-session" }),
+        ))
+        .await;
+    assert_eq!(error_code(&unknown), 1003);
+}
+
+#[tokio::test]
+async fn lifecycle_force_generate_summary_validates_session() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = test_server(dir.path());
+    let project_id = project_with_repo(&server, dir.path(), "proj").await;
+
+    let missing = server
+        .handle(request("lifecycle.force_generate_summary", json!({})))
+        .await;
+    assert_eq!(error_code(&missing), -32602);
+
+    let unknown = server
+        .handle(request(
+            "lifecycle.force_generate_summary",
+            json!({ "session_id": "no-such-session" }),
+        ))
+        .await;
+    assert_eq!(error_code(&unknown), 1003);
+
+    let created = server
+        .handle(request(
+            "session.create_session",
+            json!({ "title": "T", "model_id": "m1", "project_id": project_id }),
+        ))
+        .await;
+    let id = result_of(&created)["id"]
+        .as_str()
+        .expect("session id")
+        .to_string();
+
+    let empty = server
+        .handle(request(
+            "lifecycle.force_generate_summary",
+            json!({ "session_id": id }),
+        ))
+        .await;
+    assert_eq!(error_code(&empty), -32602);
+}

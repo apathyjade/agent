@@ -94,6 +94,7 @@ async fn run_stdio(paths: Paths, bootstrap: bool) -> Result<ExitCode, Box<dyn st
     state.spawn_agents_watcher();
     state.spawn_prompts_watcher();
     state.spawn_workflow_scheduler();
+    state.spawn_lifecycle_scheduler();
     spawn_bootstrap(&state, bootstrap);
     let background = state.background.clone();
     let shell_processes = state.shell_processes.clone();
@@ -132,6 +133,7 @@ async fn run_pipe(
     state.spawn_agents_watcher();
     state.spawn_prompts_watcher();
     state.spawn_workflow_scheduler();
+    state.spawn_lifecycle_scheduler();
     spawn_bootstrap(&state, bootstrap);
     let background = state.background.clone();
     let shell_processes = state.shell_processes.clone();

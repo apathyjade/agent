@@ -359,6 +359,23 @@ pub async fn list_archived_sessions(state: &AppState) -> Result<Vec<DbSession>> 
         .collect())
 }
 
+pub async fn unarchive_session(state: &AppState, id: String) -> Result<()> {
+    let session = crate::blocking::run_db(&state.db, {
+        let lookup_id = id.clone();
+        move |db| {
+            db.get_session(&lookup_id)?
+                .ok_or_else(|| AppError::NotFound(format!("Session not found: {lookup_id}")))
+        }
+    })
+    .await?;
+    if !session.archived {
+        return Err(AppError::InvalidInput(
+            "session is not archived".to_string(),
+        ));
+    }
+    crate::blocking::run_db(&state.db, move |db| db.set_session_archived(&id, false)).await
+}
+
 pub async fn get_session(state: &AppState, id: String) -> Result<Option<DbSession>> {
     let db = state.db.lock().await;
     db.get_session(&id)

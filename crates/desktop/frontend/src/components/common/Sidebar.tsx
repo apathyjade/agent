@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
-import { Plus, Trash2, MessageSquare, Kanban, X } from 'lucide-react';
+import { Plus, Trash2, MessageSquare, Kanban, X, RotateCcw } from 'lucide-react';
 import { Popconfirm, Dropdown } from 'antd';
 import { Col } from '@jelper/component';
 import { useStore } from '../../store';
@@ -14,6 +14,7 @@ export function Sidebar() {
   const deleteSession = useStore((s) => s.deleteSession);
   const updateSessionTitle = useStore((s) => s.updateSessionTitle);
   const archiveSession = useStore((s) => s.archiveSession);
+  const unarchiveSession = useStore((s) => s.unarchiveSession);
   const activeProjectId = useStore((s) => s.activeProjectId);
   const setActiveProjectId = useStore((s) => s.setActiveProjectId);
   const projects = useStore((s) => s.projects);
@@ -199,48 +200,54 @@ export function Sidebar() {
       )}
       <div className="actions" onClick={(e) => e.stopPropagation()}>
         {showArchived ? (
-          <Popconfirm
-            open={deleteOpen && deleteTargetId === sess.id}
-            onOpenChange={(open) => {
-              if (!open) {
-                setDeleteOpen(false);
-                setDeleteTargetId(null);
-                setDeleteRisk(null);
-              }
-            }}
-            title="确认删除此会话？"
-            description={
-              deleteRisk &&
-              (deleteRisk.dirty_files.length > 0 || deleteRisk.unmerged_commits > 0) ? (
-                <div className="space-y-1 text-xs">
-                  {deleteRisk.dirty_files.length > 0 && (
-                    <ul className="max-h-24 overflow-y-auto list-disc pl-4">
-                      {deleteRisk.dirty_files.map((file) => (
-                        <li key={file}>{file}</li>
-                      ))}
-                    </ul>
-                  )}
-                  {deleteRisk.unmerged_commits > 0 && (
-                    <div>将丢失 {deleteRisk.unmerged_commits} 个未合并提交。</div>
-                  )}
-                </div>
-              ) : undefined
-            }
-            onConfirm={() => handleConfirmDelete(sess.id)}
-            okText={
-              deleteRisk && (deleteRisk.dirty_files.length > 0 || deleteRisk.unmerged_commits > 0)
-                ? '仍要放弃'
-                : '确认删除'
-            }
-            cancelText="取消"
-            placement="right"
-            okButtonProps={{ danger: true, size: 'small' }}
-            cancelButtonProps={{ size: 'small' }}
-          >
-            <button title="删除" onClick={() => void handleOpenDelete(sess.id)}>
-              <X size={14} />
+          <>
+            <button title="恢复" onClick={() => void unarchiveSession(sess.id)}>
+              <RotateCcw size={14} />
             </button>
-          </Popconfirm>
+            <Popconfirm
+              open={deleteOpen && deleteTargetId === sess.id}
+              onOpenChange={(open) => {
+                if (!open) {
+                  setDeleteOpen(false);
+                  setDeleteTargetId(null);
+                  setDeleteRisk(null);
+                }
+              }}
+              title="确认删除此会话？"
+              description={
+                deleteRisk &&
+                (deleteRisk.dirty_files.length > 0 || deleteRisk.unmerged_commits > 0) ? (
+                  <div className="space-y-1 text-xs">
+                    {deleteRisk.dirty_files.length > 0 && (
+                      <ul className="max-h-24 overflow-y-auto list-disc pl-4">
+                        {deleteRisk.dirty_files.map((file) => (
+                          <li key={file}>{file}</li>
+                        ))}
+                      </ul>
+                    )}
+                    {deleteRisk.unmerged_commits > 0 && (
+                      <div>将丢失 {deleteRisk.unmerged_commits} 个未合并提交。</div>
+                    )}
+                  </div>
+                ) : undefined
+              }
+              onConfirm={() => handleConfirmDelete(sess.id)}
+              okText={
+                deleteRisk &&
+                (deleteRisk.dirty_files.length > 0 || deleteRisk.unmerged_commits > 0)
+                  ? '仍要放弃'
+                  : '确认删除'
+              }
+              cancelText="取消"
+              placement="right"
+              okButtonProps={{ danger: true, size: 'small' }}
+              cancelButtonProps={{ size: 'small' }}
+            >
+              <button title="删除" onClick={() => void handleOpenDelete(sess.id)}>
+                <X size={14} />
+              </button>
+            </Popconfirm>
+          </>
         ) : (
           <Popconfirm
             title="归档并合并此会话？"

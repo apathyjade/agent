@@ -52,10 +52,4 @@ pub async fn run(state: &AppState) {
     state.mcp.connect_all(&trusted_configs).await;
 
     state.lifecycle.load_config().await;
-
-    if let Err(e) =
-        agent_features::session::lifecycle::archiver::run_archive_check(&state.lifecycle).await
-    {
-        log::error!("Failed to run archive check: {}", e);
-    }
 }

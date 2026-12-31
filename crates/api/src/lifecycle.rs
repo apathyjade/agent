@@ -13,14 +13,17 @@ pub async fn get_session_summaries(
     db.get_session_summaries(&session_id)
 }
 
-pub async fn force_generate_summary(state: &AppState, session_id: String) -> Result<()> {
+pub async fn force_generate_summary(
+    state: &AppState,
+    session_id: String,
+) -> Result<SessionSummary> {
     let db = state.db.lock().await;
     let session = db
         .get_session(&session_id)?
         .ok_or_else(|| AppError::NotFound("Session not found".to_string()))?;
     drop(db);
 
-    agent_features::session::lifecycle::summarizer::maybe_generate_summary(
+    agent_features::session::lifecycle::summarizer::force_generate_summary(
         &state.lifecycle,
         &session_id,
         &session.model_id,

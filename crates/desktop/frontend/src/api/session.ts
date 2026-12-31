@@ -133,12 +133,20 @@ export async function getSessionSummaries(sessionId: string): Promise<SessionSum
   return rpc('lifecycle.get_session_summaries', { session_id: sessionId });
 }
 
-export async function forceGenerateSummary(sessionId: string): Promise<void> {
+export async function forceGenerateSummary(sessionId: string): Promise<SessionSummary> {
   return rpc('lifecycle.force_generate_summary', { session_id: sessionId });
 }
 
 export async function archiveSession(id: string, commitMessage?: string): Promise<ArchiveOutcome> {
   return rpc('session.archive_session', { id, commit_message: commitMessage });
+}
+
+export async function unarchiveSession(id: string): Promise<void> {
+  return rpc('session.unarchive_session', { id });
+}
+
+export async function listArchivedSessions(): Promise<Session[]> {
+  return rpc('session.list_archived_sessions', {});
 }
 
 export async function getSessionGitStatus(sessionId: string): Promise<SessionGitStatus> {

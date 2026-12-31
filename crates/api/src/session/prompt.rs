@@ -181,7 +181,7 @@ pub(crate) async fn prepare_turn_with_inputs(
         .then(|| crate::task_protocol::task_protocol_text(&prompt_catalog, task_mode));
     let memory_prompt = load_memory_prompt(state, content, workspace.as_deref()).await;
     let scaffold = fast_reasoning_scaffold(&prompt_catalog, content);
-    let fast_messages = assemble_fast_messages(
+    let fast_messages = assemble_fast_messages_with_ids(
         &session_system_prompt,
         persona_block.as_deref(),
         task_protocol.as_deref(),
@@ -623,39 +623,8 @@ pub(crate) fn fast_reasoning_scaffold(
     )
 }
 
-pub(crate) fn assemble_fast_messages(
-    system_prompt: &str,
-    persona: Option<&str>,
-    task_protocol: Option<&str>,
-    scaffold: Option<&str>,
-    memory: Option<&str>,
-    messages: &[DbMessage],
-) -> Vec<Message> {
-    let mut fast_messages: Vec<Message> = Vec::new();
-    fast_messages.push(Message::system(system_prompt.to_string()));
-    if let Some(persona) = persona {
-        fast_messages.push(Message::system(persona.to_string()));
-    }
-    if let Some(protocol) = task_protocol {
-        fast_messages.push(Message::system(protocol.to_string()));
-    }
-    if let Some(scaffold) = scaffold {
-        fast_messages.push(Message::system(scaffold.to_string()));
-    }
-    if let Some(memory) = memory {
-        fast_messages.push(Message::system(memory.to_string()));
-    }
-    fast_messages.extend(history_messages(messages));
-    fast_messages
-}
-
-pub(crate) async fn compress_context_if_needed(
-    state: &AppState,
-    session_id: &str,
-    model_id: &str,
-    fast_messages: Vec<Message>,
-) -> Result<Vec<Message>> {
-    let context_window = state
+pub(crate) async fn context_window_for_model(state: &AppState, model_id: &str) -> Option<usize> {
+    state
         .config
         .lock()
         .await
@@ -664,18 +633,79 @@ pub(crate) async fn compress_context_if_needed(
         .flat_map(|provider| provider.models.iter())
         .find(|model| model.id == model_id)
         .and_then(|model| model.context_window)
-        .map(|value| value as usize);
+        .map(|value| value as usize)
+}
+
+pub(crate) fn assemble_fast_messages_with_ids(
+    system_prompt: &str,
+    persona: Option<&str>,
+    task_protocol: Option<&str>,
+    scaffold: Option<&str>,
+    memory: Option<&str>,
+    messages: &[DbMessage],
+) -> Vec<(Option<String>, Message)> {
+    let mut fast_messages: Vec<(Option<String>, Message)> = Vec::new();
+    fast_messages.push((None, Message::system(system_prompt.to_string())));
+    if let Some(persona) = persona {
+        fast_messages.push((None, Message::system(persona.to_string())));
+    }
+    if let Some(protocol) = task_protocol {
+        fast_messages.push((None, Message::system(protocol.to_string())));
+    }
+    if let Some(scaffold) = scaffold {
+        fast_messages.push((None, Message::system(scaffold.to_string())));
+    }
+    if let Some(memory) = memory {
+        fast_messages.push((None, Message::system(memory.to_string())));
+    }
+    fast_messages.extend(history_messages_with_ids(messages));
+    fast_messages
+}
+
+#[cfg(test)]
+pub(crate) fn assemble_fast_messages(
+    system_prompt: &str,
+    persona: Option<&str>,
+    task_protocol: Option<&str>,
+    scaffold: Option<&str>,
+    memory: Option<&str>,
+    messages: &[DbMessage],
+) -> Vec<Message> {
+    assemble_fast_messages_with_ids(
+        system_prompt,
+        persona,
+        task_protocol,
+        scaffold,
+        memory,
+        messages,
+    )
+    .into_iter()
+    .map(|(_, message)| message)
+    .collect()
+}
+
+pub(crate) async fn compress_context_if_needed(
+    state: &AppState,
+    session_id: &str,
+    model_id: &str,
+    fast_messages: Vec<(Option<String>, Message)>,
+) -> Result<Vec<Message>> {
+    let context_window = context_window_for_model(state, model_id).await;
 
     let Some(ctx) = context_window else {
-        return Ok(fast_messages);
+        return Ok(fast_messages
+            .into_iter()
+            .map(|(_, message)| message)
+            .collect());
     };
 
+    let budget = agent_features::session::lifecycle::compactor::token_budget(ctx);
     let db = state.db.lock().await;
     agent_features::session::lifecycle::compactor::compress_context(
         &db,
         session_id,
         fast_messages,
-        ctx,
+        budget,
     )
 }
 

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Profiler } from 'react';
-import { act, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 
 vi.mock('../../../api/management', () => ({
   listProjects: vi.fn().mockResolvedValue([]),
@@ -62,5 +62,32 @@ describe('Sidebar', () => {
     });
 
     expect(onRender).not.toHaveBeenCalled();
+  });
+
+  it('已归档会话提供恢复入口并调用 unarchiveSession', async () => {
+    const unarchiveSession = vi.fn().mockResolvedValue(undefined);
+    useStore.setState({
+      sessions: [
+        {
+          id: 'z1',
+          title: '归档会话',
+          model_id: 'm',
+          created_at: '2026-01-01T00:00:00Z',
+          updated_at: '2026-01-01T00:00:00Z',
+          kind: 'primary',
+          archived: true,
+        },
+      ],
+      unarchiveSession,
+      activeProjectId: null,
+    });
+
+    render(<Sidebar />);
+    fireEvent.click(screen.getByText('已归档'));
+
+    const restore = screen.getByTitle('恢复');
+    fireEvent.click(restore);
+
+    expect(unarchiveSession).toHaveBeenCalledWith('z1');
   });
 });

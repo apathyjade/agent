@@ -22,10 +22,11 @@ pub async fn get_session_summaries(state: &AppState, params: &Value) -> Result<V
 }
 
 pub async fn force_generate_summary(state: &AppState, params: &Value) -> Result<Value, RpcError> {
-    agent_api::lifecycle::force_generate_summary(state, required_str(params, "session_id")?)
-        .await
-        .map_err(internal)?;
-    Ok(Value::Null)
+    let summary =
+        agent_api::lifecycle::force_generate_summary(state, required_str(params, "session_id")?)
+            .await
+            .map_err(internal)?;
+    serde_json::to_value(summary).map_err(|error| serialization_failure(&error))
 }
 
 pub async fn get_lifecycle_config(state: &AppState, _params: &Value) -> Result<Value, RpcError> {

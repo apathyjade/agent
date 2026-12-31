@@ -50,6 +50,7 @@ pub struct AppState {
     pub overview: Arc<crate::overview::OverviewService>,
     pub workflow_scheduler: Arc<crate::workflow_scheduler::WorkflowScheduler>,
     workflow_task: StdMutex<Option<tokio::task::JoinHandle<()>>>,
+    lifecycle_task: StdMutex<Option<tokio::task::JoinHandle<()>>>,
     watchers: StdMutex<Vec<agent_features::file_watch::WatcherHandle>>,
 }
 
@@ -201,6 +202,7 @@ impl AppState {
                 crate::workflow_scheduler::WorkflowScheduler::with_paused(paused_workflows),
             ),
             workflow_task: StdMutex::new(None),
+            lifecycle_task: StdMutex::new(None),
             watchers: StdMutex::new(Vec::new()),
         })
     }
@@ -358,6 +360,65 @@ impl AppState {
         self.workflow_scheduler.stop_file_watchers();
     }
 
+    pub fn spawn_lifecycle_scheduler(self: &Arc<Self>) {
+        let mut slot = match self.lifecycle_task.lock() {
+            Ok(guard) => guard,
+            Err(_) => {
+                log::warn!("lifecycle scheduler task lock is poisoned");
+                return;
+            }
+        };
+        if slot.is_some() {
+            return;
+        }
+        let weak = Arc::downgrade(self);
+        let handle = tokio::spawn(async move {
+            let Some(state) = weak.upgrade() else {
+                return;
+            };
+            state.lifecycle.load_config().await;
+            if let Err(error) =
+                agent_features::session::lifecycle::archiver::run_archive_check(&state.lifecycle)
+                    .await
+            {
+                log::error!("Failed to run archive check: {}", error);
+            }
+            drop(state);
+            let mut interval = tokio::time::interval(std::time::Duration::from_secs(3600));
+            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            interval.tick().await;
+            loop {
+                interval.tick().await;
+                let Some(state) = weak.upgrade() else {
+                    break;
+                };
+                if let Err(error) = agent_features::session::lifecycle::archiver::run_archive_check(
+                    &state.lifecycle,
+                )
+                .await
+                {
+                    log::error!("Failed to run archive check: {}", error);
+                }
+            }
+        });
+        *slot = Some(handle);
+    }
+
+    pub fn shutdown_lifecycle_scheduler(&self) {
+        match self.lifecycle_task.lock() {
+            Ok(mut slot) => {
+                if let Some(handle) = slot.take() {
+                    handle.abort();
+                }
+            }
+            Err(poisoned) => {
+                if let Some(handle) = poisoned.into_inner().take() {
+                    handle.abort();
+                }
+            }
+        }
+    }
+
     pub fn shutdown_watchers(&self) {
         let handles = match self.watchers.lock() {
             Ok(mut guard) => std::mem::take(&mut *guard),
@@ -367,6 +428,7 @@ impl AppState {
             handle.stop();
         }
         self.shutdown_workflow_scheduler();
+        self.shutdown_lifecycle_scheduler();
     }
 }
 
