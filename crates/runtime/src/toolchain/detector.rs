@@ -122,13 +122,7 @@ impl RuntimeDetector {
         if all_exes.is_empty() {
             return vec![];
         }
-        all_exes[0].is_active = true;
-        let conflict = all_exes.len() > 1;
-        vec![PathConflict {
-            runtime_type: rt.clone(),
-            executables: all_exes,
-            conflict,
-        }]
+        vec![PathConflict::from_executables(rt.clone(), all_exes)]
     }
 
     async fn resolve_all_paths(&self, cmd: &str) -> Vec<String> {

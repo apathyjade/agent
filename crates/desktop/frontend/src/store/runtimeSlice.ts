@@ -9,6 +9,7 @@ import type {
   HealthCheckItem,
   VersionUpdate,
   PathConflict,
+  WriteVersionFileResult,
   BatchInstallItem,
   BatchInstallResult,
   VersionManager,
@@ -54,6 +55,7 @@ export interface RuntimeSlice {
   removeProjectBinding: (id: string) => Promise<void>;
   syncProjectBinding: (id: string) => Promise<void>;
   scanProjectBinding: (path: string) => Promise<ProjectScanResult | null>;
+  writeVersionFile: (path: string) => Promise<WriteVersionFileResult>;
 
   healthItems: HealthCheckItem[];
   versionUpdates: VersionUpdate[];
@@ -288,10 +290,15 @@ export const createRuntimeSlice: StateCreator<RuntimeSlice, [], [], RuntimeSlice
     }
   },
 
+  writeVersionFile: async (path) => {
+    const result = await api.writeRuntimeVersionFile(path);
+    return result;
+  },
+
   fetchHealthStatus: async () => {
     try {
       const updates = await api.checkRuntimeUpdates();
-      const items: HealthCheckItem[] = [];
+      const items: HealthCheckItem[] = await api.runtimeHealthCheck();
       set({ versionUpdates: updates, healthItems: items });
     } catch (err) {
       console.error(err);

@@ -310,6 +310,9 @@ impl Server {
             methods::PROJECT_ENV_SYNC => {
                 project_env_methods::sync_project(&self.state, &request.params).await
             }
+            methods::PROJECT_ENV_WRITE_VERSION_FILE => {
+                project_env_methods::write_runtime_version_file(&self.state, &request.params).await
+            }
             methods::AGENTS_LIST => agents_methods::list_agents(&self.state, &request.params).await,
             methods::AGENTS_GET => agents_methods::get_agent(&self.state, &request.params).await,
             methods::AGENTS_SAVE => agents_methods::save_agent(&self.state, &request.params).await,
@@ -459,6 +462,9 @@ impl Server {
             }
             methods::TOOLCHAIN_DISK_USAGE => {
                 toolchain_methods::get_runtime_disk_usage(&self.state, &request.params).await
+            }
+            methods::TOOLCHAIN_RUNTIME_HEALTH_CHECK => {
+                toolchain_methods::runtime_health_check(&self.state, &request.params).await
             }
             methods::MCP_LIST_CONNECTIONS => {
                 mcp_methods::list_mcp_connections(&self.state, &request.params).await

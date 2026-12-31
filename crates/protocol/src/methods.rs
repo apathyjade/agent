@@ -92,6 +92,7 @@ pub const PROJECT_ENV_ADD: &str = "project_env.add_bound_project";
 pub const PROJECT_ENV_LIST: &str = "project_env.list_bound_projects";
 pub const PROJECT_ENV_REMOVE: &str = "project_env.remove_bound_project";
 pub const PROJECT_ENV_SYNC: &str = "project_env.sync_project";
+pub const PROJECT_ENV_WRITE_VERSION_FILE: &str = "project_env.write_runtime_version_file";
 
 pub const AGENTS_LIST: &str = "agents.list_agents";
 pub const AGENTS_GET: &str = "agents.get_agent";
@@ -152,6 +153,7 @@ pub const TOOLCHAIN_CHECK_UPDATES: &str = "toolchain.check_runtime_updates";
 pub const TOOLCHAIN_DETECT_PATH_CONFLICTS: &str = "toolchain.detect_path_conflicts";
 pub const TOOLCHAIN_BATCH_INSTALL: &str = "toolchain.batch_install_runtimes";
 pub const TOOLCHAIN_DISK_USAGE: &str = "toolchain.get_runtime_disk_usage";
+pub const TOOLCHAIN_RUNTIME_HEALTH_CHECK: &str = "toolchain.runtime_health_check";
 
 pub const MCP_LIST_CONNECTIONS: &str = "mcp.list_mcp_connections";
 pub const MCP_ADD_SERVER: &str = "mcp.add_mcp_server";

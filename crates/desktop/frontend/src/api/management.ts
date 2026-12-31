@@ -35,6 +35,8 @@ import type {
   SyncResult,
   VersionUpdate,
   PathConflict,
+  HealthCheckItem,
+  WriteVersionFileResult,
   BatchInstallItem,
   BatchInstallResult,
   DiskUsageItem,
@@ -472,6 +474,14 @@ export async function checkRuntimeUpdates(): Promise<VersionUpdate[]> {
 
 export async function detectPathConflicts(): Promise<PathConflict[]> {
   return rpc('toolchain.detect_path_conflicts');
+}
+
+export async function runtimeHealthCheck(): Promise<HealthCheckItem[]> {
+  return rpc('toolchain.runtime_health_check');
+}
+
+export async function writeRuntimeVersionFile(path: string): Promise<WriteVersionFileResult> {
+  return rpc('project_env.write_runtime_version_file', { path });
 }
 
 export async function batchInstallRuntimes(

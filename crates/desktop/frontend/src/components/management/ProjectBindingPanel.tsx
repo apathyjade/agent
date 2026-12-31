@@ -10,9 +10,10 @@ import {
   Loader2,
   X,
   Download,
+  FileText,
 } from 'lucide-react';
 import { useStore } from '../../store';
-import type { ProjectScanResult, RuntimeType } from '../../types';
+import type { ProjectScanResult, RuntimeType, WriteVersionFileResult } from '../../types';
 
 const RUNTIME_EMOJI: Record<string, string> = {
   node: '⚡',
@@ -36,6 +37,7 @@ export function ProjectBindingPanel() {
     removeProjectBinding,
     syncProjectBinding,
     scanProjectBinding,
+    writeVersionFile,
     runtimes,
     installRuntime,
     batchInstallAll,
@@ -47,6 +49,12 @@ export function ProjectBindingPanel() {
   const [scanResult, setScanResult] = useState<ProjectScanResult | null>(null);
   const [scanning, setScanning] = useState(false);
   const [syncingId, setSyncingId] = useState<string | null>(null);
+  const [writingId, setWritingId] = useState<string | null>(null);
+  const [versionFileState, setVersionFileState] = useState<{
+    projectId: string;
+    result?: WriteVersionFileResult;
+    error?: string;
+  } | null>(null);
   const [installingRt, setInstallingRt] = useState<string | null>(null);
 
   const handleInstallMissing = (rt: string) => {
@@ -90,6 +98,22 @@ export function ProjectBindingPanel() {
       setSyncingId(null);
     },
     [syncProjectBinding],
+  );
+
+  const handleWriteVersionFile = useCallback(
+    async (projectId: string, projectPath: string) => {
+      setWritingId(projectId);
+      setVersionFileState(null);
+      try {
+        const result = await writeVersionFile(projectPath);
+        setVersionFileState({ projectId, result });
+      } catch (err) {
+        setVersionFileState({ projectId, error: String(err) });
+      } finally {
+        setWritingId(null);
+      }
+    },
+    [writeVersionFile],
   );
 
   const getVersionStatus = (rt: string, _spec: string) => {
@@ -160,6 +184,18 @@ export function ProjectBindingPanel() {
                     同步
                   </button>
                   <button
+                    onClick={() => handleWriteVersionFile(project.id, project.path)}
+                    disabled={writingId === project.id}
+                    className="flex items-center gap-1 text-xs text-purple-500 hover:text-purple-600 disabled:opacity-50 transition-colors"
+                  >
+                    {writingId === project.id ? (
+                      <Loader2 size={12} className="animate-spin" />
+                    ) : (
+                      <FileText size={12} />
+                    )}
+                    生成/更新 .runtime-version
+                  </button>
+                  <button
                     onClick={() => removeProjectBinding(project.id)}
                     className="p-1 rounded hover:bg-gray-100 dark:hover:bg-gray-700 text-gray-400 hover:text-red-500 transition-colors"
                   >
@@ -171,6 +207,28 @@ export function ProjectBindingPanel() {
               <p className="text-[11px] text-gray-400 dark:text-gray-500 mb-2 truncate">
                 {project.path}
               </p>
+
+              {versionFileState?.projectId === project.id && (
+                <div className="mb-2 text-xs">
+                  {versionFileState.result && (
+                    <p className="text-green-600 dark:text-green-400 flex items-center gap-1">
+                      <CheckCircle2 size={12} />
+                      {versionFileState.result.created
+                        ? '已生成 .runtime-version'
+                        : '已更新 .runtime-version'}
+                      <span className="font-mono text-[10px] text-gray-400 truncate">
+                        {versionFileState.result.path}
+                      </span>
+                    </p>
+                  )}
+                  {versionFileState.error && (
+                    <p className="text-red-500 flex items-center gap-1">
+                      <AlertTriangle size={12} />
+                      {versionFileState.error}
+                    </p>
+                  )}
+                </div>
+              )}
 
               {project.requirements.length > 0 ? (
                 <div className="space-y-1">

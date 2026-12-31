@@ -14,8 +14,8 @@ interface VersionSelectorProps {
 }
 
 function getLifecycle(v: RuntimeVersion): VersionLifecycle {
+  if (v.lifecycle) return v.lifecycle;
   if (v.lts) return 'lts';
-  if (!v.is_stable) return 'active';
   return 'active';
 }
 
@@ -27,7 +27,12 @@ export function VersionSelector({
   onClose,
   isInstalling,
 }: VersionSelectorProps) {
-  const { availableVersions, availableVersionsLoading, fetchAvailableVersions } = useStore();
+  const {
+    availableVersions,
+    availableVersionsLoading,
+    fetchAvailableVersions,
+    refreshVersionCache,
+  } = useStore();
   const [search, setSearch] = useState('');
 
   useEffect(() => {
@@ -138,6 +143,12 @@ export function VersionSelector({
                       <span className="text-xs text-gray-400">
                         {(v as RuntimeVersion).display_name}
                       </span>
+                      <span className="ml-auto">
+                        <LifecycleBadge
+                          lifecycle={getLifecycle(v as RuntimeVersion)}
+                          lts={(v as RuntimeVersion).lts}
+                        />
+                      </span>
                     </button>
                   ))}
                 </div>
@@ -148,7 +159,9 @@ export function VersionSelector({
 
         <div className="p-5 border-t border-gray-100 dark:border-gray-700 flex items-center justify-between">
           <button
-            onClick={() => fetchAvailableVersions(runtimeType)}
+            onClick={() => {
+              refreshVersionCache(runtimeType).catch(() => {});
+            }}
             className="flex items-center gap-1 text-xs text-gray-500 hover:text-purple-600 transition-colors"
           >
             <RefreshCw size={12} />

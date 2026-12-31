@@ -29,6 +29,8 @@ const RUNTIME_LABELS: Record<RuntimeType, { icon: string; color: string }> = {
   rust: { icon: '🦀', color: 'text-orange-700' },
   java: { icon: '☕', color: 'text-red-600' },
   deno: { icon: '🦕', color: 'text-green-700' },
+  bun: { icon: '🥟', color: 'text-orange-500' },
+  ruby: { icon: '💎', color: 'text-red-700' },
 };
 
 function InstallDialog({ rt: runtimeType, onClose }: { rt: RuntimeType; onClose: () => void }) {
@@ -499,10 +501,35 @@ export function RuntimeManagerPage() {
                                   </div>
                                 ))}
                               </div>
-                              <p className="text-[10px] text-yellow-600 dark:text-yellow-400 mt-2 flex items-center gap-1">
-                                <AlertTriangle size={10} />
-                                提示：PATH 中存在多个版本，建议统一版本或将非活跃版本从 PATH 中移除
-                              </p>
+                              {conflict.fix_steps.length > 0 && (
+                                <div className="mt-2 p-2 rounded-lg bg-white/60 dark:bg-gray-800/60 border border-yellow-200/70 dark:border-yellow-700/40">
+                                  <p className="text-[10px] font-medium text-yellow-700 dark:text-yellow-400 mb-1">
+                                    修复指引
+                                  </p>
+                                  <ol className="space-y-0.5 text-[10px] text-gray-600 dark:text-gray-300 list-decimal pl-4">
+                                    {conflict.fix_steps.map((step, idx) => (
+                                      <li key={idx}>{step}</li>
+                                    ))}
+                                  </ol>
+                                  {conflict.fix_command && (
+                                    <div className="mt-1.5 flex items-center gap-2">
+                                      <code className="flex-1 font-mono text-[10px] text-gray-700 dark:text-gray-200 bg-gray-100 dark:bg-gray-700 rounded px-1.5 py-1 truncate">
+                                        {conflict.fix_command}
+                                      </code>
+                                      <button
+                                        onClick={() => {
+                                          if (conflict.fix_command) {
+                                            navigator.clipboard.writeText(conflict.fix_command);
+                                          }
+                                        }}
+                                        className="text-[10px] px-1.5 py-0.5 bg-yellow-200 dark:bg-yellow-800/50 hover:bg-yellow-300 dark:hover:bg-yellow-700/60 text-yellow-800 dark:text-yellow-200 rounded transition-colors flex-shrink-0"
+                                      >
+                                        复制修复命令
+                                      </button>
+                                    </div>
+                                  )}
+                                </div>
+                              )}
                             </div>
                           ))}
                         </div>

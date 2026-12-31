@@ -212,6 +212,83 @@ pub struct PathConflict {
     pub runtime_type: RuntimeType,
     pub executables: Vec<FoundExecutable>,
     pub conflict: bool,
+    #[serde(default)]
+    pub fix_steps: Vec<String>,
+    #[serde(default)]
+    pub fix_command: Option<String>,
+}
+
+impl PathConflict {
+    pub fn from_executables(
+        runtime_type: RuntimeType,
+        mut executables: Vec<FoundExecutable>,
+    ) -> Self {
+        if let Some(first) = executables.first_mut() {
+            first.is_active = true;
+        }
+        let conflict = executables.len() > 1;
+        let mut fix_steps = Vec::new();
+        let mut fix_command = None;
+
+        if conflict {
+            let active_path = executables[0].path.clone();
+            let active_dir = std::path::Path::new(&active_path)
+                .parent()
+                .map(|p| p.to_string_lossy().to_string())
+                .filter(|p| !p.is_empty())
+                .unwrap_or_else(|| active_path.clone());
+            let conflict_paths: Vec<String> =
+                executables[1..].iter().map(|e| e.path.clone()).collect();
+            let conflict_dirs: Vec<String> = executables[1..]
+                .iter()
+                .map(|e| {
+                    std::path::Path::new(&e.path)
+                        .parent()
+                        .map(|p| p.to_string_lossy().to_string())
+                        .filter(|p| !p.is_empty())
+                        .unwrap_or_else(|| e.path.clone())
+                })
+                .collect();
+
+            fix_steps.push(format!(
+                "当前生效的 {} 位于 {}",
+                runtime_type.display_name(),
+                active_path
+            ));
+            fix_steps.push(format!("冲突的可执行文件: {}", conflict_paths.join(", ")));
+            fix_steps.push(format!(
+                "将 {} 调整到 PATH 最前面，或从 PATH 中移除冲突目录: {}",
+                active_dir,
+                conflict_dirs.join(", ")
+            ));
+
+            let command = if cfg!(target_os = "windows") {
+                let excluded = conflict_dirs
+                    .iter()
+                    .map(|d| format!("'{}'", d.replace('\'', "''")))
+                    .collect::<Vec<_>>()
+                    .join(",");
+                format!(
+                    "$env:Path = \"{};\" + (($env:Path -split ';' | Where-Object {{ $_ -notin @({}) }}) -join ';')",
+                    active_dir, excluded
+                )
+            } else {
+                format!(
+                    "export PATH=\"{active_dir}:$PATH\"  # 并移除冲突目录: {}",
+                    conflict_dirs.join(", ")
+                )
+            };
+            fix_command = Some(command);
+        }
+
+        Self {
+            runtime_type,
+            executables,
+            conflict,
+            fix_steps,
+            fix_command,
+        }
+    }
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]

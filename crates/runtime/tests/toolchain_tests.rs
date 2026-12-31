@@ -294,3 +294,117 @@ fn test_init_http_client_no_proxy() {
     let client = agent_runtime::toolchain::http_client::get_http_client();
     let _ = client;
 }
+
+#[test]
+fn test_version_lifecycle_serializes_as_lowercase_tag() {
+    let cases = [
+        (VersionLifecycle::Latest, "latest"),
+        (
+            VersionLifecycle::Lts {
+                codename: "Jod".into(),
+            },
+            "lts",
+        ),
+        (VersionLifecycle::Active, "active"),
+        (
+            VersionLifecycle::Maintenance {
+                eol_date: Some("2026-04-30".into()),
+            },
+            "maintenance",
+        ),
+        (
+            VersionLifecycle::Eol {
+                eol_date: "2024-09-11".into(),
+            },
+            "eol",
+        ),
+    ];
+    for (lifecycle, expected) in cases {
+        let value = serde_json::to_value(&lifecycle).expect("serialize lifecycle");
+        assert_eq!(value, serde_json::json!(expected));
+        let parsed: VersionLifecycle =
+            serde_json::from_value(value).expect("deserialize lifecycle");
+        assert_eq!(
+            std::mem::discriminant(&parsed),
+            std::mem::discriminant(&lifecycle)
+        );
+    }
+    assert!(serde_json::from_str::<VersionLifecycle>("\"unknown\"").is_err());
+}
+
+#[test]
+fn test_runtime_version_serializes_lifecycle_fields() {
+    use agent_runtime::toolchain::RuntimeVersion;
+
+    let make = |rt: RuntimeType, version: &str, lts: Option<&str>| RuntimeVersion {
+        runtime_type: rt,
+        version: version.to_string(),
+        display_name: version.to_string(),
+        url: String::new(),
+        lts: lts.map(str::to_string),
+        is_stable: true,
+        release_date: None,
+        file_size: None,
+    };
+
+    let node_maintenance = serde_json::to_value(make(RuntimeType::Node, "20.18.3", Some("Iron")))
+        .expect("serialize node");
+    assert_eq!(node_maintenance["lifecycle"], "maintenance");
+    assert_eq!(node_maintenance["lifecycle_eol_date"], "2026-04-30");
+    assert!(node_maintenance["lifecycle_codename"].is_null());
+    assert_eq!(node_maintenance["version"], "20.18.3");
+
+    let node_lts = serde_json::to_value(make(RuntimeType::Node, "22.14.0", Some("Jod")))
+        .expect("serialize node lts");
+    assert_eq!(node_lts["lifecycle"], "lts");
+    assert_eq!(node_lts["lifecycle_codename"], "Jod");
+
+    let python_latest =
+        serde_json::to_value(make(RuntimeType::Python, "3.13.0", None)).expect("serialize python");
+    assert_eq!(python_latest["lifecycle"], "latest");
+
+    let ruby_eol =
+        serde_json::to_value(make(RuntimeType::Ruby, "3.0.7", None)).expect("serialize ruby");
+    assert_eq!(ruby_eol["lifecycle"], "eol");
+}
+
+#[test]
+fn test_path_conflict_builds_fix_guidance() {
+    use agent_runtime::toolchain::{FoundExecutable, PathConflict};
+
+    let single = PathConflict::from_executables(
+        RuntimeType::Node,
+        vec![FoundExecutable {
+            path: "/usr/local/bin/node".into(),
+            version: Some("22.14.0".into()),
+            is_active: false,
+        }],
+    );
+    assert!(!single.conflict);
+    assert!(single.fix_steps.is_empty());
+    assert!(single.fix_command.is_none());
+
+    let conflict = PathConflict::from_executables(
+        RuntimeType::Node,
+        vec![
+            FoundExecutable {
+                path: "/usr/local/bin/node".into(),
+                version: Some("22.14.0".into()),
+                is_active: false,
+            },
+            FoundExecutable {
+                path: "/usr/bin/node".into(),
+                version: Some("20.18.3".into()),
+                is_active: false,
+            },
+        ],
+    );
+    assert!(conflict.conflict);
+    assert!(conflict.executables[0].is_active);
+    assert!(!conflict.executables[1].is_active);
+    assert!(!conflict.fix_steps.is_empty());
+    assert!(conflict.fix_steps.join(" ").contains("/usr/bin/node"));
+    let command = conflict.fix_command.expect("fix command");
+    assert!(command.contains("/usr/local/bin"));
+    assert!(command.contains("/usr/bin"));
+}

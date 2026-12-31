@@ -1,4 +1,5 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
 use std::sync::Arc;
 
 use tokio::sync::Mutex;
@@ -9,8 +10,45 @@ use agent_core::db::repository::Database;
 use agent_core::error::{AppError, Result};
 
 use super::detector::{
-    BoundProject, ProjectDetector, ProjectRuntimeRequirement, SyncAction, SyncResult,
+    BoundProject, ProjectDetector, ProjectRuntimeRequirement, RuntimeVersionFile, SyncAction,
+    SyncResult,
 };
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct WriteVersionFileResult {
+    pub path: String,
+    pub created: bool,
+    pub runtimes: HashMap<String, String>,
+    pub content: String,
+}
+
+pub fn write_version_file(dir: &Path) -> Result<WriteVersionFileResult> {
+    let path = dir.join(".runtime-version");
+    let (mut file, created) = if path.exists() {
+        let content = std::fs::read_to_string(&path)?;
+        (RuntimeVersionFile::parse(&content)?, false)
+    } else {
+        (RuntimeVersionFile::default(), true)
+    };
+
+    let local = ProjectDetector::detect_local_requirements(dir);
+    let mut seen = HashSet::new();
+    for requirement in local {
+        let key = requirement.runtime_type.to_string();
+        if seen.insert(key.clone()) {
+            file.runtimes.insert(key, requirement.version_spec);
+        }
+    }
+
+    let content = file.to_yaml()?;
+    std::fs::write(&path, &content)?;
+    Ok(WriteVersionFileResult {
+        path: path.to_string_lossy().to_string(),
+        created,
+        runtimes: file.runtimes,
+        content,
+    })
+}
 
 pub async fn list(db: &Arc<Mutex<Database>>) -> Result<Vec<BoundProject>> {
     let db = db.lock().await;

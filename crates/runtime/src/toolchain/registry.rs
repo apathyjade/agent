@@ -10,7 +10,7 @@ use agent_core::error::Result;
 
 use super::sources;
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, serde::Deserialize)]
 pub struct RuntimeVersion {
     pub runtime_type: RuntimeType,
     pub version: String,
@@ -20,6 +20,41 @@ pub struct RuntimeVersion {
     pub is_stable: bool,
     pub release_date: Option<String>,
     pub file_size: Option<u64>,
+}
+
+impl serde::Serialize for RuntimeVersion {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
+        use crate::toolchain::lifecycle::VersionLifecycle;
+        use serde::ser::SerializeStruct;
+
+        let lifecycle = crate::toolchain::lifecycle::for_runtime(
+            &self.runtime_type,
+            &self.version,
+            self.lts.as_deref(),
+        );
+        let (codename, eol_date): (Option<&str>, Option<&str>) = match &lifecycle {
+            VersionLifecycle::Lts { codename } => (Some(codename.as_str()), None),
+            VersionLifecycle::Maintenance { eol_date } => (None, eol_date.as_deref()),
+            VersionLifecycle::Eol { eol_date } => (None, Some(eol_date.as_str())),
+            VersionLifecycle::Latest | VersionLifecycle::Active => (None, None),
+        };
+        let mut state = serializer.serialize_struct("RuntimeVersion", 11)?;
+        state.serialize_field("runtime_type", &self.runtime_type)?;
+        state.serialize_field("version", &self.version)?;
+        state.serialize_field("display_name", &self.display_name)?;
+        state.serialize_field("url", &self.url)?;
+        state.serialize_field("lts", &self.lts)?;
+        state.serialize_field("is_stable", &self.is_stable)?;
+        state.serialize_field("release_date", &self.release_date)?;
+        state.serialize_field("file_size", &self.file_size)?;
+        state.serialize_field("lifecycle", lifecycle.tag())?;
+        state.serialize_field("lifecycle_codename", &codename)?;
+        state.serialize_field("lifecycle_eol_date", &eol_date)?;
+        state.end()
+    }
 }
 
 #[async_trait]

@@ -1,11 +1,12 @@
 use crate::state::AppState;
 use crate::ui::Ui;
 use agent_core::error::{AppError, Result};
+use agent_runtime::toolchain::lifecycle::for_runtime;
 use agent_runtime::toolchain::manager_detector::{self, VersionManager};
 use agent_runtime::toolchain::registry::RuntimeVersion;
 use agent_runtime::toolchain::{
     DiskUsageItem, InstallProgress, InstalledVersion, PathConflict, RuntimeDetector, RuntimeInfo,
-    RuntimeType, VersionUpdate,
+    RuntimeType, VersionLifecycle, VersionUpdate,
 };
 
 pub async fn list_runtimes(state: &AppState) -> Result<Vec<RuntimeInfo>> {
@@ -281,6 +282,56 @@ pub async fn detect_path_conflicts(_state: &AppState) -> Result<Vec<PathConflict
         conflicts.extend(result);
     }
     Ok(conflicts)
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct HealthCheckItem {
+    pub runtime_type: RuntimeType,
+    pub status: String,
+    pub message: String,
+    pub detail: Option<String>,
+}
+
+pub async fn runtime_health_check(state: &AppState) -> Result<Vec<HealthCheckItem>> {
+    let runtimes = state.toolchain.manager.detect_all().await;
+    Ok(runtimes.into_iter().map(health_item).collect())
+}
+
+fn health_item(info: RuntimeInfo) -> HealthCheckItem {
+    let display_name = info.display_name.clone();
+    if !info.available {
+        return HealthCheckItem {
+            runtime_type: info.runtime_type,
+            status: "warning".into(),
+            message: format!("未检测到 {}", display_name),
+            detail: info.error,
+        };
+    }
+    let version = info.version.clone().unwrap_or_default();
+    let lifecycle = for_runtime(&info.runtime_type, &version, None);
+    let (status, message) = match &lifecycle {
+        VersionLifecycle::Eol { eol_date } => (
+            "error",
+            format!(
+                "{} {} 已停止维护 (EOL: {})",
+                display_name, version, eol_date
+            ),
+        ),
+        VersionLifecycle::Maintenance { eol_date } => (
+            "warning",
+            match eol_date {
+                Some(date) => format!("{} {} 处于维护期 (EOL: {})", display_name, version, date),
+                None => format!("{} {} 处于维护期", display_name, version),
+            },
+        ),
+        _ => ("healthy", format!("{} {} 运行正常", display_name, version)),
+    };
+    HealthCheckItem {
+        runtime_type: info.runtime_type,
+        status: status.into(),
+        message,
+        detail: info.executable_path,
+    }
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]

@@ -1,10 +1,8 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use serde::Deserialize;
-
 use crate::toolchain::RuntimeType;
-use agent_core::error::Result;
+use agent_core::error::{AppError, Result};
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct BoundProject {
@@ -51,11 +49,71 @@ pub struct SyncAction {
     pub success: bool,
 }
 
-#[derive(Debug, Deserialize)]
-#[allow(dead_code)]
-struct RuntimeVersionFile {
-    version: Option<u32>,
-    runtimes: Option<HashMap<String, String>>,
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+pub struct Hooks {
+    #[serde(default)]
+    pub post_checkout: Vec<String>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct RuntimeVersionFile {
+    pub version: u32,
+    #[serde(default)]
+    pub runtimes: HashMap<String, String>,
+    #[serde(default)]
+    pub aliases: HashMap<String, String>,
+    #[serde(default)]
+    pub env: HashMap<String, String>,
+    #[serde(default)]
+    pub hooks: Hooks,
+}
+
+impl Default for RuntimeVersionFile {
+    fn default() -> Self {
+        Self {
+            version: 1,
+            runtimes: HashMap::new(),
+            aliases: HashMap::new(),
+            env: HashMap::new(),
+            hooks: Hooks::default(),
+        }
+    }
+}
+
+impl RuntimeVersionFile {
+    pub fn parse(content: &str) -> Result<Self> {
+        let file: RuntimeVersionFile = serde_yaml::from_str(content)
+            .map_err(|e| AppError::InvalidInput(format!("无法解析 .runtime-version: {e}")))?;
+        if file.version != 1 {
+            return Err(AppError::InvalidInput(format!(
+                "不支持的 .runtime-version 版本: {}",
+                file.version
+            )));
+        }
+        Ok(file)
+    }
+
+    pub fn to_yaml(&self) -> Result<String> {
+        serde_yaml::to_string(self)
+            .map_err(|e| AppError::InvalidInput(format!("无法序列化 .runtime-version: {e}")))
+    }
+
+    pub fn to_requirements(&self) -> Vec<ProjectRuntimeRequirement> {
+        let mut keys: Vec<&String> = self.runtimes.keys().collect();
+        keys.sort();
+        let mut requirements = Vec::new();
+        for key in keys {
+            if let Ok(rt) = key.parse::<RuntimeType>() {
+                requirements.push(ProjectRuntimeRequirement {
+                    runtime_type: rt,
+                    version_spec: self.runtimes[key].clone(),
+                    source_file: ".runtime-version".into(),
+                    resolved_version: None,
+                });
+            }
+        }
+        requirements
+    }
 }
 
 pub struct ProjectDetector;
@@ -83,6 +141,19 @@ impl ProjectDetector {
                 }
             }
         }
+
+        requirements.extend(Self::detect_local_requirements(path));
+
+        Ok(ProjectScanResult {
+            project_path: path.to_string_lossy().to_string(),
+            project_name,
+            requirements,
+            errors,
+        })
+    }
+
+    pub fn detect_local_requirements(path: &Path) -> Vec<ProjectRuntimeRequirement> {
+        let mut requirements = Vec::new();
 
         let nvmrc_path = path.join(".nvmrc");
         if nvmrc_path.exists() {
@@ -141,32 +212,13 @@ impl ProjectDetector {
             });
         }
 
-        Ok(ProjectScanResult {
-            project_path: path.to_string_lossy().to_string(),
-            project_name,
-            requirements,
-            errors,
-        })
+        requirements
     }
 
     fn parse_runtime_version(path: &Path) -> Option<Vec<ProjectRuntimeRequirement>> {
         let content = std::fs::read_to_string(path).ok()?;
-        let file: RuntimeVersionFile = serde_yaml::from_str(&content).ok()?;
-        let runtimes = file.runtimes?;
-
-        let mut requirements = Vec::new();
-        for (key, spec) in runtimes {
-            if let Ok(rt) = key.parse::<RuntimeType>() {
-                requirements.push(ProjectRuntimeRequirement {
-                    runtime_type: rt,
-                    version_spec: spec,
-                    source_file: ".runtime-version".into(),
-                    resolved_version: None,
-                });
-            }
-        }
-
-        Some(requirements)
+        let file = RuntimeVersionFile::parse(&content).ok()?;
+        Some(file.to_requirements())
     }
 
     fn parse_nvmrc(path: &Path) -> Option<String> {

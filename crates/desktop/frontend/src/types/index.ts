@@ -655,7 +655,17 @@ export interface McpTestResult {
   message?: string | null;
 }
 
-export type RuntimeType = 'node' | 'python' | 'docker' | 'uv' | 'go' | 'rust' | 'java' | 'deno';
+export type RuntimeType =
+  | 'node'
+  | 'python'
+  | 'docker'
+  | 'uv'
+  | 'go'
+  | 'rust'
+  | 'java'
+  | 'deno'
+  | 'bun'
+  | 'ruby';
 
 export type RuntimeSource = 'system' | 'built_in' | 'none';
 
@@ -710,6 +720,9 @@ export interface RuntimeVersion {
   is_stable: boolean;
   release_date: string | null;
   file_size: number | null;
+  lifecycle?: VersionLifecycle;
+  lifecycle_codename?: string | null;
+  lifecycle_eol_date?: string | null;
 }
 
 export interface VersionUpdate {
@@ -776,6 +789,15 @@ export interface PathConflict {
   runtime_type: RuntimeType;
   executables: FoundExecutable[];
   conflict: boolean;
+  fix_steps: string[];
+  fix_command: string | null;
+}
+
+export interface WriteVersionFileResult {
+  path: string;
+  created: boolean;
+  runtimes: Record<string, string>;
+  content: string;
 }
 
 export interface BatchInstallItem {

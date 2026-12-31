@@ -114,6 +114,48 @@ async fn project_env_list_starts_empty() {
 }
 
 #[tokio::test]
+async fn project_env_write_runtime_version_file_creates_and_updates() {
+    let dir = tempfile::tempdir().unwrap();
+    let project = dir.path().join("app");
+    std::fs::create_dir_all(&project).unwrap();
+    std::fs::write(project.join(".nvmrc"), "20.18.3\n").unwrap();
+    std::fs::write(project.join(".python-version"), "3.12.2\n").unwrap();
+    let server = test_server(dir.path());
+
+    let created = server
+        .handle(request(
+            "project_env.write_runtime_version_file",
+            json!({ "path": project.to_string_lossy() }),
+        ))
+        .await;
+    let result = result_of(&created);
+    assert_eq!(result["created"], true);
+    assert_eq!(result["runtimes"]["node"], "20.18.3");
+    assert_eq!(result["runtimes"]["python"], "3.12.2");
+    assert!(result["path"]
+        .as_str()
+        .unwrap_or_default()
+        .ends_with(".runtime-version"));
+    assert!(result["content"]
+        .as_str()
+        .unwrap_or_default()
+        .contains("version: 1"));
+    assert!(project.join(".runtime-version").exists());
+
+    std::fs::write(project.join(".nvmrc"), "22.0.0\n").unwrap();
+    let updated = server
+        .handle(request(
+            "project_env.write_runtime_version_file",
+            json!({ "path": project.to_string_lossy() }),
+        ))
+        .await;
+    let updated_result = result_of(&updated);
+    assert_eq!(updated_result["created"], false);
+    assert_eq!(updated_result["runtimes"]["node"], "22.0.0");
+    assert_eq!(updated_result["runtimes"]["python"], "3.12.2");
+}
+
+#[tokio::test]
 async fn malformed_params_return_invalid_params() {
     let dir = tempfile::tempdir().unwrap();
     let server = test_server(dir.path());

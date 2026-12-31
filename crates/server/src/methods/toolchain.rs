@@ -231,3 +231,10 @@ pub async fn get_runtime_disk_usage(state: &AppState, _params: &Value) -> Result
         .map_err(internal)?;
     serde_json::to_value(usage).map_err(|error| serialization_failure(&error))
 }
+
+pub async fn runtime_health_check(state: &AppState, _params: &Value) -> Result<Value, RpcError> {
+    let items = agent_api::toolchain::runtime_health_check(state)
+        .await
+        .map_err(internal)?;
+    serde_json::to_value(items).map_err(|error| serialization_failure(&error))
+}

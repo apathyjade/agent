@@ -69,6 +69,49 @@ async fn toolchain_cached_runtimes_returns_array() {
 }
 
 #[tokio::test]
+async fn toolchain_health_check_returns_real_items() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = test_server(dir.path());
+
+    let outcome = server
+        .handle(request("toolchain.runtime_health_check", json!({})))
+        .await;
+    let items = result_of(&outcome);
+    let list = items.as_array().expect("health items array");
+    assert_eq!(list.len(), 10);
+    for item in list {
+        assert!(item["runtime_type"].is_string());
+        let status = item["status"].as_str().expect("status string");
+        assert!(
+            matches!(status, "healthy" | "warning" | "error"),
+            "unexpected status: {status}"
+        );
+        assert!(!item["message"].as_str().unwrap_or_default().is_empty());
+        assert!(item.get("detail").is_some());
+    }
+}
+
+#[tokio::test]
+async fn toolchain_path_conflicts_include_fix_guidance() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = test_server(dir.path());
+
+    let outcome = server
+        .handle(request("toolchain.detect_path_conflicts", json!({})))
+        .await;
+    let conflicts = result_of(&outcome);
+    let list = conflicts.as_array().expect("conflicts array");
+    for conflict in list {
+        assert!(conflict["fix_steps"].is_array());
+        assert!(conflict.get("fix_command").is_some());
+        if conflict["conflict"].as_bool().unwrap_or(false) {
+            assert!(!conflict["fix_steps"].as_array().unwrap().is_empty());
+            assert!(conflict["fix_command"].is_string());
+        }
+    }
+}
+
+#[tokio::test]
 async fn mcp_list_connections_returns_array() {
     let dir = tempfile::tempdir().unwrap();
     let server = test_server(dir.path());

@@ -2,13 +2,57 @@
 
 use crate::toolchain::RuntimeType;
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum VersionLifecycle {
     Latest,
     Lts { codename: String },
     Active,
     Maintenance { eol_date: Option<String> },
     Eol { eol_date: String },
+}
+
+impl VersionLifecycle {
+    pub fn tag(&self) -> &'static str {
+        match self {
+            VersionLifecycle::Latest => "latest",
+            VersionLifecycle::Lts { .. } => "lts",
+            VersionLifecycle::Active => "active",
+            VersionLifecycle::Maintenance { .. } => "maintenance",
+            VersionLifecycle::Eol { .. } => "eol",
+        }
+    }
+}
+
+impl serde::Serialize for VersionLifecycle {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.tag())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for VersionLifecycle {
+    fn deserialize<D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> std::result::Result<Self, D::Error> {
+        let tag = String::deserialize(deserializer)?;
+        match tag.as_str() {
+            "latest" => Ok(VersionLifecycle::Latest),
+            "lts" => Ok(VersionLifecycle::Lts {
+                codename: String::new(),
+            }),
+            "active" => Ok(VersionLifecycle::Active),
+            "maintenance" => Ok(VersionLifecycle::Maintenance { eol_date: None }),
+            "eol" => Ok(VersionLifecycle::Eol {
+                eol_date: String::new(),
+            }),
+            other => Err(serde::de::Error::unknown_variant(
+                other,
+                &["latest", "lts", "active", "maintenance", "eol"],
+            )),
+        }
+    }
 }
 
 impl VersionLifecycle {
