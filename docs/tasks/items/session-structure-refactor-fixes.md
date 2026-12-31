@@ -1,7 +1,8 @@
 ---
 type: task
-status: 待验收
+status: 已完成
 verified: 4679c86
+completed: 2026-12-31
 req: "[[prd/session-structure-refactor-followups]]"
 id: session-structure-refactor-followups#1
 change: session-structure-refactor-fixes
