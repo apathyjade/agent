@@ -1,6 +1,6 @@
 ---
 type: task
-status: 已完成
+status: 已归档
 verified: 4679c86
 completed: 2026-12-31
 req: "[[prd/session-structure-refactor-followups]]"
