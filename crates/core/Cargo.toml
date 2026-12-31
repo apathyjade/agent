@@ -18,7 +18,7 @@ uuid = { version = "1", features = ["v4"] }
 chrono = { version = "0.4", features = ["serde"] }
 thiserror = "2"
 keyring = { version = "3", default-features = false, features = ["windows-native"] }
-reqwest = "0.12"
+reqwest = "0.13"
 ring = "0.17"
 
 [features]
