@@ -24,7 +24,7 @@ schemars = "1.2"
 tokio = { version = "1", features = ["full"] }
 uuid = { version = "1", features = ["v4"] }
 log = "0.4"
-reqwest = "0.12"
+reqwest = "0.13"
 thiserror = "2"
 
 [dev-dependencies]
