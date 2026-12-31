@@ -15,6 +15,18 @@
 | 技能 | 外部 `skills` CLI | SKILL.md 指令包，不注册为应用工具 |
 | 工作区 | `features/workspace` | 工作区绑定与代码索引 |
 | 工作流 | `features/workflow` | 工作流引擎（engine + models + scanner） |
+| 运行时与工具链 | `crates/runtime` | 本地运行时检测/安装/切换、项目绑定与 `.runtime-version`、健康检查与 PATH 冲突诊断 |
+
+## 运行时与工具链域
+
+`crates/runtime` 分为 `toolchain` 与 `project_env` 两部分，由 daemon 的 `toolchain.*` / `project_env.*` RPC 暴露给桌面管理页。
+
+- **运行时类型**：`node`、`python`、`docker`、`uv`、`go`、`rust`、`java`、`deno`、`bun`、`ruby`（`RuntimeType`，snake_case 序列化）。
+- **`toolchain`**：`RuntimeManager` 负责检测已安装运行时（PATH、安装目录、版本管理器）、安装/切换/卸载/校验、默认版本与活动管理器、版本缓存、磁盘占用、更新检查、PATH 冲突检测与生命周期信息（`VersionLifecycle`：latest/lts/active/maintenance/eol）；`toolchain.runtime_health_check` 返回每类运行时的真实健康项（未安装/停止维护/维护期/正常）。
+- **PATH 冲突**：`detect_path_conflicts` 返回冲突项及可执行修复步骤 `fix_steps` 与修复命令 `fix_command`，管理页可复制命令或按步骤处理。
+- **`project_env`**：维护 `bound_projects` 表与项目运行时需求扫描；`project_env.write_runtime_version_file` 生成/更新项目 `.runtime-version`（YAML：`version: 1`、`runtimes`，可选 `aliases` / `env` / `hooks.post_checkout`），合并已有内容与本地检测结果。
+- **前端入口**：`RuntimeManagerPage`（运行时、系统检测）、`VersionSelector`（版本与生命周期徽章）、`HealthCenter`（健康检查与更新）、`ProjectBindingPanel`（项目绑定与 `.runtime-version` 生成/更新）。
+- 架构细节见 `docs/architecture.md` 环节 13；设计背景见 `docs/design/runtime-version-manager.md`（含过时标注）。
 
 ## Agent 定义与能力收敛
 

@@ -1,6 +1,6 @@
 ---
 type: task
-status: 待办
+status: 进行中
 req: "[[prd/docs-governance]]"
 id: legacy-docs-governance#1
 change: legacy-docs-governance

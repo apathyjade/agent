@@ -1,5 +1,7 @@
 # Rig-native Refactoring Design
 
+> **Document status (2026-12-31): historical design targeting Rig v0.37 and old `src-tauri/` paths; superseded by `docs/design/2026-11-05-rig-toolchain-migration-design.md` and current `rig = "0.46"` implementation in `crates/llm/`.**
+
 > **Date:** 2026-05-29
 > **Status:** Draft
 > **Target:** Replace all custom LLM abstractions with native Rig AI framework (v0.37) types and patterns.

@@ -4,6 +4,13 @@ date: 2026-12-04
 ---
 # Agent 产品需求文档 V3：MCP 管理平台
 
+> **文档状态（2026-12-31 标注）：历史 PRD，正文中的旧路径、`config.json` 配置存储与 rmcp 0.16 等描述已过时。**
+>
+> 当前实现与基线：
+> - 实现位于 `crates/features/src/mcp/`（`manager`、`market`、`transport`、`templates`、`parser`、`trust`、`audit`、`config`）与 `crates/api/src/mcp.rs`，管理页为 `crates/desktop/frontend/src/components/management/McpManagerPage.tsx`。
+> - 市场、命令粘贴解析、Streamable HTTP、会话级绑定与审计/信任数据表（`mcp_audit_log`、`mcp_trusted_servers`）已落地；MCP SDK 为 `rmcp = "1"`（`crates/features/Cargo.toml`），非文中 0.16。
+> - 配置不再以 `config.json` 数组为主，按当前数据库/配置模型存储；Resources/Prompts 与细粒度权限剩余项见 `docs/prd/residual-backlog.md`。
+
 > 基于 V1 路线图 + V2 PRD 执行后的全面升级 | 创建：2026-05-21
 > 覆盖方向：MCP 市场、快捷安装、启动管理、集成链接、安全管控
 

@@ -1,5 +1,8 @@
 # Agent 产品升级路线图：MCP 运行时 + 工作流自动化
 
+> **文档状态（2026-12-31 标注）：历史路线图，正文中的 `rmcp 0.16`、`config.json` 等选型已过时。**
+> 当前 MCP 依赖为 `rmcp = "1"`（`features = ["client", "transport-child-process"]`，见 `crates/features/Cargo.toml`），实现位于 `crates/features/src/mcp/`，当前管理平台基线见 `docs/prd/mcp-management-v3.md` 与 `docs/architecture.md`。
+
 > 状态：设计阶段 | 创建：2026-05-21
 
 ---

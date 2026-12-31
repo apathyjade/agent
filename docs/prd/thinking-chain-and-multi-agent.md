@@ -4,6 +4,14 @@ date: 2026-12-07
 ---
 # 思考链增强与多 Agent 编排需求
 
+> **文档状态（2026-12-31 标注）：历史 PRD，正文中的文件路径、行号与意图配置描述已过时，仅作背景参考。**
+>
+> 当前实现与替代文档：
+> - 意图管理（领域、意图、能力包、`intent.*` RPC 与相关数据表）已于 2026-12-19 整体移除，能力收敛到 `agents/*.md` 的 `AgentDef`，见 `docs/design/2026-12-19-remove-intent-management-design.md` 与 `docs/agents/business.md`。
+> - 会话执行路径改为显式任务模式（fast / deep / plan / dag 等），见 `docs/design/2026-12-11-session-task-modes-design.md`。
+> - 回合执行与提示词以统一回合 harness、prompt registry 为准，见 `docs/prd/unified-turn-harness.md`、`docs/design/2026-12-15-session-turn-workflow.md`、`docs/design/2026-12-15-prompt-registry-design.md`。
+> - 当前架构与模块位置见 `docs/architecture.md`（`crates/api/src/session/`、`crates/agent/src/fast_loop.rs` 等）。
+
 > 范围：`crates/llm`、`crates/agent`、`crates/api`、`crates/features`、`crates/desktop/frontend`
 
 ## 1. 背景

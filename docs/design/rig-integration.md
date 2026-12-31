@@ -1,5 +1,8 @@
 # Rig AI Framework 渐进式集成设计
 
+> **文档状态（2026-12-31 标注）：历史设计稿，正文与附录基于 Rig v0.37 与 `src-tauri/` 旧路径，已过时。**
+> 当前依赖为 `rig = "0.46"`（无 provider feature flag），实现位于 `crates/llm/`，工具链迁移见 `docs/design/2026-11-05-rig-toolchain-migration-design.md`，当前架构与陷阱见 `docs/agents/architecture.md`、`docs/agents/traps.md`。
+
 > **状态**: 设计稿 v1
 > **日期**: 2026-05-27
 > **影响范围**: `src-tauri/src/api/`, `src-tauri/src/memory/`

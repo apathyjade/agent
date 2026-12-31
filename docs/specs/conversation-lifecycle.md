@@ -1,5 +1,13 @@
 # Conversation Lifecycle Management — Design Spec
 
+> **文档状态（2026-12-31 标注）：历史设计规格，文中 `src-tauri/src/lifecycle/` 路径与 Tauri IPC 命令已过时。**
+>
+> 当前实现：
+> - 数据表 `session_summaries` 与 `sessions.title_source` / `archived` 见 `crates/core/src/db/repository.rs`。
+> - 生命周期逻辑在 `crates/api/src/lifecycle.rs` 与 `crates/api/src/session/lifecycle.rs`；RPC 为 `lifecycle.get_session_summaries`、`lifecycle.force_generate_summary`、`lifecycle.get_lifecycle_config`、`lifecycle.update_lifecycle_config`。
+> - 摘要已注入 LLM 上下文、归档会话支持恢复、自动归档按周期执行（`session-lifecycle-completion`，见 `docs/design/2026-12-31-session-lifecycle-completion-decisions.md`）。
+> - 下文中的模块拆分、配置结构体与 IPC 命令表仅作历史设计参考。
+
 > 对话生命周期管理：自动标题、智能摘要、上下文压缩、会话归档
 
 ## Overview

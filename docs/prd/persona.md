@@ -4,6 +4,13 @@ date: 2026-12-04
 ---
 # Persona 虚拟人系统 — PRD
 
+> **文档状态（2026-12-31 修订说明）：V1 已落地，模型配置与项目绑定已由 `persona-completion` 补齐生效链路。**
+>
+> 当前实现位置：领域服务 `crates/features/src/persona/`，API `crates/api/src/persona.rs`，管理页 `crates/desktop/frontend/src/components/management/PersonaManagerPage.tsx`，表结构见 `crates/core/src/db/repository.rs`。
+> - 选择策略：手动前缀 / `/persona`、项目绑定、默认 Persona 与最近使用；自动检测与选择弹窗仍属 V2+ 未实现项。
+> - 模型配置：Persona 的 `model_provider` / `model_name` 已接入会话模型解析；项目绑定已在会话创建/切换时应用。
+> - 记忆过滤：只检索该 Persona 关联的记忆；工具权限粒度控制与自动记忆提取仍未实现。
+
 ## 概述
 
 在 AI 编码助手中引入 **虚拟人（Persona）** 概念，让用户能够创建、选择、切换不同的"角色人设"来完成任务。每个 Persona 拥有独立的身份设定、知识记忆和工具配置，实现"用不同的人做不同的事"。

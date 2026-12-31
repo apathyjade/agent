@@ -1,5 +1,14 @@
 # Runtime Version Manager — 详细设计文档
 
+> **文档状态（2026-12-31 标注）：历史设计文档，部分路径与 CLI 方案已过时。**
+>
+> 当前实现与差异：
+> - 代码位于 `crates/runtime/src/toolchain/`（检测、安装器、版本源、版本管理器、生命周期）与 `crates/runtime/src/project_env/`（项目绑定、需求检测、`.runtime-version` 读写）。
+> - 当前运行时类型为 `node`、`python`、`docker`、`uv`、`go`、`rust`、`java`、`deno`、`bun`、`ruby`（`RuntimeType`）。
+> - 交互入口是 daemon RPC（`toolchain.*` 与 `project_env.*`，含 `runtime_health_check`、`detect_path_conflicts`、`write_runtime_version_file`）与桌面管理页，**没有**文中 `src-tauri/src/cli.rs` 的 `tauri-plugin-cli` / `agent runtime` 命令行实现。
+> - `.runtime-version` 格式为 `version: 1` + `runtimes`，可选 `aliases` / `env` / `hooks.post_checkout`。
+> - 架构概览见 `docs/architecture.md` 环节 13 与 `docs/agents/business.md` 运行时/工具链域。
+
 ---
 
 ## 模块一：运行时扩展（Runtime Extension）
