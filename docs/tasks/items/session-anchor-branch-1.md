@@ -1,9 +1,10 @@
 ---
 type: task
-status: 进行中
+status: 待验收
 req: "[[prd/session-anchor-branch]]"
 id: session-anchor-branch#1
 change: session-anchor-branch
+verified: 2283bbb
 ---
 # 实现锚点分支 Git 原语与远程同步 RPC
 

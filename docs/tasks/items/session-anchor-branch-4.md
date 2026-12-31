@@ -1,10 +1,11 @@
 ---
 type: task
-status: 进行中
+status: 待验收
 req: "[[prd/session-anchor-branch]]"
 id: session-anchor-branch#4
 dep: [session-anchor-branch#1, session-anchor-branch#2]
 change: session-anchor-branch
+verified: 2283bbb
 ---
 # 欢迎页锚点分支选择器与远程同步交互
 

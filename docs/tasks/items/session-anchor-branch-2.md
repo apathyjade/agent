@@ -1,10 +1,11 @@
 ---
 type: task
-status: 进行中
+status: 待验收
 req: "[[prd/session-anchor-branch]]"
 id: session-anchor-branch#2
 dep: [session-anchor-branch#1]
 change: session-anchor-branch
+verified: 2283bbb
 ---
 # 会话创建接入可选锚点分支
 
