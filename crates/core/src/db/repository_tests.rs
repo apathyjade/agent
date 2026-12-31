@@ -961,3 +961,101 @@ fn request_context_round_trips_on_its_own_table() {
     let settings = db.get_all_settings().unwrap();
     assert!(settings.iter().all(|s| !s.key.starts_with("request_ctx:")));
 }
+
+#[test]
+fn migration_normalizes_parent_linked_primary_rows_to_subagent() {
+    let conn = Connection::open_in_memory().unwrap();
+    Database::configure_connection(&conn).unwrap();
+    create_v1_schema(&conn);
+    seed_v1_data(&conn);
+    conn.execute(
+        "INSERT INTO sessions (id, title, model_id, provider, config, title_source, archived, created_at, updated_at, mode, project_id, parent_session_id, agent_id, kind, task_mode, base_branch, base_commit, branch, worktree_path, linked_mcp_servers)
+         VALUES ('s-mislabeled-child', 'mislabeled child', 'm', 'openai', '{}', 'auto', 0, ?1, ?1, 'chat', 'p1', 's-primary', 'reviewer', 'primary', 'auto', 'main', 'abc', 'ai/mislabeled', '/tmp/mislabeled-wt', '[\"filesystem\"]')",
+        params![TEST_TS],
+    )
+    .unwrap();
+
+    crate::db::migrations::init_schema(&conn).unwrap();
+    let db = Database { conn };
+    let primary = db.get_session("s-primary").unwrap().unwrap();
+    let mislabeled = db.get_session("s-mislabeled-child").unwrap().unwrap();
+    assert_eq!(mislabeled.kind, "subagent");
+    assert_eq!(mislabeled.branch, primary.branch);
+    assert_eq!(mislabeled.worktree_path, primary.worktree_path);
+    assert_eq!(mislabeled.linked_mcp_servers, primary.linked_mcp_servers);
+    assert_eq!(
+        count(
+            &db,
+            "SELECT COUNT(*) FROM session_git_bindings WHERE session_id='s-mislabeled-child'"
+        ),
+        0
+    );
+    assert_eq!(
+        count(
+            &db,
+            "SELECT COUNT(*) FROM session_mcp_bindings WHERE session_id='s-mislabeled-child'"
+        ),
+        0
+    );
+}
+
+#[test]
+fn migration_without_kind_column_normalizes_parent_linked_rows_to_subagent() {
+    let conn = Connection::open_in_memory().unwrap();
+    Database::configure_connection(&conn).unwrap();
+    conn.execute_batch(
+        "CREATE TABLE sessions (
+            id TEXT PRIMARY KEY,
+            title TEXT NOT NULL,
+            model_id TEXT NOT NULL,
+            provider TEXT NOT NULL DEFAULT '',
+            system_prompt TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            parent_session_id TEXT,
+            base_branch TEXT,
+            base_commit TEXT,
+            branch TEXT,
+            worktree_path TEXT,
+            linked_mcp_servers TEXT
+        );",
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO sessions (id, title, model_id, provider, created_at, updated_at, base_branch, base_commit, branch, worktree_path, linked_mcp_servers)
+         VALUES ('legacy-parent', 'parent', 'm', 'openai', ?1, ?1, 'main', 'abc', 'ai/legacy', '/tmp/legacy', '[\"github\"]')",
+        params![TEST_TS],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO sessions (id, title, model_id, provider, created_at, updated_at, parent_session_id, base_branch, base_commit, branch, worktree_path, linked_mcp_servers)
+         VALUES ('legacy-child', 'child', 'm', 'openai', ?1, ?1, 'legacy-parent', 'main', 'abc', 'ai/legacy-child', '/tmp/legacy-child', '[\"filesystem\"]')",
+        params![TEST_TS],
+    )
+    .unwrap();
+
+    crate::db::migrations::init_schema(&conn).unwrap();
+    let db = Database { conn };
+    let root = db.get_session("legacy-parent").unwrap().unwrap();
+    assert_eq!(root.kind, "primary");
+    assert_eq!(root.branch.as_deref(), Some("ai/legacy"));
+    let child = db.get_session("legacy-child").unwrap().unwrap();
+    assert_eq!(child.kind, "subagent");
+    assert_eq!(child.branch.as_deref(), Some("ai/legacy"));
+    assert_eq!(child.worktree_path.as_deref(), Some("/tmp/legacy"));
+    assert_eq!(child.linked_mcp_servers, vec!["github".to_string()]);
+    assert_eq!(
+        count(
+            &db,
+            "SELECT COUNT(*) FROM session_git_bindings WHERE session_id='legacy-child'"
+        ),
+        0
+    );
+    assert_eq!(
+        count(
+            &db,
+            "SELECT COUNT(*) FROM session_mcp_bindings WHERE session_id='legacy-child'"
+        ),
+        0
+    );
+}

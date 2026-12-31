@@ -333,8 +333,11 @@ fn count_unmerged_commits(worktree: &Path, base_commit: &str) -> usize {
     }
 }
 
-pub(crate) fn session_worktree_parts(session: &DbSession) -> Result<(Vec<String>, usize, bool)> {
-    let Some(worktree) = session.worktree_path.as_deref() else {
+pub(crate) fn worktree_parts(
+    worktree_path: Option<&str>,
+    base_commit: Option<&str>,
+) -> Result<(Vec<String>, usize, bool)> {
+    let Some(worktree) = worktree_path else {
         return Ok((Vec::new(), 0, false));
     };
     let path = Path::new(worktree);
@@ -343,11 +346,18 @@ pub(crate) fn session_worktree_parts(session: &DbSession) -> Result<(Vec<String>
     }
     let git = GitIntegration::open(path)?;
     let dirty_files = git.dirty_files()?;
-    let unmerged_commits = match session.base_commit.as_deref() {
+    let unmerged_commits = match base_commit {
         Some(base) if !base.is_empty() => count_unmerged_commits(path, base),
         _ => 0,
     };
     Ok((dirty_files, unmerged_commits, true))
+}
+
+pub(crate) fn session_worktree_parts(session: &DbSession) -> Result<(Vec<String>, usize, bool)> {
+    worktree_parts(
+        session.worktree_path.as_deref(),
+        session.base_commit.as_deref(),
+    )
 }
 
 pub async fn session_git_status(state: &AppState, session_id: &str) -> Result<SessionGitStatus> {

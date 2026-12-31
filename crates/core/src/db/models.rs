@@ -78,6 +78,14 @@ pub struct Session {
     pub linked_mcp_servers: Vec<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionGitBinding {
+    pub base_branch: String,
+    pub base_commit: String,
+    pub branch: String,
+    pub worktree_path: String,
+}
+
 pub fn normalize_mcp_servers(servers: &[String]) -> Vec<String> {
     let mut normalized = Vec::new();
     for server in servers {

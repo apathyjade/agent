@@ -3,8 +3,8 @@ use std::collections::HashSet;
 use rusqlite::{params, OptionalExtension, Row};
 
 use crate::db::models::{
-    normalize_mcp_servers, Message, Session, SessionConfig, SessionSummary, SessionTaskState,
-    Setting, SystemPrompt,
+    normalize_mcp_servers, Message, Session, SessionConfig, SessionGitBinding, SessionSummary,
+    SessionTaskState, Setting, SystemPrompt,
 };
 use crate::db::repository::Database;
 use crate::error::{AppError, Result};
@@ -40,8 +40,6 @@ fn map_session_row(row: &Row<'_>) -> rusqlite::Result<Session> {
     })
 }
 
-type GitBindingRow = (String, String, String, String);
-
 impl Database {
     pub(crate) fn query_sessions<P: rusqlite::Params>(
         &self,
@@ -60,17 +58,34 @@ impl Database {
         Ok(sessions)
     }
 
-    fn load_git_binding(&self, session_id: &str) -> Result<Option<GitBindingRow>> {
+    fn load_git_binding(&self, session_id: &str) -> Result<Option<SessionGitBinding>> {
         let binding = self
             .conn
             .query_row(
                 "SELECT base_branch, base_commit, branch, worktree_path
                  FROM session_git_bindings WHERE session_id = ?1",
                 params![session_id],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+                |row| {
+                    Ok(SessionGitBinding {
+                        base_branch: row.get(0)?,
+                        base_commit: row.get(1)?,
+                        branch: row.get(2)?,
+                        worktree_path: row.get(3)?,
+                    })
+                },
             )
             .optional()?;
         Ok(binding)
+    }
+
+    pub fn load_owned_git_binding(&self, session_id: &str) -> Result<Option<SessionGitBinding>> {
+        let Some(kind) = self.session_kind(session_id)? else {
+            return Ok(None);
+        };
+        if kind == "subagent" {
+            return Ok(None);
+        }
+        self.load_git_binding(session_id)
     }
 
     fn load_mcp_bindings(&self, session_id: &str) -> Result<Vec<String>> {
@@ -116,13 +131,11 @@ impl Database {
 
     fn hydrate_session(&self, session: &mut Session) -> Result<()> {
         let owner_id = self.binding_owner_id(session)?;
-        if let Some((base_branch, base_commit, branch, worktree_path)) =
-            self.load_git_binding(&owner_id)?
-        {
-            session.base_branch = Some(base_branch);
-            session.base_commit = Some(base_commit);
-            session.branch = Some(branch);
-            session.worktree_path = Some(worktree_path);
+        if let Some(binding) = self.load_git_binding(&owner_id)? {
+            session.base_branch = Some(binding.base_branch);
+            session.base_commit = Some(binding.base_commit);
+            session.branch = Some(binding.branch);
+            session.worktree_path = Some(binding.worktree_path);
         }
         session.linked_mcp_servers = self.load_mcp_bindings(&owner_id)?;
         Ok(())

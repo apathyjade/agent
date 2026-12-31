@@ -958,3 +958,111 @@ async fn create_session_rejects_invalid_anchor_without_leftovers() {
     let worktrees = env.root.join("data").join("worktrees");
     assert!(!worktrees.exists() || std::fs::read_dir(worktrees).unwrap().next().is_none());
 }
+
+#[tokio::test]
+async fn child_archive_leaves_parent_worktree_and_branch_intact() {
+    let env = test_env();
+    let (project_id, repo) = project_with_repo(&env, "repo").await;
+    let parent = new_session(&env.state, &project_id, "parent").await;
+    let worktree = worktree_dir(&parent);
+    let branch = parent.branch.clone().expect("branch");
+    let main_head = git(&repo, &["rev-parse", "HEAD"]);
+    std::fs::write(worktree.join("feature.txt"), "hello\n").expect("write feature");
+    let child = {
+        let db = env.state.db.lock().await;
+        db.create_subagent_session(&parent.id, "explorer", "child", "test-model", "test", None)
+            .expect("child")
+    };
+
+    let outcome = archive_session(&env.state, child.id.clone(), None)
+        .await
+        .expect("archive child");
+    assert!(
+        matches!(outcome, ArchiveOutcome::Legacy { archived: true }),
+        "{outcome:?}"
+    );
+    assert!(session_archived(&env.state, &child.id).await);
+    assert!(worktree.is_dir(), "parent worktree must remain");
+    assert!(
+        worktree.join("feature.txt").is_file(),
+        "parent worktree changes must remain"
+    );
+    assert!(
+        !git(&repo, &["branch", "--list", &branch]).is_empty(),
+        "parent branch must remain"
+    );
+    assert_eq!(
+        git(&repo, &["rev-parse", "HEAD"]),
+        main_head,
+        "child archive must not merge parent worktree into main"
+    );
+    assert!(
+        env.sink.events().is_empty(),
+        "child archive must not emit branch_merged"
+    );
+    let parent_after = {
+        let db = env.state.db.lock().await;
+        db.get_session(&parent.id)
+            .expect("get parent")
+            .expect("parent exists")
+    };
+    assert_eq!(parent_after.branch.as_deref(), Some(branch.as_str()));
+    assert_eq!(
+        parent_after.worktree_path.as_deref(),
+        Some(worktree.to_str().expect("utf8 worktree"))
+    );
+}
+
+#[tokio::test]
+async fn child_delete_risk_and_delete_leave_parent_worktree_and_branch_intact() {
+    let env = test_env();
+    let (project_id, repo) = project_with_repo(&env, "repo").await;
+    let parent = new_session(&env.state, &project_id, "parent").await;
+    let worktree = worktree_dir(&parent);
+    let branch = parent.branch.clone().expect("branch");
+    std::fs::write(worktree.join("dirty.txt"), "dirty\n").expect("write dirty");
+    let child = {
+        let db = env.state.db.lock().await;
+        db.create_subagent_session(&parent.id, "explorer", "child", "test-model", "test", None)
+            .expect("child")
+    };
+
+    let risk = session_delete_risk(&env.state, &child.id)
+        .await
+        .expect("risk");
+    assert!(!risk.has_worktree, "child must not expose parent worktree");
+    assert!(
+        risk.dirty_files.is_empty(),
+        "child must not expose parent dirty files: {:?}",
+        risk.dirty_files
+    );
+    assert_eq!(risk.unmerged_commits, 0);
+
+    delete_session(&env.state, child.id.clone(), false)
+        .await
+        .expect("delete child without force");
+    assert!(worktree.is_dir(), "parent worktree must remain");
+    assert!(
+        worktree.join("dirty.txt").is_file(),
+        "parent dirty file must remain"
+    );
+    assert!(
+        !git(&repo, &["branch", "--list", &branch]).is_empty(),
+        "parent branch must remain"
+    );
+    let parent_after = {
+        let db = env.state.db.lock().await;
+        db.get_session(&parent.id)
+            .expect("get parent")
+            .expect("parent exists")
+    };
+    assert_eq!(parent_after.branch.as_deref(), Some(branch.as_str()));
+    assert_eq!(
+        parent_after.worktree_path.as_deref(),
+        Some(worktree.to_str().expect("utf8 worktree"))
+    );
+    {
+        let db = env.state.db.lock().await;
+        assert!(db.get_session(&child.id).expect("get child").is_none());
+    }
+}

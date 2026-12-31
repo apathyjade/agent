@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use rusqlite::{params, Connection, OptionalExtension};
 
@@ -635,18 +635,19 @@ fn migrate_data(conn: &Connection) -> Result<()> {
         }
     }
 
+    let mut normalized_kinds: HashMap<String, &'static str> = HashMap::new();
     for row in &migrated {
         let parent = row
             .parent_session_id
             .as_ref()
             .filter(|parent| *parent != &row.id && session_ids.contains(*parent))
             .cloned();
-        let kind = match row.kind.as_str() {
-            "subagent" => "subagent",
-            "primary" => "primary",
-            _ if parent.is_some() => "subagent",
-            _ => "primary",
+        let kind = if parent.is_some() || row.kind == "subagent" {
+            "subagent"
+        } else {
+            "primary"
         };
+        normalized_kinds.insert(row.id.clone(), kind);
         let task_mode = match row.task_mode.as_str() {
             "auto" | "todo" | "dag" => row.task_mode.as_str(),
             _ => "auto",
@@ -688,11 +689,9 @@ fn migrate_data(conn: &Connection) -> Result<()> {
     }
 
     for row in &migrated {
-        let is_subagent = matches!(row.kind.as_str(), "subagent")
-            || row
-                .parent_session_id
-                .as_ref()
-                .is_some_and(|parent| parent != &row.id && session_ids.contains(parent));
+        let is_subagent = normalized_kinds
+            .get(&row.id)
+            .is_some_and(|kind| *kind == "subagent");
         if is_subagent {
             continue;
         }

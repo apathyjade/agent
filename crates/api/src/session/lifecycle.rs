@@ -270,9 +270,12 @@ pub async fn archive_session(
         ));
     }
 
-    let (Some(worktree_string), Some(branch)) =
-        (session.worktree_path.clone(), session.branch.clone())
-    else {
+    let owned_binding = crate::blocking::run_db(&state.db, {
+        let lookup_id = id.clone();
+        move |db| db.load_owned_git_binding(&lookup_id)
+    })
+    .await?;
+    let Some(binding) = owned_binding else {
         crate::blocking::run_db(&state.db, {
             let id = id.clone();
             move |db| db.set_session_archived(&id, true)
@@ -280,14 +283,10 @@ pub async fn archive_session(
         .await?;
         return Ok(ArchiveOutcome::Legacy { archived: true });
     };
-    let base_branch = session
-        .base_branch
-        .clone()
-        .ok_or_else(|| AppError::Workspace("cannot resolve base branch".to_string()))?;
-    let base_commit = session
-        .base_commit
-        .clone()
-        .ok_or_else(|| AppError::Workspace("cannot resolve base commit".to_string()))?;
+    let worktree_string = binding.worktree_path;
+    let branch = binding.branch;
+    let base_branch = binding.base_branch;
+    let base_commit = binding.base_commit;
     let project_id = session
         .project_id
         .clone()
@@ -436,17 +435,22 @@ pub struct SessionDeleteRisk {
 }
 
 pub async fn session_delete_risk(state: &AppState, id: &str) -> Result<SessionDeleteRisk> {
-    let session = crate::blocking::run_db(&state.db, {
+    let owned_binding = crate::blocking::run_db(&state.db, {
         let lookup_id = id.to_string();
         move |db| {
             db.get_session(&lookup_id)?
-                .ok_or_else(|| AppError::NotFound(format!("Session not found: {lookup_id}")))
+                .ok_or_else(|| AppError::NotFound(format!("Session not found: {lookup_id}")))?;
+            db.load_owned_git_binding(&lookup_id)
         }
     })
     .await?;
-    let (dirty_files, unmerged_commits, has_worktree) =
-        crate::blocking::run_blocking(move || crate::project::session_worktree_parts(&session))
-            .await?;
+    let Some(binding) = owned_binding else {
+        return Ok(SessionDeleteRisk::default());
+    };
+    let (dirty_files, unmerged_commits, has_worktree) = crate::blocking::run_blocking(move || {
+        crate::project::worktree_parts(Some(&binding.worktree_path), Some(&binding.base_commit))
+    })
+    .await?;
     Ok(SessionDeleteRisk {
         dirty_files,
         unmerged_commits,
@@ -460,32 +464,41 @@ pub async fn delete_session(state: &AppState, id: String, force: bool) -> Result
             "session has an active turn ({active}); finish or cancel it before deleting"
         )));
     }
-    let session = crate::blocking::run_db(&state.db, {
+    let found = crate::blocking::run_db(&state.db, {
         let lookup_id = id.clone();
-        move |db| db.get_session(&lookup_id)
+        move |db| {
+            let Some(session) = db.get_session(&lookup_id)? else {
+                return Ok(None);
+            };
+            let binding = db.load_owned_git_binding(&lookup_id)?;
+            Ok(Some((session, binding)))
+        }
     })
     .await?;
-    let Some(session) = session else {
+    let Some((session, owned_binding)) = found else {
         return Ok(());
     };
 
-    let risk_session = session.clone();
-    let (dirty_files, unmerged_commits, _) = crate::blocking::run_blocking(move || {
-        crate::project::session_worktree_parts(&risk_session)
-    })
-    .await?;
-    if (!dirty_files.is_empty() || unmerged_commits > 0) && !force {
-        return Err(AppError::InvalidInput(
-            "session has uncommitted changes or unmerged commits; confirmation required"
-                .to_string(),
-        ));
+    if let Some(binding) = owned_binding.clone() {
+        let risk_binding = binding.clone();
+        let (dirty_files, unmerged_commits, _) = crate::blocking::run_blocking(move || {
+            crate::project::worktree_parts(
+                Some(&risk_binding.worktree_path),
+                Some(&risk_binding.base_commit),
+            )
+        })
+        .await?;
+        if (!dirty_files.is_empty() || unmerged_commits > 0) && !force {
+            return Err(AppError::InvalidInput(
+                "session has uncommitted changes or unmerged commits; confirmation required"
+                    .to_string(),
+            ));
+        }
     }
 
-    if let (Some(worktree), Some(branch), Some(project_id)) = (
-        session.worktree_path.clone(),
-        session.branch.clone(),
-        session.project_id.clone(),
-    ) {
+    if let (Some(binding), Some(project_id)) = (owned_binding, session.project_id.clone()) {
+        let worktree = binding.worktree_path;
+        let branch = binding.branch;
         let project_root = crate::blocking::run_db(&state.db, {
             let project_id = project_id.clone();
             move |db| {
